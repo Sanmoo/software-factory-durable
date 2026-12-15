@@ -128,6 +128,25 @@ test(
   },
 );
 
+test('GET /pulls filters by state and head as GitHub does, and a pull request is read by number', { timeout: remainingMs() }, async t => {
+  const own = { ref: 'factory/1-x', repo: { id: 3 } };
+  const world = await githubWorld(t, {
+    issues: [],
+    pulls: [pull(4, { head: own }), pull(5, { head: own, state: 'closed' }), pull(6), pull(7, { state: 'closed' })],
+  });
+  const numbers = async (query: string) =>
+    payload((await gh(world.executable, 'GET', `/repos/acme/project/pulls?per_page=100&${query}`)).stdout).map(item => item.number);
+  assert.deepEqual(await numbers('state=all&head=acme%3Afactory%2F1-x'), [4, 5]);
+  assert.deepEqual(await numbers('state=closed&head=acme%3Afactory%2F1-x'), [5]);
+  assert.deepEqual(await numbers('state=open&head=acme%3Afactory%2F1-x'), [4]);
+  assert.deepEqual(await numbers('state=all&head=acme%3Afactory%2Fnone'), []);
+  assert.deepEqual(await numbers('state=all'), [4, 5, 6, 7]);
+  const read = await gh(world.executable, 'GET', '/repos/acme/project/pulls/7');
+  assert.equal(read.code, 0, read.stdout);
+  assert.deepEqual(JSON.parse(read.stdout.split('\r\n\r\n')[1]!).html_url, 'https://github.com/acme/project/pull/7');
+  assert.equal((await gh(world.executable, 'GET', '/repos/acme/project/pulls/8')).code, 1, 'an unknown pull request is a 404');
+});
+
 const readyMutation =
   'mutation($id: ID!, $cid: String) { markPullRequestReadyForReview(input: {pullRequestId: $id, clientMutationId: $cid}) { clientMutationId pullRequest { id number isDraft headRefOid } } }';
 const toDraftMutation =

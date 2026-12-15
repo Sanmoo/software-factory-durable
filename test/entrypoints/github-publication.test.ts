@@ -367,16 +367,16 @@ test('the listing asks the page size the caller gives, follows GitHub next and s
   }
 });
 
-test('findPublication lists the pull requests in small pages; an answer above the gh limit has its own code, a failure without output stays transport', async t => {
-  const world = await githubWorld(t, { issues: [issue(3)], pulls: [pull(4)] });
+test("findPublication reads a known branch's pull requests in small pages; an answer above the gh limit has its own code, a failure without output stays transport", async t => {
+  const world = await githubWorld(t, { issues: [issue(3)], pulls: [pull(4, { head: { ref: branch, repo: { id: 3 } } })] });
   const github = createGitHubAccess({ root: world.root, executable: world.executable, appId: 1, privateKeyFile: 'credentials/app.pem' });
   const repository = createCodeRepository({ github });
-  assert.equal((await repository.findPublication({ repo: worldScope, issueNumbers: [3], knownBranches: [] })).kind, 'observed');
-  assert.ok((await world.trace()).some(entry => entry.endpoint === '/repos/acme/project/pulls?state=all&per_page=30&page=1'));
+  assert.equal((await repository.findPublication({ repo: worldScope, issueNumbers: [3], knownBranches: [branch] })).kind, 'observed');
+  assert.ok((await world.trace()).some(entry => entry.endpoint === '/repos/acme/project/pulls?state=all&head=acme%3Afactory%2F3-0b9c6a52&per_page=30&page=1'));
   await world.update(value => {
-    value.pulls = [pull(4, { body: 'x'.repeat(2.5 * 1024 * 1024) })];
+    value.pulls = [pull(4, { head: { ref: branch, repo: { id: 3 } }, body: 'x'.repeat(2.5 * 1024 * 1024) })];
   });
-  const large = await repository.findPublication({ repo: worldScope, issueNumbers: [3], knownBranches: [] });
+  const large = await repository.findPublication({ repo: worldScope, issueNumbers: [3], knownBranches: [branch] });
   assert.ok(large.kind === 'unavailable' && large.code === 'GITHUB_RESPONSE_TOO_LARGE', JSON.stringify(large).slice(0, 300));
   assert.match(large.nextStep, /GitHub answered/);
   // The fixture prints nothing for an endpoint it does not know: a failure without output.
@@ -384,7 +384,7 @@ test('findPublication lists the pull requests in small pages; an answer above th
   assert.ok(!silent.ok && silent.code === 'GITHUB_TRANSPORT_UNAVAILABLE');
 });
 
-test('without association, findPublication reads the known branch tips while the pull request listing fails, and neither the listing nor a timeline', async t => {
+test('without association, findPublication reads the known branch tips while the pull request reads fail, and neither a pull request nor a timeline', async t => {
   const world = await githubWorld(t, {
     issues: [issue(3)],
     pulls: [pull(4)],

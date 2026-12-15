@@ -37,7 +37,7 @@ const associated = (timeline: unknown[], pulls: Pull[], knownBranches: string[] 
 const numbers = (publication: ReturnType<typeof associated>) =>
   publication.completeness === 'complete' ? publication.candidates.map(item => [item.number, item.association]) : publication.code;
 
-test('closing keywords of this repository’s issue associate a pull request; a mention, another issue or another repository do not', () => {
+test('closing keywords of this repository’s issue associate a linked pull request; a mention, another issue or another repository do not', () => {
   const pulls = [
     pull(4, { body: 'Closes #3' }),
     pull(5, { title: 'fixes: acme/project#3' }),
@@ -49,12 +49,21 @@ test('closing keywords of this repository’s issue associate a pull request; a 
     pull(11, { body: 'preclose #3' }),
     pull(12, { body: 'FIX #3' }),
   ];
-  assert.deepEqual(numbers(associated([], pulls)), [
-    [4, ['closing-reference']],
-    [5, ['closing-reference']],
-    [6, ['closing-reference']],
-    [12, ['closing-reference']],
-  ]);
+  const read = associated(
+    pulls.map(item => reference('cross-referenced', item.number)),
+    pulls,
+  );
+  assert.ok(read.completeness === 'complete');
+  assert.deepEqual(
+    read.candidates.filter(item => item.association.includes('closing-reference')).map(item => [item.number, item.association]),
+    [4, 5, 6, 12].map(number => [number, ['closing-reference', 'cross-reference']]),
+  );
+});
+
+test('a closing keyword counts only on a pull request the timeline links or a known branch holds', () => {
+  const own = { ref: 'factory/3-x', sha: head, repo: { id: 3 } };
+  assert.deepEqual(numbers(associated([], [pull(4, { title: 'Closes #3' }), pull(5, { body: 'Closes #3' })])), [], 'not linked: not associated');
+  assert.deepEqual(numbers(associated([], [pull(6, { body: 'Closes #3', head: own })], ['factory/3-x'])), [[6, ['closing-reference', 'known-branch']]]);
 });
 
 test('timeline cross-references and Development links of own pull requests associate; a disconnect removes only the link', () => {
@@ -94,15 +103,15 @@ test('a known branch associates only a pull request whose head is in this reposi
   );
 });
 
-test('an unidentified Development link or a linked pull request missing from the listing makes the association incomplete', () => {
+test('an unidentified Development link or a linked pull request that was not read makes the association incomplete', () => {
   assert.equal(numbers(associated([reference('connected', null)], [])), 'ASSOCIATION_UNIDENTIFIED');
   assert.deepEqual(numbers(associated([reference('connected', null), reference('disconnected', null)], [])), [], 'a disconnected unidentified link');
-  assert.equal(numbers(associated([reference('cross-referenced', 4)], [])), 'ASSOCIATED_PULL_REQUEST_NOT_LISTED');
+  assert.equal(numbers(associated([reference('cross-referenced', 4)], [])), 'ASSOCIATED_PULL_REQUEST_NOT_READ');
 });
 
 test('a candidate carries the facts Control recognises its own publication by, with a bounded body', () => {
   const read = associated(
-    [],
+    [reference('cross-referenced', 4)],
     [pull(4, { body: `Closes #3 ${'x'.repeat(70000)}`, draft: true, merged_at: '2026-11-14T12:00:00Z', state: 'closed', user: bot })],
   );
   assert.ok(read.completeness === 'complete');
@@ -118,12 +127,15 @@ test('a candidate carries the facts Control recognises its own publication by, w
     headRef: 'human/4',
     headRepositoryId: 3,
     author: { id: 41898282, login: 'factory-app[bot]', type: 'Bot' },
-    association: ['closing-reference'],
+    association: ['closing-reference', 'cross-reference'],
     headSha: head,
     baseRef: 'main',
     draft: true,
   });
-  assert.equal((associated([], [pull(4, { body: null, title: 'Closes #3' })]) as { candidates: { body: unknown }[] }).candidates[0]!.body, null);
+  assert.equal(
+    (associated([reference('cross-referenced', 4)], [pull(4, { body: null, title: 'Closes #3' })]) as { candidates: { body: unknown }[] }).candidates[0]!.body,
+    null,
+  );
 });
 
 test('a branch-only read reports every pull request of each known branch in this repository, by number', () => {
