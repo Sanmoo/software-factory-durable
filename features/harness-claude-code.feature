@@ -45,15 +45,7 @@ Funcionalidade: Harness Claude Code
 
   Cenário: O Retrospector no Harness Claude Code registra um Candidato e a CLI mostra a Retro concluída
     Dado uma instalação com o Retrospector no Harness Claude Code
-    E um Ticket no GitHub
-    Quando o desenvolvedor marca o Ticket como pronto para agente
-    E o Builder pergunta "Qual banco de dados usar?" e para
-    Quando o desenvolvedor responde "PostgreSQL" no Ticket
-    E o Builder recebe a resposta "PostgreSQL" e entrega uma proposta
-    E os Revisores não apontam achados
-    E o Builder publica a proposta num PR rascunho
-    Quando o desenvolvedor faz o merge do PR
-    Então a CLI mostra o Trabalho como Entregue
+    E um Trabalho difícil entregue
     Quando o operador pede a Retro do repositório
     Então a CLI mostra a Retro em investigação
     Quando o Retrospector registra um Candidato

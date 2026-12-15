@@ -3965,9 +3965,8 @@ export type TriagePorts = {
  */
 export type RetrospectorConclusion = { result: Record<string, unknown>; withheldSecrets: number[] };
 /**
- * The Retrospector as one attempt of a Retro needs it, on the Pi Harness (the `retro` role runs on no other yet: `harness: claude-code`
- * there is a configuration error). A Retrospector session has the shell and `read` of its Investigation Environment and the completion
- * tool: no MCP, no `ask_user`, nothing that writes.
+ * The Retrospector as one attempt of a Retro needs it, on its configured Harness. A Retrospector session has the shell and `read` of its
+ * Investigation Environment and the completion tool: no MCP, no `ask_user`, nothing that writes.
  */
 export type RetrospectorPorts = {
   /**

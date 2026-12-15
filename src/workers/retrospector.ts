@@ -7,7 +7,7 @@ import { connect, listen, protocolVersion, type Channel, type Envelope } from '.
 import type { InvestigationAgent, InvestigationShell } from '../sandbox/index.js';
 import { agentProfileDirectory, profileSessionsDirectory } from '../platform/host/index.js';
 import { retrospectorSession } from './harness/index.js';
-import type { WorkerProfile } from './harness/types.js';
+import type { WithoutDirectory, WorkerProfile } from './harness/types.js';
 import { loadSkillPack, retrospectorActivationPrompt, skillPacks, type RetrospectorActivation, type SkillPackId } from './skill-pack.js';
 import type { RetrospectorHost } from './retrospector-tools.js';
 
@@ -56,7 +56,7 @@ export type RetrospectorConfiguration = {
   /** Installation root; the attempts live under `<root>/retro/a/<attempt>` (private). */
   root: string;
   /** The `retro` role's profile on its Harness. */
-  profile: WorkerProfile extends infer P ? (P extends unknown ? Omit<P, 'directory'> : never) : never;
+  profile: WithoutDirectory<WorkerProfile>;
   skillPack: SkillPackId;
   /** The agent start for a bootstrap file: the fixed Retrospector entrypoint in production. */
   agent(bootstrap: string): InvestigationAgent;
