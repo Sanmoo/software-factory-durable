@@ -17,7 +17,7 @@ mock.module(new URL('../../src/control/durable/execution.js', import.meta.url).h
     },
   },
 });
-const { openControl } = await import('../../src/control/index.js');
+const { openControl } = await import('./flow-storage.js');
 const { githubDoubles, manualClock, remoteIssue, scope } = await import('./doubles.js');
 const { lifecycleDoubles, tokenOf } = await import('./credential-doubles.js');
 

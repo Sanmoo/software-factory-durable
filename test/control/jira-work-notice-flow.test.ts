@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { untilHolds } from '../runner/budget.js';
-import { openControl } from '../../src/control/index.js';
+import { openControl } from './flow-storage.js';
 import type { Control, ListView, WorkView } from '../../src/control/types.js';
 import { declaredEnvironment, declaredEnvironmentSha256, githubDoubles, manualClock, scope, type Remote } from './doubles.js';
 import { card, jiraDoubles, jiraSource, type JiraRemote } from './jira-doubles.js';

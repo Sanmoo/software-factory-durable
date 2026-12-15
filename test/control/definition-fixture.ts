@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { OwnPullRequestFacts } from '../../src/code-repository/index.js';
-import { openControl } from '../../src/control/index.js';
+import { openControl, openStore } from './flow-storage.js';
 import type {
   AccessDependencies,
   AdapterExecutionPorts,
@@ -17,7 +17,7 @@ import type {
   WorkView,
 } from '../../src/control/types.js';
 import { initialize } from '../../src/control/durable/admission.js';
-import { openStore, type Session } from '../../src/control/durable/store.js';
+import type { Session } from '../../src/control/durable/store.js';
 import { works } from '../../src/control/durable/work-record.js';
 import { deliveryRepository, ownFacts } from '../control/delivery-fixture.js';
 import { githubDoubles, lambdaConfiguration, lambdaSandbox, manualClock, scope, writtenContext, type Remote } from '../control/doubles.js';

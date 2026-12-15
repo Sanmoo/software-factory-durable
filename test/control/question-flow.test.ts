@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import { mkdtemp, rm, readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { openControl } from '../../src/control/index.js';
+import { openControl } from './flow-storage.js';
 import type { Control, ControlReceipt, ControlStatus, AdapterExecutionPorts, ListView, QuestionView, ShowView, WorkView } from '../../src/control/types.js';
 import type { QuestionAck, WorkerQuestion } from '../../src/workers/index.js';
 import { lambdaSandbox, comment, factoryAppId, githubDoubles, manualClock, remoteIssue, scope, withoutClaims, type Remote, writtenContext } from './doubles.js';

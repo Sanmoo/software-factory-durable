@@ -5,7 +5,7 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { openControl } from '../../src/control/index.js';
+import { openControl } from './flow-storage.js';
 import type { BootDuration, Control, ControlReceipt, ListView, ShowView, WorkView } from '../../src/control/types.js';
 import { comment, githubDoubles, manualClock, remoteIssue, scope, type Remote } from './doubles.js';
 import { budgetDoubles, executionClock, type Script } from './budget-doubles.js';

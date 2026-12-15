@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { openControl } from '../../src/control/index.js';
+import { openControl } from './flow-storage.js';
 import type { Control, ListView, ShowView, TicketSource, WorkView } from '../../src/control/types.js';
 import { githubDoubles, manualClock, remoteIssue, scope, ticket, type Remote } from './doubles.js';
 import { blockedBy, card, jiraDoubles, jiraSource, refOf, relabel, site, type JiraRemote } from './jira-doubles.js';

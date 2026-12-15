@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { openControl } from '../../src/control/index.js';
+import { openControl } from './flow-storage.js';
 import type { Control, AdapterExecutionPorts, ExecutionView, ListView, ReviewerView, WorkView } from '../../src/control/types.js';
 import { pendingReviewerReservations, settleReviewerReservations } from '../../src/control/durable/review-recovery.js';
 import type { WorkRecord } from '../../src/control/durable/work-record.js';
@@ -418,11 +418,8 @@ async function harness(
   const github = githubDoubles(remote);
   const execution = doubles(remote, script);
   const time = manualClock();
-  // The cost of the scenarios is the durable work, one fsync per commit; they prove no power cut, so `process-loss` keeps every
-  // acknowledged commit and pays none of those fsyncs.
   const control: Control = await openControl({
     storagePath: join(dir, 'control.sqlite'),
-    durability: 'process-loss',
     runtimeInventory: 'empty',
     execution: execution.ports,
     access: {

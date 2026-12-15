@@ -8,7 +8,7 @@ import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context';
 import type { ExecutionView, Impediment } from '../../src/control/types.js';
 import { initialize } from '../../src/control/durable/admission.js';
 import { works } from '../../src/control/durable/work-record.js';
-import { openStore } from '../../src/control/durable/store.js';
+import { openStore } from './flow-storage.js';
 import { bootRef, seedPublishedWork } from './delivery-fixture.js';
 
 /** Runtime directory segment of the seeded Executions' boot (`r/<segment>`), as the host lays it out. */

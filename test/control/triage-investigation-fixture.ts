@@ -7,7 +7,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { openControl } from '../../src/control/index.js';
+import { openControl, openStore } from './flow-storage.js';
 import type {
   AccessDependencies,
   Control,
@@ -19,7 +19,6 @@ import type {
   TriageRequest,
   TriageRequestsView,
 } from '../../src/control/types.js';
-import { openStore } from '../../src/control/durable/store.js';
 import { readTriageVerdictText } from '../../src/control/durable/triage-requests.js';
 import { createInvestigationClones, type InvestigationAgent } from '../../src/sandbox/index.js';
 import { createTriager, createTriagerDetails, runTriagerAgent, type McpRegistration, type TriagerConfiguration } from '../../src/workers/index.js';

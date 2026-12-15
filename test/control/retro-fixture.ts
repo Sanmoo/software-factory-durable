@@ -3,7 +3,7 @@ import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context';
 import { admitTicket, initialize } from '../../src/control/durable/admission.js';
-import { openStore } from '../../src/control/durable/store.js';
+import { openStore } from './flow-storage.js';
 import { works, type WorkRecord } from '../../src/control/durable/work-record.js';
 import { ticket } from './doubles.js';
 

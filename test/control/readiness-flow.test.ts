@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { openStore } from '../../src/control/durable/store.js';
+import { openStore } from './flow-storage.js';
 import { admitTicket, initialize, ownCycles, recordDependencies } from '../../src/control/durable/admission.js';
 import { readWork, readWorks, works } from '../../src/control/durable/work-record.js';
 import type { Session } from '../../src/control/durable/store.js';

@@ -3,9 +3,8 @@ import { test } from 'node:test';
 import { mkdtemp, rm, readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { openControl } from '../../src/control/index.js';
+import { openControl, openStore } from './flow-storage.js';
 import type { AdapterExecutionPorts, AccessView, Control, ListView, RepairUpdate, ShowView, ControlStatus, WorkView } from '../../src/control/types.js';
-import { openStore } from '../../src/control/durable/store.js';
 import { works, type WorkRecord } from '../../src/control/durable/work-record.js';
 import { baseHeadOf } from '../../src/control/durable/repair.js';
 import { repairSection, repeatedImpediment } from '../../src/control/rules/repair.js';
@@ -49,11 +48,8 @@ async function harness(
   let current: { control: Control; stop: AbortController; running: Promise<{ kind: string }>; time: ReturnType<typeof manualClock> } | undefined;
   async function start() {
     const time = manualClock();
-    // The cost of the scenarios is the durable work, one fsync per commit; they prove no power cut, so `process-loss` keeps every
-    // acknowledged commit and pays none of those fsyncs.
     const control = await openControl({
       storagePath,
-      durability: 'process-loss',
       runtimeInventory: 'empty',
       ...(execution ? { execution } : {}),
       access: {
@@ -302,11 +298,8 @@ test('AC6: access preflight covers dependency-only repositories separately from 
     },
   };
   const repository = { ...github.repository, checkAccess: async (scope: { repository: string }) => diagnostic('repository', scope.repository) };
-  // The cost of the scenarios is the durable work, one fsync per commit; they prove no power cut, so `process-loss` keeps every
-  // acknowledged commit and pays none of those fsyncs.
   const control = await openControl({
     storagePath: join(dir, 'control.sqlite'),
-    durability: 'process-loss',
     runtimeInventory: 'empty',
     access: {
       tracker,
@@ -345,11 +338,8 @@ test('with stackedPullRequests on, the access diagnosis warns where GitHub offer
     certifiesMergeSafety: false as const,
     nextStep: 'x',
   });
-  // The cost of the scenarios is the durable work, one fsync per commit; they prove no power cut, so `process-loss` keeps every
-  // acknowledged commit and pays none of those fsyncs.
   const control = await openControl({
     storagePath: join(dir, 'control.sqlite'),
-    durability: 'process-loss',
     runtimeInventory: 'empty',
     access: {
       tracker: { ...github.tracker, checkAccess: async (repo: { repository: string }) => diagnostic('tracker', repo.repository) },

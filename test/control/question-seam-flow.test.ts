@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { untilHolds } from '../runner/budget.js';
-import { openControl } from '../../src/control/index.js';
+import { openControl } from './flow-storage.js';
 import type { AccessDependencies, Control, ControlStatus, ListView, QuestionView, ShowView } from '../../src/control/types.js';
 import { questionCommentBody } from '../../src/control/rules/questions.js';
 import { githubDoubles, manualClock, remoteIssue, scope, type Remote } from './doubles.js';
