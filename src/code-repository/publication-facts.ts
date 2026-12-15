@@ -146,7 +146,18 @@ function closingReference(repository: string, issueNumber: number): RegExp {
   return new RegExp(`(?:^|[^A-Za-z0-9_])(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\\s*:?\\s+${target}`, 'i');
 }
 
-/** The linked pull requests as candidates, by number; incomplete when one is absent from the complete listing. */
+/** The numbers of this repository's pull requests the timeline still links to the issue (cross-reference or active Development link): the
+ * ones to read by number. None when a Development link has no identifiable pull request (the association is incomplete anyway). */
+export function timelinePullNumbers(repository: string, timeline: z.infer<typeof timelineSchema>): number[] {
+  const { linked, unidentifiedLinks } = timelineLinks(repository, timeline);
+  if (unidentifiedLinks > 0) return [];
+  return [...linked]
+    .filter(([, kinds]) => kinds.size > 0)
+    .map(([number]) => number)
+    .sort((a, b) => a - b);
+}
+
+/** The linked pull requests as candidates, by number; incomplete when one of them was not read. */
 function candidatesOf(linked: Links, pulls: Pull[]): IssuePublication {
   const order: PullRequestCandidate['association'] = ['closing-reference', 'cross-reference', 'development-link', 'known-branch'];
   const candidates: PullRequestCandidate[] = [];
@@ -156,8 +167,8 @@ function candidatesOf(linked: Links, pulls: Pull[]): IssuePublication {
     if (!pull)
       return {
         completeness: 'incomplete',
-        code: 'ASSOCIATED_PULL_REQUEST_NOT_LISTED',
-        nextStep: `Pull request #${number} is associated by the timeline but absent from the complete listing; association cannot be evaluated.`,
+        code: 'ASSOCIATED_PULL_REQUEST_NOT_READ',
+        nextStep: `Pull request #${number} is associated by the timeline but was not read; association cannot be evaluated.`,
       };
     candidates.push(
       candidateOf(
@@ -170,8 +181,9 @@ function candidatesOf(linked: Links, pulls: Pull[]): IssuePublication {
 }
 
 /**
- * The pull requests associated with ONE issue of this repository: GitHub closing keywords in a pull request's title or body, the timeline's
- * cross-references and Development links (connected/disconnected), and the pull requests of a known own branch of this repository.
+ * The pull requests associated with ONE issue of this repository: the timeline's cross-references and Development links
+ * (connected/disconnected), the pull requests of a known own branch of this repository, and GitHub closing keywords in the title or body of
+ * a pull request so linked (`pulls`: the ones read for the Ticket, never the whole history).
  */
 export function associationOf(
   repository: string,
@@ -189,12 +201,15 @@ export function associationOf(
       nextStep:
         'The issue timeline shows a Development link without an identifiable pull request; associated pull requests cannot be ruled out. Operator must inspect the issue on GitHub.',
     };
-  const closing = closingReference(repository, issueNumber);
-  for (const pull of pulls) {
-    if (closing.test(pull.title ?? '') || closing.test(pull.body ?? '')) addLink(linked, pull.number, 'closing-reference');
-    if (knownBranches.includes(pull.head.ref) && pull.head.repo?.id === repositoryId) addLink(linked, pull.number, 'known-branch');
-  }
+  for (const pull of pulls) if (knownBranches.includes(pull.head.ref) && pull.head.repo?.id === repositoryId) addLink(linked, pull.number, 'known-branch');
+  addClosingReferences(linked, pulls, closingReference(repository, issueNumber));
   return candidatesOf(linked, pulls);
+}
+
+/** A closing keyword counts only on a pull request already linked: one that names the Ticket in its title alone is not seen (accepted). */
+function addClosingReferences(linked: Links, pulls: Pull[], closing: RegExp): void {
+  for (const pull of pulls)
+    if (linked.get(pull.number)?.size && (closing.test(pull.title ?? '') || closing.test(pull.body ?? ''))) addLink(linked, pull.number, 'closing-reference');
 }
 
 /** Every pull request of each known branch whose head is in this repository, by number. */

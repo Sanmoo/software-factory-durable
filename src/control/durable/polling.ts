@@ -294,7 +294,15 @@ export function createPoller(deps: {
   };
 
   // Transient/unexpected failures of per-candidate reads count as a failed cycle for backoff, like a failed listing.
-  const transient = new Set(['POLLING_QUERY_FAILED', 'GITHUB_TRANSPORT_UNAVAILABLE', 'GITHUB_QUERY_FAILED', 'GITHUB_READ_FAILED', 'ENVIRONMENT_READ_FAILED']);
+  // A linked pull request whose read failed counts too, as the failed listing it replaces did.
+  const transient = new Set([
+    'POLLING_QUERY_FAILED',
+    'GITHUB_TRANSPORT_UNAVAILABLE',
+    'GITHUB_QUERY_FAILED',
+    'GITHUB_READ_FAILED',
+    'ENVIRONMENT_READ_FAILED',
+    'ASSOCIATED_PULL_REQUEST_NOT_READ',
+  ]);
   type Pending = {
     ref: GitHubTicketRef;
     configured: ConfiguredRepository;
@@ -392,7 +400,8 @@ export function createPoller(deps: {
     return read;
   };
 
-  /** Phase 2: ONE pull request listing per configured repository per cycle, shared by every authorized candidate, then admission. */
+  /** Phase 2: ONE publication read per configured repository per cycle, where each authorized candidate reads its own timeline and the pull
+   * requests it links (a Ticket's failure stays with that Ticket), then admission. */
   async function publish(pending: Pending[], attemptId: string): Promise<Map<Pending, Outcome>> {
     const outcomes = new Map<Pending, Outcome>();
     const groups = new Map<ConfiguredRepository, Pending[]>();

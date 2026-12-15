@@ -233,12 +233,17 @@ test('a 429 on token issuance opens the rate window: no further issuance POST un
 
 test('findPublication reports closing-reference, native timeline and known-branch pull requests with GitHub identities', async t => {
   const world = await compose(t, {
-    issues: [issue(1, { timeline: [crossReferenced(11), crossReferenced(10), crossReferenced(30, 'acme/other'), connected(17), { event: 'labeled' }] })],
+    issues: [
+      issue(1, {
+        timeline: [crossReferenced(11), crossReferenced(10), crossReferenced(13), crossReferenced(30, 'acme/other'), connected(17), { event: 'labeled' }],
+      }),
+    ],
     pulls: [
       pull(10, { body: 'Fixes #1' }),
       pull(11, { body: 'see #1 for context' }),
-      pull(12, { title: 'resolves: acme/project#1', state: 'closed', merged_at: '2026-01-01T00:00:00Z' }),
-      pull(13, { body: 'Closes https://github.com/acme/project/issues/1' }),
+      // A closing keyword in the title alone leaves no cross-reference on the Ticket's timeline: not associated (accepted blind spot).
+      pull(12, { title: 'resolves: acme/project#1' }),
+      pull(13, { body: 'Closes https://github.com/acme/project/issues/1', state: 'closed', merged_at: '2026-01-01T00:00:00Z' }),
       pull(14, { body: 'fixes acme/other#1' }),
       pull(15, { body: 'fixes #12' }),
       pull(16, { head: { ref: 'factory/work-x', repo: { id: 3 } } }),
@@ -254,28 +259,41 @@ test('findPublication reports closing-reference, native timeline and known-branc
     [
       [10, ['closing-reference', 'cross-reference']],
       [11, ['cross-reference']],
-      [12, ['closing-reference']],
-      [13, ['closing-reference']],
+      [13, ['closing-reference', 'cross-reference']],
       [16, ['known-branch']],
       [17, ['development-link']],
     ],
   );
   assert.deepEqual(result.candidates[2], {
-    pullRequestId: 9012,
-    nodeId: 'PR_node12',
-    number: 12,
-    url: 'https://github.com/acme/project/pull/12',
+    pullRequestId: 9013,
+    nodeId: 'PR_node13',
+    number: 13,
+    url: 'https://github.com/acme/project/pull/13',
     state: 'closed',
     merged: true,
-    headRef: 'human/change-12',
+    headRef: 'human/change-13',
     headRepositoryId: 3,
     author: { id: 10, login: 'someone', type: 'User' },
-    association: ['closing-reference'],
+    association: ['closing-reference', 'cross-reference'],
     headSha: 'c'.repeat(40),
     baseRef: 'main',
     draft: false,
-    body: null,
+    body: 'Closes https://github.com/acme/project/issues/1',
   });
+  // Only the Ticket's pull requests are read: the known branch's by `head=`, each one the timeline links by number, never the history.
+  assert.deepEqual(
+    (await world.trace())
+      .filter(entry => entry.credential === 'installation' && entry.endpoint.includes('/pulls'))
+      .map(entry => entry.endpoint)
+      .sort(),
+    [
+      '/repos/acme/project/pulls/10',
+      '/repos/acme/project/pulls/11',
+      '/repos/acme/project/pulls/13',
+      '/repos/acme/project/pulls/17',
+      '/repos/acme/project/pulls?state=all&head=acme%3Afactory%2Fwork-x&per_page=30&page=1',
+    ],
+  );
   assert.ok(observed.kind === 'observed' && observed.limitations.some(limitation => /other repositories/i.test(limitation)));
   assert.ok(
     observed.kind === 'observed' && !observed.limitations.some(limitation => /manual .*not observable/i.test(limitation)),
@@ -296,21 +314,40 @@ test('an association that cannot be identified, or a failed timeline, is incompl
   assert.equal(issueOf(observed, 3) && 'candidates' in issueOf(observed, 3)!, false);
 });
 
-test('findPublication lists pull requests once per call for several Tickets, keeping page-cap/failure semantics', async t => {
-  const world = await compose(t, { pageSize: 1, issues: [issue(1), issue(2), issue(3)], pulls: [pull(10, { body: 'Fixes #2' }), pull(11)] });
-  const observed = await world.repository.findPublication({ repo: worldScope, issueNumbers: [1, 2, 3], knownBranches: [] });
+test('each Ticket reads only the pull requests its timeline links; a failed or missing one leaves that Ticket incomplete, never the others', async t => {
+  const world = await compose(t, {
+    issues: [
+      issue(1),
+      issue(2, { timeline: [crossReferenced(10)] }),
+      issue(3, { timeline: [crossReferenced(11)] }),
+      issue(4, { timeline: [crossReferenced(40)] }),
+    ],
+    pulls: [pull(10, { body: 'Fixes #2' }), pull(11, { body: 'Fixes #3' }), pull(12, { body: 'Fixes #1' })],
+    faults: { '/pulls/11': { status: 502 } },
+  });
+  const observed = await world.repository.findPublication({ repo: worldScope, issueNumbers: [1, 2, 3, 4], knownBranches: [] });
   assert.deepEqual(
-    [1, 2, 3].map(n => {
+    [1, 2, 3, 4].map(n => {
       const r = issueOf(observed, n);
-      return r?.completeness === 'complete' ? r.candidates.map(c => c.number) : r;
+      return r?.completeness === 'complete' ? r.candidates.map(c => c.number) : r?.code;
     }),
-    [[], [10], []],
+    [[], [10], 'ASSOCIATED_PULL_REQUEST_NOT_READ', 'ASSOCIATED_PULL_REQUEST_NOT_READ'],
   );
+  const failed = issueOf(observed, 3);
+  assert.ok(failed?.completeness === 'incomplete' && /#11\b/.test(failed.nextStep) && /GITHUB_QUERY_FAILED/.test(failed.nextStep), JSON.stringify(failed));
+  const missing = issueOf(observed, 4);
+  assert.ok(missing?.completeness === 'incomplete' && /#40\b/.test(missing.nextStep), JSON.stringify(missing));
   const trace = (await world.trace()).filter(entry => entry.credential === 'installation');
-  assert.equal(trace.filter(entry => /\/pulls\?/.test(entry.endpoint)).length, 2, 'two Link pages, listed once for all three Tickets');
-  assert.equal(trace.filter(entry => entry.endpoint.includes('/timeline')).length, 3, 'one timeline read per Ticket');
-  const failed = await compose(t, { issues: [issue(1)], pulls: [pull(10)], faults: { '/pulls?': { status: 502 } } });
-  const unavailable = await failed.repository.findPublication({ repo: worldScope, issueNumbers: [1], knownBranches: [] });
+  assert.equal(trace.filter(entry => /\/pulls\?/.test(entry.endpoint)).length, 0, 'no pull request listing without a known branch');
+  assert.deepEqual([...new Set(trace.filter(entry => /\/pulls\/\d+$/.test(entry.endpoint)).map(entry => entry.endpoint))].sort(), [
+    '/repos/acme/project/pulls/10',
+    '/repos/acme/project/pulls/11',
+    '/repos/acme/project/pulls/40',
+  ]);
+  assert.equal(trace.filter(entry => entry.endpoint.includes('/timeline')).length, 4, 'one timeline read per Ticket');
+  // A failed read of a known branch's pull requests is no observation at all, never a branch without pull requests.
+  const branchFailed = await compose(t, { issues: [issue(1)], pulls: [pull(10)], faults: { '/pulls?': { status: 502 } } });
+  const unavailable = await branchFailed.repository.findPublication({ repo: worldScope, issueNumbers: [1], knownBranches: ['factory/1-x'] });
   assert.equal(unavailable.kind, 'unavailable');
   assert.equal('issues' in unavailable, false);
 });

@@ -365,6 +365,9 @@ exit "\${response%%"
   return { sub_issues_summary: { total: 0, completed: 0, percent_completed: 0 }, ...plain, repository_url: 'https://api.github.com/repos/' + r.name, html_url: 'https://github.com/' + r.name + '/issues/' + i.number,
     ...(given === null ? {} : { issue_dependencies_summary: given === undefined ? summary : given }) };
   };
+  // A pull request as GitHub's listing and its read by number show it.
+  const listedPull = p => ({ draft: false, ...p, head: { sha: 'c'.repeat(40), ...p.head }, html_url: 'https://github.com/acme/project/pull/' + p.number,
+    base: { ref: p.base?.ref ?? 'main', repo: { id: 3 } } });
   // A cursor listing (as GitHub pages the push activity) keeps page=1 and moves an opaque after= cursor.
   function page(items, cursor = false) {
   // The page size the listing asked for (1..100, as GitHub accepts), unless the world pages smaller to exercise paging.
@@ -740,11 +743,15 @@ exit "\${response%%"
   } else if (rest === '/pulls' && repo.id === 3) {
   const state = url.searchParams.get('state');
   const headFilter = url.searchParams.get('head'), baseFilter = url.searchParams.get('base');
-  // Ticket 17: open pull requests by head (owner:branch) or base, as the branch cleanup revalidation lists them.
-  if (state !== 'all' && !(state === 'open' && (headFilter || baseFilter))) process.exit(17);
-  body = page(world.pulls.filter(p => state === 'all' || (p.state === 'open' && (!headFilter || 'acme:' + p.head.ref === headFilter) &&
-    (!baseFilter || (p.base?.ref ?? 'main') === baseFilter))).map(p => ({ draft: false, ...p, head: { sha: 'c'.repeat(40), ...p.head }, html_url: 'https://github.com/acme/project/pull/' + p.number,
-    base: { ref: p.base?.ref ?? 'main', repo: { id: 3 } } })));
+  // Pull requests by state and, as GitHub filters them, by head (owner:branch) or base: the branch cleanup revalidation lists the open ones,
+  // the publication read those of a known branch in any state.
+  if (!['all', 'open', 'closed'].includes(state) || (state !== 'all' && !headFilter && !baseFilter)) process.exit(17);
+  body = page(world.pulls.filter(p => (state === 'all' || p.state === state) && (!headFilter || 'acme:' + p.head.ref === headFilter) &&
+    (!baseFilter || (p.base?.ref ?? 'main') === baseFilter)).map(p => listedPull(p)));
+  } else if (/^\\/pulls\\/\\d+$/.test(rest) && repo.id === 3) {
+  // A pull request by number, as the listing shows it (a world with \`checks\` serves its details above).
+  const found = world.pulls.find(p => p.number === Number(rest.split('/')[2]));
+  if (found) body = listedPull(found); else { status = 404; body = { message: 'Not Found' }; }
   } else process.exit(11);
   for (const [fragment, fault] of Object.entries(world.faults ?? {})) if (endpoint.includes(fragment) && !app) {
   status = fault.status; body = { message: 'synthetic-installation-secret-leak' }; if (fault.body !== undefined) raw = fault.body;
