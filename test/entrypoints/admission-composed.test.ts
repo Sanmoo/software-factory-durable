@@ -9,14 +9,17 @@ import { openControl, type ControlStatus, type ListView, type ShowView } from '.
 import { manualClock } from '../control/doubles.js';
 import { controllerConfiguration, prepareController } from './controller-configuration.js';
 import { writeMigratedConfiguration } from './configuration.fixture.js';
-import { githubWorld, issue, pull } from './github-world-fixture.js';
+import { crossReferenced, githubWorld, issue, pull } from './github-world-fixture.js';
 
 // What the owner composes for admission, run by import: `config.yaml` read by `readConfiguration`, the PRODUCTION access composition
 // (adapters, App issuer and `gh` transport) and a real Control over Pi Durable/SQLite, restarted on the same storage. The polling clock is
 // driven by the test. Only gh/GitHub (and the App HTTPS endpoints) are the local world fixture: NOT evidence of the real GitHub boundary.
 // The CLI over the owner's socket (offline exit, list/show/status views, exit codes, SIGTERM): operational-cli and cli-arguments.
 test('the production access admits one durable Work per eligible Ticket across repeated polling and a restart of the Control', async t => {
-  const world = await githubWorld(t, { issues: [issue(1), issue(2), issue(3, { labels: [] })], pulls: [pull(20, { body: 'Fixes #2' })] });
+  const world = await githubWorld(t, {
+    issues: [issue(1), issue(2, { timeline: [crossReferenced(20)] }), issue(3, { labels: [] })],
+    pulls: [pull(20, { body: 'Fixes #2' })],
+  });
   const root = world.root;
   await prepareController(root);
   await writeMigratedConfiguration(
@@ -98,9 +101,10 @@ test('the production access admits one durable Work per eligible Ticket across r
   assert.equal(((await running.inspect({ kind: 'show', work_id: '00000000-0000-4000-8000-000000000000' })) as ShowView).kind, 'work-not-found');
   await running.stop();
 
-  // Operator resolves the foreign PR on GitHub; the restarted Control admits Ticket 2 once, Ticket 1 is not duplicated.
+  // Operator resolves the foreign PR on GitHub (closed without merge, still on the timeline); the restarted Control admits Ticket 2 once,
+  // Ticket 1 is not duplicated.
   await world.update(state => {
-    state.pulls = [];
+    state.pulls = state.pulls.map(item => ({ ...item, state: 'closed' }));
   });
   running = await owner();
   const after = (await running.inspect({ kind: 'list' })) as ListView;

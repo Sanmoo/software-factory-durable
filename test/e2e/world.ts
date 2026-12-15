@@ -1286,7 +1286,7 @@ export class FactoryWorld {
 
   /**
    * A PR of another person on GitHub that names the Ticket `name`. With a closing keyword it claims the Ticket; without one it only mentions
-   * it, and the mention stays on the Ticket's timeline whatever becomes of the PR. It is open, or already merged.
+   * it. Either way GitHub records the mention on the Ticket's timeline, where it stays whatever becomes of the PR. It is open, or already merged.
    */
   async otherPersonOpensPullRequest(input: { claims: boolean; merged: boolean }, name?: string) {
     const { world } = await this.factory();
@@ -1304,11 +1304,10 @@ export class FactoryWorld {
         }),
       );
       const ticket = state.issues.find(item => item.number === ticketNumber)!;
-      if (!input.claims)
-        ticket.timeline = [
-          ...(ticket.timeline ?? []),
-          { id: timelineEventId(ticketNumber, ticket.timeline?.length ?? 0), ...crossReferenced(number), actor: otherPerson, created_at: at },
-        ];
+      ticket.timeline = [
+        ...(ticket.timeline ?? []),
+        { id: timelineEventId(ticketNumber, ticket.timeline?.length ?? 0), ...crossReferenced(number), actor: otherPerson, created_at: at },
+      ];
     });
   }
 
