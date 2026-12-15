@@ -756,28 +756,36 @@ export const reevaluationCommand = (workId: string) => `factory reevaluate-publi
  * What a block's next step adds when the operator may have it re-evaluated ('' when the command does not apply): per reason, what makes a
  * new read decide differently, and the exact command. A14: the exact marker is printed, since one mistyped character is what blocked.
  */
-export function reevaluationGuidance(reasons: readonly string[], work: { workId: string; marker: string }): string {
+export function reevaluationGuidance(reasons: readonly string[], work: { workId: string; marker: string; base?: string }, candidates: Summary = []): string {
   if (!reevaluableReasons(reasons)) return '';
   const command = `re-evaluate with \`${reevaluationCommand(work.workId)}\`.`;
-  const pulls = reasons
-    .filter(reason => unknownPull.test(reason))
-    .map(reason =>
-      reason
-        .replace(unknownPull, '')
-        .split(',')
-        .map(number => `#${number}`)
-        .join(', '),
-    )
-    .join(', ');
+  const numbers = reasons.filter(reason => unknownPull.test(reason)).flatMap(reason => reason.replace(unknownPull, '').split(','));
+  const candidateOf = (number: string) => candidates.find(item => String(item.number) === number);
+  // The marker is named only where it is what refused the pull request (or where the read did not say why).
+  const markerPulls = numbers.filter(number => candidateOf(number)?.reasons.includes('MARKER_ABSENT') ?? true);
+  const otherPulls = numbers.filter(number => !markerPulls.includes(number));
+  const listed = (items: string[]) => items.map(number => `#${number}`).join(', ');
   const conditions = [
-    ...(pulls
-      ? [`pull request ${pulls} is this Work's own publication with a wrong marker, correct the marker line of its body to exactly \`${work.marker}\``]
+    ...(markerPulls.length
+      ? [
+          `pull request ${listed(markerPulls)} is this Work's own publication with a wrong marker, correct the marker line of its body to exactly \`${work.marker}\``,
+        ]
       : []),
+    ...(otherPulls.length ? [`pull request ${listed(otherPulls)} is this Work's own publication, correct on GitHub what refused it`] : []),
     ...(reasons.some(reason => refChange.test(reason)) ? ["the changed refs are another Work's own publication"] : []),
   ];
+  const refused = numbers.flatMap(number => {
+    const found = candidateOf(number);
+    return found ? [`#${number} (${found.reasons.map(reason => refusalDetail(reason, found.base, work.base)).join(', ')})`] : [];
+  });
+  const why = refused.length ? ` Refused: ${refused.join('; ')}.` : '';
   const corrected = 'Corrected on GitHub, the remote is read again on each pass.';
-  if (!conditions.length) return ` ${corrected}`;
-  return ` If ${conditions.join('; if ')}${pulls ? ' and ' : ', '}${command} ${corrected}`;
+  if (!conditions.length) return `${why} ${corrected}`;
+  return `${why} If ${conditions.join('; if ')}${numbers.length ? ' and ' : ', '}${command} ${corrected}`;
+}
+/** One reason a candidate was refused, with the base it targets against the Work's when that is the reason. */
+function refusalDetail(reason: string, candidateBase: string | undefined, base: string | undefined) {
+  return reason === 'OTHER_BASE' && candidateBase && base ? `OTHER_BASE: targets \`${candidateBase}\`, the Work's base is \`${base}\`` : reason;
 }
 
 /** Whether a repository's `requireBaseProtection` requires base protection for publication: only an explicit false turns it off. */
@@ -799,6 +807,16 @@ export function unverifiedBaseBranchOf(branch: string, requireBaseProtection: bo
   };
 }
 
+/**
+ * The own PR whose only difference is its base: the LINKED one (same immutable id), a target-branch change, never "another PR".
+ * With no link recorded (the read after its creation failed), the ONE PR that is own but for its base (pinned App, exact marker, the
+ * Work's branch in its repository) and no own PR beside it: the link is what the failed read did not record, never a weaker authorship.
+ */
+function retargetedOwn<T extends { candidate: CandidateFacts; own: boolean; reasons: string[] }>(classified: readonly T[], linked: number | null) {
+  const onlyOtherBase = classified.filter(item => item.reasons.length === 1 && item.reasons[0] === 'OTHER_BASE');
+  if (linked != null) return onlyOtherBase.find(item => item.candidate.pullRequestId === linked);
+  return onlyOtherBase.length === 1 && !classified.some(item => item.own) ? onlyOtherBase[0] : undefined;
+}
 /**
  * Spec §9.1 recovery: a correlated own publication is linked, never recreated. A publication is requested only from a COMPLETE read, when
  * the verified head was never attempted, with a complete refs snapshot and a base that requires pull requests without App bypass. Several
@@ -842,12 +860,14 @@ export function decideDiscovery(input: {
   if (!expectation.app) return { outcome: 'incomplete', reasons: ['FACTORY_APP_IDENTITY_UNKNOWN'], candidates: [] };
   const expect: ExpectWithApp = { ...expectation, app: expectation.app };
   const classified = observation.candidates.map(candidate => ({ candidate, ...classifyCandidate(candidate, expect) }));
-  const candidates: Summary = classified.map(item => ({ number: item.candidate.number, url: item.candidate.url, own: item.own, reasons: item.reasons }));
-  // Ticket 21: the LINKED own PR (same immutable id) whose only difference is its base: a target-branch change, never "another PR".
-  const rebased =
-    input.known?.pullRequestId != null
-      ? classified.find(item => item.candidate.pullRequestId === input.known!.pullRequestId && item.reasons.length === 1 && item.reasons[0] === 'OTHER_BASE')
-      : undefined;
+  const candidates: Summary = classified.map(item => ({
+    number: item.candidate.number,
+    url: item.candidate.url,
+    own: item.own,
+    reasons: item.reasons,
+    base: item.candidate.baseRef,
+  }));
+  const rebased = retargetedOwn(classified, input.known?.pullRequestId ?? null);
   if (rebased && rebased.candidate.state === 'open' && !rebased.candidate.merged) {
     return {
       outcome: 'base-changed',

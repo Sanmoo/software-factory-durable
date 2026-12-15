@@ -1318,7 +1318,8 @@ export type PublicationDiscovery = {
   outcome: 'linked' | 'absent' | 'held' | 'incomplete' | 'blocked' | 'diverged' | 'base-changed' | 'base-delivered';
   reasons: string[];
   branch: BranchObservation | { state: 'unknown'; code: string };
-  candidates: { number: number; url: string; own: boolean; reasons: string[] }[];
+  /** `base`: the branch the candidate targets (absent in older discoveries). */
+  candidates: { number: number; url: string; own: boolean; reasons: string[]; base?: string }[];
   /** Visual evidence on, after a publication attempt: what Control found at the Work's evidence ref of the verified head (diagnosis only). */
   visualEvidence?: VisualEvidenceObservation;
 };

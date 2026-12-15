@@ -417,17 +417,6 @@ test('AC6: a changed base of the linked own PR blocks until restored; the mere a
   });
   assert.deepEqual([changed.outcome, changed.reasons], ['base-changed', ['BASE_TARGET_CHANGED:main->release']]);
   assert.equal(
-    decideDiscovery({
-      expect,
-      attempted: false,
-      previousHeads: [factory],
-      known: known({ pullRequestId: null }),
-      observation: observed([own({ baseRef: 'release' })], factory),
-    }).outcome,
-    'held',
-    'without the linked identity a PR on another base is never claimed as own',
-  );
-  assert.equal(
     decideDiscovery({ expect, attempted: false, previousHeads: [factory], known: known(), observation: observed([own()], factory) }).outcome,
     'absent',
     'restored: the update proceeds',
@@ -745,8 +734,32 @@ test('only the linked PR whose sole difference is its base changed base; any oth
   assert.deepEqual(outcome(decide(own({ baseRef: 'release' }))), ['base-changed', ['BASE_TARGET_CHANGED:main->release']]);
 });
 
+test('without a recorded link, the one PR that is own but for its base is the own PR whose base changed, never an unknown one', () => {
+  const decide = (candidates: CandidateFacts[]) =>
+    decideDiscovery({ expect, attempted: true, previousHeads: [factory], known: known({ pullRequestId: null }), observation: observed(candidates, factory) });
+  const outcome = (decision: ReturnType<typeof decideDiscovery>) => [decision.outcome, decision.reasons];
+  const changed = decide([own({ baseRef: 'release' })]);
+  assert.deepEqual(outcome(changed), ['base-changed', ['BASE_TARGET_CHANGED:main->release']]);
+  assert.equal(changed.outcome === 'base-changed' && changed.pullRequest.number, 4, 'the PR it found, to be linked');
+  const blocked = (number: number) => ['blocked', [`UNKNOWN_PULL_REQUEST:${number}`]];
+  const refused: [string, CandidateFacts[]][] = [
+    ['another author', [own({ baseRef: 'release', author: { id: 7, login: 'someone', type: 'User' } })]],
+    ['without the marker', [own({ baseRef: 'release', body: body.replace(`${marker}\n`, '') })]],
+    ['the marker of another Work', [own({ baseRef: 'release', body: body.replace(workId, '0b9c6a52-3d3e-4c8f-9a51-000000000002') })]],
+    ['closed', [own({ baseRef: 'release', state: 'closed' })]],
+    ['merged', [own({ baseRef: 'release', state: 'closed', merged: true })]],
+    ['a fork', [own({ baseRef: 'release', headRepositoryId: 99 })]],
+  ];
+  for (const [label, candidates] of refused) assert.deepEqual(outcome(decide(candidates)), blocked(4), label);
+  assert.deepEqual(
+    outcome(decide([own({ baseRef: 'release' }), own({ pullRequestId: 9005, number: 5, baseRef: 'next' })])),
+    ['blocked', ['UNKNOWN_PULL_REQUEST:4,5']],
+    'two such PRs: neither is chosen',
+  );
+});
+
 test('a divergence states the expectation and what is unproven: the latest Factory head, the unread comparison, the lease outcome', () => {
-  const candidates = [{ number: 4, url: 'https://github.com/acme/project/pull/4', own: true, reasons: [] }];
+  const candidates = [{ number: 4, url: 'https://github.com/acme/project/pull/4', own: true, reasons: [], base: 'main' }];
   const [a, b, c] = ['a'.repeat(40), 'b'.repeat(40), 'c'.repeat(40)];
   assert.deepEqual(decideDiscovery({ expect, attempted: false, previousHeads: [a, b, c], observation: observed([own({ headSha: human })], human) }), {
     outcome: 'diverged',
@@ -822,7 +835,7 @@ test('an authorization applies only to its exact tip, on both the PR head and th
 });
 
 test('linking a new own head waits for a complete preservation read, and a lost change is a divergence after publication', () => {
-  const candidates = [{ number: 4, url: 'https://github.com/acme/project/pull/4', own: true, reasons: [] }];
+  const candidates = [{ number: 4, url: 'https://github.com/acme/project/pull/4', own: true, reasons: [], base: 'main' }];
   assert.deepEqual(
     decideDiscovery({ expect, attempted: true, previousHeads: [factory], known: known(), observation: observed([own({ headSha: local })], local) }),
     {

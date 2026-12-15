@@ -5,6 +5,7 @@ import {
   baseMergeCommitUnreadStep,
   baseMergeQuery,
   baseMergeReasons,
+  publishedHead,
   retargetedOnly,
   sameBaseMergeCommitUnread,
   unreadBaseMerges,
@@ -24,7 +25,7 @@ export type BaseMergeInput = {
   repo: GitHubScope;
   work: WorkRecord;
   works: readonly WorkRecord[];
-  pull: Parameters<typeof baseMergeCandidate>[2];
+  pull: Parameters<typeof baseMergeCandidate>[2] & { number: number };
 };
 
 /**
@@ -35,11 +36,11 @@ export async function observeBaseMerge(input: BaseMergeInput): Promise<{ outcome
   const adoption = baseMergeCandidate(input.work, input.works, input.pull);
   if (!adoption || !input.repository.readBaseMerge) return null;
   const facts: BaseMergeFacts = await input.repository
-    .readBaseMerge(input.repo, baseMergeQuery(adoption, input.work.publication!.pullRequest!.number))
+    .readBaseMerge(input.repo, baseMergeQuery(adoption, input.pull.number))
     .catch(() => ({ kind: 'unavailable' as const, code: 'BASE_MERGE_READ_FAILED' }));
   const reasons = baseMergeReasons(adoption, facts);
   if (reasons.length) return { outcome: 'refused', reasons };
-  const adopted = await adoptBaseMerge(input.session, input.work.work_id, adoption);
+  const adopted = await adoptBaseMerge(input.session, input.work.work_id, adoption, input.pull.number);
   return adopted === 'adopted' ? { outcome: 'adopted' } : { outcome: 'refused', reasons: ['STALE'] };
 }
 
@@ -137,21 +138,23 @@ function liftBaseChange(work: WorkRecord, publication: PublicationView) {
  * request is still at the head and branch it replaces. The verified content moves with it (same patch, no new review round). Only
  * retargeted, the pull request keeps its head on the trunk, and the Repair onto the trunk follows.
  */
-async function adoptBaseMerge(session: Session, work_id: string, adoption: BaseMergeAdoption): Promise<'adopted' | 'stale'> {
+async function adoptBaseMerge(session: Session, work_id: string, adoption: BaseMergeAdoption, pullNumber: number): Promise<'adopted' | 'stale'> {
   return guardedChange(session, work_id, openCurrentWork, work => {
     const publication = work.publication;
     const pull = publication?.pullRequest;
-    if (!publication || pull?.headSha !== adoption.from.head || publication.base !== adoption.from.branch) return 'stale' as const;
+    if (!publication || publishedHead(publication) !== adoption.from.head || publication.base !== adoption.from.branch) return 'stale' as const;
+    if (pull && pull.number !== pullNumber) return 'stale' as const;
     const at = new Date().toISOString();
     publication.base = adoption.to.branch;
-    publication.pullRequest = { ...pull, base: adoption.to.branch, headSha: adoption.to.head };
+    // An own pull request without a link (the read after its creation failed) is linked by the next discovery, on the trunk, as any own pull request.
+    if (pull) publication.pullRequest = { ...pull, base: adoption.to.branch, headSha: adoption.to.head };
     publication.linkedHeads = [...new Set([...(publication.linkedHeads ?? []), adoption.to.head])].slice(-20);
     moveVerified(publication, adoption);
     publication.baseMerge = { baseWork: adoption.baseWork, mergeCommit: adoption.mergeCommit, from: adoption.from, to: adoption.to, at };
     liftBaseChange(work, publication);
     publication.updatedAt = at;
     const { from, to } = adoption;
-    publicationHistory(work, 'publication-base-merge-adopted', null, `#${pull.number}:${from.branch}->${to.branch}:${from.head}->${to.head}`);
+    publicationHistory(work, 'publication-base-merge-adopted', null, `#${pullNumber}:${from.branch}->${to.branch}:${from.head}->${to.head}`);
     return 'adopted' as const;
   });
 }
