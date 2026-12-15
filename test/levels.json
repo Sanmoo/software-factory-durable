@@ -106,6 +106,7 @@
     "test/runner/lint-suppressions.test.ts",
     "test/runner/mutants.test.ts",
     "test/runner/proof-attribution.test.ts",
+    "test/runner/scan-cache.test.ts",
     "test/runner/secrets.test.ts",
     "test/runner/selection.test.ts",
     "test/runner/test-naming.test.ts",

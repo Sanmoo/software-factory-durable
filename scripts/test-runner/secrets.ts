@@ -2,6 +2,9 @@
 // the tolerance policy (scripts/test-runner/secrets-tolerated.json). One entry tolerates one finding at its identity
 // (commit, file, rule, line, column); a finding with no entry, two findings under one entry, or an entry whose commit the
 // scan covered but which it no longer reports, fails. The run never writes the policy.
+// Outside integral validation the history is not read twice: a scan records, in the git directory, the commits it read and what it
+// found in them, and the next one reads only the commits reachable from HEAD that the record does not name. What gitleaks finds in a
+// commit is decided by that commit and by what the record's key names, and no commit or file of a change can carry a git directory.
 export interface SecretFinding {
   commit: string;
   file: string;
@@ -67,4 +70,43 @@ export function readGitleaks(output: string, workingTree: boolean): SecretFindin
     line: item.StartLine,
     column: item.StartColumn,
   }));
+}
+
+const isFinding = (value: unknown): value is SecretFinding => {
+  const item = value as Partial<SecretFinding> | null;
+  return (
+    typeof item?.commit === 'string' &&
+    typeof item.file === 'string' &&
+    typeof item.rule === 'string' &&
+    Number.isInteger(item.line) &&
+    Number.isInteger(item.column)
+  );
+};
+
+/**
+ * What a scan of `commits` (the history of HEAD) still has to read, given the stored record of an earlier scan: the commits the record
+ * does not name, and what it found in the ones it names that are still in this history. A text that is not a whole record written under
+ * this very `key` records nothing, and every commit is read.
+ */
+export function unscanned(stored: string | undefined, key: string, commits: readonly string[]): { commits: string[]; known: SecretFinding[] } {
+  try {
+    const record = JSON.parse(stored ?? '') as { key?: unknown; scanned?: unknown; findings?: unknown } | null;
+    if (record?.key === key && Array.isArray(record.scanned) && Array.isArray(record.findings) && record.findings.every(isFinding)) {
+      const scanned = new Set<unknown>(record.scanned);
+      const history = new Set(commits);
+      return {
+        commits: commits.filter(commit => !scanned.has(commit)),
+        known: record.findings.filter(finding => scanned.has(finding.commit) && history.has(finding.commit)),
+      };
+    }
+  } catch {
+    /* not a record */
+  }
+  return { commits: [...commits], known: [] };
+}
+
+/** The record of a scan that read every commit of `commits` or took it from the record before it, with its findings in them: what `unscanned` reads next. */
+export function scannedRecord(key: string, commits: readonly string[], findings: readonly SecretFinding[]): string {
+  const scanned = new Set(commits);
+  return JSON.stringify({ key, scanned: commits, findings: findings.filter(finding => scanned.has(finding.commit)) });
 }
