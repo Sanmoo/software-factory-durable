@@ -343,9 +343,10 @@ function triageOperator(
   polled: () => TriageSourcePollView[],
   stopped: () => boolean,
   desks: { investigations: Partial<Pick<TriageInvestigations, 'interrupt'>>; publications: Partial<Pick<TriagePublications, 'complete' | 'exclusive'>> },
+  calendarNow: () => number,
 ) {
   const { triage } = options;
-  const now = triage?.clock ? () => triage.clock!.now() : (retentionClock(options).now ?? Date.now);
+  const now = triage?.clock ? () => triage.clock!.now() : calendarNow;
   return createTriageOperator({
     session,
     limits: triage ? { capacity: triage.capacity, attempts: triage.attempts, investigationMinutes: triage.investigationMinutes } : null,
@@ -426,9 +427,6 @@ async function jiraAccessResults(access: AccessDependencies) {
 /** The Control calendar: the injected one, else the execution calendar, else the system's. */
 const controlCalendar = (input: { calendar?: { now(): number } }, execution: AdapterExecutionPorts | undefined) =>
   input.calendar ?? execution?.calendar ?? { now: () => Date.now() };
-/** The retention desk reads the injected calendar when one is composed (its own clock otherwise). */
-const retentionClock = (options: { execution?: AdapterExecutionPorts | undefined }) =>
-  options.execution?.calendar ? { now: () => options.execution!.calendar!.now() } : {};
 
 /** The adapters whose inventory this run could not take; their Slots admit nothing. */
 const unavailableAdapters = (inventory: RuntimeInventory | 'empty' | 'unknown') => (typeof inventory === 'object' ? (inventory.unavailable ?? []) : []);
@@ -757,6 +755,7 @@ export async function openControl(input: {
     () => pollingView().triage ?? [],
     () => stopped,
     { investigations, publications },
+    () => calendar.now(),
   );
   // The Retrospector of the Retros registered with a difficult Work, launched when its ports are composed.
   const retroNow = () => new Date(calendar.now()).toISOString();
@@ -848,7 +847,7 @@ export async function openControl(input: {
           running: work_id => dispatcher?.running(work_id) ?? false,
           settled: () => dispatchReason !== 'RECONCILIATION_REQUIRED',
           stopped: () => stopped,
-          ...retentionClock(options),
+          now: () => calendar.now(),
         })
       : undefined;
   /** Facts of an explicit cleanup plan/confirmation, read just before its commit (inventory included). */

@@ -26,8 +26,8 @@ export type RetroScheduleFacts = {
  */
 export function retroDue(facts: RetroScheduleFacts): boolean {
   if (facts.pending || !facts.hasEligibleWork) return false;
-  if (facts.lastStartedAt === null) return true;
-  return facts.now - facts.lastStartedAt >= facts.everyDays * retroDayMs;
+  const dueAt = retroNextDueAt(facts.everyDays, facts.lastStartedAt);
+  return dueAt === null || facts.now >= dueAt;
 }
 
 /**
