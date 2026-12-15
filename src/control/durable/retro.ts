@@ -180,17 +180,11 @@ async function factsOf(work: WorkRecord, passed: ReadonlySet<string>, cost: (wor
   return workFactsOf(work, { details: detailsExist(work), passed: passed.has(work.work_id), costUsd: await cost(work) });
 }
 
-/**
- * What a Retro needed from its caller to be registered or started: the block with the repositories it serves, the instant and the cost
- * measured.
- */
-export type RetroAcceptDependencies = {
-  options: RetroOptions | undefined;
-  /** The installation's calendar instant, in ISO. */
-  now: () => string;
-  /** What one Work spent, in dollars of the SDK's estimate: the tie-break between Works with the same number of signals. */
-  cost: (work: WorkRecord) => Promise<number>;
-};
+/** What accepting a Retro command needs: the block with the repositories it serves and the installation's calendar instant. */
+type RetroEnqueueDependencies = { options: RetroOptions | undefined; now: () => string };
+
+/** What starting a queued Retro needs: the installation's calendar instant and the cost of each Work (the tie-break of equal signals). */
+type RetroStartDependencies = { now: () => string; cost: (work: WorkRecord) => Promise<number> };
 
 /** Appends one queued Retro of the repository to the index and returns the record it created. */
 function appendQueuedRetro(index: RetroIndexRecord, repository: string, registeredAt: string): RetroSummaryView {
@@ -231,7 +225,7 @@ export async function enqueueRetro(session: Session, repository: string, registe
 export async function acceptRetroRun(
   session: Session,
   command: Extract<ControlInput, { operation: 'retro-run' }>,
-  deps: RetroAcceptDependencies,
+  deps: RetroEnqueueDependencies,
 ): Promise<ControlReceipt | { kind: 'refused'; code: string }> {
   const target = servedRepository(deps.options, command.repository);
   if ('refused' in target) return { kind: 'refused', code: target.refused };
@@ -268,7 +262,7 @@ export type RetroStart = { retro_id: string; state: 'investigating' | 'completed
  * Starts one queued Retro: its Works are read from the repository now (a Work whose details were cleaned is not eligible), the hard ones
  * are handed to the Retrospector or, without one, the eligible Works pass at once. A Retro that is no longer queued is left as it is.
  */
-export async function startQueuedRetro(session: Session, retro_id: string, deps: RetroAcceptDependencies): Promise<RetroStart | null> {
+export async function startQueuedRetro(session: Session, retro_id: string, deps: RetroStartDependencies): Promise<RetroStart | null> {
   const retro = (await readRetroDocument(session, retro_id))?.retro;
   if (!retro || retro.state !== 'queued') return null;
   const passed = await passedWorks(session);
@@ -468,7 +462,7 @@ const retroRunRequest = z.strictObject({
  * The Retro's own commands, wrapped around the installation's: `retro run <owner/repo>` is registered here and `retros`/`retro <id>` are
  * read here; the Retro section of `status` is read here too; every other operation and query belongs to the installation's own tables.
  */
-export function retroDesk(deps: { session: Session } & RetroAcceptDependencies) {
+export function retroDesk(deps: { session: Session } & RetroEnqueueDependencies) {
   const { session } = deps;
   async function withStatus(view: Awaited<ReturnType<Control['inspect']>>): Promise<Awaited<ReturnType<Control['inspect']>>> {
     if (!deps.options) return view;

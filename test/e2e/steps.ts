@@ -577,21 +577,12 @@ Then('a CLI mostra a Retro do repositório em espera na fila', async function (t
   assert.equal(retro.state, 'queued');
 });
 
-Then('a CLI continua sem mostrar a Retro em investigação', async function (this: FactoryWorld) {
+Then(/^a CLI continua sem mostrar (?:a |outra )Retro em investigação$/, async function (this: FactoryWorld) {
   await this.fullCycle();
   assert.deepEqual(
     (await this.retros()).filter(retro => retro.state === 'investigating').map(retro => retro.retro_id),
     [],
-    'a Retro começou',
-  );
-});
-
-Then('a CLI continua sem mostrar outra Retro em investigação', async function (this: FactoryWorld) {
-  await this.fullCycle();
-  assert.deepEqual(
-    (await this.retros()).filter(retro => retro.state === 'investigating').map(retro => retro.retro_id),
-    [],
-    'outra Retro começou',
+    'uma Retro começou',
   );
 });
 

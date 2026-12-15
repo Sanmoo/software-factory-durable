@@ -195,6 +195,15 @@ test('a paused installation starts no Retro and the queue moves on the unpause',
   assert.equal((await w.retros())[0]?.state, 'completed');
 });
 
+test('with both outputs off no repository has a Retro: the schedule registers none and the command is refused', async t => {
+  const w = await retroWorld(t, { works: [delivered(1)], settings: { repository: false, factory: false }, script: [] });
+  await w.poll();
+  await w.poll();
+  assert.deepEqual(await w.retros(), [], 'no repository has a Retro with both outputs off');
+  const refused = await w.control().accept({ request_id: 'run-off', operation: 'retro-run', repository: 'acme/project', origin: 'local-cli' });
+  assert.deepEqual(refused, { kind: 'refused', code: 'RETRO_NOT_ENABLED' });
+});
+
 test('a Work whose details the retention cleaned before its Retro starts is not handed to any Retro', async t => {
   const w = await retroWorld(t, { works: [difficult(1)], paused: true, script: [] });
   const [queued] = await w.retros();

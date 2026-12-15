@@ -429,7 +429,7 @@ export function createRetroInvestigations(deps: {
   /** The schedule of one pass: every served repository whose Retro is due enters the queue, once. */
   async function scheduleDue() {
     const options = deps.options;
-    if (!options) return;
+    if (!options || (!options.settings.repository && !options.settings.factory)) return;
     const [records, works, passed] = await Promise.all([readRetros(session), readWorks(session), passedWorks(session)]);
     const at = deps.now();
     const now = Date.parse(at);
@@ -474,7 +474,7 @@ export function createRetroInvestigations(deps: {
     if (retros.some(retro => retro.state === 'investigating')) return launchPending(retros);
     const next = retros.find(retro => retro.state === 'queued');
     if (!next) return;
-    const started = await startQueuedRetro(session, next.retro_id, { options: deps.options, now: deps.now, cost: deps.cost });
+    const started = await startQueuedRetro(session, next.retro_id, { now: deps.now, cost: deps.cost });
     if (started?.state === 'investigating') await launchPending(await readRetros(session));
   }
 

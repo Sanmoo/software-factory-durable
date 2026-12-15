@@ -1495,7 +1495,6 @@ export async function openControl(input: {
     session: state,
     options: options.retro,
     now: retroNow,
-    cost: retroCost,
   });
   const inspectRetros = control.inspect;
   control.inspect = query => retro.inspect(query, inspectRetros);
