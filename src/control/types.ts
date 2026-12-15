@@ -2275,7 +2275,7 @@ export type WorkView = {
     state: 'authorized' | 'withdrawn';
     observedAt: string;
     tracking: string;
-    /** The latest complete authorization read of the Ticket, and the reads in a row that found it closed or without the label. */
+    /** The latest complete authorization read of the Ticket that changed this record, and the reads in a row that found it closed or without the label. */
     lastObservedAt?: string | null;
     withdrawal?: { observedAt: string; codes: string[]; reads: number } | null;
   };
