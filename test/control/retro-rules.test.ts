@@ -5,6 +5,8 @@ import {
   difficultWorks,
   difficultWorksCeiling,
   retroEligible,
+  retroEnabled,
+  retroOutputs,
   retroSettlement,
   retroSignals,
   retroWorkPasses,
@@ -64,6 +66,16 @@ function factOf(signal: (typeof retroSignals)[number]): RetroWorkFacts {
   };
   return work(facts[signal]);
 }
+
+test('the outputs default both on, and both off leaves no repository with a Retro', () => {
+  assert.deepEqual(retroOutputs(undefined), { repository: true, factory: true });
+  assert.deepEqual(retroOutputs({}), { repository: true, factory: true });
+  assert.deepEqual(retroOutputs({ repository: false, factory: false }), { repository: false, factory: false });
+  assert.equal(retroEnabled({ repository: true, factory: true }), true);
+  assert.equal(retroEnabled({ repository: true, factory: false }), true);
+  assert.equal(retroEnabled({ repository: false, factory: true }), true);
+  assert.equal(retroEnabled({ repository: false, factory: false }), false);
+});
 
 test('the difficult Works are ordered by number of signals and, on a tie, by cost, and keep their identity', () => {
   const chosen = difficultWorks([

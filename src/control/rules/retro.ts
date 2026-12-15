@@ -4,6 +4,15 @@
 
 import type { RetroWorkState } from './retro-result.js';
 
+/** The two Retro outputs of the definition, with the defaults of an absent block: both on. */
+export const retroOutputs = (settings: { repository?: boolean; factory?: boolean } | undefined) => ({
+  repository: settings?.repository ?? true,
+  factory: settings?.factory ?? true,
+});
+
+/** Whether at least one Retro output is on: with both off no repository has a Retro, and neither the schedule nor `retro run` takes one. */
+export const retroEnabled = (outputs: { repository: boolean; factory: boolean }) => outputs.repository || outputs.factory;
+
 /** A signal that makes a Work difficult, as the operator reads it in `factory retro <id>`. */
 export const retroSignals = [
   'correction',

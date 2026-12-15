@@ -5,7 +5,7 @@ import { z } from 'zod';
 import { ticketLabel } from '../rules/admission.js';
 import { availableOf } from '../rules/budget.js';
 import { executionsOf } from '../rules/executions.js';
-import { difficultWorkSignals, retroEligible, retroSettlement, retroWorkPasses, type RetroWorkFacts } from '../rules/retro.js';
+import { difficultWorkSignals, retroEligible, retroEnabled, retroOutputs, retroSettlement, retroWorkPasses, type RetroWorkFacts } from '../rules/retro.js';
 import { retroNextDueAt } from '../rules/retro-schedule.js';
 import type { RetroWorkResult } from '../rules/retro-result.js';
 import type {
@@ -114,7 +114,7 @@ export const passedWorks = async (session: Session): Promise<ReadonlySet<string>
 /** The repository a `retro run` names, when the installation serves it; otherwise the code of its refusal. */
 function servedRepository(options: RetroOptions | undefined, repository: string): { repository: string } | { refused: string } {
   // Without the block, or with both outputs off, no repository has a Retro: no command registers anything.
-  if (!options || (!options.settings.repository && !options.settings.factory)) return { refused: 'RETRO_NOT_ENABLED' };
+  if (!options || !retroEnabled(retroOutputs(options.settings))) return { refused: 'RETRO_NOT_ENABLED' };
   const served = options.repositories.find(name => name.toLowerCase() === repository.toLowerCase());
   return served === undefined ? { refused: 'RETRO_REPOSITORY_NOT_SERVED' } : { repository: served };
 }
@@ -465,7 +465,7 @@ const retroRunRequest = z.strictObject({
 export function retroDesk(deps: { session: Session } & RetroEnqueueDependencies) {
   const { session } = deps;
   async function withStatus(view: Awaited<ReturnType<Control['inspect']>>): Promise<Awaited<ReturnType<Control['inspect']>>> {
-    if (!deps.options) return view;
+    if (!deps.options || !retroEnabled(retroOutputs(deps.options.settings))) return view;
     return { ...(view as ControlStatus), retro: retroStatusView(await readRetros(session), deps.options) };
   }
   return {
