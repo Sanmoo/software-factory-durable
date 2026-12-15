@@ -98,6 +98,11 @@ export type Script =
       hold?: Promise<void>;
       /** What the Builder declares about the round's findings with its handoff (default: none). */
       treatments?: FindingTreatment[];
+      /**
+       * #1048: a `boot-swap` directive is taken, and the Builder yields at its next step once a directive resumes it (never while
+       * suspended for review), as its Host does.
+       */
+      swaps?: true;
     }
   | { kind: 'publish'; publish: (remote: Remote, activation: Activation) => void | Promise<void>; end: 'success' | 'failure' | 'receipt-lost' }
   /** The Builder of a Description gate refusal: it corrects the body of the own pull request, as `gh pr edit` would. */
@@ -227,6 +232,8 @@ export function executionDoubles(
     reviewerFindings?: ReviewFinding[];
     /** What every reviewer says it did not verify (default: nothing). */
     reviewerNotes?: ReviewerNote[];
+    /** Every reviewer completes only once this settles (default: at once). */
+    reviewerHold?: Promise<void>;
     /**
      * Reviewers that end WITHOUT a complete opinion, declaring the limitation `REVIEWER_DECLARED_LIMITATION`, which is never retried by itself
      * (default: none). The predicate sees each reviewer invocation, so a test can pick the rounds of one Execution.
@@ -418,10 +425,12 @@ export function executionDoubles(
             finalMessageSha256: null,
             recordedAt: new Date().toISOString(),
           };
+          const ended = { status: 'success' as const, receipt: receipt(invocation).receipt, opinion };
           return {
             worker: invocation.context.invocationId,
             started: Promise.resolve(receipt(invocation)),
-            completed: Promise.resolve({ status: 'success' as const, receipt: receipt(invocation).receipt, opinion }),
+            // Without a hold, at once (no extra tick: some flows depend on that order).
+            completed: options.reviewerHold ? options.reviewerHold.then(() => ended) : Promise.resolve(ended),
             close() {},
           };
         }
@@ -636,10 +645,20 @@ export function executionDoubles(
         });
         if (!invocation.handoff) finish();
         let waiting: Promise<BuilderDirective> | null = null;
+        let asked = false;
+        if (script.swaps)
+          yielding = {
+            directive: () => (asked = true),
+            interrupt() {},
+          };
         return {
           worker: invocation.context.invocationId,
           started: Promise.resolve(receipt(invocation)),
-          completed: done.then(() => ({ status: 'success' as const, receipt: receipt(invocation).receipt, session })),
+          completed: done.then(() =>
+            asked
+              ? { status: 'boot-swap' as const, receipt: receipt(invocation).receipt, session }
+              : { status: 'success' as const, receipt: receipt(invocation).receipt, session },
+          ),
           ...(invocation.handoff
             ? {
                 handoffs: {
@@ -647,7 +666,9 @@ export function executionDoubles(
                     await script.hold;
                     if (waiting) {
                       const directive = await waiting;
-                      if (directive.end) {
+                      // Resumed with a swap asked: the Host yields at the next step.
+                      if (directive.end || asked) {
+                        if (asked) yielding = undefined;
                         finish();
                         return null;
                       }

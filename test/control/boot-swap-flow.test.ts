@@ -7,7 +7,17 @@ import { openControl } from '../../src/control/index.js';
 import type { ExecutionView, ListView, WorkView } from '../../src/control/types.js';
 import { githubDoubles, manualClock, remoteIssue, scope, type Remote } from './doubles.js';
 import { executionClock } from './budget-doubles.js';
-import { app, executionDoubles, publishOwn, pushWip, sessionRef, type Activation, type GuestWorkspace, type Script } from './publication-doubles.js';
+import {
+  app,
+  checkpointCommit,
+  executionDoubles,
+  publishOwn,
+  pushWip,
+  sessionRef,
+  type Activation,
+  type GuestWorkspace,
+  type Script,
+} from './publication-doubles.js';
 import { untilHolds } from '../runner/budget.js';
 
 // v2 ticket 09 (V2-10, V2-12, V2-13, V2-14), flow level: real Control + Pi Durable + temporary SQLite. Doubled: GitHub, the polling clock,
@@ -24,15 +34,26 @@ const margin = 3000_000,
 async function harness(
   t: { after(fn: () => Promise<void>): void },
   scripts: (guest: GuestWorkspace) => Script[],
-  options: { timeoutSeconds?: number; /** How many starts of a swap's new boot the service refuses for quota first. */ swapQuotaRefusals?: number } = {},
+  options: {
+    timeoutSeconds?: number;
+    /** How many starts of a swap's new boot the service refuses for quota first. */ swapQuotaRefusals?: number;
+    reviewerHold?: Promise<void>;
+  } = {},
 ) {
   const dir = await mkdtemp(join(tmpdir(), 'factory-boot-swap-'));
   const remote: Remote = { pulls: {}, issues: [remoteIssue(3)], refs: { main } };
   const github = githubDoubles(remote);
   const queue: Script[] = [];
   const mono = executionClock();
-  const execution = executionDoubles(remote, queue, { clock: mono.clock });
+  const execution = executionDoubles(remote, queue, { clock: mono.clock, ...(options.reviewerHold ? { reviewerHold: options.reviewerHold } : {}) });
   queue.push(...scripts(execution.guest));
+  // The service's own report of the end of the environment of the latest boot.
+  const ends: ((reason: string) => void)[] = [];
+  execution.sandbox.awaitEnvironmentEnd = ({ signal }) =>
+    new Promise(resolve => {
+      ends.push(reason => resolve({ reason, terminatedAt: null }));
+      signal.addEventListener('abort', () => resolve(null), { once: true });
+    });
   let quotaRefusals = options.swapQuotaRefusals ?? 0;
   const start = execution.sandbox.start;
   execution.sandbox.start = async input => {
@@ -103,7 +124,9 @@ async function harness(
         (value.execution.swaps ?? []).filter(item => item.outcome).length === Math.max(0, of('start').length - 1) &&
         mono.sleepers() > 0,
     );
-  return { remote, mono, work, settle, of, activations, kinds, recoveries, working, guest: execution.guest, control };
+  const calls = () => execution.calls.map(call => call.kind);
+  const endEnvironment = (reason: string) => ends.at(-1)!(reason);
+  return { remote, mono, work, settle, of, activations, kinds, calls, recoveries, working, endEnvironment, guest: execution.guest, control };
 }
 
 test('V2-10/V2-13: crossing the margin swaps the boot inside the SAME Execution: notice to the working session, WIP published, gate accepted, cessation confirmed, only then the new boot, and the same session continues with the fixed notice', async t => {
@@ -239,7 +262,7 @@ test('a swap request that did not reach the Builder is repeated with half the ma
   assert.equal((await h.work())!.execution!.swaps![0]!.interrupted, false);
 });
 
-test('V2-13: when the gate has not accepted by the end of the boot the loss path applies and is recorded as such', async t => {
+test('V2-13, #1048: when the gate has not accepted by the end of the boot (the notice did not finish in time) the loss path applies, after the checkpoint of the Factory saved the work', async t => {
   const h = await harness(t, () => [
     { kind: 'work', head: main, dirty: 1, yields: 'directive' },
     { kind: 'work', head: main, dirty: 1, yields: 'never' },
@@ -259,13 +282,119 @@ test('V2-13: when the gate has not accepted by the end of the boot the loss path
   assert.deepEqual([execution.end?.outcome, execution.end?.code, execution.slot.held], ['failure', 'SANDBOX_ENVIRONMENT_ENDED', false]);
   assert.deepEqual([execution.environmentEnd?.boot, execution.environmentEnd?.reason], [first.dispatch.boot, 'BOOT_DURATION_REACHED']);
   assert.deepEqual([execution.swaps![0]!.outcome?.status, execution.swaps![0]!.outcome?.code], ['lost', 'SANDBOX_ENVIRONMENT_ENDED']);
+  // The uncommitted work the notice did not publish is saved by the Factory's checkpoint before the loss, not lost.
+  assert.equal(h.remote.refs![work.branch!], checkpointCommit);
   assert.deepEqual(
-    work.bootLedger!.map(item => [item.boot, item.end, item.endTip.state]),
-    [[first.dispatch.boot, 'loss', 'absent']],
+    work.bootLedger!.map(item => [item.boot, item.end, item.endTip.state === 'present' ? item.endTip.sha : item.endTip.state]),
+    [[first.dispatch.boot, 'loss', checkpointCommit]],
+  );
+  assert.deepEqual(
+    work.losses?.map(item => item.confirmed.commit),
+    [checkpointCommit],
   );
   // No second boot was started for this Execution; the loss comes back through the queue as an operational recovery (V2-10).
   assert.equal(h.of('start').length, 1);
   assert.ok(work.pendingRecovery, 'the loss opened an operational recovery');
+});
+
+test('#1048: a boot that reaches its maximum duration with work nobody published and its environment alive is checked by the Factory with the grant in force; its checkpoint publishes the work and the loss says so', async t => {
+  const h = await harness(t, () => [{ kind: 'work', head: main, dirty: 1, yields: 'never' }]);
+  await h.working(1);
+  const first = (await h.work())!.execution!;
+  h.mono.advance(margin);
+  await h.settle('swap asked', () => h.of('deliver-boot-swap').length === 1 && h.mono.sleepers() > 0);
+  h.mono.advance(half);
+  await h.settle('call interrupted', () => h.of('interrupt-calls').length === 1 && h.mono.sleepers() > 0);
+  h.mono.advance(rest);
+  await h.settle('lost', value => value?.execution?.end?.cessation === 'confirmed');
+  const work = (await h.work())!;
+  const execution = work.execution!;
+  assert.deepEqual([execution.end?.code, execution.environmentEnd?.reason, execution.swaps ?? []], ['SANDBOX_ENVIRONMENT_ENDED', 'BOOT_DURATION_REACHED', []]);
+  // The check and its checkpoint come before the withdrawal of the credentials and the stop.
+  const calls = h.calls();
+  assert.ok(calls.indexOf('checkpoint') > 0 && calls.indexOf('checkpoint') < calls.indexOf('revoke'), calls.join(','));
+  assert.ok(calls.indexOf('revoke') < calls.indexOf('stop'), calls.join(','));
+  assert.equal(h.remote.refs![work.branch!], checkpointCommit);
+  const [loss] = work.losses!;
+  assert.deepEqual([loss!.boot, loss!.confirmed.commit], [first.dispatch.boot, checkpointCommit]);
+  assert.equal(loss!.reason, `BOOT_DURATION_REACHED: the Factory's checkpoint saved the workspace as ${checkpointCommit}`);
+  assert.ok(work.pendingRecovery, 'still a loss: a substitute comes back through the queue');
+});
+
+test('#1048: an end of the environment the service observed goes straight to the loss, with no check of the workspace', async t => {
+  const h = await harness(t, () => [{ kind: 'work', head: main, dirty: 1, yields: 'never' }]);
+  await h.working(1);
+  h.endEnvironment('MicroVM exceeded maximum lifetime.');
+  await h.settle('lost', value => value?.execution?.end?.cessation === 'confirmed');
+  const work = (await h.work())!;
+  assert.deepEqual([work.execution!.end?.code, h.of('gate'), h.of('checkpoint')], ['SANDBOX_ENVIRONMENT_ENDED', [], []]);
+  assert.deepEqual(
+    work.losses?.map(item => [item.reason, item.confirmed.commit]),
+    [['MicroVM exceeded maximum lifetime.', null]],
+  );
+});
+
+test('#1048: a handoff that arrives once the Builder was asked to yield opens no review round: the Builder yields, the swap happens and the round opens in the new boot with the same number', async t => {
+  let handOff!: () => void;
+  const hold = new Promise<void>(resolve => (handOff = resolve));
+  const h = await harness(t, guest => [
+    { kind: 'implement', head: main, hold, swaps: true },
+    { kind: 'publish', publish: pushWip(guest, wip), end: 'success' },
+    { kind: 'implement', head },
+    { kind: 'publish', publish: publishOwn(), end: 'success' },
+  ]);
+  await h.working(1);
+  h.mono.advance(margin);
+  await h.settle('swap asked', () => h.of('deliver-boot-swap').length === 1);
+  handOff();
+  await h.settle('published in the second boot', value => value?.publication?.state === 'published' && value.execution?.end?.cessation === 'confirmed');
+  const calls = h.calls();
+  const swapped = calls.indexOf('stop');
+  // In the old boot only the answer that opened no round reached the Builder; no reviewer ran there.
+  assert.deepEqual(
+    calls.slice(0, swapped).filter(kind => kind.startsWith('activate-') || kind === 'deliver-review-results'),
+    ['deliver-review-results'],
+  );
+  const execution = (await h.work())!.execution!;
+  assert.deepEqual([execution.swaps![0]!.outcome?.status, execution.end?.outcome], ['swapped', 'completed']);
+  const continued = h.activations()[2]!;
+  assert.equal(continued.phaseId, 'builder-continuation');
+  assert.equal((continued.handoff as { rounds: { first: number } }).rounds.first, 1);
+  assert.deepEqual(
+    execution.review!.rounds.map(round => round.round),
+    [1, 2],
+  );
+});
+
+test('#1048: a review round opened before the margin ends normally; the request to yield is served after it', async t => {
+  let release!: () => void;
+  const reviewerHold = new Promise<void>(resolve => (release = resolve));
+  const h = await harness(
+    t,
+    guest => [
+      { kind: 'implement', head: main, swaps: true },
+      { kind: 'publish', publish: pushWip(guest, wip), end: 'success' },
+      { kind: 'implement', head },
+      { kind: 'publish', publish: publishOwn(), end: 'success' },
+    ],
+    { reviewerHold },
+  );
+  await h.settle('reviewing round 1', () => h.of('activate-standards').length === 1 && h.mono.sleepers() > 0);
+  h.mono.advance(margin);
+  await h.settle('swap asked', () => h.of('deliver-boot-swap').length === 1);
+  release();
+  await h.settle('published in the second boot', value => value?.publication?.state === 'published' && value.execution?.end?.cessation === 'confirmed');
+  const calls = h.calls();
+  // The round's results reached the Builder in the old boot, after the request; then it yielded.
+  assert.ok(calls.indexOf('deliver-boot-swap') < calls.indexOf('deliver-review-results'), calls.join(','));
+  assert.ok(calls.indexOf('deliver-review-results') < calls.indexOf('stop'), calls.join(','));
+  const execution = (await h.work())!.execution!;
+  assert.deepEqual([execution.swaps![0]!.outcome?.status, execution.end?.outcome], ['swapped', 'completed']);
+  assert.equal((h.activations()[2]!.handoff as { rounds: { first: number } }).rounds.first, 2);
+  assert.deepEqual(
+    execution.review!.rounds.map(round => round.round),
+    [1, 2, 3],
+  );
 });
 
 test('V2-13 with Operator decision 7: a gate that refuses three times during the swap ends the boot as a loss at once; no new boot of this Execution starts', async t => {

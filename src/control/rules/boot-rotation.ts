@@ -23,7 +23,10 @@ export type { BootLedgerEntry } from '../types.js';
 // notice that asks the working session for its work in progress before the boot is swapped, and the limit against loops of boots that
 // publish nothing. No I/O, clock or randomness: callers supply every fact.
 
-/** Offsets from the start of a boot, in milliseconds of the caller's monotonic clock. */
+/**
+ * Offsets from the start of a boot, in milliseconds of the caller's monotonic clock. Reading the history: `boot-swap-requested` is the
+ * crossing of the margin (the working Builder is asked to yield); `boot-swap-due` is later, when it yielded and the swap itself began.
+ */
 export type BootSchedule = {
   /** The rotation margin is crossed: the swap is due at the next return of the call in flight (V2-13). */ marginAtMs: number;
   /** Half the margin is left: a call that has not returned is interrupted by the sandbox (V2-13). */ interruptAtMs: number;
@@ -67,6 +70,15 @@ export function swapNoticePrompt(input: { branch: string; push: string; secondsL
       'Ignored files, installed packages, caches and Docker data will not exist in the new environment.',
   ].join('\n');
 }
+
+/**
+ * #1048: the answer to a handoff that arrived once the working Builder was asked to yield. No review round opens in a boot that may end
+ * before it does; the Builder yields at its next step and hands off again in the new boot, where the round opens with the same number.
+ */
+export const deferredRoundPrompt = (round: number) =>
+  `Factory notice (review round not opened): this handoff arrived when this environment had already reached its rotation margin, so the Factory did NOT open review round ${round} here and did not use it. ` +
+  'The environment is being replaced: the Factory asks you next to publish your work in progress, and you continue in this same session in the new environment. ' +
+  'There, call handoff again, as before; the review round opens in the new environment.';
 
 /** What the session reads when its work continues in the new boot, after the fixed new-boot notice. */
 export const swapContinuationPrompt = (input: { interrupted: boolean }) =>
@@ -256,9 +268,17 @@ export function bootRotation(input: {
   let startCommit: string | null = null;
   let ceased = false;
   /** `working`: the Builder activation doing the work of this Execution, while it runs (the only one a swap is asked of). */
-  const rotation: { due: boolean; requested: boolean; interrupted: boolean; working: { worker: string; invocationId: string } | null } = {
+  /** `asked`: the working Builder confirmed the request to yield (its Host yields at its next step). */
+  const rotation: {
+    due: boolean;
+    requested: boolean;
+    asked: boolean;
+    interrupted: boolean;
+    working: { worker: string; invocationId: string } | null;
+  } = {
     due: false,
     requested: false,
+    asked: false,
     interrupted: false,
     working: null,
   };
@@ -271,12 +291,12 @@ export function bootRotation(input: {
   async function requestYield() {
     if (!rotation.due || rotation.requested || !rotation.working) return;
     rotation.requested = true;
-    const delivered = await effects
-      .deliver(rotation.working.worker, { kind: 'boot-swap' })
-      .catch(() => ({ status: 'failure' as const, code: 'DELIVERY_UNCONFIRMED' }));
+    const working = rotation.working;
+    const delivered = await effects.deliver(working.worker, { kind: 'boot-swap' }).catch(() => ({ status: 'failure' as const, code: 'DELIVERY_UNCONFIRMED' }));
     effects.observe('boot-swap-requested', [delivered.status === 'failure' ? delivered.code : delivered.status]);
     // Not delivered (the worker had not started yet, or its channel did not answer): asked again with half the margin left.
     if (delivered.status === 'failure') rotation.requested = false;
+    else if (rotation.working === working) rotation.asked = true;
   }
   /** With half the margin left, the call of the working session that has not returned is interrupted by the sandbox. */
   async function interruptCall() {
@@ -297,7 +317,7 @@ export function bootRotation(input: {
   function arm() {
     clock.abort();
     clock = new AbortController();
-    Object.assign(rotation, { due: false, requested: false, interrupted: false });
+    Object.assign(rotation, { due: false, requested: false, asked: false, interrupted: false });
     const signal = AbortSignal.any([clock.signal, scope]);
     const origin = mono;
     const until = async (offset: number) => {
@@ -567,6 +587,10 @@ export function bootRotation(input: {
     get startCommit() {
       return startCommit;
     },
+    /** The working Builder was asked to yield for the swap and confirmed it: no review round opens in this boot any more (#1048). */
+    get swapAsked() {
+      return rotation.asked;
+    },
     /** The start of the first boot is requested now, from `tip`, cloning `commit`. */
     starting(tip: OriginObservation, commit: string | null) {
       mono = effects.monotonic();
@@ -579,6 +603,7 @@ export function bootRotation(input: {
     working(working: { worker: string; invocationId: string } | null) {
       rotation.working = working;
       rotation.requested = false;
+      rotation.asked = false;
       if (working) void requestYield().catch(() => {});
     },
     stop,
