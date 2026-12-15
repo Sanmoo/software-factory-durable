@@ -9,7 +9,7 @@ import type { ExecutionView, RetroOptions, RetroPorts, RetrospectorConclusion, R
 import { ticketLabel } from '../rules/admission.js';
 import { executionsOf } from '../rules/executions.js';
 import type { RetroWorkResult } from '../rules/retro-result.js';
-import { difficultWorkSignals } from '../rules/retro.js';
+import { difficultWorkSignals, retroEnabled, retroOutputs } from '../rules/retro.js';
 import { retroDue } from '../rules/retro-schedule.js';
 import { retroWorkIndexText, type RetroWorkIndex } from '../rules/retro-index.js';
 import { retrospectorActivation } from '../rules/retro-prompt.js';
@@ -211,7 +211,7 @@ export function createRetroInvestigations(deps: {
   const stamp = (at: number) => new Date(at).toISOString();
   const settings = deps.options?.settings;
   const investigatedWorks = settings?.investigatedWorks ?? 5;
-  const outputs = () => ({ repository: settings?.repository ?? true, factory: settings?.factory ?? true });
+  const outputs = () => retroOutputs(settings);
   const minutes = () => (settings?.investigationMinutes ?? 60) * 60_000;
 
   /** An agent that ended without reporting: observed until the environment confirms the attempt ceased or its attempt left this process. */
@@ -429,7 +429,7 @@ export function createRetroInvestigations(deps: {
   /** The schedule of one pass: every served repository whose Retro is due enters the queue, once. */
   async function scheduleDue() {
     const options = deps.options;
-    if (!options || (!options.settings.repository && !options.settings.factory)) return;
+    if (!options || !retroEnabled(retroOutputs(options.settings))) return;
     const [records, works, passed] = await Promise.all([readRetros(session), readWorks(session), passedWorks(session)]);
     const at = deps.now();
     const now = Date.parse(at);

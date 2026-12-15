@@ -200,6 +200,7 @@ test('with both outputs off no repository has a Retro: the schedule registers no
   await w.poll();
   await w.poll();
   assert.deepEqual(await w.retros(), [], 'no repository has a Retro with both outputs off');
+  assert.equal((await w.status()).retro, undefined, 'status shows no repository with a Retro');
   const refused = await w.control().accept({ request_id: 'run-off', operation: 'retro-run', repository: 'acme/project', origin: 'local-cli' });
   assert.deepEqual(refused, { kind: 'refused', code: 'RETRO_NOT_ENABLED' });
 });
