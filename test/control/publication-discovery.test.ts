@@ -420,3 +420,85 @@ test("a Stacked Work's own pull request whose link a failed read never recorded 
     assert.ok(!work.history.some(item => item.event === 'publication-requested'), label);
   }
 });
+
+test("without the stack's record, the own pull request GitHub moved to the trunk when the Base was Delivered and its branch deleted is adopted, then linked", async t => {
+  const rebased = 'f'.repeat(40);
+  const mergeCommit = 'c'.repeat(40);
+  const baseBranch = 'factory/3-base';
+  const patch = (from: string, to: string, mergeBase: string) => ({ state: 'complete' as const, from, to, mergeBase, behindBy: 0, patch: 'p'.repeat(64) });
+  const deliveredBase = {
+    work_id: 'b0000000-0000-4000-8000-000000000001',
+    result: 'delivered',
+    repository: { repository: 'acme/project', repositoryId: 3, base: 'main' },
+    ticket: ticket(1),
+    publication: { state: 'published', branch: baseBranch, pullRequest: { number: 1 } },
+    delivery: { merge: { headSha: 'a'.repeat(40), mergeCommitSha: mergeCommit } },
+  } as unknown as WorkRecord;
+  const baseChange = { from: baseBranch, to: 'main', observedAt: 'x', pullRequest: 4 };
+  // The record as the window of #1047 left it (no link, no stack), and as the discovery of #1053 left it before this: blocked on the trunk.
+  const recorded: Partial<PublicationView>[] = [
+    {},
+    { state: 'blocked', reasons: ['UNKNOWN_PULL_REQUEST:4'], reevaluation: null },
+    { state: 'base-changed', baseChange },
+  ];
+  for (const start of recorded) {
+    const remote: Remote = { pulls: {}, issues: [remoteIssue(3)] };
+    const h = await scenario(t, { remote, publication: { base: baseBranch, refsBefore: { 'refs/heads/main': 'b'.repeat(40) }, ...start } });
+    await h.session.commit(async tx => {
+      const record = (await tx.doc(works, h.work_id, null)).work!;
+      record.publication!.attempts = [{ executionId: h.executionId, head, at: 'x', expectedRemote: { state: 'absent' } }];
+      if (start.state === 'base-changed')
+        record.impediments.push({ code: 'BASE_TARGET_CHANGED', scope: 'work', owner: 'developer', since: 'x', nextStep: 'restore' });
+    }, BACKGROUND_CONTEXT);
+    // The Base's branch is gone: GitHub deleted it on the merge.
+    remote.refs = { [h.branch]: rebased, main: mergeCommit };
+    remote.pulls[3] = [{ ...ownPull(h.work_id, h.branch, rebased), baseRef: 'main' }];
+    remote.baseMerges = {
+      4: {
+        events: ['automatic_base_change_succeeded', 'head_ref_force_pushed'],
+        before: patch('a'.repeat(40), head, 'a'.repeat(40)),
+        after: patch(mergeCommit, rebased, mergeCommit),
+      },
+    };
+    const listing = async () => [...(await h.listing()), deliveredBase];
+    const label = start.state ?? 'awaiting-discovery';
+    assert.equal((await h.work()).stack ?? null, null, `${label}: never on a stack`);
+    const adopted = await h.discover({ trigger: 'after-publication', attempted: true, listing: await listing() });
+    assert.equal(adopted.kind, 'base-merge-adopted', label);
+    const linked = await h.discover({ trigger: 'after-publication', attempted: true, listing: await listing() });
+    assert.deepEqual([linked.decision.outcome, linked.decision.reasons], ['linked', []], label);
+    const work = await h.work();
+    assert.deepEqual(
+      [work.publication!.state, work.publication!.base, work.publication!.pullRequest?.number, work.publication!.baseChange ?? null],
+      ['published', 'main', 4, null],
+      `${label}: the pull request it opened is linked on the trunk`,
+    );
+    assert.deepEqual(work.impediments, [], `${label}: no BASE_TARGET_CHANGED`);
+  }
+});
+
+test('a base changed to the trunk from a branch gone from the repository, with no Delivered Base of it, blocks without asking to restore it', async t => {
+  const remote: Remote = { pulls: {}, issues: [remoteIssue(3)] };
+  const h = await scenario(t, { remote, publication: { base: 'factory/3-base', refsBefore: { 'refs/heads/main': 'b'.repeat(40) } } });
+  await h.session.commit(async tx => {
+    const record = (await tx.doc(works, h.work_id, null)).work!;
+    record.publication!.attempts = [{ executionId: h.executionId, head, at: 'x', expectedRemote: { state: 'absent' } }];
+  }, BACKGROUND_CONTEXT);
+  remote.refs = { [h.branch]: head, main: 'b'.repeat(40) };
+  remote.pulls[3] = [{ ...ownPull(h.work_id, h.branch, head), baseRef: 'main' }];
+  const outcome = await h.discover({ trigger: 'after-publication', attempted: true, listing: await h.listing() });
+  assert.deepEqual([outcome.decision.outcome, outcome.decision.reasons], ['base-changed', ['BASE_TARGET_CHANGED:factory/3-base->main']]);
+  const work = await h.work();
+  assert.deepEqual(work.publication!.baseChange, {
+    from: 'factory/3-base',
+    to: 'main',
+    observedAt: work.publication!.baseChange!.observedAt,
+    pullRequest: 4,
+    fromAbsent: true,
+  });
+  const step = work.impediments.find(item => item.code === 'BASE_TARGET_CHANGED')!.nextStep;
+  assert.equal(step, work.publication!.nextStep);
+  assert.match(step, /factory\/3-base is no longer in the repository, so that base cannot be restored/);
+  assert.doesNotMatch(step, /restored to/);
+  assert.match(step, new RegExp(`factory cancel ${h.work_id}`));
+});

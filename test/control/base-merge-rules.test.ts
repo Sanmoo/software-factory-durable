@@ -25,7 +25,7 @@ const baseHead = '3'.repeat(40);
 const mergeCommit = '4'.repeat(40);
 const stacked = {
   result: 'open',
-  repository: { base: 'main' },
+  repository: { base: 'main', repositoryId: 3 },
   stack: { base: 'w-base' },
   publication: { base: 'factory/1-a', pullRequest: { headSha: oldHead } },
 };
@@ -65,7 +65,7 @@ test('no candidate without a delivered Base with a merge commit, a stack or an o
   for (const [label, work, bases, observedPull] of [
     ['Base not delivered', stacked, [{ ...base, result: 'open' }], pull],
     ['merge commit unknown', stacked, [{ ...base, delivery: { merge: { headSha: baseHead, mergeCommitSha: null } } }], pull],
-    ['not on a stack', { ...stacked, stack: null }, [base], pull],
+    ['not on a stack, no Delivered Base of that branch in the repository', { ...stacked, stack: null }, [base], pull],
     ['already on the trunk', { ...stacked, publication: { ...stacked.publication, base: 'main' } }, [base], pull],
     ['another base than the Base branch', { ...stacked, publication: { ...stacked.publication, base: 'factory/9-z' } }, [base], pull],
     ['retargeted elsewhere', stacked, [base], { ...pull, baseRef: 'release' }],
@@ -82,6 +82,29 @@ test('no candidate without a delivered Base with a merge commit, a stack or an o
     ],
   ] as const)
     assert.equal(baseMergeCandidate(work, bases, observedPull), null, label);
+});
+
+test("without the stack's record, the Delivered Base is the one Work Delivered in the repository whose branch the publication targets", () => {
+  const unstacked = {
+    ...stacked,
+    stack: null,
+    publication: { base: 'factory/1-a', pullRequest: null, verified: { head: oldHead }, attempts: [{ head: oldHead }] },
+  };
+  const delivered = { ...base, repository: { repositoryId: 3 } };
+  assert.deepEqual(baseMergeCandidate(unstacked, [delivered], pull), adoption, 'the own pull request without a link, adopted as with the stack');
+  assert.deepEqual(
+    baseMergeCandidate({ result: 'open', repository: unstacked.repository, publication: unstacked.publication }, [delivered], pull),
+    adoption,
+    'a stack never recorded',
+  );
+  for (const [label, bases] of [
+    ['no Delivered Work of that branch', [{ ...delivered, publication: { branch: 'factory/9-z' } }]],
+    ['the Work of that branch not Delivered', [{ ...delivered, result: 'open' }]],
+    ['the Work of that branch in another repository', [{ ...delivered, repository: { repositoryId: 4 } }]],
+    ['two Delivered Works of that branch', [delivered, { ...delivered, work_id: 'w-other' }]],
+  ] as const)
+    assert.equal(baseMergeCandidate(unstacked, bases, pull), null, label);
+  assert.equal(baseMergeCandidate({ ...unstacked, stack: { base: 'w-other' } }, [delivered], pull), null, 'a recorded stack names its Base');
 });
 
 test('every signal present adopts: automatic base change before the force push, new head on the merge commit, same patch', () => {

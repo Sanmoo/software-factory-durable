@@ -24,7 +24,7 @@ export type NoticeFacts = Pick<WorkView, 'result' | 'repository' | 'impediments'
         state?: string | undefined;
         reasons?: readonly string[] | undefined;
         marker?: string | undefined;
-        baseChange?: { from: string; to: string; pullRequest: number } | null | undefined;
+        baseChange?: { from: string; to: string; pullRequest: number; fromAbsent?: true | undefined } | null | undefined;
       }
     | null
     | undefined;
@@ -84,11 +84,17 @@ function invalidDeclaration(work: NoticeFacts): Told | null {
 function baseChanged(work: NoticeFacts): Told | null {
   const change = work.publication?.baseChange;
   if (!change) return null;
+  const changed = `The base of pull request #${change.pullRequest} was changed from ${quoted(change.from)} to ${quoted(change.to)} outside the Software Factory`;
+  // A base gone from the repository cannot be restored: the act left is to cancel the Work.
+  if (change.fromAbsent)
+    return {
+      reasons: [change.to],
+      happened: [`${changed}, and ${quoted(change.from)} is no longer in the repository; this Work does not continue on another base.`],
+      act: `${quoted(change.from)} cannot be restored as its base. ${cancelling(work, 'Remove')}`,
+    };
   return {
     reasons: [change.to],
-    happened: [
-      `The base of pull request #${change.pullRequest} was changed from ${quoted(change.from)} to ${quoted(change.to)} outside the Software Factory; this Work does not continue on another base.`,
-    ],
+    happened: [`${changed}; this Work does not continue on another base.`],
     act: `Change the base of pull request #${change.pullRequest} back to ${quoted(change.from)}. ${reread} and resumes the Work.`,
   };
 }
