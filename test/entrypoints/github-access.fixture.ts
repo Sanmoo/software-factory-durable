@@ -1,9 +1,8 @@
-import { generateKeyPairSync } from 'node:crypto';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { installNativeAppFixture } from './native-app-fixture.js';
+import { appKeys, installNativeAppFixture } from './native-app-fixture.js';
 
 // A local executable stands in for gh/GitHub, not for the adapters or issuer.
 export async function fixture(t: { after(fn: () => Promise<void>): void }, scenario = 'ok') {
@@ -11,7 +10,7 @@ export async function fixture(t: { after(fn: () => Promise<void>): void }, scena
   t.after(() => rm(root, { recursive: true, force: true }));
   await mkdir(join(root, 'credentials'), { mode: 0o700 });
   await mkdir(join(root, 'run'), { mode: 0o700 });
-  const { privateKey, publicKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
+  const { privateKey, publicKey } = appKeys();
   await writeFile(join(root, 'credentials/app.pem'), privateKey.export({ type: 'pkcs8', format: 'pem' }), { mode: 0o600 });
   const executable = join(root, 'gh');
   const ghTraceFile = join(root, 'operational-gh-trace');

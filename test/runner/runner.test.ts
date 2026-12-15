@@ -172,12 +172,15 @@ test("every file gets the tier deadline (budget end, lock wait excluded) and the
   const full = fakeSteps();
   await runTier({ tier: 'full', filters: [], seed: 1 }, full.steps);
   assert.ok(full.runs.every(run => run.deadline === undefined && run.shared === '/private/run'));
-  assert.deepEqual(fileEnvironment({ PATH: '/bin' }, { deadline: 123, shared: '/private/run' }), {
+  // With a run directory the file keeps V8's compile cache inside it; without one the cache stays disabled, as for every other child.
+  const child = { PATH: '/bin', NODE_DISABLE_COMPILE_CACHE: '1' };
+  assert.deepEqual(fileEnvironment(child, { deadline: 123, shared: '/private/run' }), {
     PATH: '/bin',
     FACTORY_TEST_DEADLINE: '123',
     FACTORY_TEST_RUN_DIRECTORY: '/private/run',
+    NODE_COMPILE_CACHE: '/private/run/compile-cache',
   });
-  assert.deepEqual(fileEnvironment({ PATH: '/bin' }, {}), { PATH: '/bin' });
+  assert.deepEqual(fileEnvironment(child, {}), child);
 });
 
 test('mismatched node_modules or a manifest citing a missing file fails early, before lock or compile', async () => {

@@ -26,12 +26,18 @@ export function childEnvironment(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   return result;
 }
 
-/** The environment of one test file: the child environment plus what its run gives it (see FileRun). */
+/**
+ * The environment of one test file: the child environment plus what its run gives it (see FileRun). With a run directory, the file and the
+ * processes that inherit its environment keep V8's compile cache there: every file is a process that loads the same modules again, and
+ * compiling them was a fifth of the lanes' time. Node keys each entry by the module's content, and the directory goes with the run, so
+ * no run reads what another compiled.
+ */
 export function fileEnvironment(childEnv: NodeJS.ProcessEnv, run: FileRun): NodeJS.ProcessEnv {
+  const { NODE_DISABLE_COMPILE_CACHE: disabled, ...enabled } = childEnv;
   return {
-    ...childEnv,
+    ...(run.shared ? enabled : childEnv),
     ...(run.deadline === undefined ? {} : { FACTORY_TEST_DEADLINE: String(run.deadline) }),
-    ...(run.shared ? { FACTORY_TEST_RUN_DIRECTORY: run.shared } : {}),
+    ...(run.shared ? { FACTORY_TEST_RUN_DIRECTORY: run.shared, NODE_COMPILE_CACHE: join(run.shared, 'compile-cache') } : {}),
   };
 }
 
