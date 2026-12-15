@@ -1,8 +1,9 @@
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { existsSync, statSync } from 'node:fs';
-import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises';
 import { availableParallelism, homedir, loadavg, tmpdir } from 'node:os';
 import { delimiter, dirname, isAbsolute, join, relative } from 'node:path';
+import ts from 'typescript';
 import { cruiseUnreadable, impureUnits, readCruise } from './architecture.ts';
 import { changedSet, gitIn } from './changes.ts';
 import { avoidedTerms, findAvoided } from './avoided-terms.ts';
@@ -13,7 +14,8 @@ import { e2eResult } from './e2e.ts';
 import { parseManifest, parseTapCounts, type Capability, type FileResult, type StepResult, type Tier } from './lib.ts';
 import { acquireMachineLock, machineLockPath } from './lock.ts';
 import type { E2ECheck, FileRun, Steps } from './runner.ts';
-import { matchSecrets, parseTolerance as parseSecretsTolerance, readGitleaks, type SecretFinding } from './secrets.ts';
+import { matchSecrets, parseTolerance as parseSecretsTolerance, readGitleaks, scannedRecord, unscanned, type SecretFinding } from './secrets.ts';
+import { scanCache } from './scan-cache.ts';
 import { parsePolicy, type IntegralRecord } from './selection.ts';
 import { scanStaticMetrics } from './static-metrics.ts';
 import { judgeTestNames, parseTestNamingTolerance } from './test-naming.ts';
@@ -317,7 +319,7 @@ export function realSteps(root: string, env: NodeJS.ProcessEnv, log: (line: stri
         (await compile(tier, signal)).map(step => (step.name.startsWith('tsc') ? { ...step, check: 'types', findings: tscFindings(step.output ?? '') } : step));
       const avoided = async (): Promise<StepResult> => {
         const started = Date.now();
-        const findings = await scanAvoidedTerms(root);
+        const findings = await scanAvoidedTerms(root, tier !== 'full');
         return {
           name: 'avoided-terms',
           ms: Date.now() - started,
@@ -330,7 +332,9 @@ export function realSteps(root: string, env: NodeJS.ProcessEnv, log: (line: stri
       // Every ESLint suppression is a tolerated Lint finding, matched against its policy over the whole tree in both Entry Points.
       const suppressions = async (): Promise<StepResult> => {
         const started = Date.now();
-        const findings = await scanSuppressions(root).catch(error => [{ rule: 'lint-tolerance-unreadable', location: String((error as Error).message) }]);
+        const findings = await scanSuppressions(root, tier !== 'full').catch(error => [
+          { rule: 'lint-tolerance-unreadable', location: String((error as Error).message) },
+        ]);
         return {
           name: 'lint-suppressions',
           ms: Date.now() - started,
@@ -367,7 +371,7 @@ export function realSteps(root: string, env: NodeJS.ProcessEnv, log: (line: stri
       // The Secrets quality gate: gitleaks over the history reachable from HEAD and the uncommitted files, in both Entry Points.
       const secrets = async (): Promise<StepResult> => {
         const started = Date.now();
-        const result = await scanSecrets(root, childEnv, signal).catch(error => ({
+        const result = await scanSecrets(root, childEnv, signal, tier !== 'full').catch(error => ({
           findings: [{ rule: 'secrets-scan-failed', location: String((error as Error).message) }],
           summary: 'gitleaks not run',
         }));
@@ -667,11 +671,56 @@ export async function uncommittedFiles(root: string, env: NodeJS.ProcessEnv, sig
   ].filter(file => statSync(join(root, file), { throwIfNoEntry: false })?.isFile());
 }
 
-/** gitleaks over the history reachable from HEAD and over the uncommitted and untracked files, matched to the tolerance policy. */
+/**
+ * The record of the history scans of this repository (secrets.ts), for a scan with the arguments `report`: where it is kept, the commits
+ * of HEAD's history, and the key naming everything else that decides which commits those are and what is found in one of them. The
+ * scanner and its configuration; git, the configuration that shapes a patch, the attributes, and what rewrites the history it walks.
+ * Kept in the git directory, shared by its worktrees: no commit and no file of a working tree can be a file there.
+ */
+async function historyScanRecord(root: string, env: NodeJS.ProcessEnv, signal: AbortSignal, report: readonly string[]) {
+  const run = (command: string, ...args: string[]) => execute(command, args, root, env, signal);
+  const said = await Promise.all([
+    run('git', 'rev-list', 'HEAD'),
+    run('git', 'rev-parse', '--path-format=absolute', '--git-common-dir'),
+    run('git', 'ls-files', '-co', '--exclude-standard', '-z', '--', ':(glob)**/.gitattributes'),
+    run('git', 'for-each-ref', 'refs/replace'),
+    run('git', 'version'),
+  ]);
+  if (said.some(exit => exit.code !== 0)) return undefined;
+  const directory = said[1]!.stdout.trim();
+  const files = [
+    // The scanner is the version pinned here, checked before every scan.
+    'mise.toml',
+    '.gitleaks.toml',
+    '.gitleaksignore',
+    ...said[2]!.stdout.split('\0').filter(Boolean),
+    ...['info/attributes', 'info/grafts', 'shallow'].map(file => join(directory, file)),
+    join(env.XDG_CONFIG_HOME || join(env.HOME ?? homedir(), '.config'), 'git/attributes'),
+    '/etc/gitattributes',
+  ];
+  const decides = [
+    report,
+    said.slice(3).map(exit => exit.stdout),
+    // Exit 1 when nothing is configured: the empty answer is the answer.
+    (await run('git', 'config', '--null', '--get-regexp', '^(diff|log|core)\\.')).stdout,
+    Object.entries(env).filter(([name]) => /^GITLEAKS_|^GIT_(ATTR|GRAFT|SHALLOW|REPLACE|NO_REPLACE|DIFF|EXTERNAL)/.test(name)),
+    await Promise.all(files.map(async file => [file, await readFile(isAbsolute(file) ? file : join(root, file), 'utf8').catch(() => null)])),
+  ];
+  return { path: join(directory, 'software-factory-secrets-scan.json'), commits: said[0]!.stdout.split('\n').filter(Boolean), key: JSON.stringify(decides) };
+}
+
+/** A history this long past the record (a first scan among them) is read whole, as integral validation reads it, not commit by commit. */
+const namedCommitsLimit = 200;
+
+/**
+ * gitleaks over the history reachable from HEAD and over the uncommitted and untracked files, matched to the tolerance policy. `cached`:
+ * the commits a recorded scan of this repository already read are not read again, and what it found in them is reported again.
+ */
 export async function scanSecrets(
   root: string,
   env: NodeJS.ProcessEnv,
   signal: AbortSignal,
+  cached = false,
 ): Promise<{ findings: { rule: string; location: string }[]; summary: string }> {
   const binary = await gitleaksBinary(root, env, signal);
   if ('problem' in binary) return { findings: [{ rule: 'scanner-unavailable', location: binary.problem }], summary: binary.problem };
@@ -682,9 +731,23 @@ export async function scanSecrets(
   if (policy instanceof Error)
     return { findings: [{ rule: 'secrets-tolerance-unreadable', location: `${policyPath}: ${policy.message}` }], summary: 'gitleaks not run' };
   const report = ['--no-banner', '--exit-code', '0', '--report-format', 'json', '--report-path', '-', '--log-level', 'error'];
-  const history = await execute(binary.path, ['git', ...report, '--log-opts=HEAD', '.'], root, env, signal);
-  if (history.code !== 0) return { findings: [{ rule: 'scanner-failed', location: history.output.slice(0, 200) }], summary: 'gitleaks git failed' };
-  const findings: SecretFinding[] = readGitleaks(history.output, false);
+  const record = cached ? await historyScanRecord(root, env, signal, report) : undefined;
+  const left = record ? unscanned(await readFile(record.path, 'utf8').catch(() => undefined), record.key, record.commits) : undefined;
+  const named = left && left.commits.length <= namedCommitsLimit ? left : undefined;
+  const findings: SecretFinding[] = named ? [...named.known] : [];
+  if (!named || named.commits.length) {
+    const commits = named ? `--no-walk=unsorted ${named.commits.join(' ')}` : 'HEAD';
+    const history = await execute(binary.path, ['git', ...report, `--log-opts=${commits}`, '.'], root, env, signal);
+    if (history.code !== 0) return { findings: [{ rule: 'scanner-failed', location: history.output.slice(0, 200) }], summary: 'gitleaks git failed' };
+    findings.push(...readGitleaks(history.output, false));
+  }
+  if (record) {
+    // Written whole and renamed into place, never half a record; one that cannot be written is only a history read again next time.
+    const temporary = `${record.path}.${process.pid}`;
+    await writeFile(temporary, scannedRecord(record.key, record.commits, findings))
+      .then(() => rename(temporary, record.path))
+      .catch(() => {});
+  }
   const pending = await uncommittedFiles(root, env, signal);
   if (pending.length) {
     const staging = await mkdtemp(join(tmpdir(), 'sf-secrets-'));
@@ -708,9 +771,11 @@ export async function scanSecrets(
       await rm(staging, { recursive: true, force: true });
     }
   }
-  const covered = new Set<string>();
-  for (const entry of policy)
-    if ((await execute('git', ['merge-base', '--is-ancestor', entry.commit, 'HEAD'], root, env, signal)).code === 0) covered.add(entry.commit);
+  // The commits of HEAD's history: the ones the record lists, or asked of git one by one when there is no record.
+  const covered = new Set<string>(record?.commits);
+  if (!record)
+    for (const entry of policy)
+      if ((await execute('git', ['merge-base', '--is-ancestor', entry.commit, 'HEAD'], root, env, signal)).code === 0) covered.add(entry.commit);
   const failures = matchSecrets(findings, policy, commit => covered.has(commit));
   return {
     findings: failures,
@@ -718,14 +783,45 @@ export async function scanSecrets(
   };
 }
 
+/**
+ * One of this runner's own scans over `files`, a file at a time. With `cache`, each file's result stays in dist/ (as ESLint and Prettier
+ * keep theirs outside integral validation), reused while the file's content, the parser's version, the scan's code (`module`) and
+ * whatever else `decides` it are the same: an unchanged file is not parsed again.
+ */
+async function scanFiles<T>(
+  root: string,
+  files: readonly string[],
+  scan: (file: string, text: string) => T[],
+  cache?: { name: string; module: string; decides: readonly string[] },
+): Promise<T[]> {
+  const location = cache && join(root, 'dist', `.${cache.name}-cache`);
+  const before = location ? await readFile(location, 'utf8').catch(() => undefined) : undefined;
+  const reused = cache ? scanCache<T>(before, [ts.version, await readFile(join(import.meta.dirname, cache.module), 'utf8'), ...cache.decides]) : undefined;
+  const found: T[] = [];
+  for (const file of files) {
+    const text = await readFile(join(root, file), 'utf8');
+    found.push(...(reused ? reused.result(file, text, () => scan(file, text)) : scan(file, text)));
+  }
+  if (location && reused && reused.stored() !== before) {
+    // Written whole and renamed into place: an interrupted run leaves the previous cache, never half of one.
+    await mkdir(dirname(location), { recursive: true });
+    await writeFile(`${location}.${process.pid}`, reused.stored());
+    await rename(`${location}.${process.pid}`, location);
+  }
+  return found;
+}
+
 /** Identifiers of the tracked and untracked code under src/, test/ and scripts/ against GLOSSARY.md's _Avoid_ terms. */
-export async function scanAvoidedTerms(root: string): Promise<{ rule: string; location: string }[]> {
+export async function scanAvoidedTerms(root: string, cached = false): Promise<{ rule: string; location: string }[]> {
   const terms = avoidedTerms(await readFile(join(root, 'GLOSSARY.md'), 'utf8'));
   const listed = execFileSync('git', ['ls-files', '-co', '--exclude-standard', '-z', 'src', 'test', 'scripts'], { cwd: root, encoding: 'utf8' }).split('\0');
   const files = listed.filter(file => /\.(?:[cm]?[jt]s|[jt]sx)$/.test(file) && existsSync(join(root, file)));
-  const found: { rule: string; location: string }[] = [];
-  for (const file of files) found.push(...findAvoided(file, await readFile(join(root, file), 'utf8'), terms));
-  return found;
+  return scanFiles(
+    root,
+    files,
+    (file, text) => findAvoided(file, text, terms),
+    cached ? { name: 'avoided-terms', module: 'avoided-terms.ts', decides: terms } : undefined,
+  );
 }
 
 /** test/levels.json: the test files declared unit level; every other test file is integration level. */
@@ -737,15 +833,20 @@ export async function readLevels(root: string): Promise<{ unit: string[] }> {
 }
 
 /** The ESLint suppression directives of the code under src/, test/ and scripts/ against scripts/test-runner/lint-tolerated.json. */
-export async function scanSuppressions(root: string): Promise<{ rule: string; location: string }[]> {
+export async function scanSuppressions(root: string, cached = false): Promise<{ rule: string; location: string }[]> {
   const entries = parseLintTolerance(JSON.parse(await readFile(join(root, 'scripts/test-runner/lint-tolerated.json'), 'utf8')));
   const listed = execFileSync('git', ['ls-files', '-co', '--exclude-standard', '-z', 'src', 'test', 'scripts', 'eslint.config.mjs'], {
     cwd: root,
     encoding: 'utf8',
   }).split('\0');
   const files = listed.filter(file => /\.(?:[cm]?[jt]s|[jt]sx)$/.test(file) && existsSync(join(root, file)));
-  const directives = [];
-  for (const file of files) directives.push(...directivesOf(file, await readFile(join(root, file), 'utf8')));
+  // Only the directives of each file are kept: the match against the tolerance policy is done again in every run.
+  const directives = await scanFiles(
+    root,
+    files,
+    directivesOf,
+    cached ? { name: 'lint-suppressions', module: 'lint-suppressions.ts', decides: [] } : undefined,
+  );
   return matchSuppressions(directives, entries);
 }
 

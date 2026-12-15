@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { execFileSync } from 'node:child_process';
-import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { changedSet } from '../../scripts/test-runner/changes.ts';
@@ -170,6 +170,49 @@ test('a file the Secrets scan cannot read fails it under another rule, naming th
     ['secrets-scan-unreadable'],
   );
   assert.match(findings[0]!.location, /^locked\.ts: EACCES/);
+});
+
+/** A file the scanner reports: a well-formed fake AWS access key, put together here so that this file holds none. */
+const credentials = (id: string) => `aws_access_key_id = ${'AKIA' + id}\naws_secret_access_key = ${'q8Vt2LmX9pR4sN7w' + 'K1zB6yH3cJ0dF5gA2eU8iO4t'}\n`;
+const scanned = async (dir: string, cached = true) =>
+  (await scanSecrets(dir, process.env, new AbortController().signal, cached)).findings.map(item => `${item.rule} ${item.location}`);
+const scanRecord = (dir: string) => join(dir, '.git/software-factory-secrets-scan.json');
+
+test('a history the Secrets scan recorded is not read again: it is reported from the record, a later commit is read, and integral validation reads it all', async t => {
+  const repo = scannable('{"entries": []}');
+  t.after(repo.cleanup);
+  repo.write('first.txt', credentials('Z7QX4L2M3N5P6R7S'));
+  repo.commit('first');
+  const first = await scanned(repo.dir);
+  assert.ok(first.length && first.every(item => item.includes('first.txt') && item.includes('(commit ')), first.join());
+  const history = () => execFileSync('git', ['rev-list', 'HEAD'], { cwd: repo.dir, encoding: 'utf8' }).split('\n').filter(Boolean);
+  const record = readFileSync(scanRecord(repo.dir), 'utf8');
+  assert.deepEqual((JSON.parse(record) as { scanned: string[] }).scanned, history());
+  // The record is what is reported, since nothing is left to read: a line it names differently is reported as it names it.
+  const altered = record.replaceAll('"line":1,', '"line":77,');
+  writeFileSync(scanRecord(repo.dir), altered);
+  assert.ok((await scanned(repo.dir)).some(item => item.includes('first.txt:77:')));
+  assert.deepEqual(await scanned(repo.dir, false), first, 'integral validation reads the history');
+  assert.equal(readFileSync(scanRecord(repo.dir), 'utf8'), altered, 'and writes no record');
+  // A scan under other attributes is another scan (they decide the patch git prints for a commit): the history is read again.
+  mkdirSync(join(repo.dir, '.git/info'), { recursive: true });
+  writeFileSync(join(repo.dir, '.git/info/attributes'), '*.md text\n');
+  assert.deepEqual(await scanned(repo.dir), first);
+  repo.write('second.txt', credentials('Y6PW3K2L4M5N7Q6R'));
+  repo.commit('second');
+  const both = await scanned(repo.dir);
+  assert.deepEqual(
+    both.filter(item => item.includes('first.txt')),
+    first,
+  );
+  assert.deepEqual(
+    both.filter(item => item.includes('second.txt')).map(item => item.split(' ')[0]),
+    first.map(item => item.split(' ')[0]),
+    both.join(),
+  );
+  // A commit that left the history of HEAD is no longer reported.
+  repo.git('reset', '-q', '--hard', 'HEAD~1');
+  assert.deepEqual(await scanned(repo.dir), first);
 });
 
 test('a process result keeps each stream apart from the combined output', async () => {

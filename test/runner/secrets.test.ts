@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { matchSecrets, parseTolerance, readGitleaks } from '../../scripts/test-runner/secrets.ts';
+import { matchSecrets, parseTolerance, readGitleaks, scannedRecord, unscanned } from '../../scripts/test-runner/secrets.ts';
 
 const commit = 'a'.repeat(40),
   other = 'b'.repeat(40);
@@ -43,4 +43,39 @@ test('gitleaks reports: git mode carries the commit, dir mode is the working tre
   assert.deepEqual(readGitleaks(report, false), [{ commit, file: 'a.ts', rule: 'jwt', line: 1, column: 2 }]);
   assert.equal(readGitleaks(report, true)[0]!.commit, 'working-tree');
   assert.throws(() => readGitleaks('{}', false), /not a gitleaks JSON report/);
+});
+
+test('a recorded scan leaves only the commits it does not name to read, and reports again what it found in the ones still in the history', () => {
+  const third = 'c'.repeat(40);
+  const record = scannedRecord('key', [other, commit], [finding, { ...finding, commit: other }]);
+  assert.deepEqual(unscanned(record, 'key', [third, other, commit]), { commits: [third], known: [finding, { ...finding, commit: other }] });
+  assert.deepEqual(unscanned(record, 'key', [other, commit]), { commits: [], known: [finding, { ...finding, commit: other }] });
+  assert.deepEqual(
+    unscanned(record, 'key', [third, commit]),
+    { commits: [third], known: [finding] },
+    'a finding of a commit that left the history of HEAD is not reported',
+  );
+});
+
+test('a stored text that is not a whole record of this very scan records nothing: every commit is read', () => {
+  const record = scannedRecord('key', [commit], [finding]);
+  const all = { commits: [other, commit], known: [] };
+  const damaged = (change: (record: Record<string, unknown>) => void) => {
+    const value = JSON.parse(record) as Record<string, unknown>;
+    change(value);
+    return JSON.stringify(value);
+  };
+  const stored = [
+    undefined,
+    '',
+    record.slice(0, -3),
+    'null',
+    damaged(value => delete value.scanned),
+    damaged(value => (value.scanned = 'all')),
+    damaged(value => delete value.findings),
+    damaged(value => (value.findings = [{ ...finding, line: '3' }])),
+    damaged(value => (value.findings = [null])),
+  ];
+  for (const text of stored) assert.deepEqual(unscanned(text, 'key', [other, commit]), all, text);
+  assert.deepEqual(unscanned(record, 'another key', [other, commit]), all, 'what decides the findings changed');
 });

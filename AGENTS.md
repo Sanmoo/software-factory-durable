@@ -65,10 +65,11 @@ família da Release chegam a ocupar cerca de 4 GB lá, com os três arquivos em 
 extraídas dele), a falha é do ambiente, não da mudança: repetir com outro diretório temporário de caminho
 curto, `TMPDIR=/var/tmp`.
 
-Num checkout novo a primeira execução de um Entry Point é fria: os caches de `dist/` (compilação, ESLint, Prettier e complexidade)
-estão vazios, e o estágio estático custa de 45 s (mudança comum) a 110 s (validação alargada) a mais em 2 vCPUs. Se o
-`npm run test:ci` terminar em `BUDGET_EXCEEDED`, rodar de novo uma vez antes de ler as outras falhas: os arquivos que ainda rodavam
-quando o orçamento acabou falham junto, por tempo, e a execução seguinte reaproveita os caches. Se estourar de novo, a mudança
+Num checkout novo a primeira execução de um Entry Point é fria: os caches de `dist/` (compilação, ESLint, Prettier, complexidade,
+Avoided terms e supressões de lint) estão vazios, o Secrets lê o histórico inteiro, e o estágio estático custa de 45 s (mudança comum)
+a 110 s (validação alargada) a mais em 2 vCPUs. Se o `npm run test:ci` terminar em `BUDGET_EXCEEDED`, rodar de novo uma vez antes de
+ler as outras falhas: os arquivos que ainda rodavam quando o orçamento acabou falham junto, por tempo, e a execução seguinte
+reaproveita os caches. Se estourar de novo, a mudança
 continua sem validação verde: relatar o estouro com o tempo e o teto do relatório. `test/tiers.json` e os testes só mudam quando a
 mudança é sobre eles, mesmo que a mensagem do runner sugira reclassificar ou otimizar os arquivos lentos.
 
