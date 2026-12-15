@@ -48,8 +48,9 @@ test('validation by change type-checks incrementally and fails with the same dia
   assert.deepEqual(tscFindings(broken.output), tscFindings(scratch.output));
 });
 
-test('the compiler heap does not depend on the memory the machine shows at start', () => {
-  for (const tier of ['ci', 'full'] as const) assert.equal(tscArguments(tier)[0], '--max-old-space-size=4096');
+test('the compiler starts as many checkers as half the CPUs, one at least and four at most', () => {
+  const checkers = (cpus: number) => tscArguments('ci', cpus).slice(3, 5).join(' ');
+  assert.deepEqual([1, 2, 4, 8, 64].map(checkers), ['--checkers 1', '--checkers 1', '--checkers 2', '--checkers 4', '--checkers 4']);
 });
 
 test('validation by change keeps no compiled file whose source was deleted', async () => {

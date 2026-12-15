@@ -10,9 +10,9 @@
   },
   "packageManager": "npm@11.19.0",
   "scripts": {
-    "build": "npm run clean && npm run prepare:skill-packs && tsc -p tsconfig.json",
-    "typecheck": "tsc -p tsconfig.json --noEmit",
-    "watch": "tsc -p tsconfig.json --watch",
+    "build": "npm run clean && npm run prepare:skill-packs && node node_modules/typescript-native/bin/tsc -p tsconfig.json",
+    "typecheck": "node node_modules/typescript-native/bin/tsc -p tsconfig.json --noEmit",
+    "watch": "node node_modules/typescript/bin/tsc -p tsconfig.json --watch",
     "check:architecture": "depcruise --config .dependency-cruiser.cjs --output-type err-long . && eslint . --max-warnings 0",
     "test": "npm run test:ci",
     "test:fast": "scripts/test-runner/run fast",
@@ -46,7 +46,8 @@
     "jscpd": "5.4.2",
     "prettier": "3.9.10",
     "typescript": "6.0.3",
-    "typescript-eslint": "8.72.1"
+    "typescript-eslint": "8.72.1",
+    "typescript-native": "npm:typescript@7.0.2"
   },
   "overrides": {
     "cross-spawn": "7.1.2",

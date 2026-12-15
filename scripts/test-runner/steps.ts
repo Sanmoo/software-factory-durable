@@ -202,17 +202,20 @@ export function pointerFindings(output: string): { rule: string; location: strin
 }
 
 /**
- * The compiler command line, relative to the tree. Only integral validation compiles from scratch; the other Entry Points
+ * The command line of the native TypeScript compiler (package.json's typescript-native), relative to the tree. Only integral validation compiles from scratch; the other Entry Points
  * reuse the incremental state tsc keeps in dist/tsconfig.tsbuildinfo, inside the tree (dist/ is ignored by git), so it
  * never crosses checkouts or worktrees. tsc compares each file by content hash, so the state cannot hide a type error;
- * it never deletes output, so the incremental compile is followed by removeOrphanOutput. The heap is fixed: V8 sizes its default by
- * the memory the machine shows when the process starts, which on a VM with memory on demand can be too small for this compile.
+ * it never deletes output, so the incremental compile is followed by removeOrphanOutput. The checkers follow the machine: tsc
+ * starts four whatever the CPUs, and on two CPUs, shared with the linters, four cost a third more memory and CPU than one for the
+ * same wall time. The JavaScript TypeScript (package.json's typescript) stays installed beside it for the tools that need its API:
+ * typescript-eslint, the cruise, the scans of this runner and Stryker.
  */
-export const tscArguments = (tier: Tier): string[] => [
-  '--max-old-space-size=4096',
-  'node_modules/typescript/bin/tsc',
+export const tscArguments = (tier: Tier, cpus = availableParallelism()): string[] => [
+  'node_modules/typescript-native/bin/tsc',
   '-p',
   'tsconfig.json',
+  '--checkers',
+  String(Math.max(1, Math.min(4, Math.floor(cpus / 2)))),
   ...(tier === 'full' ? [] : ['--incremental']),
 ];
 
