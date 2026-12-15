@@ -946,13 +946,14 @@ export class FactoryWorld {
     return (result.json as RetrosView).retros;
   }
 
-  /** The latest Retro the CLI lists that `holds` accepts, once it holds; the factory works until then. */
+  /** The latest Retro the CLI lists, once `holds` accepts it; the factory works until then. */
   untilRetro(holds: (retro: RetroSummaryView) => boolean, missing = 'a CLI não mostra a Retro esperada'): Promise<RetroSummaryView> {
     return this.until(
       () => missing,
       async () => {
-        const retro = (await this.retros()).findLast(holds);
-        if (retro !== undefined) this.lastRetro = retro.retro_id;
+        const retro = (await this.retros()).at(-1);
+        if (retro === undefined || !holds(retro)) return undefined;
+        this.lastRetro = retro.retro_id;
         return retro;
       },
     );
