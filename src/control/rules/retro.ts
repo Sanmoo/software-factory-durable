@@ -118,7 +118,7 @@ export function difficultWorks(works: readonly RetroWorkFacts[]): RetroWorkFacts
     .map(item => item.work);
 }
 
-/** What a Retro settles when it is registered: the Works it hands over (or none) and the Works it already passes. */
+/** What a Retro settles when it leaves the queue: the Works it hands over (or none) and the Works it already passes. */
 export type RetroSettlement = {
   /** `investigating`: the Retrospector is launched with the chosen Works; `completed`: nothing is investigated. */
   state: 'investigating' | 'completed';
@@ -128,7 +128,7 @@ export type RetroSettlement = {
 };
 
 /**
- * What a Retro settles over the Works of its repository at its registration. With a difficult Work it hands the chosen ones (at most the
+ * What a Retro settles over the Works of its repository when it leaves the queue. With a difficult Work it hands the chosen ones (at most the
  * ceiling) to the Retrospector and nothing passes before that investigation ends; without one no agent is launched, and the eligible Works
  * that are not difficult pass at once.
  */

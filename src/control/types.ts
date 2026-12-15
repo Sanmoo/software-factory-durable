@@ -4202,7 +4202,7 @@ export type TriageUsageView = {
   page: PageView;
   note: string;
 };
-// ---- The Retro: what the operator sees of the Retros the factory registered by command ----
+// ---- The Retro: what the operator sees of the Retros the factory registered, by the schedule or by command ----
 /** The cost of the installation's Retros: each one's measured (or unavailable) session cost, and their sum. */
 export type RetroUsageView = {
   /** `none`: no Retro was registered; `partial`: some Retro's cost is not measurable; `unavailable`: none is. */

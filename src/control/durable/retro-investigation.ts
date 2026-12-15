@@ -379,7 +379,7 @@ export function createRetroInvestigations(deps: {
     return { state: 'measured', usd: usage.entries.reduce((total, entry) => total + (entry.cost ?? 0), 0), code: null };
   }
 
-  /** The Works the Retro handed over and their index facts, with what each cost at registration. */
+  /** The Works the Retro handed over and their index facts, with what each cost when the Retro started. */
   async function attemptInputs(retro_id: string) {
     const record = (await readRetroDocument(session, retro_id))!.retro!;
     const works = (await readWorks(session)).filter(work => record.works.some(chosen => chosen.work_id === work.work_id));

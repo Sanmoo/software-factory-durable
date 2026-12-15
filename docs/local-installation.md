@@ -615,8 +615,8 @@ credencial e os nomes das ferramentas valem.
 
 ## Retro
 
-A Retro é ligada na Definição da fábrica, com o bloco `retro:` ao lado do `triager:`. Sem o bloco, nada muda: nenhum comando
-registra Retro nenhuma. O upgrade nunca edita o `config.yaml` nem o `factory.yaml`.
+A Retro é ligada na Definição da fábrica, com o bloco `retro:` ao lado do `triager:`. Sem o bloco, nada muda: nenhuma Retro é
+registrada, nem pela agenda nem por comando. O upgrade nunca edita o `config.yaml` nem o `factory.yaml`.
 
 ```yaml
 models:
