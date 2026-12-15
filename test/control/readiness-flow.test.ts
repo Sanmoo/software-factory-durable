@@ -364,14 +364,21 @@ test('a mergeability fact still being computed, or accepted merge methods unread
     JSON.stringify(unknown.latest.reasons),
   );
   assert.deepEqual([unknown.internal, h.calls('setDraft').length], ['unknown', writes], 'no conversion on an unknown fact');
-  // The repository settings, and with them the accepted methods, are unread: still no confirmation.
+  // The repository settings, and with them the accepted methods, are unread: still no confirmation, even though GitHub now reports the
+  // branch as replayable.
   remote.pullRequests![7] = observedPull({ draft: false, mergeable: true, rebaseable: true, mergeSettings: rebaseOnly });
   (remote.pullRequests![7] as Extract<PullRequestObservation, { kind: 'observed' }>).mergeSettings = {
     state: 'unknown',
     code: 'GITHUB_ACCESS_DENIED',
     nextStep: 'x',
   };
-  await h.until(async () => (await h.work()).readiness!.latest.reasons.some(item => item.code === 'MERGEABILITY_UNKNOWN'));
+  await h.until(async () => (await h.work()).checks?.latest?.acceptedMergeMethods?.state === 'unknown');
+  const evaluated = (await h.work()).checks!.latest;
+  assert.deepEqual(
+    [evaluated.acceptedMergeMethods, evaluated.conflict],
+    [{ state: 'unknown', code: 'GITHUB_ACCESS_DENIED', nextStep: 'x' }, 'unknown'],
+    'the fresh evaluation read the repository settings as unknown',
+  );
   const unread = (await h.work()).readiness!;
   assert.ok(
     unread.latest.reasons.some(item => item.code === 'MERGEABILITY_UNKNOWN'),
