@@ -4,7 +4,7 @@ Registro da prova de cada quality gate e do seu resultado. As violações são e
 
 | Quality gate | Estado | Tier · Entry Point | Ferramenta · versão | Violação | Resultado · gate que falhou | Escopo declarado → analisado | PR |
 |---|---|---|---|---|---|---|---|
-| Types | adotado | fast · `npm run test:fast` | tsc 7.0.2 (TypeScript nativo, `typescript-native`) | passar uma string onde `timeoutReached` recebe um número (`src/control/rules/budget.ts`) | vermelho: Types, TS2345 em `src/control/rules/budget.ts:327` | programa inteiro | #PR |
+| Types | adotado | fast · `npm run test:fast` | tsc 7.0.2 (TypeScript nativo, `typescript-native`) | passar uma string onde `timeoutReached` recebe um número (`src/control/rules/budget.ts`) | vermelho: Types, TS2345 em `src/control/rules/budget.ts:327` | programa inteiro | #1061 |
 | Context boundaries | adotado | fast · `npm run test:fast` | dependency-cruiser 18.7.2 | importar o módulo não público `src/contracts/environment.ts` a partir de `src/records/index.ts` | vermelho: Context boundaries, `public-entry:contracts` | grafo inteiro | #39 |
 | Dependency rule | adotado | fast · `npm run test:fast` | dependency-cruiser 18.7.2 | importar o pacote `yaml` (entrada em `dist/`) em `src/control/rules/budget.ts` | vermelho: Dependency rule, `pure-rules-imports` → `node_modules/yaml/dist/index.js` | grafo inteiro | #39 |
 | Guide pointers | adotado | fast · `npm run test:fast` | `scripts/agent-checks/check.mjs` no Node 24.21.0 | apontar um link de `docs/guides/architecture.md` para um arquivo inexistente | vermelho: Guide pointers, `BROKEN_LINK` | todos os Guides | #39 |
