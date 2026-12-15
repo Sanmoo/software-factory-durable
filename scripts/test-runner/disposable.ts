@@ -7,6 +7,7 @@ import { execFileSync } from 'node:child_process';
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
+import { tscArguments } from './steps.ts';
 
 export interface Copy {
   dir: string;
@@ -55,7 +56,7 @@ export function disposableCopy(project: string, name: string, fixture: (copy: Co
 /** Builds `copy` once (tsc), so clones of it start from a warm tree like a working checkout. */
 export function warm(copy: Copy): Copy {
   const node = process.execPath;
-  execFileSync(node, ['node_modules/typescript/bin/tsc', '-p', 'tsconfig.json', '--incremental'], { cwd: copy.dir, stdio: 'ignore' });
+  execFileSync(node, tscArguments('ci'), { cwd: copy.dir, stdio: 'ignore' });
   return copy;
 }
 

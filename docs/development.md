@@ -21,7 +21,9 @@ limites do controlador:
 - Node **24.21.0**, npm **11.19.0** (`.node-version`, `engines`, `packageManager`,
   `.npmrc` com engine-strict). Selecionar a instalação já disponível com o gerenciador
   local; nenhum comando deste projeto instala Node ou modifica o sistema.
-- TypeScript **6.0.3**, `@types/node` **24.19.2**, ESM/NodeNext estrito, saída ES2023.
+- TypeScript **7.0.2** nativo (`typescript-native`) checa os tipos e emite `dist/`; o **6.0.3** fica para as ferramentas que
+  usam a API em JavaScript (typescript-eslint, os scanners do runner) e para o `npm run watch`. `@types/node` **24.19.2**,
+  ESM/NodeNext estrito, saída ES2023.
 - Runtime: YAML **2.9.1**, Zod **4.6.7**. Nada de parser YAML próprio.
 - Controle: Pi Durable **1.5.0** e Chord **1.5.0**, por suas exportações públicas;
   `Session`/`SqliteStorage` reais, adapter Node público configurado/verificado FULL.
