@@ -1,11 +1,10 @@
 // Synthetic GitHub boundary for the delivery adapter tests: a local executable stands in for gh/GitHub (and, through installNativeAppFixture,
 // for the App HTTPS endpoints). Never used with real credentials, never connects to a network, and is NOT evidence of the real boundary.
-import { generateKeyPairSync } from 'node:crypto';
 import { mkdtemp, mkdir, writeFile, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { updateWorldFile } from './github-world-fixture.js';
-import { installNativeAppFixture } from './native-app-fixture.js';
+import { appKeys, installNativeAppFixture } from './native-app-fixture.js';
 
 export type DeliveryPull = {
   id: number;
@@ -67,7 +66,7 @@ export async function deliveryWorld(t: { after(fn: () => Promise<void> | void): 
   t.after(() => rm(root, { recursive: true, force: true }));
   await mkdir(join(root, 'credentials'), { mode: 0o700 });
   await mkdir(join(root, 'run'), { mode: 0o700 });
-  const { privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
+  const { privateKey } = appKeys();
   await writeFile(join(root, 'credentials/app.pem'), privateKey.export({ type: 'pkcs8', format: 'pem' }), { mode: 0o600 });
   const worldFile = join(root, 'world.json');
   const traceFile = join(root, 'trace.jsonl');

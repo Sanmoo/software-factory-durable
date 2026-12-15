@@ -39,7 +39,7 @@ export interface RunOptions {
 /**
  * What a test file receives from its run. `deadline` (epoch ms) is the tier's budget end: a file derives any guard against a hung
  * child or condition from it instead of a fixed timeout. `shared` is a private directory of this run, removed at its end, for
- * expensive read-only preparations several files reuse (e.g. one release build).
+ * expensive read-only preparations several files reuse (e.g. one release build), and for the compile cache the files share.
  */
 export interface FileRun {
   randomSeed?: number;

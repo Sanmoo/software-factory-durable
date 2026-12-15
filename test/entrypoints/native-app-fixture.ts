@@ -1,9 +1,17 @@
 import https from 'node:https';
 import { EventEmitter } from 'node:events';
 import { spawnSync } from 'node:child_process';
+import { generateKeyPairSync, type KeyPairKeyObjectResult } from 'node:crypto';
 import type { ClientRequest, IncomingMessage } from 'node:http';
 import type { GhPort } from '../../src/platform/github/index.js';
 import { remainingMs } from '../runner/budget.js';
+
+let keys: KeyPairKeyObjectResult | undefined;
+/**
+ * The App's RSA pair, one for all the worlds of a process: each world still writes its own key file, no test tells two worlds' keys
+ * apart, and generating a pair per world was most of the CPU of the files that build a world per case.
+ */
+export const appKeys = (): KeyPairKeyObjectResult => (keys ??= generateKeyPairSync('rsa', { modulusLength: 2048 }));
 
 /** Synthetic external boundary only; never used with real credentials or as GitHub proof.
  * `gh`: the world's executable (run once per call), or its in-process port (no process). */
