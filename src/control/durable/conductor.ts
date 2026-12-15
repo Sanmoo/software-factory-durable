@@ -83,7 +83,7 @@ import {
 } from '../rules/description-gate.js';
 import { recordBootEndCheck, recordGateCheck, recordGateCheckpoint, recordGateCorrection } from './preservation.js';
 import { beginSwap, completeSwap, endSwap, recordBootEnd, recordSwapContinuation, recordSwapNotice, recordSwapStartWait } from './boot-swap.js';
-import { bootRotation, bootSchedule, continuedBy, type SwapEffects } from '../rules/boot-rotation.js';
+import { bootRotation, bootSchedule, continuedBy, deferredRoundPrompt, type SwapEffects } from '../rules/boot-rotation.js';
 import { inheritedFindings as findingsOf, inheritedRounds as roundsInherited } from '../rules/review.js';
 import { recordLossFrom } from './loss.js';
 import { readOriginOf } from './origin-read.js';
@@ -166,6 +166,8 @@ async function channelReportOf(
 }
 /** A Builder activation as the Workers launched it. */
 type Handle = Awaited<ReturnType<ExecutionPorts['workers']['activate']>>;
+/** The end of a boot by its own clock, with the environment still alive (the service deletes it later). */
+const bootDurationReached = 'BOOT_DURATION_REACHED';
 // Executions whose grants are held in THIS process's memory: boot reconciliation of another run/Control in-process never relabels them.
 const liveExecutions = new Set<string>();
 export const isLiveCredentialExecution = (executionId: string) => liveExecutions.has(executionId);
@@ -1218,6 +1220,9 @@ const endEnvironmentEnded: PhaseEnding = async (state, ports) => {
   const { session, work, execution } = ports;
   const observed = state.environmentEnd as { reason: string | null; terminatedAt: string | null } | null;
   await activitySettled(state, ports);
+  // #1048: the boot's own clock ended it, and the service deletes the environment only later: the Factory's one check, with its
+  // checkpoint, runs while the Builder's grant is in force. An end the service observed left nothing to check.
+  if (observed?.reason === bootDurationReached) await ports.checkBeforeStop('the boot reached its maximum duration').catch(() => {});
   await state.lifecycle?.withdraw('ended', { notifyWorker: false }).catch(() => {});
   if (state.boot && observed) await recordEnvironmentEnd(session, work.work_id, execution.executionId, state.boot, observed).catch(() => {});
   // A swap that was open when the boot ended is a loss, and the lost boot enters the Work's ledger.
@@ -1254,7 +1259,10 @@ async function environmentLoss(
   observed: { reason: string | null; terminatedAt: string | null } | null,
   stop: { cessationConfirmed: boolean } | undefined,
 ) {
-  if (state.boot && observed) await ports.recordLoss({ environment: state.environment ?? null, boot: state.boot }, observed).catch(() => {});
+  // The loss says what the Factory's check before it saved, when it ran.
+  const note = observed?.reason === bootDurationReached ? ports.workspaceNote() : null;
+  const reason = note ? { ...observed!, reason: `${observed!.reason}: ${note}` } : observed;
+  if (state.boot && reason) await ports.recordLoss({ environment: state.environment ?? null, boot: state.boot }, reason).catch(() => {});
   await releaseAfterStop(ports, stop);
 }
 /**
@@ -1913,6 +1921,18 @@ function conductorOf(deps: ConductorDependencies) {
         reason: state.unpublished?.reason ?? null,
       }).catch(() => 'stale' as const);
     };
+    /**
+     * #1048: a handoff that arrives once the working Builder was asked to yield opens no round, since the boot may end before the round
+     * does. Nothing is recorded, so the number stays free: the Builder resumes only to yield and hands off again in the new boot. The
+     * Host's closing capture still opens its round.
+     */
+    const deferRound = async (builder: Handle, event: HandoffEvent) => {
+      const delivered = await wait(
+        ports.workers.deliver(builder.worker, { kind: 'review-results', round: event.round, prompt: deferredRoundPrompt(event.round) }),
+      );
+      observe(work.work_id, 'review-round-deferred', [String(event.round), delivered.status === 'failure' ? delivered.code : delivered.status]);
+      return true;
+    };
     /** What the Factory's check found in the workspace of this boot, said in the loss of a tool channel that could not be recovered. */
     const workspaceNote = () => channelWorkspaceNote({ saved: state.checkpointSaved, refusal: state.unpublished?.refusal ?? null });
     /** The reason the sandbox is given for the stop: `loss` when the boot ends with work that is not on `origin` (its own record of the boot then agrees with Control's, and its loss marker holder stays armed). */
@@ -2334,7 +2354,7 @@ function conductorOf(deps: ConductorDependencies) {
         channelReport,
         stop: input => ports.sandbox.stop(input),
         durationReached: () => {
-          state.environmentEnd = { reason: 'BOOT_DURATION_REACHED', terminatedAt: null };
+          state.environmentEnd = { reason: bootDurationReached, terminatedAt: null };
           state.interruption = 'environment-ended';
           interrupt.abort();
         },
@@ -2734,17 +2754,19 @@ function conductorOf(deps: ConductorDependencies) {
       wait,
       elapsed,
       reviewRound: (builder, event, first) =>
-        reviewRound(
-          work,
-          execution,
-          state.environment!,
-          state.boot!,
-          builder,
-          event,
-          (code, nextStep, quota) => holdInReview(code, nextStep, quota),
-          { wait, signal: activitySignal, interrupted, activity },
-          first,
-        ),
+        bootClock.swapAsked && !event.closing
+          ? deferRound(builder, event)
+          : reviewRound(
+              work,
+              execution,
+              state.environment!,
+              state.boot!,
+              builder,
+              event,
+              (code, nextStep, quota) => holdInReview(code, nextStep, quota),
+              { wait, signal: activitySignal, interrupted, activity },
+              first,
+            ),
       checkBeforeStop,
       stopReasonOf,
       settleUnpublished,
