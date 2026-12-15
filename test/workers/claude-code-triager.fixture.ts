@@ -69,7 +69,7 @@ export async function triagerAttempt(t: TestContext, options: TriagerAttemptOpti
     skillPack: 'factory-skills-v13',
     profile: attemptProfile('You are the Factory Triager of this test.', credentialFile, options.baseUrl),
     ...(options.mcp && { mcp: options.mcp }),
-    agent: investigationAgentStart('claude-code-triager-child.ts', temporary),
+    agent: investigationAgentStart('claude-code-triager-child.js', temporary),
   });
   const attempt = `t${randomBytes(4).toString('hex')}-1`;
   const activation = await triager.activate({
