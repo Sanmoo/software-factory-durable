@@ -21,7 +21,8 @@ import { admitTicket, initialize } from '../../src/control/durable/admission.js'
 import { works } from '../../src/control/durable/work-record.js';
 import { acceptCancel, acceptNewCycle } from '../../src/control/durable/cycles.js';
 import { planCleanup } from '../../src/control/rules/delivery.js';
-import { openStore, type Session } from '../../src/control/durable/store.js';
+import type { Session } from '../../src/control/durable/store.js';
+import { openStore } from './flow-storage.js';
 import { ticket } from './doubles.js';
 
 export const environmentOf = (workId: string) => `env-${createHash('sha256').update(workId).digest('hex')}` as EnvironmentRef;

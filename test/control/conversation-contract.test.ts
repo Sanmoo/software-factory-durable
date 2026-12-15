@@ -9,7 +9,7 @@ import type { TicketRef } from '../../src/issue-tracker/index.js';
 import { initialize } from '../../src/control/durable/admission.js';
 import { createConversation, type ConversationAdapter, type ConversationComment } from '../../src/control/durable/conversation.js';
 import { admissionRefusals, readCardRefusals, readRefusals } from '../../src/control/durable/refusals.js';
-import { openStore } from '../../src/control/durable/store.js';
+import { openStore } from './flow-storage.js';
 import type { WorkNotice } from '../../src/control/types.js';
 import { githubConversation } from '../../src/control/durable/conversation-github.js';
 import { jiraConversation } from '../../src/control/durable/conversation-jira.js';

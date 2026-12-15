@@ -3,7 +3,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { openControl } from '../../src/control/index.js';
+import { openControl } from './flow-storage.js';
 import type { Control, ControlStatus, ListView, RuntimeInventory, ShowView, WorkView } from '../../src/control/types.js';
 import { requestRecovery } from '../../src/control/durable/control.js';
 import { comment, githubDoubles, manualClock, remoteIssue, scope, type Remote } from './doubles.js';
@@ -37,11 +37,8 @@ async function harness(
   ) {
     const doubles = recoveryDoubles(dir, scripts, { world: remote, capacity: options.capacity ?? 1, ...extra });
     const time = manualClock();
-    // The cost of the scenarios is the durable work, one fsync per commit; they prove no power cut, so `process-loss` keeps every
-    // acknowledged commit and pays none of those fsyncs.
     const control = await openControl({
       storagePath: join(dir, 'control.sqlite'),
-      durability: 'process-loss',
       runtimeInventory: inventory,
       execution: doubles.ports,
       access: {

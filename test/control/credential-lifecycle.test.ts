@@ -5,10 +5,9 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { openControl } from '../../src/control/index.js';
+import { openControl, openStore } from './flow-storage.js';
 // Module-internal seams (Q14): the withdrawal entry used by the external-wait/cancellation flows and the durable records of an Execution.
 import { withdrawActivityCredentials } from '../../src/control/durable/control.js';
-import { openStore } from '../../src/control/durable/store.js';
 import { readWorks } from '../../src/control/durable/work-record.js';
 import { reconcileLostCredentials } from '../../src/control/durable/execution.js';
 import { works as workDocs } from '../../src/control/durable/work-record.js';

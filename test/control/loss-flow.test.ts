@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { openControl } from '../../src/control/index.js';
+import { openControl } from './flow-storage.js';
 import type { ExecutionView, ListView, WorkView } from '../../src/control/types.js';
 import type { LostMarkersObservation } from '../../src/code-repository/index.js';
 import type { ChannelReport } from '../../src/contracts/index.js';

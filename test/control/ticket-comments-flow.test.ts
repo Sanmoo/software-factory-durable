@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { openControl } from '../../src/control/index.js';
+import { openControl } from './flow-storage.js';
 import type { Control, AdapterExecutionPorts, ListView, WorkView } from '../../src/control/types.js';
 import type { WorkerQuestion } from '../../src/workers/index.js';
 import {

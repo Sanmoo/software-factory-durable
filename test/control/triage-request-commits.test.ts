@@ -4,7 +4,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 // Module-internal seam: the same durable store and commits Control.run uses for Triage requests.
-import { openStore } from '../../src/control/durable/store.js';
+import { openStore } from './flow-storage.js';
 import { admitTicket } from '../../src/control/durable/admission.js';
 import {
   liveTriageRequests,

@@ -426,6 +426,8 @@ export async function runComposedControl(
   const access = composeProductionAccess({ github, effective: configured, ...(input.sources?.jira ? { jira: { transport: input.sources.jira } } : {}) });
   const control = await openControl({
     storagePath: join(dir, 'control.sqlite'),
+    // The composed journeys and the scenarios prove no power cut: no fsync per commit, as the flow tests of Control (flow-storage.ts).
+    durability: 'process-loss',
     runtimeInventory: inventory,
     execution,
     access,

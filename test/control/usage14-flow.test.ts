@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { untilHolds } from '../runner/budget.js';
-import { openControl } from '../../src/control/index.js';
+import { openControl } from './flow-storage.js';
 import type { BootUsage, BootUsageReport, EnvironmentBuildReport } from '../../src/contracts/index.js';
 import type { Control, ControlInput, ListView, ShowView, UsageView, WorkView } from '../../src/control/types.js';
 import { githubDoubles, manualClock, remoteIssue, scope, type Remote } from './doubles.js';

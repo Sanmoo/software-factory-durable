@@ -4,7 +4,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 // Module-internal seams (Q14): the real durable store and the Jira impediment entry point the poller calls (tickets 04/10).
-import { openStore } from '../../src/control/durable/store.js';
+import { openStore } from './flow-storage.js';
 import { initialize } from '../../src/control/durable/admission.js';
 import { jiraNoticeStatus, noticeJiraImpediments, readJiraNotices } from '../../src/control/durable/jira-impediments.js';
 import { createConversation } from '../../src/control/durable/conversation.js';

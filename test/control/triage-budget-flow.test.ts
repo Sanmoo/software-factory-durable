@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context';
-import { openStore } from '../../src/control/durable/store.js';
+import { openStore } from './flow-storage.js';
 import { triageRequests } from '../../src/control/durable/triage-requests.js';
 import type { ControlStatus, ListView, SourceTriage, TicketSource } from '../../src/control/types.js';
 import { untilHolds } from '../runner/budget.js';

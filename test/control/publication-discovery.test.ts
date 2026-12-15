@@ -4,7 +4,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context';
-import { openStore } from '../../src/control/durable/store.js';
+import { openStore } from './flow-storage.js';
 import { admitTicket, initialize, recordDependencies } from '../../src/control/durable/admission.js';
 import { readWork, works, type WorkRecord } from '../../src/control/durable/work-record.js';
 import { admitExecution, recordEnd, recordIssuance, releaseAfterCessation } from '../../src/control/durable/execution.js';

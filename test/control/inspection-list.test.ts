@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context';
-import { openControl } from '../../src/control/index.js';
+import { openControl } from './flow-storage.js';
 import type { ListView, WorkNotice } from '../../src/control/types.js';
 import { works } from '../../src/control/durable/work-record.js';
 import { seedPublishedWork, store } from './delivery-fixture.js';

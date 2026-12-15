@@ -16,8 +16,7 @@ import { readWork, readWorks, ticketIndex, works, type WorkRecord } from '../../
 import { requests } from '../../src/control/durable/documents.js';
 import { evaluateWorkDependencies } from '../../src/control/durable/polling.js';
 import { acceptAnswer, questions as questionDocs, readQuestions } from '../../src/control/durable/questions.js';
-import { openStore } from '../../src/control/durable/store.js';
-import { openControl } from '../../src/control/index.js';
+import { openControl, openStore } from './flow-storage.js';
 import { acceptScopeUpdate } from '../../src/control/durable/scope.js';
 import { acceptReadinessAuthorization } from '../../src/control/durable/readiness.js';
 import { openNodeSqliteDatabase } from '@earendil-works/chord/sqlite/node';

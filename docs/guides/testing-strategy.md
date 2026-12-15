@@ -117,13 +117,13 @@ Lista **apenas exceções** de tempo e paralelismo. Arquivo sem entrada é paral
 
 ## Regras para quem escreve teste
 
-- Exceção ao padrão, não a regra: o arquivo de fluxo cujo custo vem do trabalho durável — um `COMMIT` com fsync por
-  transação — pode abrir o armazenamento do Control com `durability: 'process-loss'` (`openControl`): o mesmo WAL, os mesmos
-  commits e nenhum fsync por commit, que só um corte de energia exige. A fábrica instalada e todo o resto abrem com o padrão
-  (`synchronous = FULL`, provado em [controller-boot-state.test.ts](../../test/entrypoints/controller-boot-state.test.ts)),
-  e o harness que pede a exceção diz no comentário onde abre e por que o arquivo precisa dela. Hoje ela vale para os três fluxos
-  de Control que passavam do teto de 30 s por arquivo: pagavam 14.583 fsyncs numa execução do `dependency-flow` e passam a pagar
-  2.469, os checkpoints do WAL (contados com `strace -c -e trace=fsync,fdatasync`).
+- Os testes de fluxo de Control abrem o armazenamento por [flow-storage.ts](../../test/control/flow-storage.ts), que pede
+  `durability: 'process-loss'` a `openControl` e a `openStore`: o mesmo WAL, os mesmos commits e nenhum fsync por commit, que só
+  um corte de energia exige. A montagem dos testes compostos e dos cenários
+  ([composed-fixture.ts](../../test/entrypoints/composed-fixture.ts)) pede o mesmo. O teste cujo assunto é o próprio
+  armazenamento (formato, migração, crash, scrub, atomicidade da admissão) importa de `src/` e fica com o padrão, e a fábrica
+  instalada nunca pede outra coisa (`synchronous = FULL`, provado em
+  [controller-boot-state.test.ts](../../test/entrypoints/controller-boot-state.test.ts)).
 - O arquivo de teste tem o nome do comportamento ou do módulo que prova (`cost-sentinel.test.ts`, `skill-pack-source.test.ts`),
   nunca de um ticket, review ou prova. Um cenário novo entra no arquivo existente desse comportamento; não se cria um
   arquivo por ticket. O `fast` recusa, sob o quality gate Lint (passo `test-naming`, de

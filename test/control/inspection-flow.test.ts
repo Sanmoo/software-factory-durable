@@ -6,7 +6,7 @@ import { mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { openControl } from '../../src/control/index.js';
+import { openControl } from './flow-storage.js';
 import type { AdapterExecutionPorts, HistoryView, LogPageView, LogsView, ShowView, UsageView, ControlStatus } from '../../src/control/types.js';
 import { createRecords } from '../../src/records/index.js';
 import { createWorkers } from '../../src/workers/index.js';

@@ -3,7 +3,8 @@ import { test } from 'node:test';
 import { mkdtemp, rm, readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { inspectStorage, openControl, type StorageInspection } from '../../src/control/index.js';
+import { inspectStorage, type StorageInspection } from '../../src/control/index.js';
+import { openControl } from './flow-storage.js';
 import { viewBudgetBytes } from '../../src/control/durable/inspection.js';
 import type { Control, ListView, ShowView, ControlStatus, PollingOptions } from '../../src/control/types.js';
 import {
