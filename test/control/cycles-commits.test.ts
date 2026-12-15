@@ -21,7 +21,7 @@ import { deliveryRepository, merged, ownFacts, seedPublishedWork, store } from '
 
 // Storage-real cycle commits and desks (Pi Durable + SQLite). Doubled: GitHub (tracker reads, own PR reads, the reopen mutation). The
 // reopen/merge/closure semantics are exercised here at the commit/desk level; the live interruption is in cycles-flow.test.ts. Not GitHub evidence.
-async function harness(t: { after(fn: () => Promise<void> | void): void }, options: { active?: boolean } = {}) {
+async function harness(t: { after(fn: () => Promise<void> | void): void }, options: { active?: boolean; readsPerCycle?: number } = {}) {
   const root = await mkdtemp(join(tmpdir(), 'factory-cycles-'));
   t.after(() => rm(root, { recursive: true, force: true }));
   const { session } = await store(t, root);
@@ -89,10 +89,23 @@ async function harness(t: { after(fn: () => Promise<void> | void): void }, optio
     stopped: () => false,
   });
   const cancelled: string[] = [];
+  const ticketAccess = githubTicketAccessOf(github.tracker);
+  /** The Tickets the cycle desk read, in the order it read them. */
+  const authorizationReads: string[] = [];
   const cycles = createCycleDesk({
     session,
     access,
-    ticketAccess: githubTicketAccessOf(github.tracker),
+    ticketAccess: ref => {
+      const reads = ticketAccess(ref);
+      return {
+        ...reads,
+        confirmAuthorization: (work, dependencies) => {
+          authorizationReads.push(ticketKey(ref));
+          return reads.confirmAuthorization(work, dependencies);
+        },
+      };
+    },
+    ...(options.readsPerCycle ? { readsPerCycle: options.readsPerCycle } : {}),
     readWorks: () => readWorks(session),
     stopped: () => false,
     cancelled: id => cancelled.push(id),
@@ -111,6 +124,7 @@ async function harness(t: { after(fn: () => Promise<void> | void): void }, optio
     deliveryDesk,
     cycles,
     cancelled,
+    authorizationReads,
     interrupts,
     cmd,
     work: async (id = work_id) => (await readWork(session, id))!,
@@ -306,6 +320,24 @@ test('two complete reads in a row without the label cancel the Work like `factor
   await h.cycles.cycle();
   assert.deepEqual(h.cancelled, [h.work_id], 'a cancelled Work is no longer read');
   assert.equal(((await acceptResume(h.session, h.cmd('resume', 'resume-1'))) as { reason: string }).reason, 'WORK_CANCELLED');
+});
+
+test('a read that finds the Ticket still authorizing the Work writes nothing on it', async t => {
+  const h = await harness(t);
+  const before = await h.session.snapshot(works, h.work_id, BACKGROUND_CONTEXT);
+  await h.cycles.cycle();
+  assert.deepEqual(h.authorizationReads, [ticketKey(ticket(3))]);
+  assert.deepEqual(await h.session.snapshot(works, h.work_id, BACKGROUND_CONTEXT), before);
+});
+
+test('with more Works than reads per pass, the Work read longest ago is read next, also when its reads change nothing', async t => {
+  const h = await harness(t, { readsPerCycle: 1 });
+  await seedPublishedWork(h.session, { number: 4, pr: 43, branch: 'factory/4-own' });
+  h.remote.issues.push(remoteIssue(4));
+  for (let pass = 0; pass < 4; pass++) await h.cycles.cycle();
+  const [first, second] = h.authorizationReads;
+  assert.deepEqual(new Set([first, second]), new Set([ticketKey(ticket(3)), ticketKey(ticket(4))]));
+  assert.deepEqual(h.authorizationReads, [first, second, first, second]);
 });
 
 test('two complete reads in a row that find sub-issues on the Ticket cancel the Work, nothing on GitHub undone, and the Ticket is told once', async t => {

@@ -185,7 +185,7 @@ test('a Work admitted under a label keeps it when the definition gives the repos
   }
   const kept = (await h.list()).works[0]!;
   assert.deepEqual(
-    [kept.work_id, kept.result, kept.authorization.state, kept.authorization.withdrawal],
+    [kept.work_id, kept.result, kept.authorization.state, kept.authorization.withdrawal ?? null],
     [admitted!.work_id, 'open', 'authorized', null],
     'the label recorded at admission still authorizes the Work',
   );

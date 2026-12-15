@@ -719,6 +719,9 @@ export async function recordAuthorization(
   return guardedChange(session, work_id, allOf(inCycle, currentOfTicket), async (work, tx) => {
     const at = new Date().toISOString();
     const change = authorizationChange(work, observed, at);
+    // A read that confirms what the Work already records writes nothing: each write copies the whole Work, on every pass, for every Work.
+    const confirms = change.state === work.authorization.state && !work.authorization.withdrawal && !change.withdrawal;
+    if (confirms && !change.remove.length && !change.events.length) return 'recorded' as const;
     removeImpediments(work, change.remove);
     for (const event of change.events) history(work, event.event, 'controller-cycles', event.detail, at);
     work.authorization = { ...work.authorization, state: change.state, lastObservedAt: at, withdrawal: change.withdrawal };
@@ -902,6 +905,13 @@ export function createCycleDesk(deps: {
   cancelled?(work_id: string): void;
 }) {
   const readsPerCycle = deps.readsPerCycle ?? 8;
+  // The order in which this owner read each Work's Ticket: a read that changes nothing is not written, and the next reads still follow it.
+  // A counter, not an instant: two reads within one millisecond would tie. A Work this owner has not read yet goes first, by its record.
+  const readOrder = new Map<string, number>();
+  let reads = 0;
+  const leastRecentlyRead = (a: WorkRecord, b: WorkRecord) =>
+    (readOrder.get(a.work_id) ?? 0) - (readOrder.get(b.work_id) ?? 0) ||
+    (a.authorization.lastObservedAt ?? '').localeCompare(b.authorization.lastObservedAt ?? '');
   const configured = (repository: string) => deps.access.repositories.find(scope => scope.repository.toLowerCase() === repository.toLowerCase());
   // The label of a cycle that ended leaves its Ticket (a delivery confirmed earlier in the same owner cycle included).
   const labelExit = createLabelExitDesk({ session: deps.session, ticketAccess: deps.ticketAccess, readWorks: deps.readWorks, stopped: deps.stopped });
@@ -923,6 +933,7 @@ export function createCycleDesk(deps: {
   async function observeAuthorization(work: WorkRecord) {
     const observed = await readAuthorization(work);
     if (observed.kind === 'unknown') return;
+    readOrder.set(work.work_id, ++reads);
     if ((await recordAuthorization(deps.session, work.work_id, observed)) === 'cancelled') deps.cancelled?.(work.work_id);
   }
   /** The own pull request as GitHub shows it now: `none` without one, `unread` when no read concluded. */
@@ -1017,9 +1028,7 @@ export function createCycleDesk(deps: {
       await settleRemovalImpediments(all);
       await labelExit.pass().catch(() => {});
       await liftRetiredResumes(all);
-      const tracked = all
-        .filter(work => inCycle(work) && configured(work.repository.repository) && !definitionRemovalImpeded(work))
-        .sort((a, b) => (a.authorization.lastObservedAt ?? '').localeCompare(b.authorization.lastObservedAt ?? ''));
+      const tracked = all.filter(work => inCycle(work) && configured(work.repository.repository) && !definitionRemovalImpeded(work)).sort(leastRecentlyRead);
       for (const work of tracked.slice(0, readsPerCycle)) {
         if (deps.stopped()) return;
         try {
