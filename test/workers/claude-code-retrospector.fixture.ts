@@ -64,7 +64,7 @@ export async function retrospectorAttempt(t: TestContext, options: RetrospectorA
     root,
     skillPack: factorySkillPackIds.at(-1)!,
     profile: attemptProfile('You are the Factory Retrospector of this test.', credentialFile, options.baseUrl),
-    agent: investigationAgentStart('claude-code-retrospector-child.ts', temporary),
+    agent: investigationAgentStart('claude-code-retrospector-child.js', temporary),
   });
   const attempt = `r${randomBytes(4).toString('hex')}-1`;
   const started = await retrospector.start({ attempt });
