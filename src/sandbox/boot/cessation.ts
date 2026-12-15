@@ -12,8 +12,5 @@ export const defaultBootClock: BootClock = Object.freeze({
 
 /** Bounded waits of a boot (observed: Run to SSH usable about 7 s; Terminate to `TERMINATED` 4 to 8 s). One service read per interval. */
 export const bootWaits = Object.freeze({ intervalSeconds: 2, runningSeconds: 120, channelSeconds: 90, cessationSeconds: 120 });
-/**
- * How far past `maxBootSeconds` the service's own deadline of a boot's machine is set, so the machine is deleted even when this host dies
- * before it ends the boot: an orphan costs about one boot at most.
- */
-export const bootDeleteSlackSeconds = 300;
+/** How far past `maxBootSeconds` the service's own deadline of a boot's machine is set (shared with Control, which checks until then). */
+export { bootDeleteSlackSeconds } from '../../contracts/index.js';

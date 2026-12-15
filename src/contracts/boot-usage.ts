@@ -1,4 +1,10 @@
 /**
+ * How far past the maximum duration of a boot the sandbox's service deletes its machine on its own, so the machine is deleted even when
+ * the host dies before it ends the boot (an orphan costs about one boot at most). Control checks an unconfirmed cessation until then.
+ */
+export const bootDeleteSlackSeconds = 300;
+
+/**
  * v2 ticket 14 (V2-32): what a sandbox reports about the boots of one environment, in terms that name no service. Control sums and shows
  * these values; it never computes a duration, a size or a price itself, and there is no monetary value anywhere.
  *
