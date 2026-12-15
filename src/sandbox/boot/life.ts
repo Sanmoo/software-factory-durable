@@ -628,6 +628,22 @@ export async function closeUnansweredStart(
   return true;
 }
 
+/**
+ * The record of a stop without a channel: no final guest evidence. A stop asked again after one that collected keeps the evidence as that
+ * stop left it.
+ */
+function uncollected(record: BootRecord, clock: BootClock): BootRecord {
+  if (record.evidence.collected.some(item => item.label === 'stop')) return record;
+  return {
+    ...record,
+    artifacts: record.artifacts ?? { status: 'lost', at: iso(clock), code: 'CHANNEL_UNAVAILABLE' },
+    evidence: {
+      ...record.evidence,
+      lost: record.evidence.lost ?? 'The channel was never established or access was already withdrawn: no final guest evidence was collected.',
+    },
+  };
+}
+
 const stopReason = (reason: string): BootEndReason => (reason === 'planned-swap' || reason === 'loss' ? reason : 'end');
 
 /**
@@ -690,16 +706,7 @@ export async function stopBoot(
       }),
       artifacts,
     };
-  } else if (!record.evidence.collected.some(item => item.label === 'stop'))
-    // Nothing collected at a stop (a stop asked again after one that collected keeps the evidence as that stop left it).
-    record = {
-      ...record,
-      artifacts: record.artifacts ?? { status: 'lost', at: iso(clock), code: 'CHANNEL_UNAVAILABLE' },
-      evidence: {
-        ...record.evidence,
-        lost: record.evidence.lost ?? 'The channel was never established or access was already withdrawn: no final guest evidence was collected.',
-      },
-    };
+  } else record = uncollected(record, clock);
   // Access is withdrawn by removing the session key and ending the machine; a still-valid token alone opens nothing without the key.
   await rm(identityFile, { force: true });
   await saveRecord(root, adapter, record);
