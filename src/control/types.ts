@@ -1388,8 +1388,8 @@ export type PublicationView = {
   /** Divergences of the own branch (latest last, bounded) and the reconciliation in force. */
   divergences?: DivergenceView[];
   reconciliation?: ReconciliationView | null;
-  /** Ticket 21: the own PR's base observed changed (from the Work's base), until restored. */
-  baseChange?: { from: string; to: string; observedAt: string; pullRequest: number } | null;
+  /** Ticket 21: the own PR's base observed changed (from the Work's base), until restored. `fromAbsent`: `from` is no longer in the repository. */
+  baseChange?: { from: string; to: string; observedAt: string; pullRequest: number; fromAbsent?: true } | null;
   /** GitHub's rebase after the merge of the Base (`baseWork`) adopted as the own pull request's branch and head. */
   baseMerge?: {
     baseWork: string;

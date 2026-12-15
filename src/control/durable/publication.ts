@@ -64,6 +64,35 @@ export const publicationImpediment = 'PUBLICATION_BLOCKED';
 export const guestEffectImpediment = 'GUEST_EFFECT_OUT_OF_SCOPE';
 /** Ticket 21: the own PR's base was changed outside the Factory: no continuation until it is restored. */
 export const baseChangeImpediment = 'BASE_TARGET_CHANGED';
+/** The own PR's base changed outside the Factory: the block, with a next step that follows whether that base is still in the repository. */
+function recordBaseChange(
+  work: WorkRecord,
+  publication: PublicationView,
+  decision: Extract<DiscoveryDecision, { outcome: 'base-changed' }>,
+  observedAt: string,
+  at: string,
+) {
+  publication.state = 'base-changed';
+  const absent = decision.fromAbsent ? { fromAbsent: true as const } : {};
+  publication.baseChange = { from: decision.from, to: decision.to, observedAt, pullRequest: decision.pullRequest.number, ...absent };
+  publication.nextStep = baseChangeStep(work.work_id, decision);
+  const told = work.impediments.find(item => item.code === baseChangeImpediment);
+  if (told) told.nextStep = publication.nextStep;
+  else work.impediments.push(impediment({ code: baseChangeImpediment, scope: 'work', since: at, nextStep: publication.nextStep }));
+}
+/** The next step of that block: restoring the base while its branch exists, never once it is gone from the repository. */
+function baseChangeStep(work_id: string, change: { pullRequest: { number: number }; from: string; to: string; fromAbsent?: true }) {
+  const changed = `The own pull request #${change.pullRequest.number} now targets ${change.to} instead of ${change.from} (changed outside the Factory).`;
+  if (change.fromAbsent)
+    return (
+      `${changed} ${change.from} is no longer in the repository, so that base cannot be restored and nothing continues on ${change.to}: the ` +
+      `developer cancels the Work by removing the admission label from the Ticket, or the operator with \`factory cancel ${work_id}\` (then \`factory new\`).`
+    );
+  return (
+    `${changed} Nothing continues until its base is restored to ${change.from} on GitHub (re-read every cycle); a different base needs a ` +
+    'configuration decision of the operator.'
+  );
+}
 /**
  * The developer's `continue` had the remote read again and the read decides nothing either: the Work comes back as one operational recovery
  * (its new verified result is published anew). A block only by an unexpected branch or pull request is corrected on GitHub instead.
@@ -728,13 +757,7 @@ export async function recordDiscovery(
         queueIncorporation(work, publication, publication.divergences.at(-1)!, at, input.executionId);
       } else if (decision.outcome === 'base-changed') {
         if (publication.state !== 'base-changed') history(work, 'publication-base-changed', input.executionId, `${decision.from}->${decision.to}`);
-        publication.state = 'base-changed';
-        publication.baseChange = { from: decision.from, to: decision.to, observedAt: input.observedAt ?? at, pullRequest: decision.pullRequest.number };
-        publication.nextStep =
-          `The own pull request #${decision.pullRequest.number} now targets ${decision.to} instead of ${decision.from} (changed outside the Factory). Nothing ` +
-          `continues until its base is restored to ${decision.from} on GitHub (re-read every cycle); a different base needs a configuration decision of the operator.`;
-        if (!work.impediments.some(item => item.code === baseChangeImpediment))
-          work.impediments.push(impediment({ code: baseChangeImpediment, scope: 'work', since: at, nextStep: publication.nextStep }));
+        recordBaseChange(work, publication, decision, input.observedAt ?? at, at);
       } else if (decision.outcome === 'base-delivered') {
         // The attempt stays in `attempts` and in the history; nothing is requested again against the deleted branch.
         publication.baseDelivered = { head: publication.verified!.head, branch: publication.base, at };

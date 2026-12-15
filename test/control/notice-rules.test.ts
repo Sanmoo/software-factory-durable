@@ -101,6 +101,24 @@ test('a changed pull request base is noticed with restoring it as the act', () =
   );
 });
 
+test('a changed pull request base gone from the repository is noticed with cancelling the Work as the act, never restoring it', () => {
+  const change = { from: 'factory/3-base', to: 'main', pullRequest: 7, fromAbsent: true as const };
+  const [notice] = noticesDue(work({ impediments: [baseChanged], publication: { baseChange: change } }));
+  assert.equal(notice!.key, 'BASE_TARGET_CHANGED:main');
+  assert.equal(
+    notice!.body,
+    [
+      '**Software Factory notice**',
+      '',
+      'The base of pull request #7 was changed from `factory/3-base` to `main` outside the Software Factory, and `factory/3-base` is no longer in the repository; this Work does not continue on another base.',
+      '',
+      'Who resolves it: you, on GitHub.',
+      '',
+      '`factory/3-base` cannot be restored as its base. Remove the label `ready-for-agent` from this issue to cancel this Work.',
+    ].join('\n'),
+  );
+});
+
 test("a Stacked Work whose Base's branch is gone without its merge is noticed once per block, with the four native acts", () => {
   const absent = impediment({ code: 'ORIGIN_BASE_ABSENT', scope: 'work', since: at, nextStep: '' });
   const facts = work({ impediments: [absent], baseAbsent: { branch: 'factory/2-b', base: '#2', since: at } });

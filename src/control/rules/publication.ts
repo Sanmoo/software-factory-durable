@@ -296,8 +296,11 @@ export type DiscoveryDecision =
       /** `lost`: the own head does not preserve `current` (a commit someone else pushed); never linked. */
       kind?: 'change' | 'lost';
     }
-  /** Ticket 21: the linked own PR now targets another base (changed outside the Factory): nothing continues until it is restored. */
-  | { outcome: 'base-changed'; reasons: string[]; pullRequest: CandidateFacts; from: string; to: string; candidates: Summary }
+  /**
+   * Ticket 21: the linked own PR now targets another base (changed outside the Factory): nothing continues until it is restored.
+   * `fromAbsent`: the complete refs snapshot has no branch `from`, so the base cannot be restored.
+   */
+  | { outcome: 'base-changed'; reasons: string[]; pullRequest: CandidateFacts; from: string; to: string; fromAbsent?: true; candidates: Summary }
   /** The attempt left no pull request because the delivery of the Base deleted the branch it targeted: the Repair onto the trunk follows. */
   | { outcome: 'base-delivered'; reasons: string[]; candidates: Summary };
 
@@ -817,6 +820,21 @@ function retargetedOwn<T extends { candidate: CandidateFacts; own: boolean; reas
   if (linked != null) return onlyOtherBase.find(item => item.candidate.pullRequestId === linked);
   return onlyOtherBase.length === 1 && !classified.some(item => item.own) ? onlyOtherBase[0] : undefined;
 }
+/** Whether a complete refs snapshot has no branch `branch`; an unknown one concludes nothing. */
+const branchAbsent = (refs: RefsFacts, branch: string) => refs.state === 'complete' && refs.refs[`refs/heads/${branch}`] === undefined;
+/** The own PR retargeted from the Work's base `from`, which the complete refs snapshot may show is gone from the repository. */
+function baseChanged(from: string, pullRequest: CandidateFacts, refs: RefsFacts, candidates: Summary): DiscoveryDecision {
+  return {
+    outcome: 'base-changed',
+    reasons: [`BASE_TARGET_CHANGED:${from}->${pullRequest.baseRef}`],
+    pullRequest,
+    from,
+    to: pullRequest.baseRef,
+    ...(branchAbsent(refs, from) ? { fromAbsent: true as const } : {}),
+    candidates,
+  };
+}
+
 /**
  * Spec §9.1 recovery: a correlated own publication is linked, never recreated. A publication is requested only from a COMPLETE read, when
  * the verified head was never attempted, with a complete refs snapshot and a base that requires pull requests without App bypass. Several
@@ -868,16 +886,8 @@ export function decideDiscovery(input: {
     base: item.candidate.baseRef,
   }));
   const rebased = retargetedOwn(classified, input.known?.pullRequestId ?? null);
-  if (rebased && rebased.candidate.state === 'open' && !rebased.candidate.merged) {
-    return {
-      outcome: 'base-changed',
-      reasons: [`BASE_TARGET_CHANGED:${expect.base}->${rebased.candidate.baseRef}`],
-      pullRequest: rebased.candidate,
-      from: expect.base,
-      to: rebased.candidate.baseRef,
-      candidates,
-    };
-  }
+  if (rebased && rebased.candidate.state === 'open' && !rebased.candidate.merged)
+    return baseChanged(expect.base, rebased.candidate, observation.refs, candidates);
   const own = classified.filter(item => item.own).map(item => item.candidate);
   // The own PR of another Work of this installation (associated to this Ticket only because someone mentioned it there) is not unknown.
   const sibling = (candidate: CandidateFacts) =>

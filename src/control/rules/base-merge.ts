@@ -25,7 +25,7 @@ export type BaseMergeAdoption = {
 
 type StackedWork = {
   result: string;
-  repository: { base: string };
+  repository: { base: string; repositoryId: number };
   stack?: { base: string } | null;
   publication?: {
     base: string;
@@ -37,14 +37,28 @@ type StackedWork = {
 type BaseWork = {
   work_id: string;
   result: string;
+  repository?: { repositoryId: number };
   publication?: { branch: string } | null;
   delivery?: { merge: { headSha: string; mergeCommitSha: string | null } | null } | null;
 };
 type ObservedPull = { state: 'open' | 'closed' | null; merged: boolean | null; baseRef: string | null; headSha: string | null };
 
+/**
+ * The Work's Base: the one its stack's record names, else (a stack never recorded, as for an own pull request whose link was never
+ * recorded) the only Work Delivered in the same repository whose own branch the publication targets. None, or more than one: no Base.
+ */
+function baseOf(work: StackedWork, bases: readonly BaseWork[]) {
+  const stack = work.stack;
+  if (stack) return bases.find(item => item.work_id === stack.base);
+  const owners = bases.filter(
+    item =>
+      item.result === 'delivered' && item.publication?.branch === work.publication?.base && item.repository?.repositoryId === work.repository.repositoryId,
+  );
+  return owners.length === 1 ? owners[0] : undefined;
+}
 /** The merge of the Work's Base, when that Base is Delivered with a merge commit. */
 function baseMergeOf(work: StackedWork, bases: readonly BaseWork[]) {
-  const base = bases.find(item => item.work_id === work.stack?.base);
+  const base = baseOf(work, bases);
   const merge = base?.result === 'delivered' ? base.delivery?.merge : null;
   return base?.publication && merge?.mergeCommitSha
     ? { base: base.work_id, branch: base.publication.branch, head: merge.headSha, commit: merge.mergeCommitSha }
