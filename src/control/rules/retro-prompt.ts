@@ -2,8 +2,6 @@
 // the Works with the file of their index, the clone the environment mounts, the destinations that are on, the room of investigated Works and
 // the time left.
 
-import { retroIndexListing } from './retro-index.js';
-
 export type RetroPromptWork = { ticket: string; signals: readonly string[]; file: string };
 
 /** The clone of the repository the attempt mounts read-only: where it is, the branch of its base and the commit at its tip. */
@@ -40,4 +38,15 @@ export function retrospectorActivation(input: {
     investigatedWorks: `Up to ${input.investigatedWorks} Works may be investigated; a result that states more is refused.`,
     remainingInvestigationTime: `${Math.max(0, Math.floor(input.remainingMs / 60_000))} minutes`,
   };
+}
+
+/** The activation's list of the Works and where their index is, as the Retrospector reads it. */
+export function retroIndexListing(facts: readonly { ticket: string; file: string; signals: readonly string[] }[], directory: string): string {
+  if (!facts.length) return `No Work was handed to this Retro.\n`;
+  return [
+    `The index of each handed Work is one file under ${directory}:`,
+    '',
+    ...facts.map(work => `- ${work.ticket}: ${directory}/${work.file} (signals: ${work.signals.join(', ') || 'none'})`),
+    '',
+  ].join('\n');
 }

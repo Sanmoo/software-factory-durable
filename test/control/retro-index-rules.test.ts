@@ -102,21 +102,24 @@ test('the index lists each session with its role, Execution, format and the path
 test('the sessions of a Work are asked of every Execution, oldest first, with its copies and the format its Harness recorded', () => {
   const hash = (letter: string) => letter.repeat(64);
   const ref = (executionId: string, boot: string) => `r/${boot}/w-aaaaaa/profile/sessions/${executionId}.jsonl`;
-  const work: RetroSessionWork = {
+  // The rule reads these fields of the record; the rest of an Execution is not its business.
+  const work = {
     work_id: 'w-1',
     previousExecutions: [
       {
         executionId: 'e-1',
+        invocationId: 'i-e-1',
         dispatch: { boot: 'boot-a' },
         end: { session: { ref: ref('e-1', 'boot-a'), sha256: hash('b'), format: 'pi-session-jsonl-v3' } },
       },
       {
         executionId: 'e-2',
+        invocationId: 'i-e-2',
         dispatch: { boot: 'boot-b' },
         end: { session: { ref: ref('e-2', 'boot-b'), sha256: hash('c'), format: 'claude-code-native' } },
       },
     ],
-    execution: { executionId: 'e-3', dispatch: { boot: null }, end: null },
+    execution: { executionId: 'e-3', invocationId: 'i-e-3', dispatch: { boot: null }, end: null },
     retention: {
       sessions: [
         { id: 'session:e-3', role: 'builder', executionId: 'e-3', sha256: hash('a'), state: 'failed', code: 'SESSION_FILE_UNSAFE' },
@@ -140,27 +143,27 @@ test('the sessions of a Work are asked of every Execution, oldest first, with it
         },
       ],
     },
-  };
+  } as unknown as RetroSessionWork;
   assert.deepEqual(retroSessionRequest(work), {
     workId: 'w-1',
     executions: [
       {
         executionId: 'e-1',
-        invocationId: null,
+        invocationId: 'i-e-1',
         boot: 'boot-a',
         builder: { ref: ref('e-1', 'boot-a'), sha256: hash('b'), format: 'pi-session-jsonl-v3' },
         copies: [{ name: 'e-1', role: 'builder', sha256: hash('b'), state: 'preserved', code: null, usage: false }],
       },
       {
         executionId: 'e-2',
-        invocationId: null,
+        invocationId: 'i-e-2',
         boot: 'boot-b',
         builder: { ref: ref('e-2', 'boot-b'), sha256: hash('c'), format: 'claude-code-native' },
         copies: [{ name: 'e-2--rv-0123456789abcdef', role: 'reviewer', sha256: hash('d'), state: 'preserved', code: null, usage: true }],
       },
       {
         executionId: 'e-3',
-        invocationId: null,
+        invocationId: 'i-e-3',
         boot: null,
         builder: null,
         copies: [{ name: 'e-3', role: 'builder', sha256: hash('a'), state: 'failed', code: 'SESSION_FILE_UNSAFE', usage: false }],
@@ -187,8 +190,8 @@ test('the sessions of a Work are asked of every Execution, oldest first, with it
   const old = retroSessionRequest({
     work_id: 'w-2',
     previousExecutions: [],
-    execution: { executionId: 'e-1', end: { session: { ref: ref('e-1', 'boot-a'), sha256: hash('a') } } },
-  });
+    execution: { executionId: 'e-1', invocationId: 'i-e-1', end: { session: { ref: ref('e-1', 'boot-a'), sha256: hash('a') } } },
+  } as unknown as RetroSessionWork);
   assert.deepEqual(old.executions[0]?.builder?.format, 'pi-session-jsonl-v3');
   assert.deepEqual(retroSessionRequest({ work_id: 'w-3', previousExecutions: [], execution: null }), { workId: 'w-3', executions: [] });
 });
