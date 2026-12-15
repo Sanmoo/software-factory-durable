@@ -560,7 +560,7 @@ export {
 export { effectDescriptionLimit, effectTextWithheld, type ChannelDropOutcome, type ChannelReport, type IndeterminateEffect } from './channel-report.js';
 export { lostMarkerPattern, lostMarkerPrefix, lostMarkerRef } from './loss-marker.js';
 export { workIdPattern } from './work-id.js';
-export { builderToolNames, editOffered } from './builder-tools.js';
+export { bashCommandMaxLength, builderToolNames, editOffered } from './builder-tools.js';
 export {
   visualEvidenceCommand,
   visualEvidenceDirectory,
