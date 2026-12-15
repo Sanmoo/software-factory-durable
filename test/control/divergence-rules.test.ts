@@ -418,8 +418,8 @@ test('AC6: a changed base of the linked own PR blocks until restored; the mere a
   assert.deepEqual([changed.outcome, changed.reasons], ['base-changed', ['BASE_TARGET_CHANGED:main->release']]);
   assert.ok(!('fromAbsent' in changed), 'the expected base is in the repository');
   const observation = observed([own({ baseRef: 'release' })], factory);
-  const without = (refs: Extract<DiscoveryObservation, { kind: 'observed' }>['refs']) => ({ ...observation, refs }) as DiscoveryObservation;
-  const gone = without({ state: 'complete', refs: { [`refs/heads/${branch}`]: factory } });
+  const withRefs = (refs: Extract<DiscoveryObservation, { kind: 'observed' }>['refs']) => ({ ...observation, refs }) as DiscoveryObservation;
+  const gone = withRefs({ state: 'complete', refs: { [`refs/heads/${branch}`]: factory } });
   const absent = decideDiscovery({ expect, attempted: false, previousHeads: [factory], known: known(), observation: gone });
   assert.equal(absent.outcome === 'base-changed' && absent.fromAbsent, true, 'the expected base is gone from the complete refs');
   const unknown = decideDiscovery({
@@ -427,7 +427,7 @@ test('AC6: a changed base of the linked own PR blocks until restored; the mere a
     attempted: false,
     previousHeads: [factory],
     known: known(),
-    observation: without({ state: 'unknown', code: 'X' }),
+    observation: withRefs({ state: 'unknown', code: 'X' }),
   });
   assert.ok(!('fromAbsent' in unknown), 'refs not read: nothing is concluded of the base');
   assert.equal(

@@ -435,7 +435,8 @@ test("without the stack's record, the own pull request GitHub moved to the trunk
     delivery: { merge: { headSha: 'a'.repeat(40), mergeCommitSha: mergeCommit } },
   } as unknown as WorkRecord;
   const baseChange = { from: baseBranch, to: 'main', observedAt: 'x', pullRequest: 4 };
-  // The record as the window of #1047 left it (no link, no stack), and as the discovery of #1053 left it before this: blocked on the trunk.
+  // The record without a link nor a stack: still awaiting the discovery, blocked by the read that took the pull request for an unknown one,
+  // or blocked by the base change it was taken for.
   const recorded: Partial<PublicationView>[] = [
     {},
     { state: 'blocked', reasons: ['UNKNOWN_PULL_REQUEST:4'], reevaluation: null },

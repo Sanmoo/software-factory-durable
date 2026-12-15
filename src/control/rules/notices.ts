@@ -85,10 +85,10 @@ function baseChanged(work: NoticeFacts): Told | null {
   const change = work.publication?.baseChange;
   if (!change) return null;
   const changed = `The base of pull request #${change.pullRequest} was changed from ${quoted(change.from)} to ${quoted(change.to)} outside the Software Factory`;
-  // A base gone from the repository cannot be restored: the act left is to cancel the Work.
+  // A base gone from the repository cannot be restored: the act left is to cancel the Work, told even after an ask to restore it.
   if (change.fromAbsent)
     return {
-      reasons: [change.to],
+      reasons: [change.to, 'FROM_ABSENT'],
       happened: [`${changed}, and ${quoted(change.from)} is no longer in the repository; this Work does not continue on another base.`],
       act: `${quoted(change.from)} cannot be restored as its base. ${cancelling(work, 'Remove')}`,
     };

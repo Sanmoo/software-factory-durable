@@ -104,7 +104,7 @@ test('a changed pull request base is noticed with restoring it as the act', () =
 test('a changed pull request base gone from the repository is noticed with cancelling the Work as the act, never restoring it', () => {
   const change = { from: 'factory/3-base', to: 'main', pullRequest: 7, fromAbsent: true as const };
   const [notice] = noticesDue(work({ impediments: [baseChanged], publication: { baseChange: change } }));
-  assert.equal(notice!.key, 'BASE_TARGET_CHANGED:main');
+  assert.equal(notice!.key, 'BASE_TARGET_CHANGED:main:FROM_ABSENT', 'another Notice than the one that asked to restore it');
   assert.equal(
     notice!.body,
     [

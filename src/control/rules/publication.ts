@@ -297,7 +297,7 @@ export type DiscoveryDecision =
       kind?: 'change' | 'lost';
     }
   /**
-   * Ticket 21: the linked own PR now targets another base (changed outside the Factory): nothing continues until it is restored.
+   * The linked own PR now targets another base (changed outside the Factory): nothing continues until it is restored.
    * `fromAbsent`: the complete refs snapshot has no branch `from`, so the base cannot be restored.
    */
   | { outcome: 'base-changed'; reasons: string[]; pullRequest: CandidateFacts; from: string; to: string; fromAbsent?: true; candidates: Summary }
