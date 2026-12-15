@@ -3147,7 +3147,7 @@ test('a whole stack merged at once delivers every Work of it, whatever order the
     ['satisfied', []],
     'the Dependency on the top of the delivered stack is satisfied',
   );
-  // #4 then runs and may be held by its own publication (this harness pins no Factory App); only a Dependency hold matters here.
+  // #4 then runs and may be held by its own publication (this engineering harness pins no Factory App); only a Dependency hold matters here.
   assert.deepEqual(
     after[4]!.impediments.map(item => item.code).filter(code => (dependencyImpedimentCodes as readonly string[]).includes(code)),
     [],
