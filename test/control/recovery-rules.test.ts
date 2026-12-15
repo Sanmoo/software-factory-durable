@@ -535,6 +535,8 @@ test('every transient interruption, also behind a stop phase, is recovered throu
     'BOOT_SWAP_SESSION_NOT_PRESERVED',
     'BOOT_SWAP_ORIGIN_NOT_CONTINUOUS',
     'BOOT_SWAP_START_REFUSED',
+    // A swap whose gate accepted and whose old boot's cessation was only confirmed later: the work is on origin.
+    'BOOT_SWAP_CESSATION_UNCONFIRMED',
     'STOP_WORKER_INTERRUPTED',
   ]) {
     assert.deepEqual(classifyInterruption(code), { kind: 'recoverable' }, code);

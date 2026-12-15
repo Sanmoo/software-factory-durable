@@ -77,10 +77,20 @@ async function installation(t: TestContext, options: Installation = {}) {
       await new Promise(resolve => setImmediate(resolve));
     },
   };
+  /** How many deletes of a Sandbox Lizard answers next with a failure (deleting nothing). */
+  let failedDeletes = 0;
+  const service: typeof fake.service = input => {
+    const lizard = fake.service(input);
+    return {
+      ...lizard,
+      deleteSandbox: id =>
+        failedDeletes-- > 0 ? Promise.resolve({ ok: false, failure: { kind: 'unreachable', detail: 'connect ECONNRESET' } }) : lizard.deleteSandbox(id),
+    };
+  };
   const sandbox = createSandbox({
     root,
     adapter: 'lizard',
-    lizardService: fake.service,
+    lizardService: service,
     lizardAgent: testGuestAgentSource,
     lizardTransport: guests.transport,
     lizardBootClock: clock,
@@ -104,7 +114,10 @@ async function installation(t: TestContext, options: Installation = {}) {
       .filter(call => call.operation === 'run' && (call.input as { sandboxId: string }).sandboxId === sandboxId)
       .map(call => (call.input as { argv: string[] }).argv);
   const sandboxOf = (boot: BootRef) => fake.account.sandboxes.find(item => item.metadata['software-factory-boot'] === boot)!;
-  return { root, fake, guests, clock, sandbox, environment, start, created, calls, argvOf, sandboxOf };
+  const failDeletes = (count: number) => {
+    failedDeletes = count;
+  };
+  return { root, fake, guests, clock, sandbox, environment, start, created, calls, argvOf, sandboxOf, failDeletes };
 }
 
 const bootOf = (result: { boot?: BootRef }) => result.boot!;
@@ -217,6 +230,43 @@ test('Stop collects the evidence over the channel, kills the Sandbox and confirm
   });
   assert.deepEqual(await sandbox.channelReport({ environment, boot }), { indeterminateEffects: [], unrecoverable: null });
   assert.ok(fake.calls.some(call => call.operation === 'deleteSandbox'));
+});
+
+test('a delete Lizard answers with a failure is asked again within the wait of the cessation, which only a read of the Sandbox gone confirms', async t => {
+  const { fake, sandbox, environment, start, sandboxOf, failDeletes } = await installation(t);
+  const boot = bootOf((await start()) as { boot: BootRef });
+  fake.calls.length = 0;
+  failDeletes(2);
+  assert.deepEqual(await sandbox.stop({ environment, boot, reason: 'planned-swap' }), {
+    status: 'success',
+    cessationConfirmed: true,
+    termination: 'unconfirmed',
+    guestFinalization: 'unavailable',
+  });
+  assert.equal(sandboxOf(boot).state, 'deleted');
+  // The two failed deletes never reached the account; the third one deleted it, and a read said it is gone.
+  assert.equal(fake.calls.filter(call => call.operation === 'deleteSandbox').length, 1);
+  assert.equal(fake.calls.at(-1)?.operation, 'sandbox');
+});
+
+test('a delete that keeps failing never confirms the cessation: the Sandbox still runs, the stop says so, and a stop asked again keeps the evidence', async t => {
+  const { sandbox, environment, start, sandboxOf, failDeletes } = await installation(t);
+  const boot = bootOf((await start()) as { boot: BootRef });
+  failDeletes(Number.POSITIVE_INFINITY);
+  assert.deepEqual(await sandbox.stop({ environment, boot, reason: 'planned-swap' }), {
+    status: 'indeterminate',
+    code: 'CESSATION_NOT_CONFIRMED',
+    cessationConfirmed: false,
+  });
+  assert.equal(sandboxOf(boot).state, 'running');
+  // The stop asked again once Lizard deletes: confirmed, and the evidence the first stop collected stays as it left it.
+  failDeletes(0);
+  assert.equal((await sandbox.stop({ environment, boot, reason: 'planned-swap' })).cessationConfirmed, true);
+  const record = (await sandbox.bootRecord({ environment, boot }))!;
+  assert.deepEqual(
+    [record.phase, record.end?.reason, record.evidence.collected.map(item => item.label), record.evidence.lost],
+    ['ended', 'planned-swap', ['start', 'stop'], null],
+  );
 });
 
 test('the access token is read from Lizard for every connection and no host record keeps it', async t => {

@@ -2680,6 +2680,13 @@ function conductorOf(deps: ConductorDependencies) {
       preservation: async () => (await readWork(session, work.work_id))?.preservation ?? null,
       unwatch: () => state.environmentWatch.abort(),
       hold: (code, nextStep, detail) => hold(code, nextStep, false, detail),
+      settleHeld: basis =>
+        settleConfirmedHold({ session, work, execution, reconcile }, 'planned-swap', {
+          result: 'confirmed',
+          basis,
+          environment: state.environment ?? null,
+          boot: state.boot ?? null,
+        }),
       stopTimeout: () => timerStop.abort(),
       recordEnd: async (code, continued) => {
         await recordEnd(session, work.work_id, executionId, 'failure', code, null, elapsed(), continued);

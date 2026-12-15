@@ -93,11 +93,13 @@ const transient = new Set([
   'WORKER_SECRET_SYNC_TIMEOUT',
   'WORKER_SECRET_SYNC_SEND',
   // v2 ticket 09 (V2-13): a planned swap whose gate accepted and whose old boot ceased, but that could not continue in a new boot (the
-  // session was not preserved, `origin` could not be confirmed as continuous, or the new boot was refused). The work is on `origin`: the
-  // Execution ends and a substitute resumes it through the queue. `NO_PROGRESS_BETWEEN_BOOTS` (V2-14) is NOT here: it blocks.
+  // session was not preserved, `origin` could not be confirmed as continuous, the new boot was refused, or the cessation was only
+  // confirmed after the swap was held). The work is on `origin`: the Execution ends and a substitute resumes it through the queue.
+  // `NO_PROGRESS_BETWEEN_BOOTS` (V2-14) is NOT here: it blocks.
   'BOOT_SWAP_SESSION_NOT_PRESERVED',
   'BOOT_SWAP_ORIGIN_NOT_CONTINUOUS',
   'BOOT_SWAP_START_REFUSED',
+  'BOOT_SWAP_CESSATION_UNCONFIRMED',
 ]);
 /** A code without the dispatch phase prefix that may wrap it. */
 const bareCode = (code: string) => {
