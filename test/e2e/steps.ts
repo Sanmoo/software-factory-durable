@@ -308,6 +308,21 @@ const ticketGetsFactoryQuestion = (reason: StopReason) => (world: FactoryWorld) 
 // The scenario that narrates the way from a Ticket to a Work Pronto para revisão humana, step by step: a "Dado" that summarizes a state
 // on that way replays exactly its steps up to that state.
 const toReady = [ticket, developerMarksReady, showsExecuting, builderProposes, reviewersFindNothing, builderPublishes, factoryUndrafts, showsReady];
+// The Retro scenario's difficult and delivered Work: a Question answered on the Ticket, with the Repository candidate the Retro proposes.
+const deliveredDifficultWork = [
+  ticket,
+  developerMarksReady,
+  builderAsks('Qual banco de dados usar?'),
+  (world: FactoryWorld) => world.answersOnTicket('PostgreSQL', 'developer'),
+  async (world: FactoryWorld) => {
+    await (await world.factory()).agents.builderReceives(world.until.bind(world), 'PostgreSQL');
+    await builderProposes(world);
+  },
+  reviewersFindNothing,
+  builderPublishes,
+  (world: FactoryWorld) => world.developerMerges(),
+  (world: FactoryWorld) => shown(world, 'Entregue', terms.Entregue),
+];
 const toDraftPullRequest = toReady.slice(0, toReady.indexOf(builderPublishes) + 1);
 async function replay(world: FactoryWorld, steps: readonly Step[]) {
   for (const step of steps) await step(world);
@@ -1456,6 +1471,9 @@ Given('uma instalação com o Retrospector no Harness Claude Code', function (th
 });
 Given('um Trabalho em revisão', function (this: FactoryWorld) {
   return replay(this, [...toExecuting, builderProposes]);
+});
+Given('um Trabalho difícil entregue', function (this: FactoryWorld) {
+  return replay(this, deliveredDifficultWork);
 });
 When(
   new RegExp(`^${harnessAgent} esbarra no limite de quota do Harness, com reinício às (\\d\\d):00$`),

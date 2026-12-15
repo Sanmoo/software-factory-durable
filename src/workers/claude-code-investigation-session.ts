@@ -27,11 +27,11 @@ export type ClaudeCodeInvestigationOptions<Host> = Omit<InvestigationSessionOpti
   /** The code an attempt fails with when the binary ended without announcing a session. */
   sessionFailedCode: string;
 };
-export type ClaudeCodeInvestigationResult = InvestigationSessionResult | { status: 'failure'; code: 'WORKER_MODEL_NOT_FOUND' };
+export type ModelNotFound = { status: 'failure'; code: 'WORKER_MODEL_NOT_FOUND' };
+export type ClaudeCodeInvestigationResult = InvestigationSessionResult | ModelNotFound;
 
 /** What the Host knows of the session: whether the Control accepted a result, and how many calls of each tool reached it. */
 type SessionState = { concluded: boolean; toolCalls: Record<string, number> };
-type ModelNotFound = { status: 'failure'; code: 'WORKER_MODEL_NOT_FOUND' };
 
 /** The credential of the role's entry, read from its file and registered as the session's first secret; a prompt carrying it is refused. */
 async function registeredCredential(options: { profile: ClaudeCodeProfile; prompt: string }, secrets: string[]) {
