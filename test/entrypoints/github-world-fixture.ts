@@ -283,19 +283,18 @@ export async function githubWorld(
   // Every read-modify-write of world.json (each gh request, and the test's update) runs in turn in the request queue of the world's
   // server, and every write is an atomic rename: otherwise a request that read the world before the test's update and saved after
   // it loses the update (observed: the operator's /factory answer vanished under load and the journey waited forever). App (JWT)
-  // requests only read the world and are issued by the in-process native fixture through spawnSync, so they keep running the
-  // stand-in as a process of their own, outside the queue.
+  // requests only read the world and are issued by the in-process native fixture through spawnSync, which stops the event loop of
+  // the test that may be holding a turn: the server answers them at once, outside the queue.
   const standIn = join(root, 'gh-world-stand-in');
   const socket = join(root, 'gh.sock');
   // The suite issues thousands of gh requests, and a node process per request was most of the composed journeys' time: gh only
   // forwards its arguments, environment (less the shell's own PWD, OLDPWD and SHLVL, which the stand-in would refuse) and input
-  // to the world's server, then prints the stand-in's output and exits with its code.
-  const node = JSON.stringify(process.execPath);
+  // to the world's server, then prints the stand-in's output and exits with its code. An App request carries its body on stdin
+  // without naming it in the arguments.
   await writeFile(
     executable,
     `#!/bin/sh
-if [ "$NATIVE_FIXTURE" = 1 ]; then exec /usr/bin/env -u PWD -u OLDPWD -u SHLVL ${node} ${JSON.stringify(standIn)} "$@"; fi
-input=false; for argument; do [ "$argument" = --input ] && input=true; done
+input=false; [ "$NATIVE_FIXTURE" = 1 ] && input=true; for argument; do [ "$argument" = --input ] && input=true; done
 response=$({ printf '%s\\0' "$#" "$@"; /usr/bin/env -0 -u PWD -u OLDPWD -u SHLVL -u _; printf '\\0'; if $input; then cat; fi; } |
   /usr/bin/curl --silent --unix-socket ${JSON.stringify(socket)} --data-binary @- http://gh-world/) || exit 2
 output=\${response#*"
@@ -776,13 +775,10 @@ exit "\${response%%"
   process.stdout.write('HTTP/2.0 ' + status + ' Test\\r\\nx-github-api-version-selected: 2026-03-10\\r\\n' + headers + '\\r\\n' + (raw ?? JSON.stringify(body)));
   process.exit(status >= 200 && status < 300 && !graphqlErrors ? 0 : 1);
   `;
-  // The one implementation of the world's answers: a function of the (possibly forwarded) process. The stand-in executable runs it
-  // on its own process, the server and the in-process port on a forwarded one.
+  // The one implementation of the world's answers: a function of the forwarded process (the request's argv, env, input, output and
+  // exit code), run by the server and by the in-process port. `standIn` is only the name it sees as its own executable.
   const responder = join(root, 'gh-world-responder.mjs');
   await writeFile(responder, `${standInImports}\nexport const standIn = async process => {\n${standInBody}\n};\n`);
-  await writeFile(standIn, `#!${process.execPath}\nimport { standIn } from ${JSON.stringify(pathToFileURL(responder).href)};\nawait standIn(process);\n`, {
-    mode: 0o700,
-  });
   const preload = join(root, 'native-fixture.mjs');
   await writeFile(
     preload,
@@ -873,7 +869,8 @@ createServer((request, response) => {
     let stdout = '';
     const forwardedProcess = { argv: [process.execPath, ${JSON.stringify(standIn)}, ...argv], env, pid: process.pid, stdin: [input], stdout: { write: text => { stdout += text; } }, exit: code => { throw new Exit(code); } };
     // An uncaught error answers 1, as a node process exits.
-    void serialized(() => standIn(forwardedProcess).then(() => 0, error => (error instanceof Exit ? error.code : 1))).then(code => response.end(code + '\\n' + stdout + '.'));
+    const answer = () => standIn(forwardedProcess).then(() => 0, error => (error instanceof Exit ? error.code : 1));
+    void (env.NATIVE_FIXTURE === '1' ? answer() : serialized(answer)).then(code => response.end(code + '\\n' + stdout + '.'));
   });
 }).listen(${JSON.stringify(socket)}, () => process.stdout.write('listening\\n'));
 process.stdin.on('end', () => process.exit(0)).resume();
