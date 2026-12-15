@@ -1220,7 +1220,7 @@ const endEnvironmentEnded: PhaseEnding = async (state, ports) => {
   const { session, work, execution } = ports;
   const observed = state.environmentEnd as { reason: string | null; terminatedAt: string | null } | null;
   await activitySettled(state, ports);
-  // #1048: the boot's own clock ended it, and the service deletes the environment only later: the Factory's one check, with its
+  // The boot's own clock ended it, and the service deletes the environment only later: the Factory's one check, with its
   // checkpoint, runs while the Builder's grant is in force. An end the service observed left nothing to check.
   if (observed?.reason === bootDurationReached) await ports.checkBeforeStop('the boot reached its maximum duration').catch(() => {});
   await state.lifecycle?.withdraw('ended', { notifyWorker: false }).catch(() => {});
@@ -1922,7 +1922,7 @@ function conductorOf(deps: ConductorDependencies) {
       }).catch(() => 'stale' as const);
     };
     /**
-     * #1048: a handoff that arrives once the working Builder was asked to yield opens no round, since the boot may end before the round
+     * A handoff that arrives once the working Builder was asked to yield opens no round, since the boot may end before the round
      * does. Nothing is recorded, so the number stays free: the Builder resumes only to yield and hands off again in the new boot. The
      * Host's closing capture still opens its round.
      */
@@ -2754,7 +2754,7 @@ function conductorOf(deps: ConductorDependencies) {
       wait,
       elapsed,
       reviewRound: (builder, event, first) =>
-        bootClock.swapAsked && !event.closing
+        bootClock.yieldConfirmed && !event.closing
           ? deferRound(builder, event)
           : reviewRound(
               work,

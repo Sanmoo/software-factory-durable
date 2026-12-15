@@ -99,7 +99,7 @@ export type Script =
       /** What the Builder declares about the round's findings with its handoff (default: none). */
       treatments?: FindingTreatment[];
       /**
-       * #1048: a `boot-swap` directive is taken, and the Builder yields at its next step once a directive resumes it (never while
+       * A `boot-swap` directive is taken, and the Builder yields at its next step once a directive resumes it (never while
        * suspended for review), as its Host does.
        */
       swaps?: true;
