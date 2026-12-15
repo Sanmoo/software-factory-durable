@@ -9,6 +9,7 @@ import { openStore } from '../../src/control/durable/store.js';
 import { works, type WorkRecord } from '../../src/control/durable/work-record.js';
 import { baseHeadOf } from '../../src/control/durable/repair.js';
 import { repairSection, repeatedImpediment } from '../../src/control/rules/repair.js';
+import { dependencyImpedimentCodes } from '../../src/control/rules/dependencies.js';
 import type { PullRequestObservation } from '../../src/code-repository/index.js';
 import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context';
 import type { GitHubConsumption } from '../../src/contracts/index.js';
@@ -3156,9 +3157,11 @@ test('a whole stack merged at once delivers every Work of it, whatever order the
     ['satisfied', []],
     'the Dependency on the top of the delivered stack is satisfied',
   );
+  // #4 then runs and may be held by its own publication (this harness pins no Factory App); only a Dependency hold matters here.
   assert.deepEqual(
-    after[4]!.impediments.map(item => item.code),
+    after[4]!.impediments.map(item => item.code).filter(code => (dependencyImpedimentCodes as readonly string[]).includes(code)),
     [],
+    'no Dependency holds the Work above the delivered stack',
   );
 });
 
