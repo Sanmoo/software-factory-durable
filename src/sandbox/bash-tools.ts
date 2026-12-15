@@ -1,16 +1,24 @@
 import { z } from 'zod';
 import { commandLifetime, profileQualified, referenceSchema, type ReadBinding, type GuestOwner, type ToolContext, type ReadResult } from './tool-binding.js';
 import { boundStreamCopyTools } from './write-tools.js';
-import { factoryCommitIdentity } from '../contracts/index.js';
+import { bashCommandMaxLength, factoryCommitIdentity } from '../contracts/index.js';
 
 // Match the native local backend's timer range; no invented global deadline.
 export const bashTimeout = z.number().finite().positive().max(2147483.647);
 const callId = z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$/);
 export const bashCallSchema = z.union([
-  z.strictObject({ name: z.literal('bash'), command: z.string().max(16384), timeout: bashTimeout.optional(), callId }),
+  z.strictObject({ name: z.literal('bash'), command: z.string().max(bashCommandMaxLength), timeout: bashTimeout.optional(), callId }),
   z.strictObject({ name: z.literal('bash'), operation: z.literal('copy-output'), reference: referenceSchema, callId }),
 ]);
 export type BashCall = z.infer<typeof bashCallSchema>;
+/**
+ * The code of a call the schema refused: a `bash` command over the limit has its own (#1050), so the tool tells the model what to do
+ * instead of a generic invalid call.
+ */
+export function invalidCallCode(call: unknown): 'BASH_COMMAND_TOO_LONG' | 'INVALID_TOOL_CALL' {
+  const { name, command } = (call ?? {}) as { name?: unknown; command?: unknown };
+  return name === 'bash' && typeof command === 'string' && command.length > bashCommandMaxLength ? 'BASH_COMMAND_TOO_LONG' : 'INVALID_TOOL_CALL';
+}
 const safeCount = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER);
 export const bashProgressSchema = z.strictObject({
   context: z.record(z.string(), z.string()),

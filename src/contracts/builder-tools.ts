@@ -24,6 +24,8 @@ export function builderToolNames(policies: {
     ...(policies.ticket ? ['read_ticket'] : []),
   ].sort();
 }
+/** The longest `bash` command, in string length: the Sandbox's call schema and the refusal of a longer one (`BASH_COMMAND_TOO_LONG`). */
+export const bashCommandMaxLength = 16384;
 /** A session is offered the native Edit only as a Builder with a Host edit source bound; a reviewer never is, whatever the bound. */
 export function editOffered(role: string, editSourceMaxBytes: number | undefined): boolean {
   return role === 'builder' && editSourceMaxBytes !== undefined;

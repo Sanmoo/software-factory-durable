@@ -3,7 +3,7 @@ import type { BashOperations, ToolDefinition } from '#factory-pi';
 import { createBashTool } from '#factory-pi-core/tools/bash.js';
 import { z } from 'zod';
 import type { ToolContext, ToolProjection, ReadResult } from '../sandbox/index.js';
-import type { InterruptionCause } from '../contracts/index.js';
+import { bashCommandMaxLength, type InterruptionCause } from '../contracts/index.js';
 
 const count = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER);
 const copyReply = z.strictObject({
@@ -84,17 +84,26 @@ function guestPresentation(result: Awaited<ReturnType<ReturnType<typeof createBa
 
 /** The command outlived its timeout and the Sandbox confirmed the end of its process group: an error of this call only. */
 const timeoutTerminated = 'BASH_TIMEOUT_TERMINATED';
+/** The command is longer than the limit and was refused before anything ran (#1050): an error of this call only. */
+const commandTooLong = 'BASH_COMMAND_TOO_LONG';
 /**
  * The error the native tool receives for a failure that ends only its call (the invocation stays valid), or none: an indeterminate result
- * (v2 ticket 11: the channel dropped and the Sandbox ended the command), or a command ended for its timeout, which the native tool
- * presents with its partial output.
+ * (v2 ticket 11: the channel dropped and the Sandbox ended the command), a command ended for its timeout, which the native tool
+ * presents with its partial output, or a command over the length limit, refused before anything ran.
  */
 function containedFailure(code: string, timeout: number | undefined): Error | undefined {
   if (code === timeoutTerminated) return new Error(`timeout:${timeout}`);
-  return isIndeterminateResult(code) ? new Error(code) : undefined;
+  return code === commandTooLong || isIndeterminateResult(code) ? new Error(code) : undefined;
 }
 /** What the model reads for a contained failure. `native` is the native tool's error: for a timeout, the partial output and the timeout. */
-function containedFailureText(code: string, native: Error, elapsedMs: number): string {
+function containedFailureText(code: string, native: Error, elapsedMs: number, command: string): string {
+  // The write tool is no way out: its content limit is lower than this one.
+  if (code === commandTooLong)
+    return (
+      `${commandTooLong}: this command has ${command.length} characters, over the limit of ${bashCommandMaxLength}; nothing ran and the session goes on. ` +
+      "Split the content and write the file in parts: `cat > file <<'EOF'` in the first call, `cat >> file <<'EOF'` in the next ones. " +
+      "Write a large script (`python3 - <<'PY'`) to a file the same way, then run that file."
+    );
   if (code !== timeoutTerminated) return indeterminateResultText(code);
   return `${native.message}; it ran ${(elapsedMs / 1000).toFixed(1)} s and was ended with everything it started, except processes isolated with setsid. The session goes on.`;
 }
@@ -263,7 +272,8 @@ export function builderBash(
     label: 'bash',
     executionMode: 'sequential',
     description:
-      'Run Bash in the bound Builder guest with a fixed environment (no inherited variable; PATH, HOME=/workspace/home kept between commands) and fixed /workspace cwd. UTF-8 text only; binary output unsupported. With explicit Host policy, completed native-truncated output is copied to a generated guest artifact; otherwise fullOutputPath is protected host metadata, not a guest path. With that policy, native Read is confined to copies published by this invocation. A command that leaves a process in the background may keep the call open after its own main process ends, because that process holds the command output: redirect the background process output to a file, or the call runs until its timeout. A command that outlives its timeout is ended with everything it started, except processes isolated with setsid, and answers an error; the session goes on. If the sandbox cannot confirm that end, the session ends. An abort does not prove physical cessation.',
+      'Run Bash in the bound Builder guest with a fixed environment (no inherited variable; PATH, HOME=/workspace/home kept between commands) and fixed /workspace cwd. UTF-8 text only; binary output unsupported. With explicit Host policy, completed native-truncated output is copied to a generated guest artifact; otherwise fullOutputPath is protected host metadata, not a guest path. With that policy, native Read is confined to copies published by this invocation. A command that leaves a process in the background may keep the call open after its own main process ends, because that process holds the command output: redirect the background process output to a file, or the call runs until its timeout. A command that outlives its timeout is ended with everything it started, except processes isolated with setsid, and answers an error; the session goes on. If the sandbox cannot confirm that end, the session ends. An abort does not prove physical cessation. ' +
+      `A command longer than ${bashCommandMaxLength} characters is refused before it runs: write a large file in parts.`,
     parameters: definition.parameters,
     ...(definition.outputSchema === undefined ? {} : { outputSchema: definition.outputSchema }),
     async execute(callId, args, signal, onUpdate) {
@@ -325,7 +335,7 @@ export function builderBash(
         return withCapNotice(presented, cut);
       } catch (error) {
         if (containedCode !== undefined && !failed && !signal?.aborted) {
-          throw new Error(containedFailureText(containedCode, hostlessError(error as Error, watch.truncated), performance.now() - startedAt));
+          throw new Error(containedFailureText(containedCode, hostlessError(error as Error, watch.truncated), performance.now() - startedAt, input.command));
         }
         // critical() aborts the session signal, so an OUTSIDE abort is read before it (ticket 60).
         const aborted = signal?.aborted === true;

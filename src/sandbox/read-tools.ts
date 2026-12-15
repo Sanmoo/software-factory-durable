@@ -9,7 +9,7 @@ import {
   type McpCopyCall,
   type WriteCall,
 } from './write-tools.js';
-import { boundBashTools, bashCallSchema, bashProgressSchema, type BashCall, type BashProgress } from './bash-tools.js';
+import { boundBashTools, bashCallSchema, bashProgressSchema, invalidCallCode, type BashCall, type BashProgress } from './bash-tools.js';
 import { connect, listen, protocolVersion, type Envelope } from '../protocol/index.js';
 import type { TextOutput, RawOutput } from '../records/index.js';
 import { visualEvidenceDirectory } from '../contracts/index.js';
@@ -643,7 +643,7 @@ export async function connectReadTools(endpoint: string, context: ToolContext) {
       if (closed) return failure('TOOL_CHANNEL_CLOSED');
       if (busy) return failure('TOOL_CALL_IN_PROGRESS');
       const call = callSchema.safeParse(input);
-      if (!call.success) return failure('INVALID_TOOL_CALL');
+      if (!call.success) return failure(invalidCallCode(input));
       busy = true;
       const abort = () => {
         closed = true;

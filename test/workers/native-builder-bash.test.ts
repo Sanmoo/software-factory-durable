@@ -6,6 +6,7 @@ import { createSandbox, type ToolContext, type ToolProjection } from '../../src/
 import { nativeOwner } from '../sandbox/native-owner.fixture.js';
 import { builderBash } from '../../src/workers/bash.js';
 import { allowedPush } from '../../src/workers/push-policy.js';
+import { bashCommandMaxLength } from '../../src/contracts/index.js';
 
 const context: ToolContext = {
   workId: 'bash-work',
@@ -421,4 +422,42 @@ test('the Builder Bash tool refuses a recaptured lease or a ref API write withou
   const none = builderBash(context, sandbox, () => {}, false);
   await assert.rejects(none.execute('c3', { command: allowedPush(policy) }, undefined, undefined, undefined as never), /no push is allowed/);
   assert.deepEqual(sent, []);
+});
+
+// #1050: a command over the limit is refused before the Host sends it, as an error of this call only; the session goes on.
+test('a Bash command over the length limit is refused without reaching the guest or the session; the next call runs', async t => {
+  const commands: string[] = [];
+  const f = await nativeOwner(context, {
+    exec(argv) {
+      commands.push(argv.at(-1)!);
+      return {
+        async *output() {
+          yield { stream: 'stdout' as const, data: Buffer.from('ran\n') };
+        },
+        result: Promise.resolve({ exitCode: 0 }),
+      };
+    },
+  });
+  t.after(() => f.close());
+  let critical = 0;
+  const native = builderBash(context, createSandbox({ adapter: 'lambda', root: f.root, toolEndpoint: f.owner.endpoint }), () => {
+    critical++;
+  });
+  assert.match(native.description, new RegExp(`${bashCommandMaxLength} characters`));
+  const longest = ':'.repeat(bashCommandMaxLength);
+  await native.execute('longest', { command: longest }, undefined, undefined, {} as never);
+  assert.deepEqual(commands, [longest]);
+  await assert.rejects(native.execute('too-long', { command: longest + ':' }, undefined, undefined, {} as never), (error: Error) => {
+    assert.match(error.message, /^BASH_COMMAND_TOO_LONG: /);
+    assert.match(error.message, new RegExp(`${bashCommandMaxLength + 1} characters, over the limit of ${bashCommandMaxLength}`));
+    assert.match(error.message, /cat >> /);
+    assert.doesNotMatch(error.message, /EFFECTS|UNKNOWN|write tool/);
+    return true;
+  });
+  assert.equal(critical, 0);
+  assert.deepEqual(commands, [longest]);
+  const next = await native.execute('next', { command: 'git status' }, undefined, undefined, {} as never);
+  assert.match(JSON.stringify(next.content), /ran/);
+  assert.deepEqual(commands, [longest, 'git status']);
+  assert.equal(critical, 0);
 });
