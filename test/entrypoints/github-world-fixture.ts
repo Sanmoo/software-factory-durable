@@ -367,9 +367,11 @@ exit "\${response%%"
   };
   // A cursor listing (as GitHub pages the push activity) keeps page=1 and moves an opaque after= cursor.
   function page(items, cursor = false) {
-  const size = world.pageSize ?? 100;
+  // The page size the listing asked for (1..100, as GitHub accepts), unless the world pages smaller to exercise paging.
+  const asked = Number(url.searchParams.get('per_page'));
+  if (!Number.isInteger(asked) || asked < 1 || asked > 100) process.exit(15);
+  const size = world.pageSize ?? asked;
   const number = cursor ? Number(url.searchParams.get('after') ?? '0') / size + 1 : Number(url.searchParams.get('page') ?? '1');
-  if (url.searchParams.get('per_page') !== '100') process.exit(15);
   const slice = items.slice((number - 1) * size, number * size);
   if (number * size < items.length) {
     const next = new URL('https://api.github.com/repositories/' + repo.id + rest);

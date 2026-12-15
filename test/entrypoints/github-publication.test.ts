@@ -339,3 +339,67 @@ test('ticket 21: with `compareFrom` discovery reads the comparison of the Factor
   const missing = await repository.findPublication({ repo: worldScope, issueNumbers: [3], knownBranches: [branch], compareFrom: 'e'.repeat(40) });
   assert.ok(missing.kind === 'observed' && missing.comparison?.state === 'unknown', 'a failed comparison is unknown, never an empty difference');
 });
+
+// The pull request listing of a busy repository passes the 2 MiB a `gh` answer may have.
+test('the listing asks the page size the caller gives, follows GitHub next and still refuses paging in the endpoint or a size outside 1..100', async t => {
+  const world = await githubWorld(t, { issues: [], pulls: [1, 2, 3, 4, 5].map(number => pull(number)) });
+  const github = createGitHubAccess({ root: world.root, executable: world.executable, appId: 1, privateKeyFile: 'credentials/app.pem' });
+  const listed = await github.read(worldScope, 'repository-read', session => session.list('/repos/acme/project/pulls?state=all', { perPage: 2 }));
+  assert.ok(listed.ok);
+  assert.equal(listed.value.length, 5);
+  assert.deepEqual(
+    (await world.trace()).filter(entry => entry.endpoint.includes('/pulls')).map(entry => entry.endpoint),
+    [
+      '/repos/acme/project/pulls?state=all&per_page=2&page=1',
+      '/repositories/3/pulls?state=all&per_page=2&page=2',
+      '/repositories/3/pulls?state=all&per_page=2&page=3',
+    ],
+  );
+  for (const [endpoint, perPage] of [
+    ['/repos/acme/project/pulls?state=all&per_page=2', undefined],
+    ['/repos/acme/project/pulls?state=all&page=2', 2],
+    ['/repos/acme/project/pulls?state=all', 0],
+    ['/repos/acme/project/pulls?state=all', 101],
+    ['/repos/acme/project/pulls?state=all', 2.5],
+  ] as const) {
+    const refused = await github.read(worldScope, 'repository-read', session => session.list(endpoint, perPage === undefined ? {} : { perPage }));
+    assert.ok(!refused.ok && refused.code === 'INVALID_ENDPOINT', `${endpoint} ${perPage}`);
+  }
+});
+
+test('findPublication lists the pull requests in small pages; an answer above the gh limit has its own code, a failure without output stays transport', async t => {
+  const world = await githubWorld(t, { issues: [issue(3)], pulls: [pull(4)] });
+  const github = createGitHubAccess({ root: world.root, executable: world.executable, appId: 1, privateKeyFile: 'credentials/app.pem' });
+  const repository = createCodeRepository({ github });
+  assert.equal((await repository.findPublication({ repo: worldScope, issueNumbers: [3], knownBranches: [] })).kind, 'observed');
+  assert.ok((await world.trace()).some(entry => entry.endpoint === '/repos/acme/project/pulls?state=all&per_page=30&page=1'));
+  await world.update(value => {
+    value.pulls = [pull(4, { body: 'x'.repeat(2.5 * 1024 * 1024) })];
+  });
+  const large = await repository.findPublication({ repo: worldScope, issueNumbers: [3], knownBranches: [] });
+  assert.ok(large.kind === 'unavailable' && large.code === 'GITHUB_RESPONSE_TOO_LARGE', JSON.stringify(large).slice(0, 300));
+  assert.match(large.nextStep, /GitHub answered/);
+  // The fixture prints nothing for an endpoint it does not know: a failure without output.
+  const silent = await github.read(worldScope, 'repository-read', session => session.get('/repos/acme/project/unknown'));
+  assert.ok(!silent.ok && silent.code === 'GITHUB_TRANSPORT_UNAVAILABLE');
+});
+
+test('without association, findPublication reads the known branch tips while the pull request listing fails, and neither the listing nor a timeline', async t => {
+  const world = await githubWorld(t, {
+    issues: [issue(3)],
+    pulls: [pull(4)],
+    refs: { main: 'a'.repeat(40), [branch]: head },
+    faults: { '/pulls': { status: 502 } },
+  });
+  const github = createGitHubAccess({ root: world.root, executable: world.executable, appId: 1, privateKeyFile: 'credentials/app.pem' });
+  const read = await createCodeRepository({ github }).findPublication({
+    repo: worldScope,
+    issueNumbers: [],
+    knownBranches: [branch, 'main'],
+    association: false,
+  });
+  assert.ok(read.kind === 'observed', JSON.stringify(read));
+  assert.deepEqual(read.branches, { [branch]: { state: 'present', sha: head }, main: { state: 'present', sha: 'a'.repeat(40) } });
+  assert.deepEqual([read.issues, read.branchCandidates], [{}, undefined]);
+  assert.ok(!(await world.trace()).some(entry => /\/pulls|\/timeline/.test(entry.endpoint)));
+});

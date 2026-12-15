@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { idleCycles, pollingReserve, readSpacing } from '../../src/control/rules/github-quota.js';
+import { isGitHubWait } from '../../src/control/rules/github-wait.js';
 
 test('a Work whose reads keep ending the same is read again after a growing number of polling cycles, never more than 16 apart', () => {
   // The first read, and the first that repeats, follow at once; then 1, 3, 7 and 15 cycles are skipped.
@@ -40,4 +41,8 @@ test('a read that keeps seeing the same is due after the skipped cycles; somethi
   for (const key of ['b', 'c', 'b', 'c', 'b', 'c']) spacing.read(key, 'same');
   spacing.keepOnly(new Set(['c']));
   assert.deepEqual([spacing.due('b'), spacing.due('c')], [true, false], 'only the kept keys keep their spacing');
+});
+
+test('an answer above the gh limit is not a GitHub wait: the same read gives the same answer', () => {
+  assert.deepEqual(['GITHUB_RATE_LIMITED', 'GITHUB_TRANSPORT_UNAVAILABLE', 'GITHUB_RESPONSE_TOO_LARGE'].map(isGitHubWait), [true, true, false]);
 });

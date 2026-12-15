@@ -23,8 +23,8 @@
     {
       "file": "src/code-repository/index.ts",
       "function": "createCodeRepository > findPublication",
-      "complexity": 18,
-      "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 27. Baixou para 23 com os candidatos por branch e a validação da correlação em `publication-facts.ts`."
+      "complexity": 15,
+      "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 27. Baixou para 23 com os candidatos por branch e a validação da correlação em `publication-facts.ts`. Baixou para 15 com a listagem de PRs e as associações em funções próprias (#1047)."
     },
     {
       "file": "src/code-repository/loss-markers.ts",
@@ -377,8 +377,8 @@
     {
       "file": "src/control/durable/origin-read.ts",
       "function": "readOriginOf",
-      "complexity": 13,
-      "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 13."
+      "complexity": 12,
+      "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 13. Baixou para 12 quando a leitura de origem deixou de correlacionar a issue (#1047)."
     },
     {
       "file": "src/control/durable/polling.ts",

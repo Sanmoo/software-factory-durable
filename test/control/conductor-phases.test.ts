@@ -962,6 +962,25 @@ test('an origin the preparation cannot read releases the Execution before its st
   assert.deepEqual(h.observed, [{ outcome: 'released-before-start', reasons: ['ORIGIN_NOT_READ'] }]);
 });
 
+test('the preparation reads the origin without the pull request listing: a listing above the gh limit does not stop it', async t => {
+  const h = await harness(t);
+  const read = h.access.repository.findPublication.bind(h.access.repository);
+  h.access.repository.findPublication = async correlation =>
+    correlation.association === false
+      ? read(correlation)
+      : {
+          kind: 'unavailable',
+          source: 'github-rest',
+          observedAt: new Date().toISOString(),
+          repository: correlation.repo.repository,
+          completeness: 'incomplete',
+          code: 'GITHUB_RESPONSE_TOO_LARGE',
+          nextStep: 'synthetic',
+        };
+  const opened = await h.open();
+  assert.deepEqual(await opened.prepare(), { kind: 'prepared' });
+});
+
 test('end-cancelled: a cancelled Execution records its end as stopped, then releases its Slot once its boot ceased', async t => {
   // The Execution's timeout clock is armed, and the cancellation stops it instead of waiting for the limit.
   const h = await harness(t, [working], { timeoutSeconds: 600 });
