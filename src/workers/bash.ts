@@ -3,7 +3,7 @@ import type { BashOperations, ToolDefinition } from '#factory-pi';
 import { createBashTool } from '#factory-pi-core/tools/bash.js';
 import { z } from 'zod';
 import type { ToolContext, ToolProjection, ReadResult } from '../sandbox/index.js';
-import { bashCommandMaxLength, type InterruptionCause } from '../contracts/index.js';
+import { bashCommandMaxLength, bashCommandTooLong, type InterruptionCause } from '../contracts/index.js';
 
 const count = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER);
 const copyReply = z.strictObject({
@@ -84,23 +84,21 @@ function guestPresentation(result: Awaited<ReturnType<ReturnType<typeof createBa
 
 /** The command outlived its timeout and the Sandbox confirmed the end of its process group: an error of this call only. */
 const timeoutTerminated = 'BASH_TIMEOUT_TERMINATED';
-/** The command is longer than the limit and was refused before anything ran (#1050): an error of this call only. */
-const commandTooLong = 'BASH_COMMAND_TOO_LONG';
 /**
  * The error the native tool receives for a failure that ends only its call (the invocation stays valid), or none: an indeterminate result
- * (v2 ticket 11: the channel dropped and the Sandbox ended the command), a command ended for its timeout, which the native tool
+ * (the channel dropped and the Sandbox ended the command), a command ended for its timeout, which the native tool
  * presents with its partial output, or a command over the length limit, refused before anything ran.
  */
 function containedFailure(code: string, timeout: number | undefined): Error | undefined {
   if (code === timeoutTerminated) return new Error(`timeout:${timeout}`);
-  return code === commandTooLong || isIndeterminateResult(code) ? new Error(code) : undefined;
+  return code === bashCommandTooLong || isIndeterminateResult(code) ? new Error(code) : undefined;
 }
 /** What the model reads for a contained failure. `native` is the native tool's error: for a timeout, the partial output and the timeout. */
 function containedFailureText(code: string, native: Error, elapsedMs: number, command: string): string {
   // The write tool is no way out: its content limit is lower than this one.
-  if (code === commandTooLong)
+  if (code === bashCommandTooLong)
     return (
-      `${commandTooLong}: this command has ${command.length} characters, over the limit of ${bashCommandMaxLength}; nothing ran and the session goes on. ` +
+      `${bashCommandTooLong}: this command has ${command.length} characters, over the limit of ${bashCommandMaxLength}; nothing ran and the session goes on. ` +
       "Split the content and write the file in parts: `cat > file <<'EOF'` in the first call, `cat >> file <<'EOF'` in the next ones. " +
       "Write a large script (`python3 - <<'PY'`) to a file the same way, then run that file."
     );
