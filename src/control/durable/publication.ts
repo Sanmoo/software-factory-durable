@@ -154,7 +154,11 @@ const readingLimitStep = (reasons: readonly string[]) => {
     : '';
 };
 /** Who corrects a block and how; where a new read may decide differently (another Work's own publication, a corrected marker) the command is named. */
-function blockedNextStep(reasons: readonly string[], work: { workId: string; marker: string }) {
+function blockedNextStep(
+  reasons: readonly string[],
+  work: { workId: string; marker: string; base?: string },
+  candidates: DiscoveryDecision['candidates'] = [],
+) {
   const unfetchable = unfetchableCommits(reasons);
   if (unfetchable.length)
     return (
@@ -167,7 +171,7 @@ function blockedNextStep(reasons: readonly string[], work: { workId: string; mar
       ? ': the developer corrects it on GitHub.'
       : '. Operator must inspect the branch and pull requests on GitHub and decide explicitly.') +
     readingLimitStep(reasons) +
-    reevaluationGuidance(reasons, work)
+    reevaluationGuidance(reasons, work, candidates)
   );
 }
 /** Re-derives, from the current publication, the Impediment of a refused publication without the Work's own PR. */
@@ -679,7 +683,11 @@ export async function recordDiscovery(
       } else if (decision.outcome === 'blocked') {
         if (decision.pullRequest) await link(decision.pullRequest);
         publication.state = 'blocked';
-        publication.nextStep = blockedNextStep(decision.reasons, { workId: work.work_id, marker: publication.marker });
+        publication.nextStep = blockedNextStep(
+          decision.reasons,
+          { workId: work.work_id, marker: publication.marker, base: publication.base },
+          decision.candidates,
+        );
         if (!work.impediments.some(item => item.code === publicationImpediment))
           work.impediments.push(impediment({ code: publicationImpediment, scope: 'work', since: at, nextStep: publication.nextStep }));
         const outOfScope = guestEffectBeyondScope(work, decision.reasons, at);

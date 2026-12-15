@@ -475,6 +475,18 @@ test('only reasons that start with a re-evaluable code are re-evaluable, and the
     ` If pull request #5, #6, #7 is this Work's own publication with a wrong marker, correct the marker line of its body to exactly \`${work.marker}\`; ` +
       `if the changed refs are another Work's own publication and re-evaluate with \`factory reevaluate-publication ${a.workId} --reason <text>\`. Corrected on GitHub, the remote is read again on each pass.`,
   );
+  // Why each unknown pull request was refused, and the marker named only where it is what refused it.
+  const candidate = (number: number, reasons: string[]) => ({ number, url: `u/${number}`, own: false, reasons, base: 'main' });
+  assert.equal(
+    reevaluationGuidance(['UNKNOWN_PULL_REQUEST:5,6'], { ...work, base: 'factory/1-a' }, [
+      candidate(5, ['OTHER_BASE', 'AUTHOR_NOT_FACTORY_APP']),
+      candidate(6, ['MARKER_ABSENT']),
+    ]),
+    " Refused: #5 (OTHER_BASE: targets `main`, the Work's base is `factory/1-a`, AUTHOR_NOT_FACTORY_APP); #6 (MARKER_ABSENT)." +
+      ` If pull request #6 is this Work's own publication with a wrong marker, correct the marker line of its body to exactly \`${work.marker}\`; ` +
+      "if pull request #5 is this Work's own publication, correct on GitHub what refused it and " +
+      `re-evaluate with \`factory reevaluate-publication ${a.workId} --reason <text>\`. Corrected on GitHub, the remote is read again on each pass.`,
+  );
   const blocked = { state: 'blocked', refsBefore: main, verified: null, attempts: [], reconciliation: null, branch: a.branch, discoveries: [] };
   assert.deepEqual(reevaluationEligibility({ ...blocked, reasons: [] } as never), { ok: false, code: 'NOT_REEVALUABLE:NO_REASON' });
   const long = reevaluationEligibility({ ...blocked, reasons: ['X'.repeat(300)] } as never);

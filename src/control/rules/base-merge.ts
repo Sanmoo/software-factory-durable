@@ -27,7 +27,12 @@ type StackedWork = {
   result: string;
   repository: { base: string };
   stack?: { base: string } | null;
-  publication?: { base: string; pullRequest: { headSha: string } | null } | null;
+  publication?: {
+    base: string;
+    pullRequest: { headSha: string } | null;
+    verified?: { head: string } | null;
+    attempts?: readonly { head: string }[];
+  } | null;
 };
 type BaseWork = {
   work_id: string;
@@ -58,15 +63,25 @@ function mergedBase(work: StackedWork, bases: readonly BaseWork[]) {
  */
 export function baseMergeCandidate(work: StackedWork, bases: readonly BaseWork[], pull: ObservedPull): BaseMergeAdoption | null {
   const found = mergedBase(work, bases);
-  const own = work.publication?.pullRequest;
+  const own = publishedHead(work.publication);
   if (!found || !own || pull.state !== 'open' || pull.merged || pull.baseRef !== work.repository.base || !pull.headSha) return null;
   return {
     baseWork: found.base,
     baseHead: found.head,
     mergeCommit: found.commit,
-    from: { branch: work.publication!.base, head: own.headSha },
+    from: { branch: work.publication!.base, head: own },
     to: { branch: work.repository.base, head: pull.headSha },
   };
+}
+
+/**
+ * The head the Factory published its own pull request at: the linked one, else (the read after the creation failed, so no link was
+ * recorded) the verified head whose publication it attempted. Null when it published nothing.
+ */
+export function publishedHead(publication: StackedWork['publication']): string | null {
+  if (publication?.pullRequest) return publication.pullRequest.headSha;
+  const head = publication?.verified?.head;
+  return head && (publication.attempts ?? []).some(item => item.head === head) ? head : null;
 }
 
 /** The reads that verify a candidate: the own commits over the Base's merged head before, over the merge commit after. */

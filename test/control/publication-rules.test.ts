@@ -224,7 +224,7 @@ test('the own PR already at the verified head of a correction with a human reque
   assert.equal(decideDiscovery(preserved).outcome, 'linked', 'without a human request: linked as before');
   assert.deepEqual(decideDiscovery({ ...preserved, feedbackPublication: true }), {
     ...request,
-    candidates: [{ number: 4, url: own().url, own: true, reasons: [] }],
+    candidates: [{ number: 4, url: own().url, own: true, reasons: [], base: 'main' }],
   });
   // An earlier activation of another basis already published this head.
   assert.equal(decideDiscovery({ expect, attempted: true, feedbackPublication: true, observation: observed([own()]) }).outcome, 'absent');
