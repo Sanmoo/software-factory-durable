@@ -190,17 +190,39 @@ export async function buildInProcess(t: TestContext, turns: HarnessTurn[], polic
   );
 }
 
+/** What a doubled attempt reports when it ends; the Triager's and the Retrospector's share this shape. */
+type InvestigationCompletion = Awaited<Awaited<ReturnType<typeof triagerAttempt>>['activation']['completed']>;
+type DoubledAttempt = { bootstrap: string; temporary: string; activation: { completed: Promise<InvestigationCompletion> } };
+const doubledCredential = { credential: { type: 'api-key' as const, value: 'sk-ant-api03-' + 'harness-double' } };
+
+/** One investigation attempt on the doubled Harness: its agent run by import, its completion and what the Harness saw. */
+async function investigationInProcess<Attempt extends DoubledAttempt, Options>(
+  t: TestContext,
+  turns: HarnessTurn[] | ((attempt: Attempt) => HarnessTurn[]),
+  options: Options,
+  make: (t: TestContext, options: Options) => Promise<Attempt>,
+  run: (bootstrap: string, temporary: string) => Promise<void>,
+) {
+  const attempt = await make(t, options);
+  Object.assign(log, { options: [], requests: 0, calls: [] });
+  script.splice(0, script.length, ...(typeof turns === 'function' ? turns(attempt) : turns));
+  await run(attempt.bootstrap, attempt.temporary);
+  return { ...attempt, completion: await attempt.activation.completed, harness: { ...log } };
+}
+
 /** One Triager attempt on the doubled Harness: its agent run by import, its completion and what the Harness saw. */
 export async function triageInProcess(
   t: TestContext,
   turns: HarnessTurn[] | ((attempt: Awaited<ReturnType<typeof triagerAttempt>>) => HarnessTurn[]),
   options: Partial<TriagerAttemptOptions> = {},
 ) {
-  const attempt = await triagerAttempt(t, { credential: { type: 'api-key', value: 'sk-ant-api03-' + 'harness-double' }, ...options });
-  Object.assign(log, { options: [], requests: 0, calls: [] });
-  script.splice(0, script.length, ...(typeof turns === 'function' ? turns(attempt) : turns));
-  await runTriagerAgent(attempt.bootstrap, { signal: new AbortController().signal, shell: async () => attemptShell(attempt.temporary) });
-  return { ...attempt, completion: await attempt.activation.completed, harness: { ...log } };
+  return investigationInProcess<Awaited<ReturnType<typeof triagerAttempt>>, TriagerAttemptOptions>(
+    t,
+    turns,
+    { ...doubledCredential, ...options },
+    triagerAttempt,
+    (bootstrap, temporary) => runTriagerAgent(bootstrap, { signal: new AbortController().signal, shell: async () => attemptShell(temporary) }),
+  );
 }
 
 /** One Retrospector attempt on the doubled Harness: its agent run by import, its completion and what the Harness saw. */
@@ -209,11 +231,13 @@ export async function retrospectorInProcess(
   turns: HarnessTurn[] | ((attempt: Awaited<ReturnType<typeof retrospectorAttempt>>) => HarnessTurn[]),
   options: Partial<RetrospectorAttemptOptions> = {},
 ) {
-  const attempt = await retrospectorAttempt(t, { credential: { type: 'api-key', value: 'sk-ant-api03-' + 'harness-double' }, ...options });
-  Object.assign(log, { options: [], requests: 0, calls: [] });
-  script.splice(0, script.length, ...(typeof turns === 'function' ? turns(attempt) : turns));
-  await runRetrospectorAgent(attempt.bootstrap, { signal: new AbortController().signal, shell: async () => attemptShell(attempt.temporary) });
-  return { ...attempt, completion: await attempt.activation.completed, harness: { ...log } };
+  return investigationInProcess<Awaited<ReturnType<typeof retrospectorAttempt>>, RetrospectorAttemptOptions>(
+    t,
+    turns,
+    { ...doubledCredential, ...options },
+    retrospectorAttempt,
+    (bootstrap, temporary) => runRetrospectorAgent(bootstrap, { signal: new AbortController().signal, shell: async () => attemptShell(temporary) }),
+  );
 }
 
 type Started = Omit<Parameters<typeof startWorker>[2], 'signal'>;
