@@ -591,6 +591,7 @@ export { githubScratchPattern, githubScratchPrefix } from './github-scratch.js';
 export { explainsRef, type ExplainedRef } from './explained-ref.js';
 export { factoryCommitIdentity } from './commit-identity.js';
 export type { BootUsage, BootUsageReport, EnvironmentBuildReport, EnvironmentBuilds } from './boot-usage.js';
+export { bootDeleteSlackSeconds } from './boot-usage.js';
 export type {
   DependencyAccess,
   DependencyObservation,

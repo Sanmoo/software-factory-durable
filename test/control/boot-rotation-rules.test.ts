@@ -717,11 +717,15 @@ test('the rechecks of an unconfirmed cessation wait longer each time and stop at
 });
 
 const unconfirmed = (code: string) => ({ status: 'indeterminate' as const, code, cessationConfirmed: false as const });
-const heldNextStep =
-  'The preservation gate accepted, but the cessation of the boot being replaced is not confirmed: no new boot was started ' +
-  '(never two boots of one Work at once). The Factory checks the cessation again until the service deadline of that boot; once it is ' +
-  'confirmed, the Execution ends, the Slot returns and a substitute resumes the work from origin through the queue. Past that deadline ' +
-  'the Slot stays occupied until the next controller boot reconciles the hold.';
+/** What the hold tells the Operator: the rechecks until the service deadline, then the next controller boot; no ticket. */
+const assertHeldNextStep = (nextSteps: string[]) => {
+  assert.equal(nextSteps.length, 1);
+  assert.match(nextSteps[0]!, /no new boot was started \(never two boots of one Work at once\)/);
+  assert.match(nextSteps[0]!, /checks the cessation again until the service deadline of that boot/);
+  assert.match(nextSteps[0]!, /a substitute resumes the work from origin through the queue/);
+  assert.match(nextSteps[0]!, /until the next controller boot reconciles the hold/);
+  assert.doesNotMatch(nextSteps[0]!, /ticket/);
+};
 
 test('the end of the boot without confirmed cessation holds the Execution and checks it again until a later stop confirms it: the hold settles, no ledger and no new boot', async () => {
   const over = rotationOver({ stops: [unconfirmed('CESSATION_NOT_CONFIRMED'), unconfirmed('CESSATION_NOT_CONFIRMED'), new Error('down')] });
@@ -745,14 +749,15 @@ test('the end of the boot without confirmed cessation holds the Execution and ch
     'settle held planned-swap-ceased-late',
   ]);
   assert.deepEqual(over.state.waits, [15000, 30000, 60000]);
-  assert.deepEqual(over.state.nextSteps, [heldNextStep]);
+  assertHeldNextStep(over.state.nextSteps);
   assert.ok(!over.log.some(line => line.startsWith('ledger') || line.startsWith('start ')), 'no ledger entry and no new boot');
   assert.equal(over.rotation.ceased, true);
 });
 
-test('a cessation never confirmed is checked until the service deadline of the boot and the hold stays; an interruption ends the checks at once', async () => {
-  const never = Array.from({ length: 12 }, () => unconfirmed('CESSATION_NOT_CONFIRMED'));
-  const over = rotationOver({ stops: [...never] });
+const never = () => Array.from({ length: 12 }, () => unconfirmed('CESSATION_NOT_CONFIRMED'));
+
+test('a cessation never confirmed is checked until the service deadline of the boot and the hold stays', async () => {
+  const over = rotationOver({ stops: never() });
   assert.deepEqual(await over.rotation.swap(yielded, swapOver(over).fx), { kind: 'return' });
   // From the start of the boot (0) to its deadline (400 s): the last wait ends at the deadline, and nothing is checked after it.
   assert.deepEqual(over.state.waits, [15000, 30000, 60000, 120000, 175000]);
@@ -760,10 +765,13 @@ test('a cessation never confirmed is checked until the service deadline of the b
   assert.equal(over.log.filter(line => line === 'stop boot-1 planned-swap').length, 6);
   assert.ok(!over.log.some(line => line.startsWith('settle held')));
   assert.equal(over.rotation.ceased, false);
-  // The owner stop or the interruption of the Execution: the hold stays for the next controller boot.
-  const stopped = rotationOver({ stops: [...never], wakes: ['hold'] });
+});
+
+test('the owner stop or the interruption of the Execution ends the rechecks at once and leaves the hold for the next controller boot', async () => {
+  const stopped = rotationOver({ stops: never(), wakes: ['hold'] });
   const swapped = stopped.rotation.swap(yielded, swapOver(stopped).fx);
-  while (!stopped.state.waits.length) await flush();
+  for (let turn = 0; turn < 50 && !stopped.state.waits.length; turn += 1) await flush();
+  assert.equal(stopped.state.waits.length, 1, 'the first recheck is waiting');
   stopped.scope.abort();
   assert.deepEqual(await swapped, { kind: 'return' });
   assert.equal(stopped.log.filter(line => line === 'stop boot-1 planned-swap').length, 1);

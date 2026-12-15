@@ -1,4 +1,4 @@
-import type { BuilderGrant } from '../../contracts/index.js';
+import { bootDeleteSlackSeconds, type BuilderGrant } from '../../contracts/index.js';
 import { impediment } from './impediment-owner.js';
 import { bootNoticeDue, newBootNotice, originContinuity, type OriginComparison } from './boot-notice.js';
 import { gateCorrectionPush, gateRefusedCode } from './preservation.js';
@@ -43,11 +43,6 @@ export function bootSchedule(bootDuration: BootDuration): BootSchedule {
   return { marginAtMs: endAtMs - margin, interruptAtMs: endAtMs - Math.floor(margin / 2), endAtMs };
 }
 
-/**
- * How far past its maximum duration the service deletes the machine of a boot on its own (the Sandbox's `bootDeleteSlackSeconds`, which
- * Control does not import): the deadline of the rechecks of an unconfirmed cessation.
- */
-const bootDeleteSlackMs = 300_000;
 /** The waits between the rechecks of an unconfirmed cessation of a swapped boot: 15 s, 30 s, 60 s, 120 s, then 300 s repeated. */
 const cessationRecheckWaitsMs = [15_000, 30_000, 60_000, 120_000, 300_000] as const;
 /**
@@ -55,7 +50,7 @@ const cessationRecheckWaitsMs = [15_000, 30_000, 60_000, 120_000, 300_000] as co
  * boot (its maximum duration plus the delete slack); null at or past the deadline, when nothing is checked any more.
  */
 export function cessationRecheckWait(attempt: number, sinceBootMs: number, schedule: BootSchedule): number | null {
-  const left = schedule.endAtMs + bootDeleteSlackMs - sinceBootMs;
+  const left = schedule.endAtMs + bootDeleteSlackSeconds * 1000 - sinceBootMs;
   if (left <= 0) return null;
   return Math.min(left, cessationRecheckWaitsMs[Math.min(attempt, cessationRecheckWaitsMs.length - 1)]!);
 }
