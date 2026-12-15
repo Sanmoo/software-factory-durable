@@ -773,7 +773,8 @@ exit "\${response%%"
   }
   appendFileSync(${JSON.stringify(traceFile)}, JSON.stringify(trace) + '\\n');
   process.stdout.write('HTTP/2.0 ' + status + ' Test\\r\\nx-github-api-version-selected: 2026-03-10\\r\\n' + headers + '\\r\\n' + (raw ?? JSON.stringify(body)));
-  process.exit(status >= 200 && status < 300 && !graphqlErrors ? 0 : 1);
+  // The ordinary end leaves the code for the natural end, as a node process does: the throw of an exit here was a quarter of each call.
+  process.exitCode = status >= 200 && status < 300 && !graphqlErrors ? 0 : 1;
   `;
   // The one implementation of the world's answers: a function of the forwarded process (the request's argv, env, input, output and
   // exit code), run by the server and by the in-process port. `standIn` is only the name it sees as its own executable.
@@ -821,13 +822,14 @@ child.on('exit',code=>{process.exitCode=code??1;});
           pid: process.pid,
           stdin: [input ?? ''],
           stdout: { write: (text: string) => void (stdout += text) },
+          exitCode: 0,
           exit: (code: number) => {
             throw new WorldExit(code);
           },
         };
         // An uncaught error answers 1, as a node process exits.
         const code = await respond(forwarded, { readFileSync, appendFileSync, writeFileSync, renameSync }).then(
-          () => 0,
+          () => forwarded.exitCode,
           (error: unknown) => (error instanceof WorldExit ? error.code : 1),
         );
         return { stdout, code };
@@ -867,9 +869,9 @@ createServer((request, response) => {
   request.on('end', () => {
     const { argv, env, input } = forwarded(Buffer.concat(chunks));
     let stdout = '';
-    const forwardedProcess = { argv: [process.execPath, ${JSON.stringify(standIn)}, ...argv], env, pid: process.pid, stdin: [input], stdout: { write: text => { stdout += text; } }, exit: code => { throw new Exit(code); } };
+    const forwardedProcess = { argv: [process.execPath, ${JSON.stringify(standIn)}, ...argv], env, pid: process.pid, stdin: [input], stdout: { write: text => { stdout += text; } }, exitCode: 0, exit: code => { throw new Exit(code); } };
     // An uncaught error answers 1, as a node process exits.
-    const answer = () => standIn(forwardedProcess).then(() => 0, error => (error instanceof Exit ? error.code : 1));
+    const answer = () => standIn(forwardedProcess).then(() => forwardedProcess.exitCode, error => (error instanceof Exit ? error.code : 1));
     void (env.NATIVE_FIXTURE === '1' ? answer() : serialized(answer)).then(code => response.end(code + '\\n' + stdout + '.'));
   });
 }).listen(${JSON.stringify(socket)}, () => process.stdout.write('listening\\n'));
