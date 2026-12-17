@@ -357,8 +357,12 @@ export async function executeSession(options: Options, invocation: Invocation, r
         getSystemPromptSource: () => undefined,
         getAppendSystemPrompt: () => [],
         getAppendSystemPromptSources: () => [],
-        extendResources() {},
-        async reload() {},
+        extendResources() {
+          // The role's resources are fixed by its profile: there is nothing to extend.
+        },
+        async reload() {
+          // The role's resources are fixed by its profile: there is nothing to reload.
+        },
       };
       // Ticket 11: a Builder continuation reopens the owner's copy of the preserved session (same identity/hash, inside THIS profile only).
       // Ticket 13: a later reviewer round continues its earlier session (owner-copied into this profile) when it opens as a /workspace session.
@@ -385,7 +389,9 @@ export async function executeSession(options: Options, invocation: Invocation, r
           manager = SessionManager.create('/workspace', sessions);
         }
       let interrupted = false;
-      let abortSession = () => {};
+      let abortSession = () => {
+        // No session is open yet; the abort is replaced once it is.
+      };
       let inFlight = 0;
       // After the yield no further model request or tool call starts; the abort only ends the SDK loop (like the end after a Question).
       const yieldForSwap = () => {
@@ -519,7 +525,9 @@ export async function executeSession(options: Options, invocation: Invocation, r
         throw new Error(refusal);
       }
       abortSession = () => {
-        void session.abort().catch(() => {});
+        void session.abort().catch(() => {
+          // The session is being interrupted; one that fails to abort ends with the Execution.
+        });
       };
       const abort = () => {
         interrupted = true;

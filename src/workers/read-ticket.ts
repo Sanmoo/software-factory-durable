@@ -26,7 +26,9 @@ export async function recordTicketDocument(records: Pick<Records, 'openOutput'>,
     const done = await output.finish();
     return { reference: done.reference, bytes: done.bytes };
   } catch (error) {
-    await output.abort().catch(() => {});
+    await output.abort().catch(() => {
+      // The error of the copy is the one thrown; an output not aborted is never a finished capture.
+    });
     throw error;
   }
 }

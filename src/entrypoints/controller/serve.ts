@@ -170,7 +170,9 @@ export async function serveControl(endpoint: string, control: Control, runId: st
             result = await control.accept(parsed.data as ControlInput);
           } catch {
             // A failed commit is never a durable receipt; query/retry the SAME identity after recovery.
-            await reply('error', { code: 'PERSISTENCE_UNAVAILABLE', outcome: 'indeterminate' }).catch(() => {});
+            await reply('error', { code: 'PERSISTENCE_UNAVAILABLE', outcome: 'indeterminate' }).catch(() => {
+              // A client that cannot be answered has gone; the failed commit is handled below either way.
+            });
             onPersistenceFailure();
             return;
           }

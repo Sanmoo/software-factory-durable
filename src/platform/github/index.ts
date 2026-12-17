@@ -598,7 +598,9 @@ export function createGitHubAccess(options: { root: string; appId: number; priva
           resolve({ stdout, failed: Boolean(error) });
         },
       );
-      child.stdin?.on('error', () => {});
+      child.stdin?.on('error', () => {
+        // A command that stops reading its input reports itself through its exit, which the callback above answers.
+      });
       child.stdin?.end(input);
     });
   }

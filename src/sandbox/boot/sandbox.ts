@@ -264,7 +264,9 @@ export function createBootSandbox<A extends BootAdapter>({
       } catch {
         return { status: 'unavailable', code: 'PRESERVATION_OBSERVATION_FAILED' };
       } finally {
-        await repositoryFetch.revoke(credential).catch(() => {});
+        await repositoryFetch.revoke(credential).catch(() => {
+          // The fetch credential only reads the repository and expires on its own; the observation is answered either way.
+        });
       }
     },
     /**
@@ -327,7 +329,9 @@ export function createBootSandbox<A extends BootAdapter>({
       for (const [key, owner] of owners)
         if (key.startsWith(`${environment}/`)) {
           owners.delete(key);
-          await owner.close().catch(() => {});
+          await owner.close().catch(() => {
+            // The stop below collects the environment over its own connection whatever the owner's close answered.
+          });
         }
       try {
         return await removeBootEnvironment(boots(), { environment, cleanup });
@@ -341,7 +345,9 @@ export function createBootSandbox<A extends BootAdapter>({
       const owner = owners.get(`${environment}/${boot}`);
       owners.delete(`${environment}/${boot}`);
       // A boot ended as a loss keeps its loss marker holder for the terminate hook.
-      await owner?.close({ keepMarker: reason === 'loss' }).catch(() => {});
+      await owner?.close({ keepMarker: reason === 'loss' }).catch(() => {
+        // The stop below collects the boot over its own connection whatever the owner's close answered.
+      });
       try {
         return await stopBoot(boots(), { environment, boot, reason });
       } catch {
@@ -399,7 +405,10 @@ export function createBootSandbox<A extends BootAdapter>({
       } catch {
         return { status: 'indeterminate', code: 'START_UNAVAILABLE' };
       } finally {
-        if (fetched) await repositoryFetch!.revoke(fetched).catch(() => {});
+        if (fetched)
+          await repositoryFetch!.revoke(fetched).catch(() => {
+            // The fetch credential only reads the repository and expires on its own; the start is answered either way.
+          });
       }
       if (started.status !== 'success' || !bootOwner) return started;
       // The boot is usable only with its owner: the endpoint the workers of this boot connect to, served by this process.

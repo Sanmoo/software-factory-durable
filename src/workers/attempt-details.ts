@@ -57,7 +57,9 @@ export async function readRange(path: string, offset: number, length: number): P
     const { bytesRead } = await file.read(buffer, 0, length, offset);
     return buffer.subarray(0, bytesRead);
   } finally {
-    await file.close().catch(() => {});
+    await file.close().catch(() => {
+      // The read is already answered; a handle that fails to close only ends with the process.
+    });
   }
 }
 

@@ -438,7 +438,9 @@ function boundMutation(options: Options, valid: () => boolean, revoke: () => voi
         cwd: '/',
         stdin: content,
       });
-      void process.result.catch(() => {});
+      void process.result.catch(() => {
+        // Observed at once; the result is read below, after the output.
+      });
       // No guest-controlled error/output reaches SDK, evidence or display.
       for await (const _chunk of process.output()) {
         /* drain bounded transport */

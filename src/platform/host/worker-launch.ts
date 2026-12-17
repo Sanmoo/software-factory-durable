@@ -343,7 +343,9 @@ export async function launchWorker(
   /** Builder ask_user relay: the owner forwards the preserved request to the Control and returns its ACK (spec §5.5). */
   relay?: { question(question: WorkerQuestionRequest): Promise<QuestionRelayAck> },
   /** Ticket 12: the suspended Builder's handoff notice, forwarded by the owner on the host-boot channel. */
-  onHandoff: (event: Record<string, unknown>) => void = () => {},
+  onHandoff: (event: Record<string, unknown>) => void = () => {
+    // A launch without a handoff listener has no one to tell of the notice.
+  },
 ) {
   const request = workerLaunchSchema.parse(input);
   const binding = {
@@ -416,14 +418,19 @@ function superviseWorker(
     startResolve = resolve;
     startReject = reject;
   });
-  // Attach immediately: owner may still be sending its request acknowledgement.
-  void started.catch(() => {});
+  void started.catch(() => {
+    // Attached at once, as the owner may still be sending its acknowledgement; the start is awaited, and its failure answered, by the
+    // launch.
+  });
   let completeResolve!: (value: z.infer<typeof completedSchema>) => void;
   const completed = new Promise<z.infer<typeof completedSchema>>(resolve => {
     completeResolve = resolve;
   });
   const abort = () => {
-    if (child.connected) child.send({ kind: 'abort' }, () => {});
+    if (child.connected)
+      child.send({ kind: 'abort' }, () => {
+        // An abort that cannot be sent finds the worker's channel already closing; its exit settles the launch as uncertain.
+      });
   };
   signal.addEventListener('abort', abort, { once: true });
   let startReference: z.infer<typeof reference> | undefined;

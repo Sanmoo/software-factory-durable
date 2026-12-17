@@ -164,7 +164,15 @@ const hostDirectiveSchema = z.union([abortSchema, deliverSchema, reviewContextRe
 
 /** Pure construction is allowed before durable start; publication is not. The
  * callback is usable by the future OAuth observer, but no producer is activated. */
-export function createSecretPublisher(wire: Wire, input: Context, signal: AbortSignal, timeoutMs = 5000, revoke: () => void = () => {}) {
+export function createSecretPublisher(
+  wire: Wire,
+  input: Context,
+  signal: AbortSignal,
+  timeoutMs = 5000,
+  revoke: () => void = () => {
+    // A publisher without a revocation listener has nothing to withdraw.
+  },
+) {
   const context = Object.freeze(contextSchema.parse(input));
   let ready = false,
     failed = false;
@@ -379,7 +387,9 @@ export function createOwnerSecretReceiver(
       } catch {
         // Closed correlated failure, never the Records/SDK exception or cause.
         try {
-          wire.send!({ kind: 'worker-secret-error', version: 1, id: request.id, context, code: 'SECRET_SYNC_DENIED' }, () => {});
+          wire.send!({ kind: 'worker-secret-error', version: 1, id: request.id, context, code: 'SECRET_SYNC_DENIED' }, () => {
+            // A lost error frame: the failure below ends the secret channel whatever the send answered.
+          });
         } finally {
           fail('register');
         }

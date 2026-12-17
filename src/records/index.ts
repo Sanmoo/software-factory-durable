@@ -87,7 +87,14 @@ async function privateDirectory(path: string, create = false) {
   const info = await lstat(path);
   if (!info.isDirectory() || info.uid !== process.getuid?.() || (info.mode & 0o077) !== 0) throw new RecordsError();
 }
-async function atomicJson(directory: string, name: string, value: unknown, validate = () => {}) {
+async function atomicJson(
+  directory: string,
+  name: string,
+  value: unknown,
+  validate = () => {
+    // A document without its own validation is written as it is.
+  },
+) {
   const temporary = join(directory, `${name}-${randomUUID()}.tmp`);
   const destination = join(directory, name);
   let renamed = false;
@@ -294,7 +301,9 @@ export async function createRecords({ root }: { root: string }) {
     let file: FileHandle | undefined;
     const raw = options?.format === 'raw';
     const revision = registryRevision;
-    let releaseActive = () => {};
+    let releaseActive = () => {
+      // Nothing is held yet; the release is set once the capture takes its place.
+    };
     let maxBytes = 0;
     let preserveBOM = false;
     function validateRegistry() {

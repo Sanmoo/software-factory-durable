@@ -105,7 +105,9 @@ export function serveQuestionRelay(
   const reply = (questionId: string, ack: QuestionRelayAck) => {
     if (wire.connected !== true || !wire.send) return;
     try {
-      wire.send({ kind: 'worker-question-ack', version: 1, context, questionId, ...ack }, () => {});
+      wire.send({ kind: 'worker-question-ack', version: 1, context, questionId, ...ack }, () => {
+        // A lost ACK: the completion repeats the request.
+      });
     } catch {
       /* lost ACK: the completion repeats the request */
     }

@@ -285,7 +285,9 @@ async function requestBuild(input: ImageInput): Promise<PrepareResult | null> {
 
 /** The build ledger is consumption evidence, not a step of Prepare: a line that cannot be written never fails or repeats a build. */
 const ledger = ({ root, key, name, workId, wait }: ImageInput, event: 'requested' | 'created' | 'failed') =>
-  recordLambdaImageBuild(root, { at: new Date(wait.now()).toISOString(), event, key, name, workId }, 'daytona').catch(() => {});
+  recordLambdaImageBuild(root, { at: new Date(wait.now()).toISOString(), event, key, name, workId }, 'daytona').catch(() => {
+    // The ledger is consumption evidence: a line that cannot be written never fails or repeats a build.
+  });
 
 /** When the build of the key was requested; the first sighting is recorded when this host did not request it. */
 async function buildRequestedAt(root: string, key: string, now: number): Promise<number> {
@@ -407,7 +409,9 @@ async function verifyContract({ service, profile, wait, workId, key }: ImageInpu
   try {
     return await doctorReport(service, created.value.id, wait);
   } finally {
-    await service.deleteSandbox(created.value.id).catch(() => {});
+    await service.deleteSandbox(created.value.id).catch(() => {
+      // The verification Sandbox is deleted by Daytona on its own at its deadline.
+    });
   }
 }
 

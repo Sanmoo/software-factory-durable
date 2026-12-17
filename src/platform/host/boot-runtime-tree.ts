@@ -79,7 +79,9 @@ async function readWorkerLaunch(directory: string): Promise<WorkerLaunchRecord |
   } catch {
     return null;
   } finally {
-    await file.close().catch(() => {});
+    await file.close().catch(() => {
+      // The read is already answered; a handle that fails to close only ends with the process.
+    });
   }
 }
 const launchOf = (launch: WorkerLaunchRecord | null, invocation: Invocation) =>

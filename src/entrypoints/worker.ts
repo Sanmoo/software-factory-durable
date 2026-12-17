@@ -30,7 +30,9 @@ const terminate = () => {
   fatal = true;
   lifetime.abort();
   void send({ kind: 'worker-error', code: 'WORKER_PROCESS_FAILED' })
-    .catch(() => {})
+    .catch(() => {
+      // The process exits with status 1 next, and the host reads that exit as the failure of the worker.
+    })
     .finally(() => process.exit(1));
 };
 process.on('uncaughtException', terminate);

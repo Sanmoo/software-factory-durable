@@ -44,7 +44,9 @@ function boundedInput(input: unknown) {
 export function builderEdit(
   context: ToolContext,
   sandbox: ToolProjection,
-  onCritical: () => void = () => {},
+  onCritical: () => void = () => {
+    // A caller without a critical-failure listener has nothing to interrupt.
+  },
   /** The Host's edit source limit, named in the refusal the model sees (the owner enforces it). */
   sourceMaxBytes = 8192,
 ): ToolDefinition {

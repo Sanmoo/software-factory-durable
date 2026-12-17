@@ -14,8 +14,9 @@ export function createServiceHeartbeat(env: NodeJS.ProcessEnv = process.env): Se
   const call = (assignment: 'READY=1' | 'WATCHDOG=1') => {
     try {
       const child = spawn('systemd-notify', [assignment], { stdio: 'ignore', env });
-      // A binary the PATH does not hold and a call that ends badly are both the unit's business, never the controller's.
-      child.on('error', () => {});
+      child.on('error', () => {
+        // A binary the PATH does not hold and a call that ends badly are both the unit's business, never the controller's.
+      });
       child.unref();
     } catch {
       // A spawn that cannot even start changes nothing for the controller.

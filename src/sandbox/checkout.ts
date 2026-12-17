@@ -296,7 +296,9 @@ export function createCheckouts(options: {
   function sequenced<T>(repositoryId: number, mutation: (home: string) => Promise<T>): Promise<T> {
     const previous = chains.get(repositoryId) ?? Promise.resolve();
     const current = previous
-      .catch(() => {})
+      .catch(() => {
+        // The previous mutation answered its own failure to its caller; the chain only keeps the order.
+      })
       .then(async () => {
         await privateDirectory(join(options.root, 'cache'));
         await privateDirectory(join(options.root, 'cache', 'git'));

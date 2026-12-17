@@ -196,8 +196,10 @@ const stepEnd = (action: 'end-call' | 'rerun', result: GuestExecResult): Pick<Re
     ...(outcome === undefined ? {} : { outcome }),
   };
 };
-/** A record that cannot be written changes nothing of the recovery it describes. */
-const noted = (recovery: ChannelRecovery | undefined, step: RecoveryStep) => recovery?.attempted?.(step).catch(() => {}) ?? Promise.resolve();
+const noted = (recovery: ChannelRecovery | undefined, step: RecoveryStep) =>
+  recovery?.attempted?.(step).catch(() => {
+    // A record that cannot be written changes nothing of the recovery it describes.
+  }) ?? Promise.resolve();
 type Dropped = { status: 'dropped'; outcome: ChannelDropOutcome; /** Whether the program can have started in the guest. */ started: boolean };
 
 /**
@@ -358,8 +360,9 @@ export function channelGuestOwner(channel: LambdaChannel, recovery?: ChannelReco
               },
             },
           );
-          // The connection outlives the call when a background process holds the capture; its own result is then never awaited.
-          void sent.catch(() => {});
+          void sent.catch(() => {
+            // The connection outlives the call when a background process holds the capture; its own result is then never awaited.
+          });
           return Promise.race([sent, completion.result]);
         };
         interrupts?.add(interrupt);
@@ -523,7 +526,10 @@ export async function serveBootTools(
         // `unknown` is never cessation: the next interval asks again.
         await condition();
       }
-    })().catch(() => {});
+    })().catch(() => {
+      // The condition answers `unknown` instead of throwing and the timer resolves at the end of the watch: an unexpected rejection
+      // only ends this watch, and the channel recovery still asks the same condition.
+    });
   }
   const recovery: ChannelRecovery = {
     condition,

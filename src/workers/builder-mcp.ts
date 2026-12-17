@@ -29,7 +29,9 @@ async function copyMcpResult(options: Options, context: ToolContext, captureCont
       for (let offset = 0; offset < bytes.length; offset += 65536) await output.write(bytes.subarray(offset, offset + 65536));
       capture = await output.finish();
     } catch (error) {
-      await output.abort().catch(() => {});
+      await output.abort().catch(() => {
+        // The error of the copy is the one thrown; an output not aborted is never a finished capture.
+      });
       throw error;
     }
     const reply = await options.sandbox.executeTool(
@@ -45,7 +47,14 @@ async function copyMcpResult(options: Options, context: ToolContext, captureCont
   }
 }
 
-export const noMcp = { tools: [] as ToolDefinition[], names: [] as string[], calls: undefined as Record<string, number> | undefined, close: async () => {} };
+export const noMcp = {
+  tools: [] as ToolDefinition[],
+  names: [] as string[],
+  calls: undefined as Record<string, number> | undefined,
+  close: async () => {
+    // Without MCP Profiles there is no client to close.
+  },
+};
 export type BuilderMcp = typeof noMcp;
 /** What a Builder result tells of its MCP calls: per server, only when it had MCP Profiles active (undefined is dropped on the IPC). */
 export const mcpCallsOf = (mcp: BuilderMcp) => (mcp.calls ? { ...mcp.calls } : undefined);

@@ -83,7 +83,9 @@ export function sourceClient(source: Source, token: string | null | Error, limit
   async function connected() {
     if (token instanceof Error) throw token;
     if (client?.connectionState === 'connected') return client;
-    await client?.close().catch(() => {});
+    await client?.close().catch(() => {
+      // The previous client is replaced right below; its close only frees what it held.
+    });
     client = new McpClient({ name: 'software-factory', version: '1', requestTimeoutMs: limits.startupTimeoutMs });
     const transport = new StreamableHttpTransport({
       url: source.url,
@@ -115,12 +117,16 @@ export function sourceClient(source: Source, token: string | null | Error, limit
         return await attempt(name, args, callSignal, callId);
       } catch (error) {
         const code = callSignal.aborted ? 'ABORTED' : (/^[A-Z_]+/.exec(error instanceof Error ? error.message : '')?.[0] ?? 'MCP_CALL_FAILED');
-        // The call already failed: a lost outcome record must not replace the error the agent is told.
-        await callRecords.outcome(callId, source.server, name, code).catch(() => {});
+        await callRecords.outcome(callId, source.server, name, code).catch(() => {
+          // The call already failed: a lost outcome record must not replace the error the agent is told.
+        });
         throw error;
       }
     },
-    close: async () => void (await client?.close().catch(() => {})),
+    close: async () =>
+      void (await client?.close().catch(() => {
+        // The session is ending; a client that fails to close only ends with the process.
+      })),
   };
   async function attempt(name: string, args: Record<string, unknown>, callSignal: AbortSignal, callId?: string) {
     // The selection holds at the call, not only in what was declared to the model.

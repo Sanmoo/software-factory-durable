@@ -138,8 +138,9 @@ async function drainOutput(process: ReturnType<GuestOwner['exec']>, write: (chun
       pending = chunks.next();
     }
   } finally {
-    // A read left outstanding by the cut must not surface later as an unhandled rejection.
-    void pending.catch(() => {});
+    void pending.catch(() => {
+      // A read left outstanding by the cut must not surface later as an unhandled rejection.
+    });
   }
 }
 /**
@@ -155,7 +156,9 @@ function rolePolicy(options: ReadBinding, role: ToolContext['role'], revoke: () 
     uncertainEffect: reviewer ? undefined : options.uncertainEffect,
   };
 }
-function noop() {}
+function noop() {
+  // A reviewer's command changes nothing in the workspace, so there is nothing to invalidate.
+}
 /** The fixed variables and the program name of a command: the reviewer's own environment, or the Builder's identity, PATH, HOME and
  * (when the Execution delivered one) its base branch as FACTORY_BASE. */
 function commandEnvironment(reviewer: boolean, identity: readonly string[], baseEnv: readonly string[]) {
@@ -289,7 +292,9 @@ export function boundBashTools(options: ReadBinding & { vm: GuestOwner }, valid:
         cwd: '/workspace',
         stdin: channel || credential === undefined ? '' : `${credential}\n`,
       });
-      void process.result.catch(() => {});
+      void process.result.catch(() => {
+        // Observed at once; the result is read below, and its failure answered, through the output and the deadline.
+      });
       deadline.arm(process);
       // SDK's ordered output stream preserves stdout/stderr arrival order. Every
       // release awaits protected Records.write BEFORE awaited native capture admission.

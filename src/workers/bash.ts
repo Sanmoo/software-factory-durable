@@ -203,7 +203,9 @@ export function builderBash(
   context: ToolContext,
   sandbox: ToolProjection,
   /** A command timeout names its cause (the raw command: the session filters and bounds it). */
-  onCritical: (cause?: InterruptionCause) => void = () => {},
+  onCritical: (cause?: InterruptionCause) => void = () => {
+    // A caller without a critical-failure listener has nothing to interrupt.
+  },
   copyOutput = false,
   /** Review HIGH (ticket 21): the exact push of a publication activation (absent = no push allowed). */
   pushPolicy?: PushPolicy,
