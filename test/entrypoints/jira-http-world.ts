@@ -158,8 +158,8 @@ export function jiraHttpWorld(cards: HttpCard[]) {
       const fault = issueFaults.shift();
       if (fault && !fault.created) return json({ errorMessages: ['synthetic refusal'] }, fault.status);
       const fields = (body.fields ?? {}) as Parameters<typeof createCard>[0];
-      const missing = fields.project?.id && fields.issuetype?.id && fields.summary && fields.description;
-      if (!missing) {
+      const complete = fields.project?.id && fields.issuetype?.id && fields.summary && fields.description;
+      if (!complete) {
         unexpected.push(`${exchange.method} ${exchange.url} ${exchange.body}`);
         return json({ errorMessages: ['synthetic: missing required field'] }, 400);
       }

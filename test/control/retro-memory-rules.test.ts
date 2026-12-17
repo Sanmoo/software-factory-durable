@@ -37,11 +37,13 @@ const facts = (patch: Partial<RetroMemoryFacts> = {}): RetroMemoryFacts => ({
 test('the memory carries the 50 most recent Retro issues, the newest first, whatever the order the tracker sent', () => {
   assert.equal(retroMemoryIssueLimit, 50);
   const many = Array.from({ length: 51 }, (_, index) => issue(index + 1));
-  const recent = recentRetroIssues([...many].reverse(), item => item.reference.length);
+  const numberOf = (item: (typeof many)[number]) => Number(item.reference.slice(1));
+  const shuffled = [...many.filter((_, index) => index % 2 === 0), ...many.filter((_, index) => index % 2 === 1).reverse()];
+  const recent = recentRetroIssues(shuffled, numberOf);
   assert.equal(recent.length, 50, 'never more than the ceiling');
   assert.deepEqual([recent[0]?.reference, recent.at(-1)?.reference], ['#51', '#2'], 'the newest 50 stay and the oldest falls');
   assert.deepEqual(
-    recentRetroIssues(many.slice(0, 3), item => Number(item.reference.slice(1))).map(item => item.reference),
+    recentRetroIssues(many.slice(0, 3), numberOf).map(item => item.reference),
     ['#3', '#2', '#1'],
   );
 });
