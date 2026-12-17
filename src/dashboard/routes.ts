@@ -1,6 +1,7 @@
 import { history } from './history.js';
 import { home } from './home.js';
 import { logs, reading } from './logs.js';
+import { retroDetail, retros } from './retros.js';
 import type { Screen } from './screen.js';
 import { installationUsage, workUsage } from './usage.js';
 import { workDetail } from './work.js';
@@ -14,4 +15,6 @@ export const routes: { pattern: RegExp; screen: Screen }[] = [
   { pattern: /^\/works\/([^/]+)\/logs\/([^/]+)$/, screen: reading },
   { pattern: /^\/works\/([^/]+)\/usage$/, screen: workUsage },
   { pattern: /^\/usage$/, screen: installationUsage },
+  { pattern: /^\/retros$/, screen: retros },
+  { pattern: /^\/retros\/([^/]+)$/, screen: retroDetail },
 ];

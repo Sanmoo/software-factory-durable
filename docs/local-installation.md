@@ -951,9 +951,15 @@ numa raiz nova, uma vez, como o primeiro externo.
 ## Painel (`factory web`)
 
 O [Painel](../GLOSSARY.md) é a interface web só de leitura do estado da fábrica e dos seus Trabalhos: as mesmas
-leituras de `status`, `list`, `show`, `history`, `logs` e `usage`, em HTML renderizado no servidor e sem JavaScript
+leituras de `status`, `list`, `show`, `history`, `logs`, `usage` e `retros`/`retro`, em HTML renderizado no servidor e sem JavaScript
 ([ADR 0004](adr/0004-dashboard-server-rendered-without-javascript.md)). Roda em processo próprio, cliente do mesmo
 `run/control.sock` da CLI, e não escreve nada: não responde Perguntas, não pausa, não cancela.
+
+A navegação leva às Retros em `/retros`, da mais recente para a mais antiga: repositório, quando rodou, estado, código da
+falha quando houver, e quantos Candidatos foram publicados e não publicados, cada linha ligada à página da Retro. Em
+`/retros/<retro>` aparecem o estado, o código e o Relatório da Retro inteiro como texto (escapado, sem interpretar a
+marcação); uma Retro concluída sem investigação ou que falhou mostra só o estado e o código, e um relatório já removido
+pela retenção aparece como não disponível. Nenhuma ação sobre a Retro existe no Painel.
 
 ### Configuração
 
@@ -1079,7 +1085,8 @@ recusa a partida, não imprime o aviso e o `doctor` não reporta. Ligar `auth` n
    unidade do Painel (ou `<raiz>/factory web`) e abrir `/`: aparece "sem observação".
 2. Com o controlador de pé, percorrer as telas de um Trabalho real: principal (`/`), detalhe (`/works/<work>`),
    histórico (`/works/<work>/history`), logs (`/works/<work>/logs`), leitura de uma captura (`/works/<work>/logs/<captura>`),
-   Uso do Trabalho (`/works/<work>/usage`) e Uso da instalação (`/usage`).
+   Uso do Trabalho (`/works/<work>/usage`), Uso da instalação (`/usage`) e, com Retro registrada, as Retros (`/retros`) e
+   o Relatório da Retro (`/retros/<retro>`).
 3. Parar o controlador: a tela principal fica esmaecida com o instante do dado; as outras mostram só a faixa. Subir de novo:
    aparece "controlador reiniciado" e depois o conteúdo.
 4. Com `auth`: `curl -i http://127.0.0.1:8420/` recebe `401`; `curl -i -u operador http://127.0.0.1:8420/` entra. Com

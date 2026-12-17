@@ -76,6 +76,8 @@ test('with auth every route answers 401 before any connection to the controller,
   for (const [path, headers] of [
     ['/', {}],
     ['/style.css', {}],
+    ['/retros', {}],
+    ['/retros/00000000-0000-4000-8000-000000000001', {}],
     ['/', credential('operador', 'wrong-password-of-length')],
     ['/', credential('intruso', password)],
     ['/', { authorization: 'Bearer token' }],
@@ -152,6 +154,10 @@ test('the real controller observed available, then unavailable with its last sta
   assert.ok(history.includes('Trabalho não encontrado') && !history.includes('http-equiv="refresh"'), history);
   const turnedOn = await (await fetch(`${base}/works/00000000-0000-4000-8000-000000000000/logs?refresh=on`)).text();
   assert.ok(turnedOn.includes('http-equiv="refresh"'), 'a screen that starts paused can be turned on');
+  const retros = await (await fetch(`${base}/retros`)).text();
+  assert.ok(retros.includes('href="/retros"') && retros.includes('No Retro was registered yet'), retros);
+  const retro = await (await fetch(`${base}/retros/00000000-0000-4000-8000-000000000000`)).text();
+  assert.ok(retro.includes('não encontrada') && !retro.includes('http-equiv="refresh"'), retro);
   await stopFirst();
   text = await observed('Controlador indisponível');
   assert.ok(text.includes('mostrando a última observação') && text.includes('<body class="stale">') && text.includes('Slots <b>0/'), text);

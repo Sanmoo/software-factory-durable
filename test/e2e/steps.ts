@@ -1957,6 +1957,48 @@ When('o operador abre o Trabalho no Painel', async function (this: FactoryWorld)
   const link = await onPage(this, 'o Painel não liga o Trabalho do Ticket', page => /href="(\/works\/[^"]+)"/.exec(row(page) ?? '')?.[1]);
   opened.set(this, { ...opened.get(this)!, path: link });
 });
+/** The row of the Retro `retro_id` on the Painel's Retros list. */
+const retroRow = (page: string, retro_id: string) =>
+  new RegExp(`<tr>(?:(?!</tr>)[\\s\\S])*href="/retros/${retro_id}"(?:(?!</tr>)[\\s\\S])*</tr>`).exec(page)?.[0];
+When('o operador abre as Retros no Painel', async function (this: FactoryWorld) {
+  if (!opened.has(this)) opened.set(this, { path: '/', credential: true });
+  const link = await onPage(this, 'o Painel não liga as Retros', page => /href="(\/retros)"/.exec(page)?.[1]);
+  opened.set(this, { ...opened.get(this)!, path: link });
+});
+When('o operador abre a Retro no Painel', async function (this: FactoryWorld) {
+  const retro = (await this.retros()).at(-1);
+  assert.ok(retro, 'a CLI não mostra a Retro');
+  const link = await onPage(this, 'o Painel não liga a Retro', page => new RegExp(`href="(/retros/${retro.retro_id})"`).exec(page)?.[1]);
+  opened.set(this, { ...opened.get(this)!, path: link });
+});
+Then(
+  'o Painel lista a Retro concluída de {string}, com publicados {int} e não publicados {int}',
+  async function (this: FactoryWorld, repository: string, published: number, unpublished: number) {
+    const retro = (await this.retros()).at(-1);
+    assert.ok(retro, 'a CLI não mostra a Retro');
+    assert.deepEqual([retro.state, retro.code], ['completed', null], 'a Retro do cenário está concluída');
+    return onPage(this, 'o Painel não lista a Retro com os seus dados', page => {
+      const listed = retroRow(page, retro.retro_id);
+      if (listed === undefined) return undefined;
+      for (const part of [
+        repository,
+        retro.retro_id,
+        retro.startedAt ?? retro.registeredAt,
+        'completed',
+        `publicados <b>${published}</b>`,
+        `não publicados <b>${unpublished}</b>`,
+      ])
+        if (!listed.includes(part)) throw new Error(`a linha da Retro no Painel não mostra "${part}": ${listed}`);
+      return true;
+    });
+  },
+);
+Then('o Painel mostra o Relatório da Retro como texto', async function (this: FactoryWorld) {
+  const retro = (await this.retros()).at(-1);
+  const report = (await this.retroShown(retro?.retro_id))?.report;
+  assert.ok(report, 'a CLI não mostra o Relatório da Retro');
+  return onPage(this, 'o Painel não mostra o Relatório da Retro como texto', page => (page.includes(`<pre>${escaped(report)}</pre>`) ? true : undefined));
+});
 When('o operador para a fábrica', function (this: FactoryWorld) {
   return this.operatorStops();
 });

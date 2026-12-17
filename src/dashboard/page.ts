@@ -88,6 +88,7 @@ export function page({ title, path, query = new URLSearchParams(), refresh, obse
         <header class="strip">
           <a class="brand" href="/">Painel</a>
           ${shown ? strip(shown.status) : null}
+          <a href="/retros">Retros</a>
           <a href="/usage">Uso</a>
         </header>
         ${freshness(observation, path, query, refresh)}
