@@ -22,7 +22,7 @@ if [ -n "\${STUB_HANG:-}" ]; then
   : > "$STUB_HANG"
   while :; do sleep 1; done
 fi
-printf 'RESULT: PASS (stub run of %s, TMPDIR=%s)\\n' "$(git rev-parse HEAD)" "$TMPDIR" > "$3"
+{ printf 'validation base: %s\\n' "\${VALIDATION_BASE:-}"; printf 'RESULT: PASS (stub run of %s, TMPDIR=%s)\\n' "$(git rev-parse HEAD)" "$TMPDIR"; } > "$3"
 `;
 
 // The pin of the toolchain the release build compiles agent/ with, as mise.toml carries it.
@@ -134,6 +134,7 @@ test('with local main behind origin/main, the nightly validates the integrated c
   assert.match(report, new RegExp(`validated commit: ${integrated} \\(origin/main\\)`));
   assert.match(report, /local main is 1 commit\(s\) behind origin\/main/);
   assert.match(report, new RegExp(`RESULT: PASS \\(stub run of ${integrated}, TMPDIR=/var/tmp\\)`));
+  assert.match(report, /^validation base: origin\/main$/m, 'commit-messages reads 0 commits on the integrated commit, never those since local main');
 });
 
 test('an explicit TMPDIR is the one the runner gets', async t => {
