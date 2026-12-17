@@ -50,9 +50,12 @@ export type RetroMemoryFacts = {
   leftovers: readonly RetroMemoryLeftover[];
 };
 
-/** The most recent items by their GitHub issue number, at most the ceiling: the memory never carries more than {@link retroMemoryIssueLimit}. */
-export function recentRetroIssues<T>(issues: readonly T[], numberOf: (item: T) => number): T[] {
-  return [...issues].sort((a, b) => numberOf(b) - numberOf(a)).slice(0, retroMemoryIssueLimit);
+/**
+ * The most recent items, at most the ceiling: the memory never carries more than {@link retroMemoryIssueLimit}. `orderOf` gives the
+ * creation order of an item, larger is newer: the issue number on GitHub, the creation instant in milliseconds of a Card on Jira.
+ */
+export function recentRetroIssues<T>(issues: readonly T[], orderOf: (item: T) => number): T[] {
+  return [...issues].sort((a, b) => orderOf(b) - orderOf(a)).slice(0, retroMemoryIssueLimit);
 }
 
 /** The Works the leftovers cite: a Candidate of this Retro may cite them as well, even when none was handed to it. */
