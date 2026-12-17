@@ -2748,7 +2748,8 @@ export type BlockedRequestView = {
     operator: { kind: 'local-administrator' } | { kind: 'factory' };
     at: string;
     reference: string;
-    recoveryRequest: 'requested';
+    /** `already-open`: the recovery the blocked Execution itself was charged to stayed pending, and the override reused it. */
+    recoveryRequest: 'requested' | 'already-open';
   } | null;
 };
 /** Ticket 51: the operator's decision on REVIEWER_RETRY_LIMIT. There is no decision that accepts the unverified round. */
