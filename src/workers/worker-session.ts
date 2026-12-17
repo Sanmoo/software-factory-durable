@@ -139,6 +139,9 @@ async function registeredApiKey(profile: ReviewerProfile, records: Options['reco
   return value;
 }
 
+/** An API-key session keeps the wait each error response of its provider asks for; the Pi's own retry, which reads it, stays off. */
+const apiKeyFetch = (apiKey: string | undefined) => (apiKey === undefined ? undefined : retryAfterFetch());
+
 /**
  * Gives the runtime the key of the profile: a legacy fixture's own provider and key, or the API key of the credential file for the
  * provider's own definition in the Pi catalog. The key stays in this runtime's memory (the profile's auth.json is never written).
@@ -290,8 +293,7 @@ export async function executeSession(options: Options, invocation: Invocation, r
   const signal = qualified ? AbortSignal.any([invocation.signal, qualificationAbort.signal, ...deadline]) : invocation.signal;
   if (qualified && (!options.oauth || !promptWithinLimits(invocation.prompt, limits))) throw new Error('WORKER_QUALIFICATION_CLOSED');
   const apiKey = await registeredApiKey(profile, options.records, options.oauth);
-  // An API-key session keeps the wait each error response of its provider asks for; the Pi's own retry, which reads it, stays off.
-  const providerFetch = apiKey === undefined ? undefined : retryAfterFetch();
+  const providerFetch = apiKeyFetch(apiKey);
   // Explicit Factory resources only: the verified pack (guest-readable copies under /artifacts) or nothing; never a personal profile.
   // One pack serves every role: the session is offered only the skills and prompts its manifest gives this role.
   const selected = invocation.skillPack !== undefined ? skillPack(invocation.skillPack) : undefined;

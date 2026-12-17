@@ -160,7 +160,15 @@ import type { SessionObservation, WorkerSessionRef } from './session-ref.js';
  */
 export type WorkerCompletion = (
   | { status: 'success'; receipt: { workId: string; id: string }; opinion?: ReviewOpinion; session?: WorkerSessionRef }
-  | { status: 'failure'; code: string; cause?: InterruptionCause; session?: WorkerSessionRef; sessionAbsent?: true; quotaResetsAt?: string; retryAfterSeconds?: number }
+  | {
+      status: 'failure';
+      code: string;
+      cause?: InterruptionCause;
+      session?: WorkerSessionRef;
+      sessionAbsent?: true;
+      quotaResetsAt?: string;
+      retryAfterSeconds?: number;
+    }
   | { status: 'question'; receipt: { workId: string; id: string }; question: WorkerQuestion & { acknowledged: boolean }; session?: WorkerSessionRef }
   /** v2 ticket 09 (V2-13): the Builder yielded at a call boundary after a `boot-swap` directive; nothing of its work is concluded.
    * `sessionRefusal` (#789): why its owner did not observe the session it preserved, when it did not. */

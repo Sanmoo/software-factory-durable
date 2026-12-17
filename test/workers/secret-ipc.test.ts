@@ -248,7 +248,15 @@ test("the wait a provider's 429 asked for crosses the wire only as a whole numbe
     const wire = new Wire(),
       abort = new AbortController();
     const reasons: SecretChannelFailure[] = [];
-    const receiver = createOwnerSecretReceiver(wire, context, abort.signal, () => true, () => {}, reason => void reasons.push(reason), 4);
+    const receiver = createOwnerSecretReceiver(
+      wire,
+      context,
+      abort.signal,
+      () => true,
+      () => {},
+      reason => void reasons.push(reason),
+      4,
+    );
     wire.emit('message', { kind: 'worker-started', receipt });
     wire.emit('message', { kind: 'worker-result', status: 'interrupted', receipt, harnessFailure: 'quota-limit', retryAfterSeconds });
     assert.equal(reasons.length, 1, String(retryAfterSeconds));

@@ -15,9 +15,7 @@ export const syntheticKey = 'oc_' + 'sk_' + 'SYNTHETIC-opencode-go-key-012345678
 
 /** One answer of the double: tool calls, the closing text, or an HTTP refusal with its body and, optionally, its own headers. */
 export type Step =
-  | { toolCalls: { id: string; name: string; arguments: unknown }[] }
-  | { text: string }
-  | { status: number; body: string; headers?: Record<string, string> };
+  { toolCalls: { id: string; name: string; arguments: unknown }[] } | { text: string } | { status: number; body: string; headers?: Record<string, string> };
 export type SeenRequest = { headers: Record<string, string>; body: Record<string, unknown> };
 
 /**

@@ -503,8 +503,18 @@ test('rate limits in a row of the credential wait 60, 120, 240, 480 and 960 s, t
 test("the provider's Retry-After sets the wait of a quota or rate limit, before the reset the Harness gave, and is cut at 7 days", async t => {
   const resetsAt = new Date(Date.now() + 2 * 3600_000).toISOString();
   const cases: [string, number, number, RegExp][] = [
-    ['WORKER_HARNESS_QUOTA_LIMIT', 300, 300, /^WORKER_HARNESS_QUOTA_LIMIT; the Harness quota of the Builder credential waits until \S+ \(Retry-After: 300 s\); nothing charged$/],
-    [rateCode, 90, 90, /^WORKER_HARNESS_RATE_LIMIT; the provider's rate limit of the Builder credential waits until \S+ \(Retry-After: 90 s\); nothing charged$/],
+    [
+      'WORKER_HARNESS_QUOTA_LIMIT',
+      300,
+      300,
+      /^WORKER_HARNESS_QUOTA_LIMIT; the Harness quota of the Builder credential waits until \S+ \(Retry-After: 300 s\); nothing charged$/,
+    ],
+    [
+      rateCode,
+      90,
+      90,
+      /^WORKER_HARNESS_RATE_LIMIT; the provider's rate limit of the Builder credential waits until \S+ \(Retry-After: 90 s\); nothing charged$/,
+    ],
     ['WORKER_HARNESS_QUOTA_LIMIT', 30 * 86400, 7 * 86400, /\(Retry-After cut to 604800 s\); nothing charged$/],
   ];
   for (const [code, asked, waitSeconds, detail] of cases) {
