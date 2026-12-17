@@ -99,7 +99,7 @@ import { dispatchBlockers, selectNext, type StackDependencies } from '../rules/d
 import { budgetCounters, costCeilingView, durationView, executionTimeoutSeconds, maxGrantAmount } from '../rules/budget.js';
 import { grantBudget, openCorrection, requestOperationalRecovery } from './budget.js';
 import { reconcileBoot, unsettled } from './recovery.js';
-import { dispatchGate, harnessQuotaHold } from '../rules/recovery.js';
+import { dispatchGate, harnessQuotaHold, harnessRateCode } from '../rules/recovery.js';
 import { reviewerRoles } from '../rules/review.js';
 import { reviewerCredential } from '../rules/review-recovery.js';
 import { impediment, ownedImpediment } from '../rules/impediment-owner.js';
@@ -279,9 +279,11 @@ const executionCredentials = (execution: AdapterExecutionPorts | undefined) => [
   execution?.builderCredential ?? null,
   ...(execution?.reviews ? reviewerRoles.map(role => reviewerCredential(execution.reviewerCredentials, role)) : []),
 ];
-/** The Harness quota wait a held Work shows: until when, and whose credential. */
+/** The dispatch reason of a Harness wait: a used-up quota, or a rate limit of the provider. */
+const harnessWaitReason = (quota: NonNullable<QuotaHold>) => (quota.code === harnessRateCode ? 'HARNESS_RATE_WAIT' : 'HARNESS_QUOTA_WAIT');
+/** The Harness wait a held Work shows: its code, until when, and whose credential. */
 const quotaWaitView = (reasons: string[], quota: QuotaHold) =>
-  quota && reasons.includes('HARNESS_QUOTA_WAIT') ? { quotaWait: { until: quota.notBefore, credential: quota.credential ?? null } } : {};
+  quota && reasons.includes(harnessWaitReason(quota)) ? { quotaWait: { code: quota.code, until: quota.notBefore, credential: quota.credential ?? null } } : {};
 
 export async function requestCorrection(control: Control, work_id: string, reason: string): Promise<string> {
   return triggers.get(control)?.correction(work_id, reason) ?? 'refused';
@@ -617,14 +619,14 @@ export async function openControl(input: {
     }
   };
   // Boot facts of THIS run (ticket 26): a repository whose host Git cache was being prepared stays blocked (a fetch/clone may still run).
-  // The Harness quota wait of a credential the Execution uses (its Builder's or a Reviewer's), which holds every Work's start until its reset.
+  // The Harness wait (quota or rate) of a credential the Execution uses (its Builder's or a Reviewer's), which holds every Work's start until it ends.
   const credentials = executionCredentials(options.execution);
   const quotaHold = (works: readonly WorkRecord[]) => harnessQuotaHold(works, credentials, new Date(calendar.now()).toISOString());
   const runBlockers = (work: WorkRecord, quota: QuotaHold): string[] => [
     ...(recovery?.cachePreparing.includes(work.repository.repositoryId) ? ['CACHE_RECONCILIATION_REQUIRED'] : []),
     ...(backoffRunning(work, calendar.now()) ? ['RECOVERY_BACKOFF'] : []),
     ...(bootDeferralRunning(work, calendar.now()) ? ['BOOT_CAPACITY_WAIT'] : []),
-    ...(quota ? ['HARNESS_QUOTA_WAIT'] : []),
+    ...(quota ? [harnessWaitReason(quota)] : []),
   ];
   const configuredRepository = (repository: string) => options.access?.repositories.find(scope => scope.repository.toLowerCase() === repository.toLowerCase());
   /** The Base a Work may stack over: under the repository's `stackedPullRequests` and GitHub's native stacks there, whatever its tracker. */

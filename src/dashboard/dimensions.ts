@@ -19,9 +19,13 @@ function humanReview(work: ListWorkSummary, phase: Phase): Pick<Dimension, 'valu
 
 export const instant = (at: Date) => `${at.toISOString().slice(0, 19).replace('T', ' ')} UTC`;
 
+/** A Harness wait of the credential: a used-up quota or a rate limit of the provider, until when, and whose credential. */
+const harnessWait = (quota: NonNullable<ListWorkSummary['dispatch']['quotaWait']>) =>
+  `${quota.code === 'WORKER_HARNESS_RATE_LIMIT' ? 'limite de ritmo' : 'quota'} do Harness até ${instant(new Date(quota.until))} · ${quota.credential ?? 'credencial sem nome'}`;
+
 function waiting(work: ListWorkSummary, phase: Phase): string | null {
   const quota = work.dispatch.quotaWait;
-  if (quota) return `quota do Harness até ${instant(new Date(quota.until))}`;
+  if (quota) return harnessWait(quota);
   return phase.waitingFor ?? work.pendingRecovery?.reason ?? work.bootDeferral?.code ?? work.dispatch.capacityWait?.code ?? null;
 }
 
