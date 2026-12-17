@@ -45,7 +45,14 @@ test('commit-messages runs in validation by change and in integral validation ov
   assert.equal(check.tier, 'full', 'the pre-commit hook runs the fast Entry Point before the message exists');
   const tests = ['test/runner/runner.test.ts'];
   const graph = { edges: new Map([['src/control/a.ts', []]]), unresolved: [] };
-  for (const files of [[], ['docs/guides/coding-standards.md'], ['scripts/test-runner/runner.ts'], ['assets/skill-pack-versions.json'], ['src/control/a.ts'], ['package-lock.json']]) {
+  for (const files of [
+    [],
+    ['docs/guides/coding-standards.md'],
+    ['scripts/test-runner/runner.ts'],
+    ['assets/skill-pack-versions.json'],
+    ['src/control/a.ts'],
+    ['package-lock.json'],
+  ]) {
     const plan = planValidation('change', policy, { files, deleted: [] }, graph, tests, undefined);
     const entry = plan.entries.find(item => item.check.id === 'commit-messages');
     assert.deepEqual(entry?.decision === 'run' ? [entry.scope, entry.files] : entry?.decision, ['whole', []], files.join(' ') || 'no changed file');
