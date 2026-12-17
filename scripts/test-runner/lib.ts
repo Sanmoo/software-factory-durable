@@ -22,9 +22,10 @@ export function fileDeadlineMs(recordedMs: number | undefined, remainingMs: numb
 }
 
 /**
- * What a test may need from the host and some supported hosts lack: the systemd user manager (the Factory's Lambda guest has none).
+ * What a test may need from the host and some supported hosts lack: the systemd user manager (the Factory's Lambda guest has none) and
+ * unprivileged user namespaces (the guest under the lizard adapter's chroot refuses them).
  */
-export const capabilities = ['systemd-user'] as const;
+export const capabilities = ['systemd-user', 'unprivileged-namespaces'] as const;
 export type Capability = (typeof capabilities)[number];
 
 /**

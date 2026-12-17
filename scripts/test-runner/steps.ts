@@ -887,10 +887,15 @@ export function auditFindings(output: string): { rule: string; location: string 
   }
 }
 
-/** The capabilities this host lacks, detected (never inferred from the machine's name or kind): a systemd user manager the test files reach. */
+/**
+ * The capabilities this host lacks, detected (never inferred from the machine's name or kind): a systemd user manager the test files reach
+ * and unprivileged user namespaces. The second probe is `unshare -Ur true` alone, never bubblewrap: a host without bubblewrap must fail
+ * the test, not have it excluded, because the missing package is fixed in the environment declaration.
+ */
 export function hostLacks(env: NodeJS.ProcessEnv): Set<Capability> {
   const lacking = new Set<Capability>();
   if (spawnSync('systemctl', ['--user', 'show-environment'], { env, stdio: 'ignore', timeout: 10_000 }).status !== 0) lacking.add('systemd-user');
+  if (spawnSync('unshare', ['-Ur', 'true'], { env, stdio: 'ignore', timeout: 10_000 }).status !== 0) lacking.add('unprivileged-namespaces');
   return lacking;
 }
 

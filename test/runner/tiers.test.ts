@@ -292,6 +292,74 @@ test('manifest refuses an unknown, empty or repeated capability requirement', ()
   refused(['kvm']);
   refused('systemd-user');
   refused(['systemd-user', 'systemd-user']);
+  refused(['unprivileged-namespaces', 'unprivileged-namespaces']);
+});
+
+test('a file that requires unprivileged user namespaces runs in no tier on a host without them, and the report names the capability', () => {
+  const manifest = parseManifest(
+    {
+      schemaVersion: 1,
+      files: {
+        'test/confined.test.ts': { requires: ['unprivileged-namespaces'], reason: 'runs bubblewrap' },
+        'test/both.test.ts': { requires: ['systemd-user', 'unprivileged-namespaces'], reason: 'runs a transient unit with bubblewrap' },
+      },
+    },
+    () => true,
+  );
+  assert.deepEqual(manifest.get('test/confined.test.ts')?.requires, ['unprivileged-namespaces']);
+  assert.deepEqual(manifest.get('test/both.test.ts')?.requires, ['systemd-user', 'unprivileged-namespaces']);
+  const files = ['test/a.test.ts', 'test/confined.test.ts', 'test/both.test.ts'];
+  const capable = planLanes('ci', files, manifest, 8, {});
+  assert.deepEqual(capable.parallel, ['test/a.test.ts', 'test/both.test.ts', 'test/confined.test.ts']);
+  assert.deepEqual(capable.unsupported, []);
+  for (const tier of ['fast', 'ci', 'full'] as const) {
+    const plan = planLanes(tier, files, manifest, 8, {}, new Set(['unprivileged-namespaces']));
+    assert.deepEqual([plan.parallel, plan.serial], [['test/a.test.ts'], []], tier);
+    assert.deepEqual(
+      plan.unsupported,
+      [
+        { file: 'test/both.test.ts', lacking: ['unprivileged-namespaces'] },
+        { file: 'test/confined.test.ts', lacking: ['unprivileged-namespaces'] },
+      ],
+      tier,
+    );
+  }
+  const report = formatReport({
+    tier: 'ci',
+    lockWaitMs: 0,
+    totalMs: 1,
+    budgetMs: 600_000,
+    load: { start: [0], end: [0] },
+    static: [],
+    lanes: [],
+    quarantined: [],
+    skippedSlow: [],
+    unsupported: planLanes('ci', files, manifest, 8, {}, new Set(['unprivileged-namespaces'])).unsupported,
+    filtered: false,
+    failures: [],
+  });
+  assert.match(report, /excluded, this host lacks unprivileged-namespaces \(not coverage\): test\/both\.test\.ts, test\/confined\.test\.ts/);
+  const both = planLanes('ci', files, manifest, 8, {}, new Set(['systemd-user', 'unprivileged-namespaces']));
+  assert.deepEqual(both.unsupported, [
+    { file: 'test/both.test.ts', lacking: ['systemd-user', 'unprivileged-namespaces'] },
+    { file: 'test/confined.test.ts', lacking: ['unprivileged-namespaces'] },
+  ]);
+  const bothReport = formatReport({
+    tier: 'ci',
+    lockWaitMs: 0,
+    totalMs: 1,
+    budgetMs: 600_000,
+    load: { start: [0], end: [0] },
+    static: [],
+    lanes: [],
+    quarantined: [],
+    skippedSlow: [],
+    unsupported: both.unsupported,
+    filtered: false,
+    failures: [],
+  });
+  assert.match(bothReport, /excluded, this host lacks systemd-user \(not coverage\): test\/both\.test\.ts/);
+  assert.match(bothReport, /excluded, this host lacks unprivileged-namespaces \(not coverage\): test\/both\.test\.ts, test\/confined\.test\.ts/);
 });
 
 test('concurrency: fast uses at most half the cores, never zero; ci/full one lane more than the cores', () => {
