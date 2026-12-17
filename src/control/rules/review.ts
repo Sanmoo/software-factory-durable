@@ -199,7 +199,8 @@ export function planReviews(input: {
         : 'Judge the proposal against the preserved instructions (AGENTS/CLAUDE files and documented standards). A documented rule gives basis "rule" ' +
           'referencing the preserved instruction (path#section). A smell from the baseline (Mysterious Name, Duplicated Code, Feature Envy, Data Clumps, ' +
           'Primitive Obsession, Repeated Switches, Shotgun Surgery, Divergent Change, Speculative Generality, Message Chains, Middle Man, Refused Bequest) ' +
-          'is a judgement call: basis "heuristic", never presented as a violation. A documented repository standard overrides the baseline. Skip what tooling enforces.';
+          'is a judgement call: basis "heuristic", never presented as a violation. A documented repository standard overrides the baseline. Skip only what tooling decides entirely: ' +
+          'a documented rule whose substance tooling does not judge stays a finding of yours.';
     const prompt = [
       `You are the Factory ${role === 'spec' ? 'Spec' : 'Standards'} reviewer of review round ${round} (attempt ${attempt}) of Execution ${input.executionId}.`,
       toolsNote(input.ticket !== undefined),

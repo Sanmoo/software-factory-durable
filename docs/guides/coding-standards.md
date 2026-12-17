@@ -7,6 +7,9 @@
 - Código novo mora no módulo cujo vocabulário usa e na camada que lhe cabe: regra pura em `src/control/rules`, efeito durável em `src/control/durable`, integração com terceiros no adapter do módulo dono.
 - Tempo, aleatoriedade e I/O entram por parâmetro nas regras puras; nunca por global.
 - Um comentário diz o porquê que o código não mostra, nos termos do produto, e não cita ticket, issue, spec, review nem prova (`ticket 51:`, `#136`, `spec §6.4`): o vínculo com o pedido fica no commit e no PR, e a citação envelhece quando o código muda. As citações que já existem não são modelo: quem edita um comentário tira a dele.
+- Todo catch registra o motivo onde o Operador vê (history do Work, `status` ou um registro durável), ou diz num comentário por que a falha não importa.
+- Nada de I/O (rede, disco, `fsync`, processo) dentro da transação durável.
+- Toda tentativa repetida tem teto, espaçamento e motivo visível.
 - "Harness" e "gate" têm sentido de domínio; ao falar de engenharia, escreva "engineering harness" e "quality gate" ([ADR 0002](../adr/0002-qualified-engineering-harness-terms.md)).
 
 ## Onde estão os fatos

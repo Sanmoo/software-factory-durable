@@ -14,6 +14,7 @@ Use this skill only as a self-check before finishing:
 - **Standards** axis: compare with the preserved instructions in `/artifacts/instructions/vN/`. A documented standard can be a hard
   violation; the smell baseline (Mysterious Name, Duplicated Code, Feature Envy, Data Clumps, Primitive Obsession, Repeated Switches,
   Shotgun Surgery, Divergent Change, Speculative Generality, Message Chains, Middle Man, Refused Bequest) is always a judgement call,
-  and a documented repository standard overrides it. Skip what tooling already enforces.
+  and a documented repository standard overrides it. Skip only what tooling decides entirely: a documented rule whose substance
+  tooling does not judge stays a finding.
 
 Report the two axes separately; do not merge or rerank them. Fix what you agree with; justify what you leave.
