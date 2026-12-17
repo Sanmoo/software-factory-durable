@@ -363,7 +363,8 @@ const standardsAxis =
   'Judge the proposal against the preserved instructions (AGENTS/CLAUDE files and documented standards). A documented rule gives basis "rule" ' +
   'referencing the preserved instruction (path#section). A smell from the baseline (Mysterious Name, Duplicated Code, Feature Envy, Data Clumps, ' +
   'Primitive Obsession, Repeated Switches, Shotgun Surgery, Divergent Change, Speculative Generality, Message Chains, Middle Man, Refused Bequest) ' +
-  'is a judgement call: basis "heuristic", never presented as a violation. A documented repository standard overrides the baseline. Skip what tooling enforces.';
+  'is a judgement call: basis "heuristic", never presented as a violation. A documented repository standard overrides the baseline. Skip only what tooling decides entirely: ' +
+  'a documented rule whose substance tooling does not judge stays a finding of yours.';
 const requiredLine = (paths: string[]) =>
   'Required inputs (read every required input completely with the read tool, from its first line, following each "Use offset=N to continue" ' +
   `notice with offset=N until a read ends without one; lines seen through bash (sed -n, cat, head) never count): ${paths.join(', ')}.`;
