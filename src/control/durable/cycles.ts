@@ -2,7 +2,17 @@ import { impediment } from '../rules/impediment-owner.js';
 import { environmentNotEvaluated } from '../rules/environment.js';
 import { randomUUID } from 'node:crypto';
 import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context';
-import type { AccessDependencies, ConfiguredRepository, ControlInput, ControlReceipt, CycleEvent, ForgottenWork, Impediment, WorkView } from '../types.js';
+import type {
+  AccessDependencies,
+  ConfiguredRepository,
+  ControlInput,
+  ControlReceipt,
+  CycleEvent,
+  ExecutionView,
+  ForgottenWork,
+  Impediment,
+  WorkView,
+} from '../types.js';
 import type { IssueTracker, TicketRef } from '../../issue-tracker/index.js';
 import { ticketKey } from '../rules/admission.js';
 import { initialBudget } from '../rules/budget.js';
@@ -287,6 +297,12 @@ export async function acceptResume(
   });
 }
 
+/** The hold that released a never started Execution, with the cessation the settlement that released it confirmed. */
+const releasedByHold = (execution: ExecutionView) =>
+  execution.state === 'released' && execution.held
+    ? { code: execution.held.code, cessation: execution.recovery?.at(-1)?.cessation.result ?? 'unconfirmed' }
+    : null;
+
 /**
  * Ticket 41: `resume <work> --override-blocked-recovery <reference>` — ONE commit (deduplicated by request identity) revalidates the block
  * against the durable facts (exact reference, confirmed cessation, no activity/Slot, no Question bound by a later complete read), records the
@@ -306,7 +322,9 @@ async function acceptBlockedRecoveryOverride(
     const blocked = execution?.blockedRequest;
     const decision = overrideBlockedRecoveryDecision({
       work: work ? { result: work.result, current: index.tickets[ticketKey(work.ticket)]?.current === work.work_id, impediments: work.impediments } : null,
-      execution: execution ? { state: execution.state, slotHeld: execution.slot.held, end: execution.end ?? null, blockedRequest: blocked } : null,
+      execution: execution
+        ? { state: execution.state, slotHeld: execution.slot.held, end: execution.end ?? null, blockedRequest: blocked, released: releasedByHold(execution) }
+        : null,
       reference: input.override_blocked_recovery,
       running: facts.running(input.work_id),
       cancelling: Boolean(work?.cancellation),

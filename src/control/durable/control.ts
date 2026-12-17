@@ -85,6 +85,7 @@ import { jiraTicketAccess } from './ticket-access-jira.js';
 import { readCardRefusals, readRefusals, recordRefusals, refusalStatus, type CardRefusalRecord, type RefusalRecord } from './refusals.js';
 import { settleFactoryQuestions } from './factory-question.js';
 import { settleInternalLosses } from './self-recovery.js';
+import { referenceUnexpectedFailureBlocks } from './unexpected-failure-block.js';
 import { jiraNoticeStatus, noticeJiraImpediments } from './jira-impediments.js';
 import { createJiraInputDesk } from './jira-inputs.js';
 import { createJiraLinkDesk, jiraLinkStatus } from './jira-links.js';
@@ -676,6 +677,7 @@ export async function openControl(input: {
             await attributedTo('delivery', async () => delivery?.cycle()).catch(() => {});
             await retention?.cycle().catch(() => {});
             await cycles?.cycle().catch(() => {});
+            await referenceUnexpectedFailureBlocks(state, () => readWorks(state));
             await settleInternalLosses(
               state,
               () => readWorks(state),

@@ -3,10 +3,13 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context';
 import { untilHolds } from '../runner/budget.js';
-import { openControl } from './flow-storage.js';
+import { openControl, openStore } from './flow-storage.js';
+import { works, type WorkRecord } from '../../src/control/durable/work-record.js';
+import { recoveryImpediment } from '../../src/control/rules/recovery.js';
 import type { Control, ControlStatus, ListView, ShowView } from '../../src/control/types.js';
-import { githubDoubles, manualClock, remoteIssue, scope, type Remote } from './doubles.js';
+import { comment, githubDoubles, manualClock, remoteIssue, scope, type Remote } from './doubles.js';
 import { recoveryDoubles, updateHost, workerWritesSettled } from './recovery-doubles.js';
 
 // An unexpected failure after the boot and before the Builder activation: the dispatch revalidation throws (its own read of the Ticket) and
@@ -31,10 +34,12 @@ async function harness(t: { after(fn: () => Promise<void>): void }, input: { mes
   };
   const doubles = recoveryDoubles(dir, [], { world });
   const start = doubles.sandbox.start;
-  // The Sandbox host double: after the boot it arms the revalidation failure, and keeps the boot stuck when the cessation stays unconfirmed.
+  // The Sandbox host double: after the first boot it arms the revalidation failure, and keeps that boot stuck when the cessation stays
+  // unconfirmed. A later boot (the substitute Execution of a recovery) revalidates normally.
+  let boots = 0;
   doubles.sandbox.start = async request => {
     const started = await start(request);
-    if (started.status === 'success') {
+    if (started.status === 'success' && ++boots === 1) {
       if (input.cessation === 'unconfirmed') updateHost(dir, state => state.stuck.push(started.boot));
       unreadTicket = new Error(input.message);
     }
@@ -59,10 +64,21 @@ async function harness(t: { after(fn: () => Promise<void>): void }, input: { mes
     current = { control, stop, running: control.run(stop.signal), time };
     await time.sleeping();
   }
-  async function restart() {
+  async function halt() {
     current.stop.abort();
     await current.running;
+  }
+  async function restart() {
+    await halt();
     await open();
+  }
+  /** With the owner stopped: rewrites the stored Work as an earlier version left it (new objects, never in place). */
+  async function seed(work_id: string, change: (work: WorkRecord) => void) {
+    const store = await openStore(join(dir, 'control.sqlite'));
+    await store.session.commit(async tx => {
+      change((await tx.doc(works, work_id, null)).work!);
+    }, BACKGROUND_CONTEXT);
+    await store.close();
   }
   await open();
   // `after` hooks run in the order they were added: the directory goes only once the controller writing in it has stopped.
@@ -91,7 +107,8 @@ async function harness(t: { after(fn: () => Promise<void>): void }, input: { mes
     updateHost(dir, state => {
       state.stuck = [];
     });
-  return { doubles, work, show, status, until, restart, unstick };
+  const accept = (input: Parameters<Control['accept']>[0]) => current.control.accept(input);
+  return { doubles, world, work, show, status, until, halt, open, restart, seed, accept, unstick };
 }
 
 test('an unexpected failure in the revalidation stops the boot at once, frees the Slot and blocks the Work with the hold code and the masked message', async t => {
@@ -152,3 +169,102 @@ test('an unconfirmed cessation keeps the hold and its Slot; list, show and statu
   assert.deepEqual([after.execution!.state, after.execution!.slot.held], ['released', false]);
   assert.ok(after.impediments[0]!.nextStep.includes('REVALIDATE_UNEXPECTED_FAILURE'), after.impediments[0]!.nextStep);
 });
+
+const developer = { id: 501, login: 'operator-one', type: 'User' };
+type Harness = Awaited<ReturnType<typeof harness>>;
+/** The Work blocked by the unexpected failure of its revalidation after the confirmed cessation, and the reference of that block. */
+async function blockedByRevalidation(h: Harness) {
+  await h.until(async () => (await h.work()).impediments.some(item => item.code === 'RECOVERY_BLOCKED'), 'blocked after the confirmed cessation');
+  const work = await h.work();
+  return { work, reference: `request:${work.execution!.invocationId}:REVALIDATE_UNEXPECTED_FAILURE` };
+}
+const overrideOf = (h: Harness, work_id: string) => async (request_id: string, reference: string) => {
+  const receipt = await h.accept({ request_id, operation: 'resume', work_id, override_blocked_recovery: reference, origin: 'local-cli' });
+  return ['outcome' in receipt && receipt.outcome, 'reason' in receipt ? receipt.reason : null];
+};
+/** A new Execution, started by the operational recovery, ran to its end, charged to one recovery unit (the blocked one never started). */
+async function recovered(h: Harness, blockedExecutionId: string) {
+  h.doubles.jumpCalendar(60000);
+  await h.until(async () => h.doubles.calls('activate').length === 1 && (await h.work()).execution?.end?.outcome === 'completed', 'recovery ran');
+  const after = await h.work();
+  assert.notEqual(after.execution!.executionId, blockedExecutionId);
+  assert.deepEqual([after.execution!.charge!.kind, after.budget!.recoveries.consumed, after.pendingRecovery, after.impediments], ['recovery', 1, null, []]);
+}
+
+test('the block of an unexpected failure records its own reference and names the exact override, which opens ONE operational recovery', async t => {
+  const h = await harness(t, { message: 'the revalidation exploded', cessation: 'confirmed' });
+  const { work, reference } = await blockedByRevalidation(h);
+  const blocked = work.execution!.blockedRequest!;
+  assert.deepEqual(
+    [blocked.reference, blocked.code, blocked.cause, blocked.override],
+    [reference, 'REVALIDATE_UNEXPECTED_FAILURE', 'unexpected-failure', null],
+  );
+  const impediment = work.impediments.find(item => item.code === 'RECOVERY_BLOCKED')!;
+  assert.ok(impediment.nextStep.includes(`factory resume ${work.work_id} --override-blocked-recovery ${reference} --request-id <id>`), impediment.nextStep);
+  assert.ok(impediment.nextStep.includes(`factory cancel ${work.work_id}`), impediment.nextStep);
+  assert.doesNotMatch(impediment.nextStep, /decide explicitly/);
+  assert.equal(impediment.owner, 'developer');
+  const override = overrideOf(h, work.work_id);
+  assert.deepEqual(await override('held-other', `request:${work.execution!.invocationId}:REVALIDATE_OTHER`), ['not-applied', 'BLOCKED_REFERENCE_MISMATCH']);
+  assert.deepEqual(await override('held-override', reference), ['accepted', null]);
+  assert.deepEqual(await override('held-override', reference), ['accepted', null], 'the same request is the same decision');
+  const accepted = await h.work();
+  assert.deepEqual(
+    [accepted.impediments.some(item => item.code === 'RECOVERY_BLOCKED'), accepted.execution!.blockedRequest!.override?.reference],
+    [false, reference],
+  );
+  assert.equal(accepted.pendingRecovery?.reason, `operator-override:${reference}`);
+  await recovered(h, work.execution!.executionId);
+});
+
+test('the Factory asks on the Ticket about the block of an unexpected failure: continue opens one operational recovery', async t => {
+  const h = await harness(t, { message: 'the revalidation exploded', cessation: 'confirmed' });
+  const { work } = await blockedByRevalidation(h);
+  const question = await stopQuestionOf(h, work.work_id);
+  const posted = h.world.comments![3]!.find(item => item.body.includes(`software-factory:question:${question.questionId}`))!.body;
+  assert.ok(posted.includes('REVALIDATE_UNEXPECTED_FAILURE'), posted);
+  assert.doesNotMatch(posted, /the same failure as the Execution before it/);
+  h.world.comments![3]!.push(comment(`/factory answer ${question.questionId} continue`, developer));
+  await recovered(h, work.execution!.executionId);
+});
+
+test('end on the Question about the block of an unexpected failure cancels the Work', async t => {
+  const h = await harness(t, { message: 'the revalidation exploded', cessation: 'confirmed' });
+  const { work } = await blockedByRevalidation(h);
+  const question = await stopQuestionOf(h, work.work_id);
+  h.world.comments![3]!.push(comment(`/factory answer ${question.questionId} end`, developer));
+  await h.until(async () => (await h.work()).result === 'cancelled', 'cancelled by the answer');
+  assert.equal(h.doubles.calls('activate').length, 0);
+});
+
+test('a Work an earlier version left blocked by an unexpected failure without a reference gains it, and its override is accepted', async t => {
+  const h = await harness(t, { message: 'the revalidation exploded', cessation: 'confirmed' });
+  const { work, reference } = await blockedByRevalidation(h);
+  await h.halt();
+  // As an earlier version stored it: the block without its reference, and the next step that named no command.
+  const since = work.impediments.find(item => item.code === 'RECOVERY_BLOCKED')!.since;
+  await h.seed(work.work_id, record => {
+    const { blockedRequest: _blocked, ...execution } = record.execution!;
+    record.execution = execution;
+    record.impediments = [recoveryImpediment('RECOVERY_BLOCKED', 'REVALIDATE_UNEXPECTED_FAILURE', since!)];
+    record.questions = [];
+  });
+  await h.open();
+  await h.until(async () => Boolean((await h.work()).execution?.blockedRequest), 'referenced by the next pass');
+  const after = await h.work();
+  assert.deepEqual([after.execution!.blockedRequest!.reference, after.execution!.blockedRequest!.cause], [reference, 'unexpected-failure']);
+  const impediment = after.impediments.find(item => item.code === 'RECOVERY_BLOCKED')!;
+  assert.ok(impediment.nextStep.includes(`--override-blocked-recovery ${reference}`), impediment.nextStep);
+  assert.equal(impediment.since, since, 'the block keeps its age');
+  assert.deepEqual(await overrideOf(h, work.work_id)('held-earlier', reference), ['accepted', null]);
+  await recovered(h, work.execution!.executionId);
+});
+
+/** The Question the Factory published on the Ticket about the Work's stop. */
+async function stopQuestionOf(h: Harness, work_id: string) {
+  await h.until(
+    async () => (await h.show(work_id)).questions.some(question => question.stop && question.publication.state === 'published'),
+    'stop question published',
+  );
+  return (await h.show(work_id)).questions.find(item => item.stop)!;
+}
