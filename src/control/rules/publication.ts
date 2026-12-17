@@ -1535,6 +1535,15 @@ function declaredGatesFacts(gates: readonly DeclaredGateResult[] = []): string[]
   });
 }
 
+/**
+ * Whether the pull request of this verified content carries the warning label `factory:gate-not-passed`. The rule is the same declaration
+ * that feeds the "Gates declarados" section: any gate whose outcome is not `passed` (failed or not run) wants the label; every gate passed,
+ * or no gate declared at all, does not.
+ */
+export function gateNotPassedLabelWanted(gates: readonly DeclaredGateResult[] | null | undefined): boolean {
+  return (gates ?? []).some(gate => gate.outcome !== 'passed');
+}
+
 /** The verification of the Execution whose content a publication carries; null when that Execution or its verification is not found. */
 function publicationVerification(work: { execution: ExecutionView | null; previousExecutions: readonly ExecutionView[] } | null, executionId: string) {
   if (!work) return null;

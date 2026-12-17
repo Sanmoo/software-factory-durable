@@ -201,6 +201,8 @@ export type CheckoutFingerprint =
 export type BudgetEndProgress = { kind: 'progress'; commits: boolean; checkout: boolean } | { kind: 'none' } | { kind: 'unknown'; code: string };
 /** Stable correlation marker of a Work's own pull request (spec §9.1, ticket 14): first line of its body `<!-- software-factory:work:<work-id> -->`. */
 export const publicationMarkerPrefix = 'software-factory:work:';
+/** The warning label on a Work's own pull request while the declared gates of its verified content include one that did not pass (failed or not run). */
+export const gateNotPassedLabel = 'factory:gate-not-passed';
 /** The marks of a treatment of a Finding, the same in the publication request (and so the pull request description) and in the Painel. */
 export const treatmentMarks = { fixed: 'corrigido', 'not-adopted': 'não adotado', missing: 'sem tratamento declarado' } as const;
 /** How a detail of a treatment item reads when its verification was recorded before that detail existed. */

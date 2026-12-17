@@ -49,24 +49,32 @@ test('AC1/AC5: no controller push/PR-creation path, no Git/gh wrapper or shell p
     'the other moves the base of a pull request, and nothing else of it',
   );
   // Labels change by relative operation on one issue, never by replacing the set: ONE POST adds a label; each DELETE removes one label,
-  // either for a Triage publication or for the admission label leaving the Ticket when a Work's cycle ends.
-  assert.equal((github.match(/JSON\.stringify\(\{ labels:/g) ?? []).length, 1, 'a single label POST');
+  // either for a Triage publication, for the admission label leaving the Ticket when a Work's cycle ends or for the declared-gate warning
+  // label on the Work's own pull request, under its own single-use readiness-label grant.
+  assert.equal((github.match(/JSON\.stringify\(\{ labels:/g) ?? []).length, 2, 'two label POSTs');
   assert.match(github, /endpoint: `\$\{issue\}\/labels`, input: JSON\.stringify\(\{ labels: \[write\.label\] \}\)/, 'which adds one label to an issue');
-  assert.equal((github.match(/method: 'DELETE'/g) ?? []).length, 2, 'two label DELETEs');
+  assert.match(
+    github,
+    /present \? `\$\{issue\}\/labels` : `\$\{issue\}\/labels\/\$\{encodeURIComponent\(label\)\}`,/,
+    'the gate label goes by relative operation too',
+  );
+  assert.equal((github.match(/method: 'DELETE'/g) ?? []).length, 3, 'three label DELETEs');
   assert.match(github, /endpoint: `\$\{issue\}\/labels\/\$\{encodeURIComponent\(write\.label\)\}`, method: 'DELETE'/, 'one removes a label by Triage');
   assert.match(
     github,
     /endpoint: `\/repos\/\$\{scope\.repository\}\/issues\/\$\{issueNumber\}\/labels\/\$\{encodeURIComponent\(label\)\}`, method: 'DELETE'/,
     'the other removes the admission label of one issue',
   );
+  assert.match(github, /'readiness-label': \{ metadata: 'read', pull_requests: 'write' \}/, 'the gate label writes under its own reduced grant');
   // The CodeRepository contract stays read-only for the implementation publication.
   const repository = files.find(item => item.path === 'src/code-repository/index.ts')!.text;
   const contract = /export interface CodeRepository \{([\s\S]*?)\n\}/.exec(repository)![1]!;
   // Ticket 15 adds Q4B `readPullRequest`, a GET-only read under the reduced `checks-read` grant (no write permission).
   // Ticket 16 adds Q4B `setDraft`: the draft/ready flag only, a controller effect decided by Control's readiness evaluation.
+  // The declared-gate warning label of the own PR adds `setGateLabel` under its own reduced grant.
   assert.deepEqual(
     [...contract.matchAll(/^\s+(\w+)\(/gm)].map(match => match[1]),
-    ['checkAccess', 'findPublication', 'readPullRequest', 'setDraft'],
+    ['checkAccess', 'findPublication', 'readPullRequest', 'setDraft', 'setGateLabel'],
   );
   // The controller's only GraphQL documents are the two fixed draft mutations, (ticket 17) the atomic conditional deletion of the Work's OWN
   // delivered branch and (ticket 25) the operator-requested reopen of the Work's OWN pull request closed without merge; never review,

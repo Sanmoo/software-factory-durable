@@ -176,6 +176,8 @@ export function observedPull(
     state?: 'open' | 'closed';
     merged?: boolean;
     nodeId?: string;
+    /** Names of the labels on the PR (default: none). */
+    labels?: string[];
   } = {},
 ): Extract<PullRequestObservation, { kind: 'observed' }> {
   const sha = extra.headSha ?? head;
@@ -210,6 +212,7 @@ export function observedPull(
       mergeableState: extra.mergeableState ?? 'blocked',
       rebaseable,
       author: { id: 41898282, login: 'factory-app[bot]', type: 'Bot' },
+      labels: [...(extra.labels ?? [])],
     },
     baseTip: complete(tip),
     classic: complete({ kind: 'none', evidence: 'STATUS_CHECKS_NOT_ENFORCED', settings: null }),

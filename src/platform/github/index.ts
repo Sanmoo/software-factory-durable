@@ -89,6 +89,10 @@ const permissions = {
   // Ticket 25 `reopen <work>` (spec §11.3), a controller effect: ONE reopenPullRequest GraphQL mutation of the Work's OWN pull request closed
   // without merge, fresh single-use grant revoked right after. Pull requests W only; never merge, review or any other state change.
   'pull-request-reopen': { metadata: 'read', pull_requests: 'write' },
+  // The warning label of a declared gate that did not pass on the Work's OWN pull request: ONE relative label POST (put) or ONE DELETE
+  // (take) per write, fresh single-use grant used for that write only and revoked right after. Pull requests W carries the label write;
+  // metadata R is all else. Putting and taking a label are idempotent.
+  'readiness-label': { metadata: 'read', pull_requests: 'write' },
   // Ticket 17: observation of the Work's own pull request (merge confirmation) and of its own branch tip. Read-only.
   'delivery-read': { metadata: 'read', contents: 'read', pull_requests: 'read' },
   // Ticket 23: human feedback of the own pull request (reviews, inline review comments and the PR conversation), GET only.
@@ -134,6 +138,7 @@ const origins: Record<Purpose, GitHubOrigin> = {
   'checks-read': 'readiness',
   'merge-settings-read': 'readiness',
   'readiness-write': 'readiness',
+  'readiness-label': 'readiness',
   'feedback-read': 'feedback',
   'delivery-read': 'delivery',
   'branch-cleanup': 'delivery',
@@ -264,6 +269,12 @@ export interface GitHubAccess extends GitHubConsumption {
   /** Ticket 25: ONE `reopenPullRequest` mutation of one pull request node of `scope` under a fresh single-use `pull-request-reopen` grant, revoked
    * right after. Never retried; `unknown` means it may be open: read the pull request before any repetition. */
   reopen(scope: GitHubScope, pullRequest: { number: number; nodeId: string }, clientMutationId: string): Promise<GitHubWrite>;
+  /**
+   * Put or take the declared-gate warning label on one pull request of `scope` (one relative label POST when `present`, one DELETE when not),
+   * under a fresh single-use `readiness-label` grant (metadata R, pull requests W) used for that write only and revoked right after. Both directions are idempotent: taking a label that is no longer there is the desired state (GitHub's
+   * 404 is applied), and putting a label that does not exist yet creates it. Never retried here; `unknown` means it may have been applied.
+   */
+  setGateLabel(scope: GitHubScope, pullRequest: { number: number }, label: string, present: boolean): Promise<GitHubWrite>;
   /**
    * Ticket 17: one FRESH single-use `branch-cleanup` grant for THIS repository (never cached, never the tracking token). `operate` reads with
    * GET and may send at most one closed ATOMIC conditional deletion of one branch ref (`deleteRefIfAt`, GraphQL `updateRefs` with
@@ -859,6 +870,54 @@ export function createGitHubAccess(options: { root: string; appId: number; priva
     }
   }
 
+  /** A DELETE of a label that is already gone (GitHub's 404) is the desired state when the request says so. */
+  const absentOn404 = (error: unknown, request: { absentOn404?: boolean }) =>
+    request.absentOn404 === true && error instanceof AccessFailure && error.status === 404;
+
+  /**
+   * The answer to a write that failed after being attempted: GitHub's rate limit is respected and the single-use grant revoked whatever the
+   * outcome; a DELETE whose label is already gone (404) is the desired state when `absentOn404`; anything else GitHub answered 4xx changed
+   * nothing (known failure), while transport loss, 5xx or an unparseable success may have applied it (unknown).
+   */
+  async function writeFailure(input: {
+    error: unknown;
+    scope: GitHubScope;
+    sent: boolean;
+    request: { absentOn404?: boolean; what: 'comment' | 'change' };
+    observedAt: string;
+    sanitize: <R>(value: R) => R;
+    revoke: () => Promise<void>;
+    revoked: () => TokenRevocation;
+    repositoryId: number;
+  }): Promise<GitHubWrite> {
+    if (absentOn404(input.error, input.request)) {
+      await input.revoke();
+      return input.sanitize({
+        ok: true as const,
+        observedAt: input.observedAt,
+        repositoryId: input.repositoryId,
+        value: null,
+        revocation: input.revoked(),
+      });
+    }
+    noteRateLimit(input.error, input.scope);
+    await input.revoke();
+    const typed = failure(input.error);
+    // Known: refused before sending, or GitHub answered 4xx (nothing changed). Unknown: transport loss, 5xx, unparseable success.
+    const known = !input.sent || knownWriteFailure(input.error);
+    const steps = writeSteps[input.request.what];
+    return input.sanitize({
+      ok: false as const,
+      outcome: known ? ('known-failure' as const) : ('unknown' as const),
+      observedAt: input.observedAt,
+      ...typed,
+      code: typed.code === 'GITHUB_DIAGNOSTIC_FAILED' ? 'GITHUB_WRITE_FAILED' : typed.code,
+      nextStep: known ? typed.nextStep : steps.unknown,
+      revocation: input.revoked(),
+      ...answeredStatus(input.error),
+    });
+  }
+
   /**
    * One closed write on an issue under a fresh single-use grant (issues:write, this repository only), revoked right after whatever the
    * outcome. Never retried. `unknown` (transport loss, 5xx, unexpected success status) means the write may have been applied.
@@ -868,7 +927,7 @@ export function createGitHubAccess(options: { root: string; appId: number; priva
     issueNumber: number,
     valid: boolean,
     request: {
-      purpose: 'question-publish' | 'notice-publish' | 'triage-publish' | 'admission-label-remove' | 'stack-write';
+      purpose: 'question-publish' | 'notice-publish' | 'triage-publish' | 'admission-label-remove' | 'stack-write' | 'readiness-label';
       endpoint: string;
       /** JSON body, already serialized. */
       input?: string;
@@ -877,6 +936,8 @@ export function createGitHubAccess(options: { root: string; appId: number; priva
       status: number | readonly number[];
       invalid: string;
       what: 'comment' | 'change';
+      /** A DELETE whose label is no longer there (GitHub's 404) is the desired state: the write is applied, not failed. */
+      absentOn404?: boolean;
     },
   ): Promise<GitHubWrite> {
     let directory: string | undefined;
@@ -926,20 +987,16 @@ export function createGitHubAccess(options: { root: string; appId: number; priva
         });
       return sanitized({ ok: true as const, observedAt, repositoryId: grant.repositoryId, value: response.body, revocation });
     } catch (error) {
-      noteRateLimit(error, scope);
-      await revoke();
-      const typed = failure(error);
-      // Known: refused before sending, or GitHub answered 4xx (nothing changed). Unknown: transport loss, 5xx, unparseable success.
-      const known = !sent || knownWriteFailure(error);
-      return sanitized({
-        ok: false as const,
-        outcome: known ? ('known-failure' as const) : ('unknown' as const),
+      return writeFailure({
+        error,
+        scope,
+        sent,
+        request,
         observedAt,
-        ...typed,
-        code: typed.code === 'GITHUB_DIAGNOSTIC_FAILED' ? 'GITHUB_WRITE_FAILED' : typed.code,
-        nextStep: known ? typed.nextStep : steps.unknown,
-        revocation,
-        ...answeredStatus(error),
+        sanitize: sanitized,
+        revoke,
+        revoked: () => revocation,
+        repositoryId: grant.repositoryId,
       });
     } finally {
       if (directory) await rm(directory, { recursive: true, force: true });
@@ -1319,6 +1376,18 @@ export function createGitHubAccess(options: { root: string; appId: number; priva
       });
     },
     createIssue,
+    setGateLabel(scope, pullRequest, label, present) {
+      const issue = `/repos/${scope.repository}/issues/${pullRequest.number}`;
+      return issueWrite(scope, pullRequest.number, typeof present === 'boolean' && validLabel(label), {
+        purpose: 'readiness-label',
+        endpoint: present ? `${issue}/labels` : `${issue}/labels/${encodeURIComponent(label)}`,
+        ...(present ? { input: JSON.stringify({ labels: [label] }) } : { method: 'DELETE' as const }),
+        status: 200,
+        invalid: 'INVALID_GATE_LABEL',
+        what: 'change',
+        absentOn404: !present,
+      });
+    },
     setDraft(scope, pullRequest, draft, clientMutationId) {
       return pullMutation(
         scope,
@@ -1566,6 +1635,7 @@ export function createGitHubAccess(options: { root: string; appId: number; priva
     pullBaseWrite: (scope, pullRequest, base) => within(scope, 'stack-write', () => access.pullBaseWrite(scope, pullRequest, base)),
     removeAdmissionLabel: (scope, issueNumber, label) => within(scope, 'admission-label-remove', () => access.removeAdmissionLabel(scope, issueNumber, label)),
     createIssue: (scope, issue) => within(scope, 'retro-publish', () => access.createIssue(scope, issue)),
+    setGateLabel: (scope, pullRequest, label, present) => within(scope, 'readiness-label', () => access.setGateLabel(scope, pullRequest, label, present)),
     setDraft: (scope, pullRequest, draft, clientMutationId) =>
       within(scope, 'readiness-write', () => access.setDraft(scope, pullRequest, draft, clientMutationId)),
     reopen: (scope, pullRequest, clientMutationId) => within(scope, 'pull-request-reopen', () => access.reopen(scope, pullRequest, clientMutationId)),

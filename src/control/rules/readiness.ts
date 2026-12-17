@@ -3,6 +3,7 @@ import type {
   StackTrunkConflict,
   DependencyState,
   ExecutionView,
+  GateLabelState,
   Impediment,
   PublicationView,
   ReadinessBasis,
@@ -13,8 +14,9 @@ import type {
   ScopeUpdateView,
 } from '../types.js';
 import { mergeStep } from './checks.js';
-import { publicationStep, publishableContent } from './publication.js';
+import { gateNotPassedLabelWanted, publicationStep, publishableContent } from './publication.js';
 import { startable } from './dependencies.js';
+import { gateNotPassedLabel } from '../../contracts/index.js';
 
 // Pure rules of ticket 16 (spec §3.3, §9.2 steps 1-7, §9.3): internal readiness of the Work's own PR from CURRENT evidence only, and which
 // draft/ready conversion (a controller effect) applies. No I/O, clock or randomness. Ticket 15's checks explanation and ticket 14's
@@ -212,7 +214,72 @@ export function evaluateReadiness(input: {
     reasons,
     notes,
     basis: readinessBasis({ pullRequest: pull ?? { number: checks?.pullRequest.number ?? 0, nodeId: '' }, checks, verified }),
+    gateLabel: gateLabelOf({ publication, pull, verified, checks }),
   };
+}
+
+/**
+ * The warning label the declared gates of the verified published content demand, and the label observed on the own PR by the PR read that the
+ * readiness already makes. While the PR is not published and verified (or the label was not observed), nothing is
+ * demanded and no write applies. The label matches the declaration before the PR is marked ready; a mismatch never returns the PR to draft.
+ */
+function gateLabelOf(input: {
+  publication: PublicationView | null;
+  pull: PublicationView['pullRequest'];
+  verified: PublicationView['verified'] | null;
+  checks: ChecksEvaluation | null;
+}): GateLabelState {
+  const { publication, pull, verified, checks } = input;
+  if (publication?.state !== 'published' || !pull || !verified) return { wanted: false, present: null };
+  const observed =
+    checks && checks.pullRequest.number === pull.number && checks.completeness.pullRequest === 'complete' && checks.pullRequest.labels !== null
+      ? checks.pullRequest.labels.includes(gateNotPassedLabel)
+      : null;
+  return { wanted: gateNotPassedLabelWanted(verified.gates), present: observed };
+}
+
+/** The label observed on the own PR still differs from what the verified content asks for. An unread label is not confirmed equal; it is no
+ * pending write either (gateLabelWrite decides the write only from an observed label). */
+export function gateLabelDiffers(evaluation: Pick<ReadinessEvaluation, 'gateLabel'>): boolean {
+  const label = evaluation.gateLabel;
+  return label != null && label.present !== null && label.present !== label.wanted;
+}
+
+/** The write that puts the PR's warning label in line with the verified content, when the label was observed and differs; nothing when it
+ * already matches or was not observed. */
+export function gateLabelWrite(evaluation: Pick<ReadinessEvaluation, 'gateLabel'>): 'add' | 'remove' | null {
+  const label = evaluation.gateLabel;
+  if (label == null || label.present === null || label.present === label.wanted) return null;
+  return label.wanted ? 'add' : 'remove';
+}
+
+/** Whether a recorded evaluation calls for a fresh recheck: a conversion, a warning label write, or the confirmation of internal readiness. */
+export function readinessRecheck(evaluation: ReadinessEvaluation, view: Pick<ReadinessView, 'internal'>, action: Pick<ReadinessAction, 'action'>): boolean {
+  return action.action !== 'none' || gateLabelWrite(evaluation) !== null || (evaluation.decision === 'ready' && view.internal !== 'ready');
+}
+
+/** The conversion the recheck decided applies. It must match the one planned from the recorded evaluation, except when this pass wrote the
+ * label the PR was waiting for: the label explains a plan without a conversion becoming mark-ready. */
+export function conversionToApply(input: {
+  planned: Pick<ReadinessAction, 'action' | 'blocked'>;
+  decided: Pick<ReadinessAction, 'action'>;
+  labelWrite: 'add' | 'remove' | null;
+}): 'mark-ready' | 'convert-to-draft' | null {
+  if (input.decided.action === 'none') return null;
+  if (input.decided.action === input.planned.action) return input.decided.action;
+  return input.labelWrite !== null &&
+    input.planned.action === 'none' &&
+    input.planned.blocked.includes('DECLARED_GATE_LABEL_PENDING') &&
+    input.decided.action === 'mark-ready'
+    ? input.decided.action
+    : null;
+}
+
+/** The draft/ready conversion the observed flag asks for, before the declared-gate label and the recorded effects are considered. */
+function conversionWanted(decision: ReadinessEvaluation['decision'], observed: 'draft' | 'ready' | 'unknown'): 'mark-ready' | 'convert-to-draft' | null {
+  if (decision === 'ready' && observed === 'draft') return 'mark-ready';
+  if (decision === 'not-ready' && observed === 'ready') return 'convert-to-draft';
+  return null;
 }
 
 /** `awaiting`: the not-applied conversion a repetition must be authorized for, when that is what blocks. */
@@ -236,14 +303,12 @@ export function readinessAction(input: {
   const { evaluation, view, observed } = input;
   const none = (blocked: string[] = [], notes: string[] = []): ReadinessAction => ({ action: 'none', blocked, notes, authorization: null });
   if (evaluation.reasons.some(item => item.area === 'closed')) return none();
-  // An unknown flag wants no conversion: nothing is done (no flag oscillation on a network failure).
-  const wanted =
-    evaluation.decision === 'ready' && observed === 'draft'
-      ? ('mark-ready' as const)
-      : evaluation.decision === 'not-ready' && observed === 'ready'
-        ? ('convert-to-draft' as const)
-        : null;
-  if (!wanted) return none();
+  const labelPending = gateLabelDiffers(evaluation);
+  // The PR is never marked ready while the label observed does not match the declared gates of the verified content; a label divergence
+  // never returns it to draft.
+  const asked = conversionWanted(evaluation.decision, observed);
+  const wanted = asked === 'mark-ready' && labelPending ? null : asked;
+  if (!wanted) return none(asked === 'mark-ready' && labelPending ? ['DECLARED_GATE_LABEL_PENDING'] : []);
   // A disputed ownership (another PR identity, author, branch, repository, base or a head the Factory never linked) blocks EVERY mutation.
   if (evaluation.reasons.some(item => item.area === 'ownership')) return none(['OWNERSHIP_DISPUTED']);
   if (wanted === 'convert-to-draft' && view.flag.factory !== 'ready') return none([], ['READY_FLAG_NOT_PLACED_BY_FACTORY']);
@@ -299,14 +364,25 @@ const readyStep = (view: FlagView) =>
     ? 'Ready for human review: the evidence is current. Human review, approval and merge are human only; the Factory never approves or merges.'
     : 'Internally ready, but the Factory has not yet observed the PR out of draft: the flag is read again on a later cycle.';
 
-export function readinessNextStep(view: Pick<ReadinessView, 'effect' | 'latest'> & FlagView, blocked: string[]): string {
-  if (view.effect && view.effect.state !== 'confirmed' && view.effect.state !== 'not-applied') {
-    return 'A conversion was sent or may have been sent: it is discovered (the flag is read again) before anything is repeated.';
-  }
+/** The reason a conversion is blocked (disputed ownership, a conversion not applied, or the warning label of the declared gates). */
+function blockedStep(evaluation: ReadinessEvaluation, blocked: string[]): string | null {
   if (blocked.includes('OWNERSHIP_DISPUTED'))
     return "The pull request no longer matches the Factory's own (identity, author, branch, repository or base): no conversion in either direction. Operator must inspect it on GitHub.";
   if (blocked.includes('CONVERSION_NOT_APPLIED_AUTHORIZATION_REQUIRED'))
     return 'The conversion was not applied: it is not repeated implicitly. Inspect the reason; `factory authorize-readiness <work> --reason <text>` authorizes ONE new attempt.';
+  if (blocked.includes('DECLARED_GATE_LABEL_PENDING'))
+    return evaluation.gateLabel?.wanted
+      ? 'The declared gates of the verified content did not all pass: the Factory puts the label `factory:gate-not-passed` on the PR before marking it ready.'
+      : 'The declared gates of the verified content all passed: the Factory takes the label `factory:gate-not-passed` off the PR.';
+  return null;
+}
+
+export function readinessNextStep(view: Pick<ReadinessView, 'effect' | 'latest'> & FlagView, blocked: string[]): string {
+  if (view.effect && view.effect.state !== 'confirmed' && view.effect.state !== 'not-applied') {
+    return 'A conversion was sent or may have been sent: it is discovered (the flag is read again) before anything is repeated.';
+  }
+  const blockedText = blockedStep(view.latest, blocked);
+  if (blockedText) return blockedText;
   const merge = view.latest.reasons
     .filter(item => item.area === 'merge' && item.certainty === 'confirmed')
     .map(item => ({

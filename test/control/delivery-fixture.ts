@@ -193,6 +193,9 @@ export function deliveryRepository(state: {
     setDraft() {
       throw new Error('not used by ticket 17');
     },
+    setGateLabel() {
+      throw new Error('not used by ticket 17');
+    },
     async readOwnMerge(pr): Promise<OwnPullRequestObservation> {
       calls.push({ method: 'readOwnMerge', args: pr });
       const observedAt = new Date().toISOString();

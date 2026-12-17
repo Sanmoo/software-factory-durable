@@ -48,6 +48,7 @@ function observed(
       mergeableState: 'clean',
       rebaseable: true,
       author: { id: 41898282, login: 'factory-app[bot]', type: 'Bot' },
+      labels: [],
     },
     baseTip: complete('b'.repeat(40)),
     classic: complete({ kind: 'required', strict: false, enforcement: 'everyone', checks: [{ context: 'build', integrationId: 15368 }], settings: null }),

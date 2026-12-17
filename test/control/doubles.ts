@@ -181,6 +181,9 @@ export type Remote = {
   /** Ticket 16: setDraft outcomes consumed one per call (absent = applied). `unknown-*`: the caller learns nothing; whether the flag changed is
    * decided here. An applied conversion changes `pullRequests[n].pullRequest.draft` (the next readPullRequest observes it). */
   drafts?: ('applied' | 'known-failure' | 'unknown-applied' | 'unknown-not-applied')[];
+  /** setGateLabel outcomes consumed one per call (absent = applied). `unknown-*`: the caller learns nothing; whether the label
+   * changed is decided here. An applied write changes `pullRequests[n].pullRequest.labels` (the next readPullRequest observes it). */
+  gateLabels?: ('applied' | 'known-failure' | 'unknown-applied' | 'unknown-not-applied')[];
   /** Ticket 21: comparisons by `from...to` (absent = one synthetic commit `to` linked to operator-one; `unknown` = the read fails). */
   comparisons?: Record<string, BranchComparison | 'unknown'>;
   /** Review HIGH: push activity of each branch (appended by the publication doubles and human pushes); `activityUnknown` fails it. */
@@ -1073,6 +1076,28 @@ export function githubDoubles(remote: Remote) {
           };
         },
         query,
+      ),
+    setGateLabel: (pr, label, present) =>
+      track(
+        'setGateLabel',
+        () => {
+          const outcome = remote.gateLabels?.shift() ?? 'applied';
+          const found = remote.pullRequests?.[pr.number];
+          if ((outcome === 'applied' || outcome === 'unknown-applied') && found?.kind === 'observed') {
+            if (present) {
+              if (!found.pullRequest.labels.includes(label)) found.pullRequest.labels.push(label);
+            } else found.pullRequest.labels = found.pullRequest.labels.filter(item => item !== label);
+          }
+          if (outcome === 'applied') return { kind: 'applied' as const, observedAt: observedAt(), present, revocation: 'revoked' };
+          return {
+            kind: outcome === 'known-failure' ? ('known-failure' as const) : ('unknown' as const),
+            observedAt: observedAt(),
+            code: outcome === 'known-failure' ? 'GITHUB_ACCESS_DENIED' : 'GITHUB_TRANSPORT_UNAVAILABLE',
+            nextStep: 'synthetic',
+            revocation: 'revoked',
+          };
+        },
+        { pr, label, present },
       ),
     setDraft: (pr, draft, effect) =>
       track(

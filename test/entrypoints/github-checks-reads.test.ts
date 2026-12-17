@@ -114,6 +114,7 @@ test('AC1: one read of the own PR covers identity/head/base/test merge/tri-state
     mergeableState: 'unknown',
     rebaseable: false,
     author: { id: 41898282, login: 'factory-app[bot]', type: 'Bot' },
+    labels: [],
   });
   assert.deepEqual(observed.mergeSettings, { state: 'complete', value: { mergeCommit: true, squash: true, rebase: true } }, 'the repository settings');
   assert.deepEqual(observed.final.mergeSettings, observed.mergeSettings, 'read again at the end of the collection');

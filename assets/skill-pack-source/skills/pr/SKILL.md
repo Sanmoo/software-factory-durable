@@ -192,13 +192,15 @@ You may use one of these, you may use several, it is unlikely you will use all o
 Summarize the evidence that the change works: the gates the Builder declared and the result it declares, exactly as the Factory request
 states them, and what was not run and why. They are the Builder's declaration: the Factory never verifies that a gate ran, so never write
 them as something the Factory verified. Keep it to a few lines; the detailed records stay with the Factory, and a declared failure or a gate
-not run also gets its own section below.
+not run also gets its own section below and puts the warning label `factory:gate-not-passed` on the pull request: the Factory writes the
+label from the declaration, the deviation blocks nothing, and who merges decides about it.
 
 ### Gates declarados
 
-The human reviewer decides about a gate the Builder declared failed or not run, so it goes here with the reason the Builder gave. Fill this
-section ONLY from the "Declared gates" list of the publication request, never from memory or from the review records; when the request
-lists no gate failed or not run, omit the whole section.
+The human reviewer decides about a gate the Builder declared failed or not run, so it goes here with the reason the Builder gave; the
+Factory puts the warning label `factory:gate-not-passed` on the pull request while the verified content declares one, and the merge is the
+acceptance. Fill this section ONLY from the "Declared gates" list of the publication request, never from memory or from the review records;
+when the request lists no gate failed or not run, omit the whole section.
 
 - One line per listed gate, in the request's order: its id, whether it failed or was not run (the request says `failed` or `not-run`), and
   the reason as the request gives it. For example: `- "test-ci" · falhou · "a família de release falha numa dependência que não consigo corrigir"`.
