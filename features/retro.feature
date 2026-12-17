@@ -2,10 +2,11 @@
 Funcionalidade: Retro
   Uma Retro avalia os Works difíceis encerrados de um repositório e registra Candidatos: mudanças no
   ambiente em que os agentes trabalham, nunca no código do produto. O Retrospector investiga num
-  Ambiente de Investigação, com o índice de cada Work e o clone do repositório só para leitura, e a
-  CLI mostra o resultado que ele registra. Nada é publicado aqui.
+  Ambiente de Investigação, com o índice de cada Work e o clone do repositório só para leitura; a
+  fábrica publica os Candidatos do repositório como issues no GitHub, com um Pedido de Triagem, e a
+  CLI mostra o resultado e o link de cada issue.
 
-  Cenário: O Retrospector registra um Candidato e a CLI mostra a Retro concluída
+  Cenário: O Candidato do repositório vira issue e o ciclo chega ao Work
     Dado a Retro está ligada
     E um Ticket no GitHub
     Quando o desenvolvedor marca o Ticket como pronto para agente
@@ -19,7 +20,11 @@ Funcionalidade: Retro
     E a CLI mostra a Retro em investigação
     E a Retro em curso não ocupa Slot nem Capacidade de Triagem
     Quando o Retrospector registra um Candidato
-    Então a CLI mostra a Retro concluída com o Candidato
+    Então a issue do Candidato nasce no GitHub com o cabeçalho, o texto, a evidência e as labels
+    E a CLI mostra a Retro concluída com o Candidato e o link da issue
+    Então a CLI mostra o Pedido de Triagem da issue em investigação
+    Quando o Triador da issue registra um Parecer com o desfecho "pronto para agente"
+    Então a CLI mostra um Trabalho em execução para a issue
 
   Cenário: A Retro vence pelo relógio manual e a seguinte espera o período
     Dado a Retro está ligada
@@ -33,6 +38,7 @@ Funcionalidade: Retro
     Quando o Retrospector registra um Candidato
     Então a CLI mostra a Retro concluída com o Candidato
     E a CLI mostra no status a última Retro concluída, e a próxima em 7 dias
+    Quando o operador cancela os Pedidos de Triagem das issues
 
   Cenário: O comando manual roda a Retro antes do vencimento
     Dado a Retro está ligada
@@ -44,6 +50,7 @@ Funcionalidade: Retro
     Então a CLI mostra a Retro em investigação
     Quando o Retrospector registra um Candidato
     Então a CLI mostra a Retro concluída com o Candidato
+    Quando o operador cancela os Pedidos de Triagem das issues
 
   Cenário: Um Work já tratado não gasta vaga de investigação
     Dado a Retro está ligada
@@ -102,3 +109,41 @@ Funcionalidade: Retro
     Então a CLI mostra a Retro em investigação
     Quando o Retrospector registra um Candidato
     Então a CLI mostra a Retro concluída com o Candidato
+    Quando o operador cancela os Pedidos de Triagem das issues
+
+  Cenário: Com mais Candidatos que retro.tickets, só os primeiros viram issues e os demais ficam por teto
+    Dado a Retro está ligada
+    E um Trabalho difícil Entregue
+    Então a CLI mostra a Retro em investigação
+    Quando o Retrospector registra 5 Candidatos do repositório
+    Então o GitHub tem 3 issues do Candidato de Retro
+    E a CLI mostra a Retro concluída com 3 Candidatos publicados e 2 não publicados por teto
+    Quando o operador cancela os Pedidos de Triagem das issues
+
+  Cenário: Um reinício da fábrica no meio da publicação não cria a issue duas vezes
+    Dado a Retro está ligada
+    E um Trabalho difícil Entregue
+    E que o GitHub cria a issue do Candidato e responde 503
+    Então a CLI mostra a Retro em investigação
+    Quando o Retrospector registra um Candidato
+    Então a CLI mostra a Retro em publicação
+    E o GitHub tem a issue do Candidato de Retro
+    Quando o operador reinicia a fábrica
+    E a agenda da fábrica avança 1 minuto
+    Então a CLI mostra a Retro concluída com o Candidato e o link da issue
+    E o GitHub tem a issue do Candidato de Retro
+    Quando o operador cancela os Pedidos de Triagem das issues
+
+  Cenário: Uma falha passageira do GitHub é tentada de novo, e a Retro só conclui depois
+    Dado a Retro está ligada
+    E um Trabalho difícil Entregue
+    E que o GitHub recusa a criação da issue com 502
+    Então a CLI mostra a Retro em investigação
+    Quando o Retrospector registra um Candidato
+    Então a CLI mostra a Retro em publicação
+    E a CLI mostra a parada da publicação na Retro e no status
+    Quando a agenda da fábrica avança 1 minuto
+    Então a CLI mostra a Retro concluída com o Candidato e o link da issue
+    E o GitHub tem a issue do Candidato de Retro
+    E o GitHub recebeu 2 tentativas de criar a issue
+    Quando o operador cancela os Pedidos de Triagem das issues

@@ -1,6 +1,6 @@
 import type { TriageImpediment, TriageRequestState } from './rules/triage.js';
 import type { RetroSignal } from './rules/retro.js';
-import type { RetroCandidateRejection, RetroCandidateView, RetroWorkState } from './rules/retro-result.js';
+import type { RetroCandidateRejection, RetroCandidateView as RetroResultCandidate, RetroWorkState } from './rules/retro-result.js';
 import type { DependencyAccess, DependencySummary, GitHubConsumption, GitHubUsage } from '../contracts/index.js';
 import type {
   AccessDiagnostic,
@@ -4229,13 +4229,30 @@ export type RetroWorkView = {
   reference: string | null;
 };
 /**
- * One Retro's place in the installation's queue: `queued` waits for its turn, `investigating` is with the Retrospector, `completed` recorded
- * its result (or settled no Work to investigate) and `failed` ended without a result, leaving every Work eligible.
+ * One Retro's place in the installation's queue: `queued` waits for its turn, `investigating` is with the Retrospector, `publishing`
+ * recorded its result and publishes the repository Candidates of it as issues, `completed` recorded its result (or settled no Work to
+ * investigate) and has nothing left to publish, and `failed` ended without a result, leaving every Work eligible.
  */
-export type RetroState = 'queued' | 'investigating' | 'completed' | 'failed';
+export type RetroState = 'queued' | 'investigating' | 'publishing' | 'completed' | 'failed';
+/**
+ * Where the publication of one Candidate of the repository stands: `pending` while its issue is being created, `published` with the issue
+ * the Factory found or created, or `not-published` with the code and the reason it was left out (the ceiling of Tickets, a refusal).
+ */
+export type RetroCandidatePublication =
+  | { state: 'pending' }
+  | { state: 'published'; issue: { repository: string; number: number; url: string } }
+  | { state: 'not-published'; code: string; reason: string };
+/** One Candidate as `factory retro <id>` shows it: the validated Candidate, its identity and where its publication stands. */
+export type RetroCandidateView = RetroResultCandidate & {
+  /** Stable identity of the Candidate in its Retro: the first line of the issue body carries it as the marker. */
+  candidate_id: string;
+  /** Where its publication stands; null for a Candidate of the destination `factory`, which is not published as an issue. */
+  publication: RetroCandidatePublication | null;
+};
 /**
  * One Retro as `factory retros` and `factory retro <id>` show it: the repository, the state it is in, the code of its failure, the Works it
- * chose with their signals and, once recorded, the Candidates of the Retrospector's result in severity order. Never session content.
+ * chose with their signals and, once recorded, the Candidates of the Retrospector's result in severity order with their publication.
+ * Never session content.
  */
 export type RetroSummaryView = {
   retro_id: string;
@@ -4246,6 +4263,8 @@ export type RetroSummaryView = {
   state: RetroState;
   /** Why it failed; null unless it failed. */
   code: string | null;
+  /** While `publishing`, the latest hold of the publication: why a pass could not go on, and since when; null otherwise. */
+  publishingHold: { code: string; at: string } | null;
   works: RetroWorkView[];
   /** The Candidates of the recorded result, in the severity order the Retrospector gave them; empty before a result is recorded. */
   candidates: RetroCandidateView[];
@@ -4273,6 +4292,7 @@ export type RetroRepositoryView = {
     retro_id: string;
     state: RetroState;
     code: string | null;
+    publishingHold: { code: string; at: string } | null;
     registeredAt: string;
     startedAt: string | null;
     endedAt: string | null;
@@ -4294,8 +4314,21 @@ export type RetroSettings = {
   investigationMinutes: number;
   attempts: number;
 };
-/** What Control needs to register a Retro: the block and the executable repositories it serves. Absent: no Retro is registered at all. */
-export type RetroOptions = { settings: RetroSettings; repositories: readonly string[] };
+/** The repository output's target of one repository: the GitHub Ticket source with Triage on that serves it (the first one wins). */
+export type RetroRepositoryOutput = {
+  repository: string;
+  /** `retro.label` of the source: the Retro label the issue carries (default `factory:retro`). */
+  retroLabel: string;
+  /** `triage.needsTriage` of the source: the Triage request label the issue carries. */
+  triageRequestLabel: string;
+};
+/** What Control needs to register a Retro: the block, the executable repositories it serves and its available repository outputs. */
+export type RetroOptions = {
+  settings: RetroSettings;
+  repositories: readonly string[];
+  /** The repositories whose repository output is available; a repository without one behaves as if `retro.repository` were off. */
+  repositoryOutputs?: readonly RetroRepositoryOutput[];
+};
 export type TriageClock = { now(): number; sleep(ms: number, signal: AbortSignal): Promise<void> };
 export type TriageRequestsView = {
   kind: 'triage-requests';

@@ -13,7 +13,8 @@ import {
   type SandboxAdapter,
 } from '../sandbox/index.js';
 import type { Diagnostic } from '../contracts/index.js';
-import { parseInstallationConfiguration, retroRetentionErrors, type FactoryDefinition } from './configuration-schema.js';
+import type { RetroRepositoryOutput } from '../control/index.js';
+import { parseInstallationConfiguration, retroRetentionErrors, type FactoryDefinition, type TicketSourceConfiguration } from './configuration-schema.js';
 import { tolerantDocument } from './configuration-document.js';
 import {
   repositoryFactoryDefinition,
@@ -73,6 +74,30 @@ export function triageSources<Source extends { triage?: unknown }>(effective: {
 }): (Source & { triage: NonNullable<Source['triage']> })[] {
   if (effective.triage.status !== 'on') return [];
   return effective.ticketSources.filter((source): source is Source & { triage: NonNullable<Source['triage']> } => source.triage !== undefined);
+}
+
+/**
+ * The available repository outputs of the Retro: for each repository with a GitHub Ticket source with Triage on, the first such source in
+ * `ticketSources` order, with its `retro.label` (default `factory:retro`) and its Triage request label (`triage.needsTriage`). A repository
+ * with no such source has no repository output and behaves as if `retro.repository` were off.
+ */
+export function retroRepositoryOutputs(effective: {
+  triage: TriageAvailability;
+  ticketSources: readonly TicketSourceConfiguration[];
+}): RetroRepositoryOutput[] {
+  const on = new Set<unknown>(triageSources(effective));
+  const outputs = new Map<string, RetroRepositoryOutput>();
+  for (const source of effective.ticketSources) {
+    if (source.tracker !== 'github' || !source.triage || !on.has(source)) continue;
+    const key = source.repository.toLowerCase();
+    if (outputs.has(key)) continue;
+    outputs.set(key, {
+      repository: source.repository,
+      retroLabel: source.retro?.label ?? 'factory:retro',
+      triageRequestLabel: source.triage.needsTriage,
+    });
+  }
+  return [...outputs.values()];
 }
 
 /**

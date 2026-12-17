@@ -1109,7 +1109,7 @@
     {
       "file": "src/platform/github/index.ts",
       "function": "createGitHubAccess > cleanup",
-      "complexity": 15,
+      "complexity": 11,
       "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 15."
     },
     {
@@ -1121,7 +1121,7 @@
     {
       "file": "src/platform/github/index.ts",
       "function": "createGitHubAccess > issueWrite",
-      "complexity": 19,
+      "complexity": 15,
       "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 25 em `comment`; a função passou a se chamar `issueWrite` (a mesma escrita serve também as da Triagem) e baixou para 23. Baixou para 19 com a classificação conhecida/desconhecida da escrita em `responses.ts`."
     },
     {
@@ -1145,13 +1145,13 @@
     {
       "file": "src/platform/github/index.ts",
       "function": "createGitHubAccess > pullMutation",
-      "complexity": 21,
+      "complexity": 17,
       "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 44. Baixou para 21 com a validação e a leitura da resposta da mutação em `responses.ts`."
     },
     {
       "file": "src/platform/github/index.ts",
       "function": "createGitHubAccess > read",
-      "complexity": 18,
+      "complexity": 15,
       "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 18."
     },
     {

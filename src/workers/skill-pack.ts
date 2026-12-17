@@ -23,7 +23,8 @@ import { factorySkillPackIds, type FactorySkillPackId } from '../contracts/skill
  * the gates declared failed or not run; v27 = v26 plus the Nota do Builder, which the Builder records with `ticket_note` and the Factory
  * publishes on the Ticket when the Execution ends; v28 = v27 plus the rule of use of the Nota do Builder: only when the Ticket, a human
  * review or the repository's `AGENTS.md` ask for a record on the Ticket, never as progress news, at most three per Execution; v31 = v30
- * plus the Retrospector's `retro` skill and activation prompt). */
+ * plus the Retrospector's `retro` skill and activation prompt; v32 = v31 plus a Candidate's title and text in the language of the
+ * repository). */
 const pack = <T extends string>(id: T) =>
   Object.freeze({
     id,

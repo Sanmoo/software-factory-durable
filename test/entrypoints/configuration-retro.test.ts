@@ -3,7 +3,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { definitionComposer, readConfiguration } from '../../src/entrypoints/configuration.js';
+import { definitionComposer, readConfiguration, retroRepositoryOutputs } from '../../src/entrypoints/configuration.js';
 import { configurationDocument, parseFactoryDefinition, parseInstallationConfiguration } from '../../src/entrypoints/configuration-schema.js';
 import { writeMigratedConfiguration } from './configuration.fixture.js';
 
@@ -22,13 +22,19 @@ function definitionText({
   retroModelEntry = '{provider: example, model: retro-model}',
   retro,
   sources = '  - {tracker: github, repository: owner/project, discover: true}\n',
-}: { retroModel?: boolean; retroModelEntry?: string; retro?: string; sources?: string } = {}): string {
+  repositories = '  - {repository: owner/project, base: main, installationId: 456, workflows: false}\n',
+}: {
+  retroModel?: boolean;
+  retroModelEntry?: string;
+  retro?: string;
+  sources?: string;
+  repositories?: string;
+} = {}): string {
   return `schemaVersion: 1
 models:
 ${roles(retroModel, retroModelEntry ?? '{provider: example, model: retro-model}')}ticketSources:
 ${sources}repositories:
-  - {repository: owner/project, base: main, installationId: 456, workflows: false}
-${retro === undefined ? '' : `retro: ${retro}\n`}`;
+${repositories}${retro === undefined ? '' : `retro: ${retro}\n`}`;
 }
 const definitionOf = (options: Parameters<typeof definitionText>[0] = {}) => parseFactoryDefinition(configurationDocument(definitionText(options)));
 function errorsOf(options: Parameters<typeof definitionText>[0]) {
@@ -260,6 +266,37 @@ retentionDays: 30
     ],
   });
   assert.deepEqual(await compose(definition(29)), { status: 'composed', composed: { composed: true } }, 'a period below the retention composes');
+});
+
+test('the repository output needs a GitHub source with Triage on: the first such source gives its Retro label and Triage request label', () => {
+  const definition = definitionOf({
+    retroModel: true,
+    retro: '{}',
+    sources:
+      '  - {tracker: github, repository: owner/project, discover: true, triage: {}, retro: {label: "factory:propostas"}}\n' +
+      '  - {tracker: github, repository: owner/other, discover: true, retro: {label: "outra"}}\n' +
+      '  - {tracker: github, repository: owner/third, discover: true, triage: {needsTriage: triagem}}\n',
+    repositories:
+      '  - {repository: owner/project, base: main, installationId: 456, workflows: false}\n' +
+      '  - {repository: owner/other, base: main, installationId: 456, workflows: false}\n' +
+      '  - {repository: owner/third, base: main, installationId: 456, workflows: false}\n',
+  });
+  assert.equal(definition.valid, true, JSON.stringify(definition));
+  if (!definition.valid) return;
+  assert.deepEqual(retroRepositoryOutputs({ triage: { status: 'on' }, ticketSources: definition.effective.ticketSources }), [
+    { repository: 'owner/project', retroLabel: 'factory:propostas', triageRequestLabel: 'needs-triage' },
+    { repository: 'owner/third', retroLabel: 'factory:retro', triageRequestLabel: 'triagem' },
+  ]);
+  assert.deepEqual(
+    retroRepositoryOutputs({ triage: { status: 'off' }, ticketSources: definition.effective.ticketSources }),
+    [],
+    'without Triage on no repository has an output',
+  );
+  assert.deepEqual(
+    retroRepositoryOutputs({ triage: { status: 'unavailable', missing: ['bwrap'] }, ticketSources: definition.effective.ticketSources }),
+    [],
+    'a Host without the Triage prerequisites leaves every output unavailable',
+  );
 });
 
 test('without the block nothing changes and no period is checked against the retention', async () => {

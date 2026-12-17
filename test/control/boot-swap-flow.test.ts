@@ -271,7 +271,7 @@ test('a swap request that did not reach the Builder is repeated with half the ma
   assert.equal((await h.work())!.execution!.swaps![0]!.interrupted, false);
 });
 
-test('V2-13, #1048: when the gate has not accepted by the end of the boot (the notice did not finish in time) the loss path applies, after the checkpoint of the Factory saved the work', async t => {
+test('when the gate has not accepted by the end of the boot (the notice did not finish in time) the loss path applies, after the checkpoint of the Factory saved the work', async t => {
   const h = await harness(t, () => [
     { kind: 'work', head: main, dirty: 1, yields: 'directive' },
     { kind: 'work', head: main, dirty: 1, yields: 'never' },
@@ -306,7 +306,7 @@ test('V2-13, #1048: when the gate has not accepted by the end of the boot (the n
   assert.ok(work.pendingRecovery, 'the loss opened an operational recovery');
 });
 
-test('#1048: a boot that reaches its maximum duration with work nobody published and its environment alive is checked by the Factory with the grant in force; its checkpoint publishes the work and the loss says so', async t => {
+test('a boot that reaches its maximum duration with work nobody published and its environment alive is checked by the Factory with the grant in force; its checkpoint publishes the work and the loss says so', async t => {
   const h = await harness(t, () => [{ kind: 'work', head: main, dirty: 1, yields: 'never' }]);
   await h.working(1);
   const first = (await h.work())!.execution!;
@@ -330,7 +330,7 @@ test('#1048: a boot that reaches its maximum duration with work nobody published
   assert.ok(work.pendingRecovery, 'still a loss: a substitute comes back through the queue');
 });
 
-test('#1048: an end of the environment the service observed goes straight to the loss, with no check of the workspace', async t => {
+test('an end of the environment the service observed goes straight to the loss, with no check of the workspace', async t => {
   const h = await harness(t, () => [{ kind: 'work', head: main, dirty: 1, yields: 'never' }]);
   await h.working(1);
   h.endEnvironment('MicroVM exceeded maximum lifetime.');
@@ -343,7 +343,7 @@ test('#1048: an end of the environment the service observed goes straight to the
   );
 });
 
-test('#1048: a handoff that arrives once the Builder was asked to yield opens no review round: the Builder yields, the swap happens and the round opens in the new boot with the same number', async t => {
+test('a handoff that arrives once the Builder was asked to yield opens no review round: the Builder yields, the swap happens and the round opens in the new boot with the same number', async t => {
   let handOff!: () => void;
   const hold = new Promise<void>(resolve => (handOff = resolve));
   const h = await harness(t, guest => [
@@ -375,7 +375,7 @@ test('#1048: a handoff that arrives once the Builder was asked to yield opens no
   );
 });
 
-test('#1048: a review round opened before the margin ends normally; the request to yield is served after it', async t => {
+test('a review round opened before the margin ends normally; the request to yield is served after it', async t => {
   let release!: () => void;
   const reviewerHold = new Promise<void>(resolve => (release = resolve));
   const h = await harness(

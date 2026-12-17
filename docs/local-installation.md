@@ -673,13 +673,32 @@ retro:
   passam, sem lançar agente.
 - `factory retro run <owner/repo>` põe uma Retro na fila agora, ignorando só o período; `factory retros` lista as Retros, em
   ordem de chegada, e `factory retro <id>` mostra o estado de uma: o repositório, o estado (`queued`, `investigating`,
-  `completed` ou `failed`), o início e o código da falha, o custo da sessão, o estado de cada Work entregue, de cada Candidato o
-  título, o destino, a categoria e os Works citados, e cada Candidato que caiu com o motivo, sem mostrar o segredo. Nenhum
-  mostra conteúdo de sessão. `status` mostra, por repositório atendido, a última Retro com o resultado dela (inclusive o código
-  de uma falha) e quando vence a próxima, também em `--json`.
-- Cada Ticket source aceita um bloco `retro:` com `label` (padrão `factory:retro`), a label dos Tickets que a fábrica cria a
-  partir dos Candidatos; na fonte Jira o bloco tem também `issueTypeId`, sem padrão, o tipo de Card que ela cria. Declarar o bloco
-  não liga nada: os campos valem quando a publicação dos Candidatos entrar.
+  `publishing`, `completed` ou `failed`), o início e o código da falha, o custo da sessão, o estado de cada Work entregue, de
+  cada Candidato o título, o destino, a categoria, os Works citados e a publicação: o link da issue de cada Candidato
+  publicado, `pending` enquanto a issue não sai, ou `not-published` com o código e o motivo (o teto de Tickets, por exemplo), e
+  cada Candidato que caiu com o motivo, sem mostrar o segredo. Nenhum mostra conteúdo de sessão. `status` mostra, por
+  repositório atendido, a última Retro com o resultado dela (inclusive o código de uma falha) e quando vence a próxima, também
+  em `--json`.
+- A saída de repositório depende de `retro.repository` e de uma Ticket source do GitHub com Triagem ligada para o repositório
+  (com mais de uma, vale a primeira na ordem de `ticketSources`). Sem ela, a saída se comporta como desligada e os Candidatos de
+  destino `repository` são descartados. Ligada, cada Candidato de destino `repository` vira uma issue no repositório da Ticket
+  source, na ordem do resultado, até `retro.tickets`; os que passam do teto ficam registrados como não publicados por teto. A
+  Retro fica `publishing` até a publicação ficar resolvida; a parada da publicação aparece em `factory retro <id>` e no
+  `status`.
+- A issue tem o título do Candidato; no corpo, o marcador do Candidato na primeira linha, o cabeçalho fixo
+  "Candidato de Retro, gerado por IA" com a Retro, o texto do Candidato e a evidência como links para os Tickets e os PRs dos
+  Works citados — nunca um caminho do host. As labels são a label de retro da fonte e a label do Pedido de Triagem
+  (`triage.needsTriage`), e a label de retro é criada no repositório se ainda não existir. A issue é criada sob um grant de
+  escrita em issues de uso único, só daquele repositório, revogado em seguida; antes de criar, a fábrica procura o marcador no
+  repositório, então um reinício ou uma resposta perdida não cria a mesma issue duas vezes. Uma falha passageira do GitHub é
+  tentada de novo com espaçamento crescente entre as tentativas, até um teto; esgotado o teto, os Candidatos ainda pendentes
+  ficam não publicados com um código próprio e a Retro conclui. Daí em diante a issue não tem
+  tratamento especial: ela vira um Pedido de Triagem como o de um desenvolvedor, e um Parecer "pronto para agente" leva a um
+  Work.
+- Cada Ticket source aceita um bloco `retro:` com `label` (padrão `factory:retro`), a label de retro das issues que a fábrica
+  cria a partir dos Candidatos; na fonte Jira o bloco tem também `issueTypeId`, sem padrão, o tipo de Card que ela cria — a
+  publicação no Jira ainda não existe. Declarar o bloco não liga nada: os campos valem quando a publicação dos Candidatos
+  acontece.
 - Um repositório que não está entre os `repositories` é recusado com `RETRO_REPOSITORY_NOT_SERVED`; sem o bloco, com
   `RETRO_NOT_ENABLED`. Com as duas saídas desligadas, nenhum repositório tem Retro.
 - Um Work é **elegível** quando está Entregue ou Cancelado, os detalhes dele ainda existem e nenhuma Retro concluída já o

@@ -95,6 +95,12 @@ export type World = {
   comments?: WorldComment[];
   /** POST /issues/{n}/comments: answer with this status; `created` decides whether the comment was created anyway (ambiguous 5xx). */
   postFault?: { status: number; created: boolean; headers?: Record<string, string> };
+  /** Repository labels served at /labels (default: the standard labels, without the Retro label). */
+  labels?: { id?: number; name: string; color?: string }[];
+  /** POST /labels of these names answers 422 already_exists after creating the label, as another write creating it in between would. */
+  labelRaces?: string[];
+  /** Outcomes of POST /issues consumed one per creation; `created` decides whether the issue was created anyway (ambiguous 5xx). */
+  issueFaults?: { status: number; created: boolean }[];
   /** The label and closing writes answer with this status; `applied` decides whether the change happened anyway. */
   triageFault?: { status: number; applied: boolean };
   /** Status of DELETE /installation/token (default 204). */
@@ -212,6 +218,17 @@ export function commitStatus(id: number, context: string, state: string, overrid
     ...overrides,
   };
 }
+/** The repository labels of the world unless a test says otherwise: the standard ones, without `factory:retro`. */
+export const defaultRepoLabels = [
+  { id: 55, name: 'ready-for-agent', color: '0e8a16' },
+  { id: 56, name: 'needs-triage', color: 'ededed' },
+  { id: 57, name: 'needs-info', color: 'ededed' },
+  { id: 58, name: 'ready-for-human', color: 'ededed' },
+  { id: 59, name: 'wontfix', color: 'ededed' },
+  { id: 60, name: 'bug', color: 'd73a4a' },
+  { id: 61, name: 'enhancement', color: 'a2eeef' },
+];
+
 /** `sequence`: the issuance number of an access_tokens POST; `grant`: the issuance number of the installation token a request used. */
 export type TraceEntry = {
   method: string;
@@ -223,6 +240,8 @@ export type TraceEntry = {
   body?: string;
   /** The JSON body of a label or closing write. */
   request?: object;
+  /** The repository name an issued grant was scoped to. */
+  repository?: string;
   sequence?: number;
   grant?: number;
 };
@@ -354,7 +373,9 @@ exit "\${response%%"
   // The writes of a Triage publication (a label added or removed by relative operation, the closing of an issue).
   const stackWrite = method === 'POST' && /^\\/stacks(\\/\\d+\\/(add|unstack))?$/.test(rest);
   const triageWrite = (method === 'POST' && /^\\/issues\\/\\d+\\/labels$/.test(rest)) || (method === 'DELETE' && /^\\/issues\\/\\d+\\/labels\\/[^/]+$/.test(rest)) || (method === 'PATCH' && /^\\/issues\\/\\d+$/.test(rest));
+  const retroWrite = (method === 'POST' && rest === '/issues') || (method === 'POST' && rest === '/labels');
   const issuesOf = r => world.issues.filter(i => (i.repository ?? 'acme/project').toLowerCase() === r.name.toLowerCase());
+  const repoLabels = () => (world.labels ?? ${JSON.stringify(defaultRepoLabels)});
   const shape = i => {
   const r = repoByName(i.repository ?? 'acme/project');
   const { repository, blocked_by, timeline, issue_dependencies_summary: given, ...plain } = i;
@@ -453,13 +474,54 @@ exit "\${response%%"
   else if (granted.contents !== 'write') { graphqlErrors = true; body = { data: { updateRefs: null }, errors: [{ type: 'FORBIDDEN', message: 'Resource not accessible by integration' }] }; }
   else if (refs[branch] !== update.beforeOid) { graphqlErrors = true; body = { data: { updateRefs: null }, errors: [{ type: 'UNPROCESSABLE', message: 'A ref was not at its expected beforeOid' }] }; }
   else { delete refs[branch]; if (marker) world.factoryRefs = refs; else world.refs = refs; saveWorld(world); body = { data: { updateRefs: { clientMutationId: null } } }; }
-  } else if (app || (method !== 'GET' && !(method === 'POST' && /^\\/repos\\/[^/]+\\/[^/]+\\/(issues\\/\\d+\\/comments|git\\/refs|pulls)$/.test(path)) && !(method === 'PATCH' && /^\\/pulls\\/\\d+$/.test(rest)) && !triageWrite && !stackWrite)) process.exit(16);
+  } else if (app || (method !== 'GET' && !(method === 'POST' && /^\\/repos\\/[^/]+\\/[^/]+\\/(issues\\/\\d+\\/comments|git\\/refs|pulls)$/.test(path)) && !(method === 'PATCH' && /^\\/pulls\\/\\d+$/.test(rest)) && !triageWrite && !stackWrite && !retroWrite)) process.exit(16);
   else if (!repo) process.exit(11);
   // As on GitHub, an installation grant reads the issues (and their comments) of its repository only with the Issues permission.
-  else if (method === 'GET' && known && !['read', 'write'].includes(known.permissions?.issues) && (rest === '/issues' ||
+  else if (method === 'GET' && known && !['read', 'write'].includes(known.permissions?.issues) && (rest === '/issues' || rest === '/labels' ||
     (/^\\/issues\\/\\d+(\\/.*)?$/.test(rest) && issuesOf(repo).some(i => i.number === Number(rest.split('/')[2]))))) { status = 403; body = { message: 'Resource not accessible by integration' }; }
   else if (rest === '') body = { id: repo.id, node_id: 'R_' + repo.id, full_name: repo.name, private: repo.private ?? false, default_branch: 'main', owner: { login: repo.name.split('/')[0] } };
-  else if (rest === '/issues') {
+  else if (rest === '/labels' && method === 'GET') {
+  body = page(repoLabels().map((l, index) => ({ id: l.id ?? 100 + index, name: l.name, color: l.color ?? 'ededed', description: null })));
+  } else if (rest === '/labels' && method === 'POST') {
+  if (args[args.indexOf('--input') + 1] !== '-') process.exit(19);
+  let input = ''; for await (const data of process.stdin) input += data;
+  const request = JSON.parse(input); trace.request = request;
+  if (Object.keys(request).sort().join() !== 'color,name' || typeof request.name !== 'string' || typeof request.color !== 'string') process.exit(20);
+  if (known?.permissions?.issues !== 'write') { status = 403; body = { message: 'Resource not accessible by integration' }; }
+  else {
+    const labels = repoLabels();
+    const existing = labels.find(l => l.name.toLowerCase() === request.name.toLowerCase());
+    const raced = (world.labelRaces ?? []).some(name => name.toLowerCase() === request.name.toLowerCase());
+    if (existing || raced) {
+      if (!existing) { const created = { id: 800 + labels.length, name: request.name, color: request.color }; world.labels = [...labels, created]; saveWorld(world); }
+      status = 422; body = { message: 'Validation Failed', errors: [{ resource: 'Label', field: 'name', code: 'already_exists' }] };
+    }
+    else { const created = { id: 800 + labels.length, name: request.name, color: request.color }; world.labels = [...labels, created]; saveWorld(world); status = 201; body = created; }
+  }
+  } else if (rest === '/issues' && method === 'POST') {
+  if (args[args.indexOf('--input') + 1] !== '-') process.exit(19);
+  let input = ''; for await (const data of process.stdin) input += data;
+  const request = JSON.parse(input); trace.request = request;
+  if (Object.keys(request).sort().join() !== 'body,labels,title' || typeof request.title !== 'string' || typeof request.body !== 'string' || !Array.isArray(request.labels) || request.labels.some(l => typeof l !== 'string')) process.exit(20);
+  if (known?.permissions?.issues !== 'write') { status = 403; body = { message: 'Resource not accessible by integration' }; }
+  else {
+    const fault = world.issueFaults?.shift();
+    if (fault && !fault.created) { saveWorld(world); status = fault.status; body = { message: 'synthetic' }; }
+    else {
+      const labels = repoLabels();
+      const numbers = issuesOf(repo).map(i => i.number).concat(repo.id === 3 ? world.pulls.map(p => p.number) : []);
+      const number = Math.max(0, ...numbers) + 1;
+      const applied = request.labels.map(name => labels.find(l => l.name.toLowerCase() === name.toLowerCase())).filter(Boolean).map(l => ({ id: l.id ?? 900, name: l.name }));
+      const at = new Date().toISOString();
+      const timeline = applied.map((label, index) => ({ id: 70000 + number * 100 + index, event: 'labeled', label: { name: label.name }, created_at: at, actor: { id: 41898282, login: 'factory-app[bot]', type: 'Bot' }, performed_via_github_app: null }));
+      const created = { id: 7000 + number, node_id: 'I_node' + number, number: number, title: request.title, body: request.body, state: 'open', state_reason: null, labels: applied, user: { id: 41898282, login: 'factory-app[bot]', type: 'Bot' }, repository: repo.name, timeline: timeline, comments: 0 };
+      world.issues = [...world.issues, created];
+      saveWorld(world);
+      if (fault) { status = fault.status; body = { message: 'synthetic' }; }
+      else { status = 201; body = shape(created); }
+    }
+  }
+  } else if (rest === '/issues') {
   const state = url.searchParams.get('state'); const label = url.searchParams.get('labels');
   body = page(issuesOf(repo).filter(i => (!state || state === 'all' || i.state === state) &&
     (!label || i.labels.some(l => l.name.toLowerCase() === label.toLowerCase()))).map(shape));

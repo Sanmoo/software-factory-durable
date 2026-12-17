@@ -95,7 +95,7 @@ const transient = new Set([
   // A planned swap whose gate accepted and whose old boot ceased, but that could not continue in a new boot (the
   // session was not preserved, `origin` could not be confirmed as continuous, the new boot was refused, or the cessation was only
   // confirmed after the swap was held). The work is on `origin`: the Execution ends and a substitute resumes it through the queue.
-  // `NO_PROGRESS_BETWEEN_BOOTS` (V2-14) is NOT here: it blocks.
+  // `NO_PROGRESS_BETWEEN_BOOTS` is NOT here: it blocks.
   'BOOT_SWAP_SESSION_NOT_PRESERVED',
   'BOOT_SWAP_ORIGIN_NOT_CONTINUOUS',
   'BOOT_SWAP_START_REFUSED',

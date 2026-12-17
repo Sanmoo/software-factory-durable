@@ -275,6 +275,33 @@ export type TriageWriteResult =
   | { kind: 'failed'; observedAt: string; code: string; waitSeconds?: number; nextStep: string }
   | { kind: 'unknown'; observedAt: string; code: string; nextStep: string };
 
+/** The identity of the GitHub issue the Factory created for one Retro Candidate, in the repository of its Ticket source. */
+export type RetroIssueRef = { repository: string; repositoryId: number; number: number; url: string };
+/**
+ * The issues of the repository carrying the Retro label whose body's first line is the Candidate's marker. A complete listing, never a
+ * partial one; every match is reported, and the caller links the lowest-numbered issue deterministically when there are duplicates.
+ */
+export type RetroIssueSearch =
+  | {
+      kind: 'observed';
+      source: 'github-rest';
+      observedAt: string;
+      completeness: 'complete';
+      issues: RetroIssueRef[];
+      limitations: string[];
+    }
+  | TrackerUnavailable;
+/** The issue one Retro Candidate becomes: its marker is the first line of `body`, and its labels the Retro and Triage request labels. */
+export type RetroIssueWrite = { candidateId: string; title: string; body: string; labels: readonly string[] };
+/**
+ * `created`: the origin answered the creation and the issue carries the Candidate's marker. `failed`: nothing was created (GitHub refused it
+ * before creating, or the local refusal). `unknown`: the issue may exist; find the marker before any new creation.
+ */
+export type RetroIssueResult =
+  | { kind: 'created'; observedAt: string; issue: RetroIssueRef; revocation: TokenRevocation }
+  | { kind: 'failed'; observedAt: string; code: string; waitSeconds?: number; nextStep: string; revocation?: TokenRevocation }
+  | { kind: 'unknown'; observedAt: string; code: string; nextStep: string; revocation?: TokenRevocation };
+
 /** Author of an input, discriminated by provider (GitHub keeps its untagged `{id, login, type}`). */
 export type TrackerCommentAuthor = CommentAuthorRef | JiraCommentAuthor;
 /** Read position of inputs, discriminated by provider: GitHub = highest comment id (unchanged), Jira = {@link JiraInputCursor}. */
@@ -349,6 +376,16 @@ export interface IssueTracker<P extends TrackerKind = 'github'> {
    * or on its Ticket, under the Notice's grant. Never retried; `unknown` means it may exist: discover before any new POST.
    */
   postReport?(target: ReportTarget, report: ReportComment, effect: ReportEffect): Promise<CommentResult>;
+  /**
+   * GitHub only: the issues of a repository carrying its Retro label whose body's first line is the Candidate's marker. Complete listing or
+   * unavailable; never proves absence from a partial read.
+   */
+  findRetroIssue?(scope: GitHubTrackerScope, retroLabel: string, candidateId: string): Promise<RetroIssueSearch>;
+  /**
+   * GitHub only: the issue of one Retro Candidate, under one fresh single-use `retro-publish` grant of that repository (missing labels
+   * created first), revoked right after. Never retried; `unknown` means it may exist: find the marker before any new creation.
+   */
+  createRetroIssue?(scope: GitHubTrackerScope, issue: RetroIssueWrite): Promise<RetroIssueResult>;
   /** GitHub only: comments of THIS installation's App carrying the report marker on the target; several candidates are reported, never chosen. */
   findReport?(target: ReportTarget, reportId: string): Promise<QuestionSearch>;
   /**

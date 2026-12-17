@@ -74,6 +74,7 @@ import { jiraTriagePublisher } from './triage-publication-jira.js';
 import { readTriageRequests } from './triage-requests.js';
 import { readRetroDocuments, retroDesk, retroUsageView } from './retro.js';
 import { createRetroInvestigations } from './retro-investigation.js';
+import { createRetroPublications } from './retro-publication.js';
 import { createQuestionDesk } from './question-desk.js';
 import { createConversation } from './conversation.js';
 import { githubConversation } from './conversation-github.js';
@@ -516,6 +517,8 @@ function statusTransitions(works: readonly WorkRecord[], port: FactoryDefinition
   return items.length ? { definitionTransitions: items } : {};
 }
 
+/** The base wait of the Retro publication spacing: one polling period, 60 s without polling configured. */
+const retroPublicationBaseMs = (polling: PollingOptions | undefined) => (polling?.intervalSeconds ?? 60) * 1000;
 /** What `openStore` is told of the durability: the caller's choice, or nothing for the installed factory's own. */
 const storeDurability = (durability: StorageDurability | undefined) => (durability === undefined ? {} : { durability });
 
@@ -769,12 +772,23 @@ export async function openControl(input: {
     now: retroNow,
     cost: retroCost,
   });
+  // The repository Candidates of a Retro already investigated become issues with a Triage request; a transient failure is retried.
+  const retroPublications = createRetroPublications({
+    session: state,
+    options: options.retro,
+    access: options.access,
+    now: () => calendar.now(),
+    baseMs: retroPublicationBaseMs(options.polling),
+    paused: async () => installationPaused(await readInstallation(state)),
+    stopped: () => stopped,
+  });
   const applyFactoryDefinition = () => applyDefinitionInForce(options, adapterPorts);
   const afterTick = async () => {
     await attributedTo('triage', () => investigations.pass()).catch(() => {});
     await attributedTo('triage', () => publications.pass()).catch(() => {});
     // The Retro is not a Triage and not a Work: its own activity, its own environment, its own cost, after the Triage's passes.
     await attributedTo('triage', () => retroInvestigations.pass()).catch(() => {});
+    await attributedTo('triage', () => retroPublications.pass()).catch(() => {});
     await operator.sweep().catch(() => {});
     await attributedTo('readiness', async () => checks?.pass(tracking.signal)).catch(() => {});
     await attributedTo('readiness', async () => readiness?.pass(tracking.signal)).catch(() => {});
