@@ -26,7 +26,7 @@ import {
 import type { TicketSourceConfiguration } from '../../src/entrypoints/configuration.js';
 import type { JiraTransport } from '../../src/issue-tracker/index.js';
 import { productionProfile } from '../../src/entrypoints/release.js';
-import { retroRepositoryOutputs } from '../../src/entrypoints/configuration.js';
+import { retroIssueSources, retroRepositoryOutputs } from '../../src/entrypoints/configuration.js';
 import type { LambdaServiceFactory, BootWorkerLauncher, SandboxAdapter } from '../../src/sandbox/index.js';
 import { manualClock } from '../control/doubles.js';
 import { accountClock, accountImageWait, lambdaAccountFake } from '../sandbox/lambda-service-fake.js';
@@ -436,6 +436,7 @@ export async function runComposedControl(
             settings: input.retro,
             repositories: [repository.repository],
             repositoryOutputs: retroRepositoryOutputs({ triage: configured.triage, ticketSources: configured.ticketSources }),
+            issueSources: retroIssueSources({ ticketSources: configured.ticketSources }),
           },
         }
       : {}),

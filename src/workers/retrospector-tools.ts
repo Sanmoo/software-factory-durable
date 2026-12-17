@@ -83,8 +83,8 @@ function read(hooks: Hooks): ToolDefinition {
     label: 'read',
     executionMode: 'sequential',
     description:
-      'Read a text file by absolute path, with its line numbers: one index of the activation data, a file of the clone, or a file of the ' +
-      'temporary directory. `offset` is the first line (1-based) and `limit` the number of lines (default 400).',
+      'Read a text file by absolute path, with its line numbers: one file of the index or of the memory of the activation data, a file of ' +
+      'the clone, or a file of the temporary directory. `offset` is the first line (1-based) and `limit` the number of lines (default 400).',
     parameters: schema(
       {
         path: { type: 'string', minLength: 1, maxLength: 4096, description: 'Absolute path of the file.' },
@@ -160,14 +160,15 @@ function conclude(hooks: Hooks): ToolDefinition {
         works: {
           description:
             'One entry per Work handed to this Retro, in the order of the activation data: `work_id`, `state` (investigated, addressed ' +
-            'or not-reached) and, when addressed, `reference` (the commit of the clone that treated it).',
+            'or not-reached) and, when addressed, `reference` (the commit of the clone or the `#<number>` of an issue of the memory that ' +
+            'treated it).',
         },
         candidates: {
           description:
             'The Candidates in order of severity (an empty list when this Retro proposes nothing), each with `destination` (repository or ' +
             'factory), `category` (navigation, automated-check, review-standard, agents-md, tool-economy, no-op, information-access or ' +
             'environment), `title`, `text`, `audience` (operator or maintainer; Factory only) and `evidence` (the Works that sustain it, ' +
-            'each with `work_id` and `moment`).',
+            'each with `work_id` and `moment`; a Work a leftover of the memory already cited counts too).',
         },
       },
     } as unknown as ToolDefinition['parameters'],

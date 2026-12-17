@@ -172,6 +172,8 @@ export type Remote = {
   retroIssueRateWaitSeconds?: number;
   /** Consumed one per findRetroIssue: the read answers unavailable with this code; absent = a complete listing of the repository issues. */
   retroIssueSearches?: (Unavailable | undefined)[];
+  /** Consumed one per listRetroIssues: the read answers unavailable with this code; absent = the issues carrying the Retro label. */
+  retroIssueListings?: (Unavailable | undefined)[];
   /** Number of next findQuestion calls that are incomplete (unavailable). */
   incompleteSearches?: number;
   /** Number of next readInputs calls that are incomplete (unavailable). */
@@ -569,6 +571,22 @@ export function githubDoubles(remote: Remote) {
         const issues = remote.issues
           .filter(item => item.labels.some(label => label.name.toLowerCase() === retroLabel.toLowerCase()) && (item.body ?? '').split('\n')[0] === marker)
           .map(item => ({ repository: item.ref.repository, repositoryId: item.ref.repositoryId, number: item.ref.number, url: item.ref.url }));
+        return {
+          kind: 'observed' as const,
+          source: 'github-rest' as const,
+          observedAt: observedAt(),
+          completeness: 'complete' as const,
+          issues,
+          limitations: ['synthetic'],
+        };
+      }),
+    listRetroIssues: (scope, retroLabel) =>
+      track('listRetroIssues', () => {
+        const missing = remote.retroIssueListings?.shift();
+        if (missing) return failure(scope.repository, missing);
+        const issues = remote.issues
+          .filter(item => item.labels.some(label => label.name.toLowerCase() === retroLabel.toLowerCase()))
+          .map(item => ({ ticket: item.ref, title: item.title ?? null, state: item.state, stateReason: item.stateReason ?? null }));
         return {
           kind: 'observed' as const,
           source: 'github-rest' as const,

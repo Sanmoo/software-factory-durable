@@ -138,7 +138,7 @@ type TriagerEnd = Awaited<Awaited<ReturnType<TriagePorts['triager']['activate']>
 /** A Retrospector attempt whose agent the environment started, waiting for a step: how it registers its result and ends. */
 type HeldRetrospector = {
   attempt: string;
-  activation: { index: string; repository: string; outputs: string };
+  activation: { index: string; memory: string; repository: string; outputs: string };
   conclude: (result: Record<string, unknown>) => Promise<{ status: string; errors?: { code: string; message: string }[] }>;
   finish(end: TriagerEnd): void;
 };

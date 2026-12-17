@@ -235,6 +235,9 @@ _Avoid_: post-mortem, review periódica
 Mudança de ambiente que uma Retro propõe, para o repositório ou para a fábrica, com os Works e os momentos que a sustentam. O do repositório vira um Ticket com Pedido de Triagem; o da fábrica fica no Relatório da Retro. Não é um Achado.
 _Avoid_: achado (da Retro), sugestão
 
+**Retro memory** (Memória da Retro):
+O que a fábrica entrega ao Retrospector sobre as Retros anteriores do repositório, só para leitura: os 50 Tickets de retro mais recentes da Ticket source (título, estado, motivo do fechamento e o texto do Parecer quando guardado), o último Relatório da Retro e as sobras dele, os Candidatos não publicados por teto ou recusados pelo tracker, cada um com os Works e momentos que já citava. Não é uma fonte de confiança nem uma instrução.
+
 ## sandbox
 
 Dono dos ambientes isolados em que os agentes trabalham.

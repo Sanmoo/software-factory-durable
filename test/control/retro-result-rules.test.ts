@@ -218,3 +218,75 @@ test('a Candidate of a destination that is off is discarded, and every category 
   assert.deepEqual([off.discarded, off.rejected], [1, []]);
   for (const category of retroCategories) assert.deepEqual(codes(result({ candidates: [candidate({ category })] })), [], category);
 });
+
+test('a Candidate may cite a Work a leftover of the memory cited; one outside the handed and the memory still falls alone', () => {
+  const memory = { works: [{ work_id: 'w-old', ticket: 'acme/project#7' }], issues: [] };
+  const cited = check(result({ candidates: [candidate({ evidence: [{ work_id: 'w-old', moment: '2ª Correção' }] })] }), { memory });
+  assert.equal(cited.valid, true, JSON.stringify(cited));
+  if (cited.valid) {
+    assert.deepEqual(
+      cited.candidates.map(item => item.works.map(work => [work.work_id, work.ticket])),
+      [[['w-old', 'acme/project#7']]],
+      'the Work the leftover cited is accepted with its ticket',
+    );
+    assert.deepEqual(cited.rejected, []);
+  }
+  const unknown = check(
+    result({ candidates: [candidate({ evidence: [{ work_id: 'w-old', moment: 'x' }] }), candidate({ evidence: [{ work_id: 'w-9', moment: 'x' }] })] }),
+    { memory },
+  );
+  assert.equal(unknown.valid, true, JSON.stringify(unknown));
+  if (unknown.valid) {
+    assert.deepEqual(
+      unknown.candidates.map(item => item.works.map(work => work.work_id)),
+      [['w-old']],
+    );
+    assert.deepEqual(
+      unknown.rejected.map(item => [item.position, item.reason]),
+      [[2, 'RETRO_CANDIDATE_EVIDENCE_UNKNOWN']],
+    );
+    assert.match(unknown.rejected[0]!.message, /not handed to this Retro nor cited by a leftover of the memory/);
+  }
+});
+
+test('an addressed Work names a commit of the clone or an issue of the memory; an issue outside the memory is refused', () => {
+  const memory = { works: [], issues: [{ number: 12, url: 'https://github.com/acme/project/issues/12' }] };
+  const addressed = (reference: string) =>
+    check(
+      result({
+        works: [
+          { work_id: 'w-1', state: 'addressed', reference },
+          { work_id: 'w-2', state: 'not-reached' },
+        ],
+        candidates: [],
+      }),
+      { memory },
+    );
+  const byNumber = addressed('#12');
+  assert.equal(byNumber.valid, true, JSON.stringify(byNumber));
+  if (byNumber.valid) assert.equal(byNumber.works[0]?.reference, '#12');
+  assert.equal(addressed('https://github.com/acme/project/issues/12').valid, true, 'the URL of a memory issue names it too');
+  const outside = addressed('#13');
+  assert.equal(outside.valid, false);
+  if (!outside.valid)
+    assert.deepEqual(
+      outside.errors.map(error => error.code),
+      ['RETRO_RESULT_REFERENCE_UNKNOWN', 'RETRO_RESULT_WORK_MISSING'],
+    );
+  const withoutMemory = validateRetroResult(
+    {
+      works: [
+        { work_id: 'w-1', state: 'addressed', reference: '#12' },
+        { work_id: 'w-2', state: 'not-reached' },
+      ],
+      candidates: [],
+    },
+    context,
+  );
+  assert.equal(withoutMemory.valid, false, 'without a memory no issue is known');
+  if (!withoutMemory.valid)
+    assert.deepEqual(
+      withoutMemory.errors.map(error => error.code),
+      ['RETRO_RESULT_REFERENCE_UNKNOWN', 'RETRO_RESULT_WORK_MISSING'],
+    );
+});

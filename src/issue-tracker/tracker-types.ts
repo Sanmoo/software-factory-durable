@@ -291,6 +291,28 @@ export type RetroIssueSearch =
       limitations: string[];
     }
   | TrackerUnavailable;
+/** One Retro issue as the memory of a Retro reads it: its Ticket identity, title, state and the reason of a closing. */
+export type RetroIssueMemoryFact = {
+  ticket: GitHubTicketRef;
+  title: string | null;
+  state: 'open' | 'closed';
+  /** GitHub's reason for the closing (`completed`, `not_planned`, ...): null when open or when GitHub sent none. */
+  stateReason: string | null;
+};
+/**
+ * The issues of the repository carrying its Retro label, the most recent first, one bounded page: the memory of a Retrospector. A complete
+ * listing or unavailable; never a partial listing inside an observation.
+ */
+export type RetroIssueMemoryListing =
+  | {
+      kind: 'observed';
+      source: 'github-rest';
+      observedAt: string;
+      completeness: 'complete';
+      issues: RetroIssueMemoryFact[];
+      limitations: string[];
+    }
+  | TrackerUnavailable;
 /** The issue one Retro Candidate becomes: its marker is the first line of `body`, and its labels the Retro and Triage request labels. */
 export type RetroIssueWrite = { candidateId: string; title: string; body: string; labels: readonly string[] };
 /**
@@ -381,6 +403,11 @@ export interface IssueTracker<P extends TrackerKind = 'github'> {
    * unavailable; never proves absence from a partial read.
    */
   findRetroIssue?(scope: GitHubTrackerScope, retroLabel: string, candidateId: string): Promise<RetroIssueSearch>;
+  /**
+   * GitHub only: the issues of a repository carrying its Retro label, open and closed, the most recent first, one bounded page: the memory
+   * of a Retrospector. Read-only (`tracker-read`: metadata and issues read, no write grant).
+   */
+  listRetroIssues?(scope: GitHubTrackerScope, retroLabel: string): Promise<RetroIssueMemoryListing>;
   /**
    * GitHub only: the issue of one Retro Candidate, under one fresh single-use `retro-publish` grant of that repository (missing labels
    * created first), revoked right after. Never retried; `unknown` means it may exist: find the marker before any new creation.

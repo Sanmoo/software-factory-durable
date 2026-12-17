@@ -488,6 +488,7 @@ test('the Retro composition is off without the retro block, hands the Retrospect
     attempt: 'composition-1',
     activation: {
       index: 'One index per handed Work: w-1.md (owner/repo#7).',
+      memory: 'The read-only memory of the earlier Retros of owner/repo is under /mounts/memory.',
       repository: 'owner/repo is cloned at /mounts/clone (read-only, with its history), on the branch `main`, at commit ' + 'a'.repeat(40) + '.',
       outputs: 'On: `repository` and `factory`.',
       investigatedWorks: 'Up to 4 Works may be investigated; a result that states more is refused.',

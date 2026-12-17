@@ -166,7 +166,7 @@ export const triagerActivationFields = ['ticket', 'origin', 'candidateRepositori
 export type TriagerActivation = Readonly<Record<(typeof triagerActivationFields)[number], string>>;
 
 /** What the Control injects into the first prompt of a Retrospector; everything else in that prompt is text of the pack. */
-export const retrospectorActivationFields = ['index', 'repository', 'outputs', 'investigatedWorks', 'remainingInvestigationTime'] as const;
+export const retrospectorActivationFields = ['index', 'memory', 'repository', 'outputs', 'investigatedWorks', 'remainingInvestigationTime'] as const;
 export type RetrospectorActivation = Readonly<Record<(typeof retrospectorActivationFields)[number], string>>;
 
 /** The investigation roles whose first prompt carries their skill inline, and the pack entry (skill and template) each one reads. */

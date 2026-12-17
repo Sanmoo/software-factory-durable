@@ -16,6 +16,7 @@ export type { MigrationResult } from './durable/migration.js';
 export type {
   RetroCandidatePublication,
   RetroCandidateView,
+  RetroIssueSource,
   RetroOptions,
   RetroPorts,
   RetroRepositoryOutput,

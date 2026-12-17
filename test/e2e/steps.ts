@@ -764,6 +764,43 @@ Then('o GitHub não tem issue do Candidato de Retro', async function (this: Fact
   assert.deepEqual(await this.retroIssues(), [], 'o GitHub não deveria ter issue do Candidato de Retro');
 });
 
+When('o Retrospector registra as sobras da Retro anterior', async function (this: FactoryWorld) {
+  const { agents } = await this.factory();
+  const retro = await this.untilRetro(r => r.state === 'investigating');
+  const previous = (await this.retros()).find(
+    item => item.state === 'completed' && item.candidates.some(candidate => candidate.publication?.state === 'not-published'),
+  );
+  assert.ok(previous, 'nenhuma Retro anterior deixou sobra');
+  const leftovers = previous.candidates.filter(candidate => candidate.publication?.state === 'not-published');
+  // The leftovers of the last report are proposed again with the Works and moments they already cited: no Work of them was handed to this
+  // Retro, and the memory of the leftovers accepts the evidence.
+  await agents.retrospectorConcludes(
+    (missing, probe) => this.until(missing, probe),
+    {
+      works: retro.works.map(work => ({ work_id: work.work_id, state: 'investigated' })),
+      candidates: leftovers.map(candidate => ({
+        destination: candidate.destination,
+        category: candidate.category,
+        title: candidate.title,
+        text: candidate.text,
+        evidence: candidate.works.map(work => ({ work_id: work.work_id, moment: work.moment })),
+      })),
+    },
+    retro.works[0]?.ticket,
+  );
+});
+
+Then('a CLI mostra a Retro concluída com {int} Candidatos publicados', async function (this: FactoryWorld, published: number) {
+  const retro = await this.untilRetro(r => r.state === 'completed');
+  assert.equal(retro.state, 'completed', JSON.stringify(retro));
+  assert.equal(retro.code, null);
+  assert.deepEqual(
+    retro.candidates.map(candidate => candidate.publication?.state ?? null),
+    retro.candidates.map(() => 'published'),
+  );
+  assert.equal(retro.candidates.length, published);
+});
+
 Then('a CLI mostra a Retro concluída com o Candidato', async function (this: FactoryWorld) {
   const retro = await this.untilRetro(r => r.state === 'completed');
   assert.equal(retro.state, 'completed', JSON.stringify(retro));
