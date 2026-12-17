@@ -736,7 +736,7 @@ export const unpublishedBeforeStopStep = (head: string, reasons: readonly string
   `The verified commit ${head} was not published before its boot ended (${reasons.join(', ')}) and Control has not confirmed it on the Work branch on origin; ` +
   'the sandbox keeps no disk, so the commit survives only if it was pushed there. If a preservation gate or a later read of origin confirms it, the block lifts by itself ' +
   'and the ordinary discovery publishes it; otherwise the operator decides explicitly (a new Execution reproduces the work from the Ticket).';
-/** #1080: the first reason of a discovery that threw. It decides nothing, as an incomplete read: `DISCOVERY_FAILED:<CODE>`. */
+/** The first reason of a discovery that threw. It decides nothing, as an incomplete read: `DISCOVERY_FAILED:<CODE>`. */
 export const discoveryFailedPrefix = 'DISCOVERY_FAILED:';
 /** The code of a failure without one of its own (a defect of the Factory, such as a `TypeError`). */
 const uncodedDiscoveryFailure = 'PUBLICATION_DISCOVERY_FAILED';
