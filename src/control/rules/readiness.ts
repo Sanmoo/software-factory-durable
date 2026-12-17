@@ -239,8 +239,7 @@ function gateLabelOf(input: {
 /** The label observed on the own PR still differs from what the verified content asks for. An unread label is not confirmed equal; it is no
  * pending write either (gateLabelWrite decides the write only from an observed label). */
 export function gateLabelDiffers(evaluation: Pick<ReadinessEvaluation, 'gateLabel'>): boolean {
-  const label = evaluation.gateLabel;
-  return label != null && label.present !== null && label.present !== label.wanted;
+  return gateLabelWrite(evaluation) !== null;
 }
 
 /** The write that puts the PR's warning label in line with the verified content, when the label was observed and differs; nothing when it

@@ -919,7 +919,7 @@ export function createGitHubAccess(options: { root: string; appId: number; priva
   }
 
   /**
-   * One closed write on an issue under a fresh single-use grant (issues:write, this repository only), revoked right after whatever the
+   * One closed write on an issue under a fresh single-use grant of the request's purpose (issues:write, or pull_requests:write for the label of the own PR; this repository only), revoked right after whatever the
    * outcome. Never retried. `unknown` (transport loss, 5xx, unexpected success status) means the write may have been applied.
    */
   async function issueWrite(
