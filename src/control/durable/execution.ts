@@ -53,11 +53,11 @@ import {
   blockedRequestToken,
   blocksReturnedFailure,
   classifyInterruption,
-  harnessQuotaCode,
+  isHarnessWait,
   returnedFailureRecovery,
   reviewIncompleteCode,
 } from '../rules/recovery.js';
-import { applyContinuationRequest, applyHarnessQuotaWait, applyRecoveryRequest, backoffRunning, bootDeferralRunning } from './recovery-request.js';
+import { applyContinuationRequest, applyHarnessWait, applyRecoveryRequest, backoffRunning, bootDeferralRunning } from './recovery-request.js';
 import { budgetEndProgress, budgetExhaustedCode, originProgress } from '../rules/budget-continuation.js';
 import { impediment, type ImpedimentCode } from '../rules/impediment-owner.js';
 import type { CheckoutFingerprint, InterruptionCause } from '../../contracts/index.js';
@@ -86,9 +86,9 @@ function recoveryBasis(
   end: NonNullable<ExecutionView['end']>,
   pending: WorkRecord['pendingRecovery'],
 ): NonNullable<ExecutionView['interruption']> | null {
-  // The quota of the Harness ran out: its wait charges nothing, and the Builder resumes the interrupted work when it ends.
-  if (!pending)
-    return end.outcome === 'failure' && end.code === harnessQuotaCode ? { previousExecutionId, reason: 'OPERATIONAL_RECOVERY', code: end.code } : null;
+  // The quota of the Harness ran out, or its provider limited the rate: the wait charges nothing, and the Builder resumes the interrupted
+  // work when it ends.
+  if (!pending) return end.outcome === 'failure' && isHarnessWait(end.code) ? { previousExecutionId, reason: 'OPERATIONAL_RECOVERY', code: end.code } : null;
   // A timeout is recovered only after the developer's `continue` lifted its block: the substitute has a new clock. A Question lost at the
   // end (its code) is recovered too: the Builder asks again.
   if (end.outcome === 'failure' || end.outcome === 'timeout' || lostQuestionEnd(end))
@@ -859,11 +859,25 @@ export function reofferUnlessCompleted(work: WorkRecord, executionId: string, ou
 }
 const deliveredBy = (work: WorkRecord, executionId: string) =>
   (work.scopeUpdates ?? []).filter(update => update.state === 'delivered' && update.executionId === executionId);
-/** What the Builder's Harness said at the end: paid overage, and for a quota limit its reset and the Builder's credential. */
-const harnessEnd = (code: string | null, facts: { overage?: true | undefined; quotaResetsAt?: string | undefined; credential?: string | undefined }) => ({
+/** The Harness credentials an Execution used (absent: none known): its Builder's and, once it reviewed, its Reviewers'. */
+export type EndCredentials = { builder: string | null; reviewers: (string | null)[] };
+type HarnessFacts = { overage?: true | undefined; quotaResetsAt?: string | undefined; credential?: string | undefined; rateStreak?: number | undefined };
+/** What the Builder's Harness said at the end: paid overage, and for a quota or rate limit its reset, the Builder's credential and its run. */
+const harnessEnd = (code: string | null, facts: HarnessFacts) => ({
   ...(facts.overage ? { overage: facts.overage } : {}),
-  ...(code === harnessQuotaCode ? { quota: { resetsAt: facts.quotaResetsAt ?? null, credential: facts.credential ?? null } } : {}),
+  ...(isHarnessWait(code)
+    ? {
+        quota: {
+          resetsAt: facts.quotaResetsAt ?? null,
+          credential: facts.credential ?? null,
+          ...(facts.rateStreak !== undefined ? { streak: facts.rateStreak } : {}),
+        },
+      }
+    : {}),
 });
+/** The credentials an end records: its Builder's and, when it held review rounds, its Reviewers'. */
+const endCredentials = (credentials: EndCredentials | undefined, execution: ExecutionView) =>
+  credentials ? { credentials: [credentials.builder, ...(execution.review?.rounds.length ? credentials.reviewers : [])] } : {};
 export const recordEnd = (
   session: Session,
   work_id: string,
@@ -875,22 +889,20 @@ export const recordEnd = (
   /** Host-observed preserved session of the Builder (ticket 11); never invented when the completion did not carry it. */
   preserved: NonNullable<ExecutionView['end']>['session'] = null,
   /** What a failed Builder completion carried: its cause; `sessionAbsent` when its worker ended before its session file existed. `mcpCalls`:
-   * the calls per MCP server its worker reported; `overage`: a request ran in paid overage. A quota limit's reset and the Builder's credential. */
+   * the calls per MCP server its worker reported; `overage`: a request ran in paid overage. A quota or rate limit's reset, the Builder's
+   * credential and the rate limits of that credential right before it (`rateStreak`); `credentials`: the Harness credentials it used. */
   {
     cause,
     sessionAbsent,
     mcpCalls,
-    overage,
-    quotaResetsAt,
-    credential,
+    credentials,
+    ...harness
   }: {
     cause?: InterruptionCause;
     sessionAbsent?: true;
     mcpCalls?: Record<string, number> | undefined;
-    overage?: true | undefined;
-    quotaResetsAt?: string | undefined;
-    credential?: string | undefined;
-  } = {},
+    credentials?: EndCredentials;
+  } & HarnessFacts = {},
 ) =>
   recordWrite(session, work_id, executionId, { kind: 'end' }, (execution, work, at) => {
     execution.end = {
@@ -903,7 +915,8 @@ export const recordEnd = (
       ...(sessionAbsent ? { sessionAbsent: true as const } : {}),
       ...(cause ? { cause } : {}),
       ...(mcpCalls ? { mcpCalls } : {}),
-      ...harnessEnd(code, { overage, quotaResetsAt, credential }),
+      ...harnessEnd(code, harness),
+      ...endCredentials(credentials, execution),
     };
     reofferUnlessCompleted(work, executionId, outcome, at);
     history(work, 'execution-ended', executionId, code ?? outcome);
@@ -1108,10 +1121,10 @@ export function applyConfirmedCessation(
   return answered;
 }
 
-/** A failed end that comes back by itself after a wait: a transient failure as ONE operational recovery, or the Harness quota at its reset. */
+/** A failed end that comes back by itself after a wait: a transient failure as ONE operational recovery, or the Harness wait at its end. */
 function waitsAfterFailure(work: WorkRecord, execution: ExecutionView, end: NonNullable<ExecutionView['end']>, at: string): boolean {
-  // A review round the Harness quota stopped held its reset and credential: its end is the boot reconciliation's.
-  if (end.code === harnessQuotaCode) applyHarnessQuotaWait(work, { executionId: execution.executionId, quota: end.quota ?? execution.held?.quota, at });
+  // A review round the Harness quota or rate limit stopped held its reset and credential: its end is the boot reconciliation's.
+  if (isHarnessWait(end.code)) applyHarnessWait(work, { executionId: execution.executionId, code: end.code!, quota: end.quota ?? execution.held?.quota, at });
   else if (classifyInterruption(end.code).kind === 'recoverable')
     applyRecoveryRequest(work, { executionId: execution.executionId, code: end.code ?? 'CONTROLLER_CRASH', at });
   else return false;
@@ -1173,7 +1186,7 @@ export async function holdExecution(
   provenNonStart = false,
   /** Ticket 50: the Sandbox's detail of a refusal (changed identity fields, divergent seed file), shown with the block. */
   detail?: string,
-  /** A review round stopped by the Harness quota: the reset and credential its wait takes. */
+  /** A review round stopped by the Harness quota or rate limit: the reset, credential and run its wait takes. */
   quota?: HarnessQuota,
 ) {
   const written = await recordWrite(session, work_id, executionId, { kind: 'hold' }, (execution, work, at) => {

@@ -3,9 +3,9 @@ import { setTimeout as delay } from 'node:timers/promises';
 import type { ChannelReport, PinnedEnvironment } from '../../contracts/index.js';
 import type { BootRef, EnvironmentRef } from '../../sandbox/index.js';
 import type { PreservationObservation, PushPolicy } from '../../contracts/index.js';
-import { inheritedFindings, inheritedRounds } from '../rules/review.js';
+import { inheritedFindings, inheritedRounds, reviewerRoles } from '../rules/review.js';
 import { recordVerification } from './review.js';
-import { heldRoundStop } from '../rules/review-recovery.js';
+import { heldRoundStop, reviewerCredential } from '../rules/review-recovery.js';
 import type {
   AccessDependencies,
   ConfiguredRepository,
@@ -121,7 +121,7 @@ import {
 import { purposeOf } from './execution.js';
 import { onAdapter, recordedSandbox, type RecordedSandbox } from './adapters.js';
 import type { SessionRef } from '../types.js';
-import { environmentEndedCode, refusedWithoutActivity } from '../rules/recovery.js';
+import { environmentEndedCode, harnessRateCode, harnessRateStreak, refusedWithoutActivity } from '../rules/recovery.js';
 import { readEnvironmentAt } from './environment-read.js';
 import { environmentCommit, startedBase } from '../rules/environment.js';
 import { channelLossReason, channelUnrecoverableCode, failureCodeAfter } from '../rules/channel-report.js';
@@ -1111,6 +1111,10 @@ async function endWithCompletion(state: ExecutionState, ports: PhasePorts, compl
   // Only an Execution that ended normally publishes its notes; the ended activation's preserved ones are recorded first.
   if (completed.status === 'success') await carryBuilderNotes({ session, work, execution, workers: ports.adapter.workers });
   ports.stopTimer();
+  const builder = ports.adapter.builderCredential ?? null;
+  // A rate limit of the Builder's credential counts the rate limits of that credential right before it, from what every Work recorded.
+  const rateStreak = failureCode === harnessRateCode ? harnessRateStreak(await ports.readWorks(), builder) : undefined;
+  const credentials = { builder, reviewers: reviewerRoles.map(role => reviewerCredential(ports.adapter.reviewerCredentials, role)) };
   await recordEnd(
     session,
     work.work_id,
@@ -1120,7 +1124,7 @@ async function endWithCompletion(state: ExecutionState, ports: PhasePorts, compl
     null,
     ports.elapsed(),
     endedSession(completed, state.returned.session),
-    { ...failureEnd(completed), mcpCalls: state.mcpCalls, overage: state.overage, credential: ports.adapter.builderCredential },
+    { ...failureEnd(completed), mcpCalls: state.mcpCalls, overage: state.overage, credential: ports.adapter.builderCredential, rateStreak, credentials },
   );
   if (completed.status === 'failure') {
     state.endCode = failureCode;

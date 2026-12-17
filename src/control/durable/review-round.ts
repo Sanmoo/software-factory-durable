@@ -35,6 +35,7 @@ import {
   launchRefusal,
   type CarryPlan,
 } from '../rules/review-recovery.js';
+import { harnessRateCode, harnessRateStreak } from '../rules/recovery.js';
 import { recordNotRetried, recordReviewerRetry, releaseReviewerRetry } from './review-recovery.js';
 import type { AccessDependencies, AdapterExecutionPorts, ExecutionPorts, ExecutionView, HarnessQuota, PollingClock, ReviewRoundView } from '../types.js';
 import { readWork, type WorkRecord } from './work-record.js';
@@ -153,8 +154,13 @@ export function createReviewRound(deps: {
     const prior = shown?.execution?.review?.rounds ?? [];
     // The Execution's own hold. Control withdraws the Builder credentials in the settle of the stop that follows the round, after
     // its check of the workspace, so the work that is not on origin is published by the Factory's checkpoint; no reviewer gets that grant.
+    // A new rate limit of a reviewer's credential counts the rate limits of that credential right before it, from what every Work recorded.
     const hold = async (code: string, nextStep: string, quota?: HarnessQuota) => {
-      await holdExecution(code, nextStep, quota);
+      const counted =
+        code === harnessRateCode && quota && quota.streak === undefined
+          ? { ...quota, streak: harnessRateStreak(await deps.readWorks(), quota.credential) }
+          : quota;
+      await holdExecution(code, nextStep, counted);
       return false;
     };
     const credentialOf = (role: ReviewerRole) => reviewerCredential(ports.reviewerCredentials, role);

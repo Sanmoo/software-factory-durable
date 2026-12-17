@@ -286,23 +286,25 @@ test("a Work of a repository that does not require base protection says its base
   assert.ok(!(await rendered('/works/w-1', { show })).text.includes('não foi verificada'));
 });
 
-test('a Work held by the Harness quota waits for it until its reset', async () => {
+test("a Work held by the Harness quota or the provider's rate limit waits for it until it ends, and names the credential", async () => {
   const work = show as Extract<ShowView, { kind: 'work' }>;
-  const quota = {
+  const held = (reason: string, code: string) => ({
     ...work,
     work: {
       ...work.work,
       impediments: [],
       dispatch: {
         ...work.work.dispatch,
-        reasons: ['HARNESS_QUOTA_WAIT'],
-        quotaWait: { until: '2026-12-03T15:00:00.000Z', credential: 'credentials/claude-code.json' },
+        reasons: [reason],
+        quotaWait: { code, until: '2026-12-03T15:00:00.000Z', credential: 'credentials/claude-code.json' },
       },
     },
     chain: { ...work.chain, phase: { code: 'queued', waitingFor: 'slot-or-dependencies', nextStep: null } },
-  };
-  const { text } = await rendered('/works/w-1', { show: quota });
-  assert.match(text, /<dt>Espera<\/dt>\s*<dd><b>quota do Harness até 2026-12-03 15:00:00 UTC<\/b>/);
+  });
+  const { text: quota } = await rendered('/works/w-1', { show: held('HARNESS_QUOTA_WAIT', 'WORKER_HARNESS_QUOTA_LIMIT') });
+  assert.match(quota, /<dt>Espera<\/dt>\s*<dd><b>quota do Harness até 2026-12-03 15:00:00 UTC · credentials\/claude-code.json<\/b>/);
+  const { text: rate } = await rendered('/works/w-1', { show: held('HARNESS_RATE_WAIT', 'WORKER_HARNESS_RATE_LIMIT') });
+  assert.match(rate, /<dt>Espera<\/dt>\s*<dd><b>limite de ritmo do Harness até 2026-12-03 15:00:00 UTC · credentials\/claude-code.json<\/b>/);
 });
 
 test('each Execution has its adapter, state, result, duration, reviews, tokens, boot time and links to its captures and history', async () => {

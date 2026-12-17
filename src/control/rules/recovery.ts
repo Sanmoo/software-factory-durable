@@ -123,20 +123,57 @@ export const bootCapacityCodes = [
 export const isBootCapacityRefusal = (code: string | null | undefined) => (bootCapacityCodes as readonly string[]).includes(code ?? '');
 /** the Harness ran out of the quota of its credential (the subscription's); the Work waits for its reset, neither recovered nor blocked. */
 export const harnessQuotaCode = 'WORKER_HARNESS_QUOTA_LIMIT';
+/**
+ * the provider refused the call for its rate or capacity with the quota of the credential left; the Work waits a short wait that grows while
+ * the rate limits of the credential repeat, neither recovered nor blocked, like the quota.
+ */
+export const harnessRateCode = 'WORKER_HARNESS_RATE_LIMIT';
+/** A wait of the Harness credential (its quota, or its provider's rate): it holds every role of the credential and charges nothing. */
+export const isHarnessWait = (code: string | null | undefined) => code === harnessQuotaCode || code === harnessRateCode;
 /** The persisted wait of a quota limit: until the reset the Harness gave, or the fixed interval when it gave none ahead of `atMs`. */
 export function harnessQuotaWait(resetsAtMs: number | null, atMs: number): { notBeforeMs: number; waitSeconds: number } {
   const notBeforeMs = resetsAtMs !== null && resetsAtMs > atMs ? resetsAtMs : atMs + harnessQuotaWaitSeconds * 1000;
   return { notBeforeMs, waitSeconds: Math.ceil((notBeforeMs - atMs) / 1000) };
 }
+/** The waits of rate limits in a row of one credential: 60, 120, 240, 480 and 960 s; from the next one on, the fixed interval of the quota. */
+export const harnessRateWaitsSeconds = [60, 120, 240, 480, 960] as const;
+/** The persisted wait of a rate limit that came after `streak` rate limits in a row of its credential. */
+export function harnessRateWait(streak: number, atMs: number): { notBeforeMs: number; waitSeconds: number } {
+  const waitSeconds = harnessRateWaitsSeconds[Math.max(0, Math.floor(streak))] ?? harnessQuotaWaitSeconds;
+  return { notBeforeMs: atMs + waitSeconds * 1000, waitSeconds };
+}
+type RecordedExecution = Pick<ExecutionView, 'end' | 'held'>;
+/** The limit an Execution recorded: at its end (the review round's hold keeps the facts), else at its hold. */
+const recordedLimit = ({ end, held }: RecordedExecution) =>
+  end ? { code: end.code, at: end.at, quota: end.quota ?? held?.quota } : { code: held?.code ?? null, at: held?.at ?? '', quota: held?.quota };
+/** A rate limit of `credential` an Execution recorded: when, and its place in the run. Null: none. */
+function rateLimitOf(execution: RecordedExecution, credential: string | null) {
+  const { code, at, quota } = recordedLimit(execution);
+  return code === harnessRateCode && quota && quota.credential === credential ? { at, streak: quota.streak ?? 0 } : null;
+}
+/** When an Execution that used `credential` ended without a 429 (null: it did not). */
+const endedWithout429 = ({ end }: RecordedExecution, credential: string | null) =>
+  end && !isHarnessWait(end.code) && end.credentials?.includes(credential) ? end.at : null;
 /**
- * The quota wait that holds every role using one of `credentials` at `now` (ISO, as the waits' `notBefore`): the latest one still running, whatever
- * became of the Work that met it (a quota wait is the credential's, not only its Work's). Null: none.
+ * How many rate limits of `credential` came right before a new one, from the Executions every Work recorded: the run of the latest one plus
+ * it, unless an Execution of the credential ended without a 429 after it. A used-up quota is not part of the run.
+ */
+export function harnessRateStreak(works: readonly Pick<WorkView, 'execution' | 'previousExecutions'>[], credential: string | null): number {
+  const executions = works.flatMap(work => [...(work.previousExecutions ?? []), ...(work.execution ? [work.execution] : [])]);
+  const latest = executions
+    .map(execution => rateLimitOf(execution, credential))
+    .reduce<ReturnType<typeof rateLimitOf>>((last, item) => (item && (!last || item.at > last.at) ? item : last), null);
+  if (!latest) return 0;
+  return executions.some(execution => (endedWithout429(execution, credential) ?? '') > latest.at) ? 0 : latest.streak + 1;
+}
+/**
+ * The Harness wait (a used-up quota or a rate limit) that holds every role using one of `credentials` at `now` (ISO, as the waits'
+ * `notBefore`): the latest one still running, whatever became of the Work that met it (the wait is the credential's, not only its Work's).
+ * Null: none.
  */
 export function harnessQuotaHold(works: readonly Pick<WorkView, 'bootDeferral'>[], credentials: readonly (string | null)[], now: string) {
-  const running = works.flatMap(work =>
-    work.bootDeferral?.code === harnessQuotaCode && credentials.includes(work.bootDeferral.credential ?? null) && work.bootDeferral.notBefore > now
-      ? [work.bootDeferral]
-      : [],
+  const running = works.flatMap(({ bootDeferral: wait }) =>
+    wait && isHarnessWait(wait.code) && credentials.includes(wait.credential ?? null) && wait.notBefore > now ? [wait] : [],
   );
   return running.reduce<(typeof running)[number] | null>((latest, wait) => (!latest || wait.notBefore > latest.notBefore ? wait : latest), null);
 }
