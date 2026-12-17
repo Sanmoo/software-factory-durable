@@ -21,6 +21,20 @@ import { card, refOf, site } from './jira-doubles.js';
 // GitHub is doubled, by the repository double of the Control flow tests. The Work, its Execution and its publication basis are the real
 // durable records Control writes.
 const head = 'd'.repeat(40);
+/** The Base Work of the adoption scenarios, as Control holds it: its branch name and its Work id. */
+const baseWork = 'b0000000-0000-4000-8000-000000000001';
+const baseBranch = 'factory/3-base';
+/** One comparison of the own commits, as the Base merge read reports it: the patch identity and where the head sits. */
+const patch = (from: string, to: string, mergeBase: string) => ({ state: 'complete' as const, from, to, mergeBase, behindBy: 0, patch: 'p'.repeat(64) });
+/** The Base Work as Control holds it: Delivered with the commit that merged its branch into the trunk. */
+const deliveredBase = (mergeCommit: string) => ({
+  work_id: baseWork,
+  result: 'delivered',
+  repository: { repository: 'acme/project', repositoryId: 3, base: 'main' },
+  ticket: ticket(1),
+  publication: { state: 'published', branch: baseBranch, pullRequest: { number: 1 } },
+  delivery: { merge: { headSha: 'a'.repeat(40), mergeCommitSha: mergeCommit } },
+}) as unknown as WorkRecord;
 const evaluation = (attemptId: string): DependencyEvaluation => ({
   evaluationId: `ev-${attemptId}`,
   attemptId,
@@ -323,8 +337,6 @@ test("the discovery after the cessation adopts GitHub's move of a Stacked Work p
   const oldHead = head;
   const rebased = 'f'.repeat(40);
   const mergeCommit = 'c'.repeat(40);
-  const baseWork = 'b0000000-0000-4000-8000-000000000001';
-  const baseBranch = 'factory/3-base';
   const remote: Remote = { pulls: {}, issues: [remoteIssue(3)] };
   const h = await scenario(t, {
     remote,
@@ -348,7 +360,6 @@ test("the discovery after the cessation adopts GitHub's move of a Stacked Work p
       linkedHeads: [oldHead],
     },
   });
-  const patch = (from: string, to: string, mergeBase: string) => ({ state: 'complete' as const, from, to, mergeBase, behindBy: 0, patch: 'p'.repeat(64) });
   await h.session.commit(async tx => {
     const record = (await tx.doc(works, h.work_id, null)).work!;
     record.publication!.pullRequest!.headRef = h.branch;
@@ -363,16 +374,7 @@ test("the discovery after the cessation adopts GitHub's move of a Stacked Work p
       after: patch(mergeCommit, rebased, mergeCommit),
     },
   };
-  // The Base as Control holds it: Delivered with the commit that merged its branch into the trunk.
-  const deliveredBase = {
-    work_id: baseWork,
-    result: 'delivered',
-    repository: { repository: 'acme/project', repositoryId: 3, base: 'main' },
-    ticket: ticket(1),
-    publication: { state: 'published', branch: baseBranch, pullRequest: { number: 1 } },
-    delivery: { merge: { headSha: 'a'.repeat(40), mergeCommitSha: mergeCommit } },
-  } as unknown as WorkRecord;
-  const outcome = await h.discover({ listing: [...(await h.listing()), deliveredBase] });
+  const outcome = await h.discover({ listing: [...(await h.listing()), deliveredBase(mergeCommit)] });
   assert.equal(outcome.kind, 'base-merge-adopted');
   const publication = (await h.work()).publication!;
   assert.deepEqual([publication.base, publication.pullRequest?.headSha], ['main', rebased]);
@@ -382,17 +384,6 @@ test("the discovery after the cessation adopts GitHub's move of a Stacked Work p
 test("a Stacked Work's own pull request whose link a failed read never recorded is adopted after the Base's merge, then linked, never recreated", async t => {
   const rebased = 'f'.repeat(40);
   const mergeCommit = 'c'.repeat(40);
-  const baseWork = 'b0000000-0000-4000-8000-000000000001';
-  const baseBranch = 'factory/3-base';
-  const patch = (from: string, to: string, mergeBase: string) => ({ state: 'complete' as const, from, to, mergeBase, behindBy: 0, patch: 'p'.repeat(64) });
-  const deliveredBase = {
-    work_id: baseWork,
-    result: 'delivered',
-    repository: { repository: 'acme/project', repositoryId: 3, base: 'main' },
-    ticket: ticket(1),
-    publication: { state: 'published', branch: baseBranch, pullRequest: { number: 1 } },
-    delivery: { merge: { headSha: 'a'.repeat(40), mergeCommitSha: mergeCommit } },
-  } as unknown as WorkRecord;
   // The attempt created the pull request; the read after it failed, and the record is as it left it: still awaiting the discovery, or blocked
   // by the read that took the pull request GitHub retargeted to the trunk for an unknown one.
   const recorded: Partial<PublicationView>[] = [{}, { state: 'blocked', reasons: ['UNKNOWN_PULL_REQUEST:4'], reevaluation: null }];
@@ -413,7 +404,7 @@ test("a Stacked Work's own pull request whose link a failed read never recorded 
         after: patch(mergeCommit, rebased, mergeCommit),
       },
     };
-    const listing = async () => [...(await h.listing()), deliveredBase];
+    const listing = async () => [...(await h.listing()), deliveredBase(mergeCommit)];
     const label = start.state ?? 'awaiting-discovery';
     const adopted = await h.discover({ trigger: 'after-publication', attempted: true, listing: await listing() });
     assert.equal(adopted.kind, 'base-merge-adopted', label);
@@ -438,16 +429,6 @@ test("a Stacked Work's own pull request whose link a failed read never recorded 
 test("without the stack's record, the own pull request GitHub moved to the trunk when the Base was Delivered and its branch deleted is adopted, then linked", async t => {
   const rebased = 'f'.repeat(40);
   const mergeCommit = 'c'.repeat(40);
-  const baseBranch = 'factory/3-base';
-  const patch = (from: string, to: string, mergeBase: string) => ({ state: 'complete' as const, from, to, mergeBase, behindBy: 0, patch: 'p'.repeat(64) });
-  const deliveredBase = {
-    work_id: 'b0000000-0000-4000-8000-000000000001',
-    result: 'delivered',
-    repository: { repository: 'acme/project', repositoryId: 3, base: 'main' },
-    ticket: ticket(1),
-    publication: { state: 'published', branch: baseBranch, pullRequest: { number: 1 } },
-    delivery: { merge: { headSha: 'a'.repeat(40), mergeCommitSha: mergeCommit } },
-  } as unknown as WorkRecord;
   const baseChange = { from: baseBranch, to: 'main', observedAt: 'x', pullRequest: 4 };
   // The record without a link nor a stack: still awaiting the discovery, blocked by the read that took the pull request for an unknown one,
   // or blocked by the base change it was taken for.
@@ -475,7 +456,7 @@ test("without the stack's record, the own pull request GitHub moved to the trunk
         after: patch(mergeCommit, rebased, mergeCommit),
       },
     };
-    const listing = async () => [...(await h.listing()), deliveredBase];
+    const listing = async () => [...(await h.listing()), deliveredBase(mergeCommit)];
     const label = start.state ?? 'awaiting-discovery';
     assert.equal((await h.work()).stack ?? null, null, `${label}: never on a stack`);
     const adopted = await h.discover({ trigger: 'after-publication', attempted: true, listing: await listing() });
@@ -541,16 +522,6 @@ test('a base Execution whose Sandbox adapter left the configuration still counts
 test("after its Base's merge, a Work whose base Execution ran on an adapter retired from the configuration adopts GitHub's retarget of its pull request and links it as one with a configured adapter", async t => {
   const mergeCommit = 'c'.repeat(40);
   const baseHead = 'a'.repeat(40);
-  const baseBranch = 'factory/3-base';
-  const patch = (from: string, to: string, mergeBase: string) => ({ state: 'complete' as const, from, to, mergeBase, behindBy: 0, patch: 'p'.repeat(64) });
-  const deliveredBase = {
-    work_id: 'b0000000-0000-4000-8000-000000000001',
-    result: 'delivered',
-    repository: { repository: 'acme/project', repositoryId: 3, base: 'main' },
-    ticket: ticket(1),
-    publication: { state: 'published', branch: baseBranch, pullRequest: { number: 1 } },
-    delivery: { merge: { headSha: baseHead, mergeCommitSha: mergeCommit } },
-  } as unknown as WorkRecord;
   const baseChange = { from: baseBranch, to: 'main', observedAt: 'x', pullRequest: 4, fromAbsent: true as const };
   const results: unknown[] = [];
   for (const [label, adapter] of [
@@ -578,7 +549,7 @@ test("after its Base's merge, a Work whose base Execution ran on an adapter reti
         after: { ...patch(mergeCommit, head, mergeCommit), behindBy: 1 },
       },
     };
-    const listing = async () => [...(await h.listing()), deliveredBase];
+    const listing = async () => [...(await h.listing()), deliveredBase(mergeCommit)];
     const adopted = await h.discover({ trigger: 'after-publication', attempted: true, listing: await listing() });
     assert.equal(adopted.kind, 'base-merge-adopted', label);
     const afterAdoption = (await h.work()).publication!;
