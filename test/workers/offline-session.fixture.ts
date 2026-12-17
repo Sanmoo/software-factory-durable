@@ -3,7 +3,7 @@ import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { TestContext } from 'node:test';
 import { createRecords } from '../../src/records/index.js';
-import { createSandbox, type ToolContext } from '../../src/sandbox/index.js';
+import { createSandbox, type ToolContext, type ToolProjection } from '../../src/sandbox/index.js';
 import { piProfileId } from '../../src/contracts/index.js';
 import type { Invocation } from '../../src/workers/worker-start.js';
 import { createWorkerSession } from './pi-session.fixture.js';
@@ -91,7 +91,7 @@ export async function offlineSession(
   f: Awaited<ReturnType<typeof nativeOwner>>,
   context: ToolContext,
   knownSecrets: readonly string[],
-  options: Omit<Parameters<typeof createWorkerSession>[0], 'profile' | 'records' | 'sandbox'> = {},
+  options: Omit<Parameters<typeof createWorkerSession>[0], 'profile' | 'records' | 'sandbox'> & { sandbox?: ToolProjection } = {},
   recordsRoot = join(f.root, 'worker-records'),
 ) {
   const directory = join(f.root, 'profile');
@@ -99,11 +99,12 @@ export async function offlineSession(
   const records = await createRecords({ root: recordsRoot });
   for (const secret of [...knownSecrets, 'synthetic-key']) records.registerSecret(secret);
   const profile = offlineProfile(directory);
+  const { sandbox, ...sessionOptions } = options;
   const worker = createWorkerSession({
-    ...options,
+    ...sessionOptions,
     profile,
     records,
-    sandbox: createSandbox({ adapter: 'lambda', root: f.root, toolEndpoint: f.owner.endpoint }),
+    sandbox: sandbox ?? createSandbox({ adapter: 'lambda', root: f.root, toolEndpoint: f.owner.endpoint }),
   });
   return {
     directory,

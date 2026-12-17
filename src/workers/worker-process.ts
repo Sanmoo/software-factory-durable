@@ -58,7 +58,7 @@ async function privateDirectory(path: string) {
 
 /** Concrete projection of the existing owner execute-tool endpoint, not RPC or
  * owner registration. The owner still enforces its independently bound context. */
-async function toolProjection(endpoint: string, context: ToolContext, signal: AbortSignal) {
+export async function toolProjection(endpoint: string, context: ToolContext, signal: AbortSignal) {
   const channel = await connect(endpoint, { kind: 'worker-tool', binding: context });
   const messages = channel.messages[Symbol.asyncIterator]();
   let busy = false;
