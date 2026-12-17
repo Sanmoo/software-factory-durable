@@ -18,7 +18,7 @@ import { readWork, type WorkRecord } from './work-record.js';
 import { ticketBriefOf } from './ticket-comments.js';
 import { readQuestion, readQuestions } from './questions.js';
 import { publicationRemote } from './publication.js';
-import { recordedSandbox, unreachableUsage } from './adapters.js';
+import { recordedSandbox, unreachableUsage, type RecordedSandbox } from './adapters.js';
 import type { Session } from './store.js';
 
 /** The divergence a reconciliation incorporates, as the Work records it. */
@@ -452,7 +452,7 @@ export function createActivationPlan(deps: {
    * of the list reports usage.
    */
   async function environmentsUsage(owners: readonly { environment: string | null; adapter: string | undefined }[]) {
-    const environments = new Map<string, { environment: EnvironmentRef } & ReturnType<typeof recordedSandbox>>();
+    const environments = new Map<string, { environment: EnvironmentRef } & RecordedSandbox>();
     for (const owner of owners)
       if (owner.environment)
         environments.set(`${owner.adapter}:${owner.environment}`, { environment: owner.environment as EnvironmentRef, ...recordedSandbox(ports, owner) });
