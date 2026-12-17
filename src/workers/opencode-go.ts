@@ -28,26 +28,27 @@ const usageSchema = z.looseObject({
 });
 
 /**
- * The reset of a quota the provider refused: the latest `resetsAt` among the meters the usage endpoint reports `rate-limited`. Undefined
- * when the endpoint does not answer that (the wait then takes the fixed interval). Bounded by its own short timeout.
+ * What the usage endpoint says of the credential's quota: a meter `rate-limited` (with the latest `resetsAt` among them, null when none gives
+ * one), no meter `rate-limited`, or a request that failed (not-ok status, invalid body, timeout or exception) with a short reason. Bounded by
+ * its own short timeout.
  */
-export async function opencodeGoQuotaReset(key: string, signal: AbortSignal, fetchUsage: typeof fetch = fetch): Promise<string | undefined> {
+export type OpencodeGoUsage = { kind: 'exhausted'; resetsAt: string | null } | { kind: 'not-exhausted' } | { kind: 'failed'; reason: string };
+export async function opencodeGoUsage(key: string, signal: AbortSignal, fetchUsage: typeof fetch = fetch): Promise<OpencodeGoUsage> {
   try {
     const response = await fetchUsage(opencodeGoUsageUrl, {
       headers: { authorization: `Bearer ${key}`, accept: 'application/json' },
       signal: AbortSignal.any([signal, AbortSignal.timeout(10_000)]),
     });
-    if (!response.ok) return undefined;
-    const parsed = usageSchema.safeParse(await response.json());
-    if (!parsed.success) return undefined;
+    if (!response.ok) return { kind: 'failed', reason: `status ${response.status}` };
+    const parsed = usageSchema.safeParse(await response.json().catch(() => null));
+    if (!parsed.success) return { kind: 'failed', reason: 'invalid body' };
     const { rolling, weekly, monthly } = parsed.data.usage;
-    const resets = [rolling, weekly, monthly]
-      .filter(item => item?.status === 'rate-limited')
-      .map(item => Date.parse(item?.resetsAt ?? ''))
-      .filter(Number.isFinite);
-    return resets.length ? new Date(Math.max(...resets)).toISOString() : undefined;
-  } catch {
-    return undefined;
+    const limited = [rolling, weekly, monthly].filter(item => item?.status === 'rate-limited');
+    if (!limited.length) return { kind: 'not-exhausted' };
+    const resets = limited.map(item => Date.parse(item?.resetsAt ?? '')).filter(Number.isFinite);
+    return { kind: 'exhausted', resetsAt: resets.length ? new Date(Math.max(...resets)).toISOString() : null };
+  } catch (error) {
+    return { kind: 'failed', reason: error instanceof Error && error.name === 'TimeoutError' ? 'timeout' : 'exception' };
   }
 }
 
@@ -55,17 +56,32 @@ export async function opencodeGoQuotaReset(key: string, signal: AbortSignal, fet
 export const providerMessageLimit = 512;
 /**
  * A failed request of the opencode-go model, by the provider's answer as the Pi reports it (`<status>: <body>` or `<status> <text>`): a
- * refused key or subscription (401, 403), a used-up quota (429), another permanent refusal (any other 4xx but 408), or a transient
- * failure (network, timeout, 5xx), which keeps the rule of every transient failure. The API message is the body's `message`.
+ * refused key or subscription (401, 403), a 429 (a used-up quota when the body's `error.type` says the plan's limit ran out, else a rate
+ * limit until the usage endpoint says otherwise), another permanent refusal (any other 4xx but 408), or a transient failure (network,
+ * timeout, 5xx), which keeps the rule of every transient failure. The API message is the body's `message`.
  */
-export type ProviderFailure = { kind: 'transient' } | { kind: 'credential-refused' | 'quota-limit' | 'provider-refused'; status: number; message: string };
+export type ProviderFailure =
+  { kind: 'transient' } | { kind: 'credential-refused' | 'quota-limit' | 'rate-limit' | 'provider-refused'; status: number; message: string };
 export function providerFailureOf(errorMessage: string | undefined): ProviderFailure {
   const match = /^([1-5][0-9]{2}):?\s+([\s\S]*)$/.exec(errorMessage ?? '');
   const status = match ? Number(match[1]) : null;
   if (status === null || status < 400 || status >= 500 || status === 408) return { kind: 'transient' };
   const message = apiMessage(match![2]!).slice(0, providerMessageLimit);
   if (status === 401 || status === 403) return { kind: 'credential-refused', status, message };
-  return { kind: status === 429 ? 'quota-limit' : 'provider-refused', status, message };
+  return { kind: status === 429 ? tooManyRequests(match![2]!) : 'provider-refused', status, message };
+}
+
+/** A 429 whose body says a limit of the plan (5-hour, weekly or monthly) ran out is a used-up quota; any other is a rate limit. */
+const tooManyRequests = (body: string) => (errorType(body) === 'GoUsageLimitError' ? ('quota-limit' as const) : ('rate-limit' as const));
+
+/** The `type` of an error body (`{ type }` as the Pi reports the parsed error, `{ error: { type } }`), if any. */
+function errorType(body: string): unknown {
+  try {
+    const value = JSON.parse(body) as { type?: unknown; error?: { type?: unknown } };
+    return value.type ?? value.error?.type;
+  } catch {
+    return undefined;
+  }
 }
 
 /** The `message` of an error body (`{ message }`, `{ error: { message } }`), else the text itself. */

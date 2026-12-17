@@ -390,6 +390,7 @@ const closedOpinions = {
   provider: ['failure', 'WORKER_PROVIDER_UNAVAILABLE'],
   credential: ['failure', 'WORKER_CREDENTIAL_REFUSED'],
   quota: ['failure', 'WORKER_HARNESS_QUOTA_LIMIT'],
+  rate: ['failure', 'WORKER_HARNESS_RATE_LIMIT'],
   refused: ['failure', 'WORKER_PROVIDER_REFUSED'],
   requests: ['cancelled', 'REVIEWER_BUDGET_EXHAUSTED'],
   tools: ['cancelled', 'REVIEWER_BUDGET_EXHAUSTED'],
@@ -421,8 +422,8 @@ export function composeOpinion(input: {
   profile: { id: string; modelBudget: string | null };
   host: ReturnType<ReturnType<typeof createReadObserver>['summary']>;
   /** Why an interrupted session closed (Host fact): its own request/tool budget count, a model request that failed without a Host abort, a
-   * credential the Harness refused, or the quota of that credential (with the reset the Harness gave). */
-  closedBy?: 'requests' | 'tools' | 'provider' | 'credential' | 'quota' | 'refused';
+   * credential the Harness refused, the quota of that credential (with the reset the Harness gave) or a rate limit of its provider. */
+  closedBy?: 'requests' | 'tools' | 'provider' | 'credential' | 'quota' | 'rate' | 'refused';
   quotaResetsAt?: string | undefined;
   /** The refusal of the model's provider that closed it, with its own message. */
   providerRefusal?: InterruptionCause | undefined;
