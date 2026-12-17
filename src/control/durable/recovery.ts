@@ -318,12 +318,10 @@ export async function settleInterruption(
       const occupancy = await slotsOf(tx, execution);
       if (start.kind === 'not-started') {
         // Cessation confirmed and nothing started: Slot and reservation free, the Work keeps its queue position.
-        delete occupancy.held[execution.executionId];
-        execution.slot = { ...execution.slot, held: false, releasedAt: now };
         const automatic = automaticStartOf(work, settlement.decision === 'blocked' ? settlement.code : null);
         settleRefusedCharge(work, execution, automatic, now);
         const code = execution.held?.code ?? null;
-        write(execution, { kind: 'recovery-released' }, now);
+        write(execution, { kind: 'recovery-released' }, now, occupancy);
         execution.held ??= {
           code: 'INTERRUPTED_BEFORE_START',
           phase: execution.dispatch.phase,
@@ -350,9 +348,7 @@ export async function settleInterruption(
           reofferUnlessCompleted(work, execution.executionId, 'failure', now);
         }
         execution.end.cessation = 'confirmed';
-        write(execution, { kind: 'recovery-stopped' }, now);
-        delete occupancy.held[execution.executionId];
-        execution.slot = { ...execution.slot, held: false, releasedAt: now };
+        write(execution, { kind: 'recovery-stopped' }, now, occupancy);
         work.history.push({ at: now, event: 'slot-released', origin: 'controller-dispatch', executionId: execution.executionId });
         addImpediment(work, recoveryImpediment('RECOVERY_START_UNCERTAIN', start.code, now));
         return record(settlement.start, 'blocked', start.code);
@@ -467,7 +463,7 @@ export async function settleInterruption(
       }
       recordLostNotes(work, execution, input.notes, now);
       // Shared with the live release (ticket 11 scope consumption/requeue, question/timeout/stop positions, ONE operational recovery).
-      const answered = applyConfirmedCessation(work, execution, occupancy, { returned });
+      const answered = applyConfirmedCessation(work, execution, occupancy, now, { returned });
       if (execution.end.outcome === 'failure') {
         const classified = classifyInterruption(execution.end.code);
         // The returned failure was answered by ONE automatic operational recovery (pending), or waits for the Harness quota's reset: nothing blocks.

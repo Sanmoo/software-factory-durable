@@ -43,7 +43,7 @@ import { installationIn } from './documents.js';
 import { questions } from './questions.js';
 import { fingerprint } from '../rules/repair.js';
 import { pendingScope } from './scope.js';
-import { accepts, write } from './execution-record.js';
+import { accepts, write, type SlotOccupancy, type SlotReleasingWrite } from './execution-record.js';
 import type { DurableGuardWrite, DurableWrite } from '../rules/execution-phases.js';
 import { markReconciliationExecution } from './publication.js';
 import { attemptsOf, publicationResumes } from '../rules/publication.js';
@@ -649,7 +649,7 @@ async function recordWrite(
   session: Session,
   work_id: string,
   executionId: string,
-  named: DurableWrite,
+  named: Exclude<DurableWrite, SlotReleasingWrite>,
   change: (execution: ExecutionView, work: WorkRecord, at: string, tx: WorkTx) => void | Promise<void>,
 ): Promise<WriteResult> {
   return commitOnCurrent(session, work_id, executionId, workExists, async (execution, work, at, tx) => {
@@ -1018,9 +1018,10 @@ export async function releaseAfterCessation(
     work_id,
     allOf(currentExecution(executionId), work => Boolean(work.execution!.end)),
     async (work, tx) => {
+      const at = new Date().toISOString();
       const execution = work.execution!;
       execution.end!.cessation = cessation;
-      write(execution, { kind: 'cessation-release' }, new Date().toISOString());
+      write(execution, { kind: 'cessation-release' }, at);
       if (budgetEnd && execution.end!.code === budgetExhaustedCode) {
         // Ticket 48: progress is decided from the Host's two fingerprints only (start recorded at preparation, end after the clean stop).
         if (budgetEnd.origin && execution.origin) execution.origin.atEnd = budgetEnd.origin;
@@ -1042,7 +1043,7 @@ export async function releaseAfterCessation(
         });
       }
       if (cessation !== 'confirmed') return 'kept' as const;
-      applyConfirmedCessation(work, execution, await slotsOf(tx, execution), { returned: true });
+      applyConfirmedCessation(work, execution, await slotsOf(tx, execution), at, { returned: true });
       return 'released' as const;
     },
   );
@@ -1057,7 +1058,9 @@ export async function releaseAfterCessation(
 export function applyConfirmedCessation(
   work: WorkRecord,
   execution: ExecutionView,
-  occupancy: { held: Record<string, string> },
+  occupancy: SlotOccupancy,
+  /** The instant of the commit: the Slot's release and every effect that follows it. */
+  at: string,
   /** `returned`: the Execution itself returned its end (live); false for an end the boot reconciliation decided for an interrupted one. */
   options: { returned: boolean },
 ): 'recovery' | 'blocked' | null {
@@ -1065,9 +1068,7 @@ export function applyConfirmedCessation(
   let answered: 'recovery' | 'blocked' | null = null;
   const end = execution.end!;
   end.cessation = 'confirmed';
-  write(execution, { kind: 'cessation-confirmed' }, new Date().toISOString());
-  delete occupancy.held[executionId];
-  execution.slot = { ...execution.slot, held: false, releasedAt: new Date().toISOString() };
+  write(execution, { kind: 'cessation-confirmed' }, at, occupancy);
   // A Question wait occupies no Slot: the Work returns to its SAME category/position; its impediment (until answered) still blocks.
   // A timeout keeps the same position too, blocked by its EXECUTION_TIMEOUT impediment until an explicit decision.
   if (end.outcome === 'question' || end.outcome === 'timeout') work.queue = { ...work.queue, pending: true };
@@ -1075,9 +1076,9 @@ export function applyConfirmedCessation(
   // activity) waited for it to cease and is the next safe activation's.
   if (end.outcome === 'completed')
     for (const update of deliveredBy(work, executionId)) {
-      Object.assign(update, { state: 'consumed', consumedAt: execution.slot.releasedAt, consumption: 'execution-completed' });
+      Object.assign(update, { state: 'consumed', consumedAt: at, consumption: 'execution-completed' });
       work.history.push({
-        at: execution.slot.releasedAt!,
+        at,
         event: 'scope-update-consumed',
         origin: 'controller-dispatch',
         scopeUpdateId: update.scopeUpdateId,
@@ -1095,21 +1096,20 @@ export function applyConfirmedCessation(
     applyContinuationRequest(work, {
       executionId,
       code: end.code,
-      at: execution.slot.releasedAt!,
+      at,
       detail: `${end.code}:progress:${progress.commits ? 'commits' : ''}${progress.commits && progress.checkout ? '+' : ''}${progress.checkout ? 'checkout' : ''}`,
     });
-  } else if (end.outcome === 'failure' && !work.cancellation && waitsAfterFailure(work, execution, end)) {
+  } else if (end.outcome === 'failure' && !work.cancellation && waitsAfterFailure(work, execution, end, at)) {
     // The failure waits by itself: an operational recovery, or the Harness quota's reset.
     answered = 'recovery';
-  } else answered = settleReturnedFailure(work, execution, execution.slot.releasedAt!, options.returned);
+  } else answered = settleReturnedFailure(work, execution, at, options.returned);
   history(work, 'slot-released', executionId);
-  settleCancelled(work, execution.slot.releasedAt!);
+  settleCancelled(work, at);
   return answered;
 }
 
 /** A failed end that comes back by itself after a wait: a transient failure as ONE operational recovery, or the Harness quota at its reset. */
-function waitsAfterFailure(work: WorkRecord, execution: ExecutionView, end: NonNullable<ExecutionView['end']>): boolean {
-  const at = execution.slot.releasedAt!;
+function waitsAfterFailure(work: WorkRecord, execution: ExecutionView, end: NonNullable<ExecutionView['end']>, at: string): boolean {
   // A review round the Harness quota stopped held its reset and credential: its end is the boot reconciliation's.
   if (end.code === harnessQuotaCode) applyHarnessQuotaWait(work, { executionId: execution.executionId, quota: end.quota ?? execution.held?.quota, at });
   else if (classifyInterruption(end.code).kind === 'recoverable')
@@ -1216,10 +1216,7 @@ export async function releaseUnstarted(
   released: ReleasedBeforeStart,
   also?: (work: WorkRecord, at: string) => void,
 ): Promise<'released' | 'stale'> {
-  if (write(execution, { kind: 'release-before-start' }, at) === 'stale') return 'stale';
-  const occupancy = await slotsOf(tx, execution);
-  delete occupancy.held[execution.executionId];
-  execution.slot = { ...execution.slot, held: false, releasedAt: at };
+  if (write(execution, { kind: 'release-before-start' }, at, await slotsOf(tx, execution)) === 'stale') return 'stale';
   execution.held = { code: released.code, phase: execution.dispatch.phase, at, nextStep: released.nextStep };
   // Non-start proven (refused before any worker request, own boot ceased): no consumption.
   releaseReservation(work, execution, at);
