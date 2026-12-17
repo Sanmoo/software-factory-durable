@@ -92,6 +92,15 @@ export const proofs: Proof[] = [
     apply: copy => copy.edit('src/control/rules/budget.ts', append('export const proofEmptyCatch = (pending: Promise<unknown>) => pending.catch(() => {});')),
   },
   {
+    id: 'lint-empty-catch-src',
+    gate: 'Lint',
+    tier: 'fast',
+    location: 'src/workers/session-copy.ts',
+    declared: { step: 'eslint', files: ['src/workers/session-copy.ts'] },
+    violation: 'swallow a rejection with `.catch(() => {})` and no comment in src/workers/session-copy.ts, outside Control',
+    apply: copy => copy.edit('src/workers/session-copy.ts', append('export const proofEmptyCatch = (pending: Promise<unknown>) => pending.catch(() => {});')),
+  },
+  {
     id: 'lint-suppression',
     gate: 'Lint',
     tier: 'fast',
