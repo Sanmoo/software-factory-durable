@@ -14,8 +14,11 @@ export { StorageFormatError } from './durable/store.js';
 export type { StorageInspection, StorageProblem } from './durable/format.js';
 export type { MigrationResult } from './durable/migration.js';
 export type {
+  RetroCandidatePublication,
+  RetroCandidateView,
   RetroOptions,
   RetroPorts,
+  RetroRepositoryOutput,
   RetroRepositoryView,
   RetroSettings,
   RetroState,

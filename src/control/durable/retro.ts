@@ -7,7 +7,8 @@ import { availableOf } from '../rules/budget.js';
 import { executionsOf } from '../rules/executions.js';
 import { difficultWorkSignals, retroEligible, retroEnabled, retroOutputs, retroSettlement, retroWorkPasses, type RetroWorkFacts } from '../rules/retro.js';
 import { retroNextDueAt } from '../rules/retro-schedule.js';
-import type { RetroWorkResult } from '../rules/retro-result.js';
+import { retroPublicationPlan } from '../rules/retro-publication.js';
+import type { RetroCandidateRejection, RetroCandidateView as RetroResultCandidate, RetroWorkResult } from '../rules/retro-result.js';
 import type {
   BudgetCounter,
   Control,
@@ -16,7 +17,10 @@ import type {
   ControlReceipt,
   ControlStatus,
   ExecutionView,
+  RetroCandidatePublication,
+  RetroCandidateView,
   RetroOptions,
+  RetroRepositoryOutput,
   RetroStatusView,
   RetroSummaryView,
   RetroView,
@@ -44,8 +48,21 @@ export type RetroAttempt = {
 /** What the session of the attempt cost, read from the file the Harness left: never reported by the agent. */
 export type RetroUsageRecord = { state: 'measured' | 'unavailable'; usd: number | null; code: string | null };
 
+/** The publication of a Retro still `publishing`: its latest hold, the attempts already made and when the next one may run. */
+export type RetroPublishing = {
+  hold?: { code: string; at: string } | null;
+  /** How many publication attempts the Retro already had; the ceiling ends it. */
+  attempts?: number;
+  /** The instant (ISO) the next attempt may run; absent: the next pass. */
+  nextAttemptAt?: string | null;
+};
 /** One Retro as it is recorded: what the Operator reads, the attempt of its Retrospector and the cost of that session. */
-export type RetroDocument = { retro: RetroSummaryView | null; attempt?: RetroAttempt | null; usage?: RetroUsageRecord | null };
+export type RetroDocument = {
+  retro: RetroSummaryView | null;
+  attempt?: RetroAttempt | null;
+  usage?: RetroUsageRecord | null;
+  publishing?: RetroPublishing | null;
+};
 export type RetroRecord = RetroSummaryView;
 
 /** The installation-wide index of the Retros: their arrival order and, per Work, the completed Retro that passed it. */
@@ -70,22 +87,34 @@ export const retroIndex = defineDoc<RetroIndexRecord>({
   checkpointWhen: () => true,
 });
 
+/** One recorded Candidate as this release reads it: its identity and publication default when an older record lacked them. */
+const normalizedCandidate = (candidate: RetroCandidateView): RetroCandidateView => ({
+  ...candidate,
+  candidate_id: candidate.candidate_id ?? '',
+  publication: candidate.publication ?? null,
+});
+/** A record written before the queue has no `startedAt`: its registration is the start it knew. */
+const startedAtOf = (retro: RetroSummaryView): string | null => (retro.startedAt === undefined ? retro.registeredAt : retro.startedAt);
+/** The hold of the publication as the view shows it: the latest hold of a publishing Retro, null otherwise. */
+const publishingHoldOf = (document: Readonly<RetroDocument>): RetroSummaryView['publishingHold'] => document.publishing?.hold ?? null;
+
 /** A Retro document as this release reads it: a field an older document did not record is its default, never a guess. */
 const normalized = (document: Readonly<RetroDocument> | null | undefined): RetroDocument | null =>
   document?.retro
     ? {
         retro: {
           ...document.retro,
-          candidates: document.retro.candidates ?? [],
+          publishingHold: publishingHoldOf(document),
           rejectedCandidates: document.retro.rejectedCandidates ?? [],
-          // A record written before the queue has no `startedAt`: its registration is the start it knew.
-          startedAt: document.retro.startedAt === undefined ? document.retro.registeredAt : document.retro.startedAt,
+          startedAt: startedAtOf(document.retro),
           endedAt: document.retro.endedAt ?? null,
           costUsd: document.retro.costUsd ?? null,
+          candidates: (document.retro.candidates ?? []).map(normalizedCandidate),
           works: document.retro.works.map(work => ({ ...work, state: work.state ?? null, reference: work.reference ?? null })),
         },
         attempt: document.attempt ?? null,
         usage: document.usage ?? null,
+        publishing: document.publishing ?? null,
       }
     : null;
 
@@ -116,7 +145,27 @@ function servedRepository(options: RetroOptions | undefined, repository: string)
   // Without the block, or with both outputs off, no repository has a Retro: no command registers anything.
   if (!options || !retroEnabled(retroOutputs(options.settings))) return { refused: 'RETRO_NOT_ENABLED' };
   const served = options.repositories.find(name => name.toLowerCase() === repository.toLowerCase());
-  return served === undefined ? { refused: 'RETRO_REPOSITORY_NOT_SERVED' } : { repository: served };
+  if (served === undefined) return { refused: 'RETRO_REPOSITORY_NOT_SERVED' };
+  // A repository whose repository output is unavailable has no Retro either when its factory output is off.
+  return retroActiveFor(options, served) ? { repository: served } : { refused: 'RETRO_NOT_ENABLED' };
+}
+
+/**
+ * The repository output's target for a repository: only with `retro.repository` on and a GitHub Ticket source with Triage on serving it;
+ * an unavailable output behaves as if it were off.
+ */
+export function retroRepositoryTarget(options: RetroOptions | undefined, repository: string): RetroRepositoryOutput | undefined {
+  if (!options || !options.settings.repository) return undefined;
+  const lower = repository.toLowerCase();
+  return options.repositoryOutputs?.find(output => output.repository.toLowerCase() === lower);
+}
+/** Which destinations are on for a repository, as the result validation discards Candidates of a destination that is off. */
+export function retroAvailableOutputs(options: RetroOptions | undefined, repository: string): { repository: boolean; factory: boolean } {
+  return { ...retroOutputs(options?.settings), repository: retroRepositoryTarget(options, repository) !== undefined };
+}
+/** Whether a repository has a Retro: at least one of its outputs is on and available. */
+export function retroActiveFor(options: RetroOptions | undefined, repository: string): boolean {
+  return retroEnabled(retroAvailableOutputs(options, repository));
 }
 
 /** Whether the Work exhausted what its Budget gave it: a counter with nothing left, or the spend that refused the next Execution. */
@@ -195,6 +244,7 @@ function appendQueuedRetro(index: RetroIndexRecord, repository: string, register
     sequence: index.sequence + 1,
     state: 'queued',
     code: null,
+    publishingHold: null,
     works: [],
     candidates: [],
     rejectedCandidates: [],
@@ -335,7 +385,7 @@ export function scheduleFactsOf(
   );
   return {
     lastStartedAt: lastStartedAtOf(ofRepository),
-    pending: ofRepository.some(record => record.state === 'queued' || record.state === 'investigating'),
+    pending: ofRepository.some(record => record.state === 'queued' || record.state === 'investigating' || record.state === 'publishing'),
     hasEligibleWork,
   };
 }
@@ -374,20 +424,22 @@ export async function recordRetroInvocation(session: Session, retro_id: string, 
 }
 
 /**
- * The Retrospector's result, recorded in ONE commit: the state of every handed Work, the Candidates in the order it gave them and the ones
- * that fell alone with the reason. A handed Work passes only when its state passes (`investigated` or `addressed`); `not-reached` stays
- * eligible. The repository's eligible Works that are not difficult pass in the first completed Retro after their closure, so they pass here
- * too.
+ * The Retrospector's result, recorded in ONE commit: the state of every handed Work, the Candidates in the order it gave them, each with
+ * its identity and where its publication stands, and the ones that fell alone with the reason. A handed Work passes only when its state
+ * passes (`investigated` or `addressed`); `not-reached` stays eligible. The repository's eligible Works that are not difficult pass in the
+ * first completed Retro after their closure, so they pass here too. With repository Candidates to publish the Retro stays `publishing`
+ * until they are resolved; otherwise it completes. `tickets` is `retro.tickets`, the ceiling of Tickets the Retro creates.
  */
 export async function recordRetroResult(
   session: Session,
   retro_id: string,
   result: {
     works: readonly RetroWorkResult[];
-    candidates: RetroSummaryView['candidates'];
-    rejected: RetroSummaryView['rejectedCandidates'];
+    candidates: readonly RetroResultCandidate[];
+    rejected: readonly RetroCandidateRejection[];
   },
   at: string,
+  tickets: number,
 ): Promise<'recorded' | 'not-investigating'> {
   // Read before the one commit: the repository's eligible Works that are not difficult, under the Works already passed.
   const open = await readRetroDocument(session, retro_id);
@@ -406,11 +458,28 @@ export async function recordRetroResult(
     const document = await tx.doc(retros, retro_id, null);
     if (!document.retro || document.retro.state !== 'investigating') return 'not-investigating' as const;
     const states = new Map(result.works.map(work => [work.work_id, work]));
-    document.retro.state = 'completed';
+    const overCeiling = new Set(retroPublicationPlan(result.candidates, tickets).overCeiling);
+    const candidates: RetroCandidateView[] = result.candidates.map(candidate => {
+      const view: RetroCandidateView = { ...candidate, candidate_id: randomUUID(), publication: null };
+      if (candidate.destination === 'factory') return view;
+      if (overCeiling.has(candidate))
+        return {
+          ...view,
+          publication: {
+            state: 'not-published',
+            code: 'RETRO_TICKETS_CEILING',
+            reason: `The Retro already reaches the ceiling of ${tickets} Tickets (retro.tickets); this Candidate was not published.`,
+          },
+        };
+      return { ...view, publication: { state: 'pending' } };
+    });
+    const publishing = candidates.some(candidate => candidate.publication?.state === 'pending');
+    document.retro.state = publishing ? 'publishing' : 'completed';
     document.retro.code = null;
     document.retro.endedAt = at;
-    document.retro.candidates = [...result.candidates];
+    document.retro.candidates = candidates;
     document.retro.rejectedCandidates = [...result.rejected];
+    document.publishing = publishing ? { hold: null, attempts: 0, nextAttemptAt: null } : null;
     document.retro.works = document.retro.works.map(work => {
       const stated = states.get(work.work_id);
       return { ...work, state: stated?.state ?? null, reference: stated?.reference ?? null };
@@ -426,6 +495,54 @@ export async function recordRetroResult(
       document.retro.passed += 1;
     }
     return 'recorded' as const;
+  }, BACKGROUND_CONTEXT);
+}
+
+/**
+ * Records where one Candidate's publication stands, in ONE commit. When no repository Candidate is left pending, the Retro concludes;
+ * a pass that went on also clears the hold of the publication.
+ */
+export async function recordRetroCandidatePublication(
+  session: Session,
+  retro_id: string,
+  candidate_id: string,
+  publication: RetroCandidatePublication,
+): Promise<void> {
+  await session.commit(async tx => {
+    const document = await tx.doc(retros, retro_id, null);
+    if (!document.retro || document.retro.state !== 'publishing') return;
+    const candidate = document.retro.candidates.find(item => item.candidate_id === candidate_id);
+    if (!candidate || candidate.publication?.state !== 'pending') return;
+    candidate.publication = publication;
+    document.publishing = { ...(document.publishing ?? {}), hold: null, nextAttemptAt: null };
+    if (document.retro.candidates.some(item => item.publication?.state === 'pending')) return;
+    document.retro.state = 'completed';
+  }, BACKGROUND_CONTEXT);
+}
+
+/** The publication attempt could not go on: the hold, the attempts made and the next instant are kept; no Candidate changes state. */
+export async function holdRetroPublication(
+  session: Session,
+  retro_id: string,
+  code: string,
+  at: string,
+  next: { attempts: number; nextAttemptAt: string },
+): Promise<void> {
+  await session.commit(async tx => {
+    const document = await tx.doc(retros, retro_id, null);
+    if (!document.retro || document.retro.state !== 'publishing') return;
+    document.publishing = { ...(document.publishing ?? {}), hold: { code, at }, attempts: next.attempts, nextAttemptAt: next.nextAttemptAt };
+  }, BACKGROUND_CONTEXT);
+}
+
+/** Concludes a Retro whose publication has nothing pending left (a record that got there without the last Candidate commit). */
+export async function completeRetroPublication(session: Session, retro_id: string): Promise<void> {
+  await session.commit(async tx => {
+    const document = await tx.doc(retros, retro_id, null);
+    if (!document.retro || document.retro.state !== 'publishing') return;
+    if (document.retro.candidates.some(item => item.publication?.state === 'pending')) return;
+    document.retro.state = 'completed';
+    document.publishing = { ...(document.publishing ?? {}), hold: null, nextAttemptAt: null };
   }, BACKGROUND_CONTEXT);
 }
 
@@ -465,7 +582,7 @@ const retroRunRequest = z.strictObject({
 export function retroDesk(deps: { session: Session } & RetroEnqueueDependencies) {
   const { session } = deps;
   async function withStatus(view: Awaited<ReturnType<Control['inspect']>>): Promise<Awaited<ReturnType<Control['inspect']>>> {
-    if (!deps.options || !retroEnabled(retroOutputs(deps.options.settings))) return view;
+    if (!deps.options || !deps.options.repositories.some(repository => retroActiveFor(deps.options, repository))) return view;
     return { ...(view as ControlStatus), retro: retroStatusView(await readRetros(session), deps.options) };
   }
   return {
@@ -486,25 +603,28 @@ export function retroDesk(deps: { session: Session } & RetroEnqueueDependencies)
 /** The Retro section of `status`: for each served repository, its latest Retro with its result and when the next one is due. */
 export function retroStatusView(records: readonly RetroRecord[], options: RetroOptions): RetroStatusView {
   return {
-    repositories: options.repositories.map(repository => {
-      const ofRepository = retrosOf(records, repository);
-      const last = ofRepository.at(-1) ?? null;
-      const nextDue = retroNextDueAt(options.settings.everyDays, lastStartedAtOf(ofRepository));
-      return {
-        repository,
-        last: last
-          ? {
-              retro_id: last.retro_id,
-              state: last.state,
-              code: last.code,
-              registeredAt: last.registeredAt,
-              startedAt: last.startedAt,
-              endedAt: last.endedAt,
-            }
-          : null,
-        nextDueAt: nextDue === null ? null : new Date(nextDue).toISOString(),
-      };
-    }),
+    repositories: options.repositories
+      .filter(repository => retroActiveFor(options, repository))
+      .map(repository => {
+        const ofRepository = retrosOf(records, repository);
+        const last = ofRepository.at(-1) ?? null;
+        const nextDue = retroNextDueAt(options.settings.everyDays, lastStartedAtOf(ofRepository));
+        return {
+          repository,
+          last: last
+            ? {
+                retro_id: last.retro_id,
+                state: last.state,
+                code: last.code,
+                publishingHold: last.publishingHold,
+                registeredAt: last.registeredAt,
+                startedAt: last.startedAt,
+                endedAt: last.endedAt,
+              }
+            : null,
+          nextDueAt: nextDue === null ? null : new Date(nextDue).toISOString(),
+        };
+      }),
   };
 }
 

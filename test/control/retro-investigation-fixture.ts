@@ -10,13 +10,13 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { factorySkillPackIds } from '../../src/contracts/skill-pack.js';
 import { openControl, openStore } from './flow-storage.js';
-import type { Control, ControlStatus, RetroPorts, RetroSettings, RetroSummaryView, RetrosView } from '../../src/control/types.js';
+import type { Control, ControlStatus, RetroOptions, RetroPorts, RetroSettings, RetroSummaryView, RetrosView } from '../../src/control/types.js';
 import { works, type WorkRecord } from '../../src/control/durable/work-record.js';
 import { createInvestigationClones, investigationEnvironmentRoot, retroOccupantKind, type InvestigationAgent } from '../../src/sandbox/index.js';
 import { createRetrospector, createRetrospectorDetails, runRetrospectorAgent, type RetrospectorConfiguration } from '../../src/workers/index.js';
 import { createInProcessInvestigationEnvironment } from '../sandbox/investigation-in-process.js';
 import { until } from '../runner/budget.js';
-import { githubDoubles, manualClock, scope } from './doubles.js';
+import { githubDoubles, manualClock, remoteIssue, scope, type Remote } from './doubles.js';
 import { seedRetroWorks, type SeededWork } from './retro-fixture.js';
 import { hang, investigationClock, unavailable, type ModelTurn } from './triage-investigation-fixture.js';
 
@@ -115,6 +115,8 @@ export async function retroWorld(
     repositories?: readonly string[];
     /** The installation starts paused (the queue holds; nothing starts until the unpause). */
     paused?: boolean;
+    /** The available repository outputs; null: none (the repository output behaves as off). */
+    repositoryOutputs?: RetroOptions['repositoryOutputs'] | null;
   },
 ) {
   const dir = await mkdtemp(join(tmpdir(), 'factory-retro-inv-'));
@@ -200,7 +202,8 @@ export async function retroWorld(
     usage: attempt => details.usage(attempt),
     ...options.ports,
   };
-  const github = githubDoubles({ issues: [], pulls: {} });
+  const remote: Remote = { issues: options.works.map(work => remoteIssue(work.number)), pulls: {} };
+  const github = githubDoubles(remote);
   const storagePath = join(root, 'data', 'control.sqlite');
   const repositories = options.repositories ?? ['acme/project'];
   const calendar = { now: Date.UTC(2026, 0, 1) };
@@ -222,7 +225,14 @@ export async function retroWorld(
         sources: [{ tracker: 'github', repository: repositories[0]!, discover: false }],
       },
       polling: { intervalSeconds: 60, clock: polling.clock },
-      retro: { settings: { ...retroSettings, ...options.settings }, repositories },
+      retro: {
+        settings: { ...retroSettings, ...options.settings },
+        repositories,
+        repositoryOutputs:
+          options.repositoryOutputs === null
+            ? []
+            : (options.repositoryOutputs ?? repositories.map(repository => ({ repository, retroLabel: 'factory:retro', triageRequestLabel: 'needs-triage' }))),
+      },
       retroInvestigation: ports,
     });
     if (options.paused) await control.accept({ request_id: `pause-${++requestSequence}`, operation: 'pause', origin: 'local-cli' });
@@ -303,8 +313,15 @@ export async function retroWorld(
     environment,
     ports,
     ids,
+    remote,
+    github,
     start,
     stop,
+    /** Starts a new Control over the same storage once the current one stopped cleanly. */
+    async restart() {
+      await stop();
+      await start();
+    },
     poll,
     retro,
     retros,

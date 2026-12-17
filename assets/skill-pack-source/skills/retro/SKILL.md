@@ -65,6 +65,9 @@ advice is not a Candidate: if you cannot name the moment, you have nothing to pr
 
 The activation data says which destinations are on. Never produce a Candidate of a destination that is off: it is discarded.
 
+Write a Candidate's `title` and `text` in the language of the repository — the language of its README, its guides and its Tickets —,
+not the language of this skill.
+
 ## The result
 
 - `works`: one entry per handed Work, in the order of the activation data, with `investigated` (you read its sessions), `addressed`

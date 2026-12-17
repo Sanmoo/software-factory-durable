@@ -92,6 +92,10 @@ export { builderNoteHeader, builderNoteMarkerPrefix, builderNoteMaxChars, builde
 export const branchNamePattern = /^(?!-)(?!.*\.\.)(?!.*\/\/)(?!.*@\{)[A-Za-z0-9._/-]{1,200}(?<![./])$/;
 /** Stable correlation marker of a published Verdict: first line `<!-- software-factory:triage:<triage-request-id> -->`. */
 export const triageMarkerPrefix = 'software-factory:triage:';
+/** Stable correlation marker of the GitHub issue created for a Retro Candidate: first line `<!-- software-factory:retro-candidate:<candidate-id> -->`. */
+export const retroCandidateMarkerPrefix = 'software-factory:retro-candidate:';
+/** The first line of the GitHub issue one Retro Candidate becomes: the Factory finds the issue by this marker before creating another. */
+export const retroCandidateMarker = (candidate_id: string) => `<!-- ${retroCandidateMarkerPrefix}${candidate_id} -->`;
 /**
  * Ticket 41: the reference of a Builder request found in Records but not readable intact (it blocks the recovery, ticket 27), shown by
  * `factory show` and named EXACTLY by `factory resume <work> --override-blocked-recovery <reference>`. One shape for Control, socket and CLI.

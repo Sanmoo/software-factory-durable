@@ -67,6 +67,9 @@ const permissions = {
   // One write of a Triage publication on its Ticket issue (a label added or removed by relative operation, or the
   // `not_planned` closing), each under its own single-use grant. Never a replacement of the label set, the body or any other field.
   'triage-publish': { metadata: 'read', issues: 'write' },
+  // The GitHub issue of one Retro Candidate: ONE fresh single-use grant for this repository, which creates the missing labels the issue
+  // names and the issue itself, and is revoked right after. Never cached, never reused for another Candidate or another repository.
+  'retro-publish': { metadata: 'read', issues: 'write' },
   // The end of a Work's cycle takes the admission label off its Ticket issue: one DELETE of that one label, nothing else.
   'admission-label-remove': { metadata: 'read', issues: 'write' },
   // Ticket 15 required-checks explanation (spec §9.2), GET only: the own PR (Pull requests R), base branch tip/protection summary and
@@ -134,6 +137,7 @@ const origins: Record<Purpose, GitHubOrigin> = {
   'question-publish': 'questions',
   'notice-publish': 'notices',
   'triage-publish': 'triage',
+  'retro-publish': 'triage',
 };
 /** Payloads kept for conditional requests; the oldest goes first. */
 const conditionalEntries = 500;
@@ -237,6 +241,12 @@ export interface GitHubAccess extends GitHubConsumption {
   pullBaseWrite(scope: GitHubScope, pullRequest: number, base: string): Promise<GitHubWrite>;
   /** The admission label taken off an issue at the end of a Work's cycle: one relative removal, same guarantees as `comment`. */
   removeAdmissionLabel(scope: GitHubScope, issueNumber: number, label: string): Promise<GitHubWrite>;
+  /**
+   * The issue of one Retro Candidate: ONE fresh single-use `retro-publish` grant (issues:write, this repository only) creates the labels
+   * the issue names that the repository lacks, then the issue, and is revoked right after whatever the outcome. Never retried. `value`
+   * is the created issue; `unknown` means it may exist: find the Candidate's marker before any new creation.
+   */
+  createIssue(scope: GitHubScope, issue: { title: string; body: string; labels: readonly string[] }): Promise<GitHubWrite>;
   /**
    * Ticket 16: ONE GraphQL draft/ready mutation of one pull request node of `scope` (markPullRequestReadyForReview / convertPullRequestToDraft)
    * under a fresh single-use `readiness-write` grant used for nothing else and revoked right after. Never retried. `unknown` (transport loss,
@@ -864,17 +874,7 @@ export function createGitHubAccess(options: { root: string; appId: number; priva
     let directory: string | undefined;
     const observedAt = new Date().toISOString();
     const sanitized = <R>(value: R): R => JSON.parse(filter(JSON.stringify(value))) as R;
-    const window = rateWindows.get(scope.installationId) ?? 0;
-    if (window > Date.now())
-      return sanitized({
-        ok: false as const,
-        outcome: 'known-failure' as const,
-        observedAt,
-        code: 'GITHUB_RATE_LIMITED',
-        waitSeconds: Math.max(1, Math.ceil((window - Date.now()) / 1000)),
-        nextStep: 'Rate-limit window still open; nothing was sent.',
-        revocation: 'not-issued' as const,
-      });
+    if (rateWindowOpen(scope)) return sanitized(rateWindowRefusal(scope, observedAt));
     if (!Number.isSafeInteger(issueNumber) || issueNumber <= 0 || !valid) {
       return { ok: false, outcome: 'known-failure', observedAt, code: request.invalid, nextStep: writeSteps[request.what].invalid, revocation: 'not-issued' };
     }
@@ -918,7 +918,7 @@ export function createGitHubAccess(options: { root: string; appId: number; priva
         });
       return sanitized({ ok: true as const, observedAt, repositoryId: grant.repositoryId, value: response.body, revocation });
     } catch (error) {
-      if (error instanceof AccessFailure && error.code === 'GITHUB_RATE_LIMITED' && error.waitSeconds !== undefined) rateLimit(scope, error.waitSeconds);
+      noteRateLimit(error, scope);
       await revoke();
       const typed = failure(error);
       // Known: refused before sending, or GitHub answered 4xx (nothing changed). Unknown: transport loss, 5xx, unparseable success.
@@ -959,17 +959,7 @@ export function createGitHubAccess(options: { root: string; appId: number; priva
         revocation: 'not-issued',
       };
     }
-    const window = rateWindows.get(scope.installationId) ?? 0;
-    if (window > Date.now())
-      return sanitized({
-        ok: false as const,
-        outcome: 'known-failure' as const,
-        observedAt,
-        code: 'GITHUB_RATE_LIMITED',
-        waitSeconds: Math.max(1, Math.ceil((window - Date.now()) / 1000)),
-        nextStep: 'Rate-limit window still open; nothing was sent.',
-        revocation: 'not-issued' as const,
-      });
+    if (rateWindowOpen(scope)) return sanitized(rateWindowRefusal(scope, observedAt));
     let grant: Grant;
     // Issuance failures happen BEFORE the mutation: the flag certainly did not change.
     try {
@@ -1018,7 +1008,7 @@ export function createGitHubAccess(options: { root: string; appId: number; priva
       try {
         response = parseResponse(scope, output, '/graphql', grant.repositoryId, true);
       } catch (error) {
-        if (error instanceof AccessFailure && error.code === 'GITHUB_RATE_LIMITED' && error.waitSeconds !== undefined) rateLimit(scope, error.waitSeconds);
+        noteRateLimit(error, scope);
         const typed = failure(error);
         // GitHub answered 4xx (nothing changed) or rate-limited: known. 5xx/unparseable: unknown.
         const known = knownWriteFailure(error);
@@ -1060,6 +1050,166 @@ export function createGitHubAccess(options: { root: string; appId: number; priva
     } catch (error) {
       await revoke();
       return sanitized({ ok: false as const, outcome: 'unknown' as const, observedAt, ...failure(error), nextStep: unknownStep, revocation });
+    } finally {
+      if (directory) await rm(directory, { recursive: true, force: true });
+    }
+  }
+
+  /** Whether an issue write carries what GitHub accepts: a bounded title and body and distinct valid labels. */
+  const validIssue = (issue: { title: string; body: string; labels: readonly string[] }) =>
+    typeof issue.title === 'string' &&
+    issue.title.trim().length > 0 &&
+    issue.title.length <= 256 &&
+    typeof issue.body === 'string' &&
+    issue.body.trim().length > 0 &&
+    issue.body.length <= 65536 &&
+    Array.isArray(issue.labels) &&
+    issue.labels.length <= 20 &&
+    issue.labels.every(validLabel) &&
+    new Set(issue.labels.map(label => label.toLowerCase())).size === issue.labels.length;
+
+  /** The outcome of a failure while creating a Retro issue: GitHub refused or rate-limited it (known), or it may exist (unknown). */
+  const issueWriteFailure = (error: unknown, revocation: TokenRevocation, observedAt: string, unknownStep: string) => {
+    const typed = failure(error);
+    const known = knownWriteFailure(error);
+    return {
+      ok: false as const,
+      outcome: known ? ('known-failure' as const) : ('unknown' as const),
+      observedAt,
+      ...typed,
+      code: typed.code === 'GITHUB_DIAGNOSTIC_FAILED' ? 'GITHUB_WRITE_FAILED' : typed.code,
+      nextStep: known ? typed.nextStep : unknownStep,
+      revocation,
+      ...answeredStatus(error),
+    };
+  };
+
+  /** Lists the labels of the repository and creates the ones the issue names that are missing, under the publication's grant. */
+  async function ensureIssueLabels(scope: GitHubScope, directory: string, grant: Grant, labels: readonly string[]): Promise<void> {
+    const client = session(scope, directory, grant);
+    const listed = await client.list(`/repos/${scope.repository}/labels`);
+    const parsed = z.array(z.object({ name: z.string().min(1).max(256) }).passthrough()).safeParse(listed);
+    if (!parsed.success) throw new InvalidGitHubObservation();
+    const present = new Set(parsed.data.map(label => label.name.toLowerCase()));
+    for (const label of labels) {
+      if (present.has(label.toLowerCase())) continue;
+      try {
+        await gh(scope, directory, grant.token, `/repos/${scope.repository}/labels`, grant.repositoryId, JSON.stringify({ name: label, color: 'ededed' }));
+      } catch (error) {
+        // Another write created the same label between the listing and this POST: GitHub answers 422 already_exists.
+        if (!(error instanceof AccessFailure && error.status === 422)) throw error;
+      }
+      present.add(label.toLowerCase());
+    }
+  }
+
+  /** Whether the installation's rate-limit window is still open: nothing may be sent. */
+  function rateWindowOpen(scope: GitHubScope): boolean {
+    return (rateWindows.get(scope.installationId) ?? 0) > Date.now();
+  }
+  /** The refusal of an operation whose installation rate-limit window is still open: nothing was sent. */
+  function rateWindowRefusal(scope: GitHubScope, observedAt: string): Extract<GitHubWrite, { ok: false }> {
+    const window = rateWindows.get(scope.installationId) ?? 0;
+    return {
+      ok: false,
+      outcome: 'known-failure',
+      observedAt,
+      code: 'GITHUB_RATE_LIMITED',
+      waitSeconds: Math.max(1, Math.ceil((window - Date.now()) / 1000)),
+      nextStep: 'Rate-limit window still open; nothing was sent.',
+      revocation: 'not-issued',
+    };
+  }
+  /**
+   * Whether a failure of issuing the `retro-publish` grant is a definitive refusal (GitHub's 4xx or the installation's own
+   * configuration) or something that passes by itself (transport, timeout, 5xx, malformed answer). Nothing was sent before the grant
+   * exists, so a transient one is safe to try again.
+   */
+  function definitiveGrantRefusal(error: unknown): boolean {
+    if (!(error instanceof AccessFailure)) return false;
+    if (error.code === 'GITHUB_RATE_LIMITED') return false;
+    if (error.status !== undefined) return error.status >= 400 && error.status < 500;
+    return [
+      'UNSAFE_CREDENTIAL_PATH',
+      'UNSAFE_CREDENTIAL_FILE',
+      'INVALID_APP_KEY',
+      'APP_IDENTITY_MISMATCH',
+      'INSTALLATION_IDENTITY_MISMATCH',
+      'INSUFFICIENT_APP_PERMISSIONS',
+      'WORKFLOWS_PERMISSION_MISSING',
+      'UNSAFE_APP_PERMISSIONS',
+      'INVALID_CREDENTIAL_GRANT',
+    ].includes(error.code);
+  }
+  /** The single-use `retro-publish` grant, or the failure of issuing it: a transient one is `unknown`, so the publication retries. */
+  async function retroPublishGrant(scope: GitHubScope, observedAt: string): Promise<Grant | GitHubWrite> {
+    try {
+      return await issue(scope, 'retro-publish');
+    } catch (error) {
+      const typed = failure(error);
+      const unknown = error instanceof TokenIssuanceFailure ? error.outcome === 'unknown' : !definitiveGrantRefusal(error);
+      return {
+        ok: false,
+        outcome: unknown ? 'unknown' : 'known-failure',
+        observedAt,
+        ...typed,
+        code: error instanceof TokenIssuanceFailure && error.outcome === 'unknown' ? 'GITHUB_TOKEN_ISSUANCE_UNKNOWN' : typed.code,
+        revocation: 'not-issued',
+      };
+    }
+  }
+  /** Notes the rate-limit window a failed request reported, so the next request of the installation waits it out. */
+  function noteRateLimit(error: unknown, scope: GitHubScope) {
+    if (error instanceof AccessFailure && error.code === 'GITHUB_RATE_LIMITED' && error.waitSeconds !== undefined) rateLimit(scope, error.waitSeconds);
+  }
+
+  /**
+   * The GitHub issue of one Retro Candidate under ONE fresh single-use `retro-publish` grant of this repository: the labels the repository
+   * lacks are created first, then the issue; the grant is revoked right after whatever the outcome. Never retried.
+   */
+  async function createIssue(scope: GitHubScope, draft: { title: string; body: string; labels: readonly string[] }): Promise<GitHubWrite> {
+    let directory: string | undefined;
+    const observedAt = new Date().toISOString();
+    const sanitized = <R>(value: R): R => JSON.parse(filter(JSON.stringify(value))) as R;
+    if (rateWindowOpen(scope)) return sanitized(rateWindowRefusal(scope, observedAt));
+    if (!validIssue(draft))
+      return {
+        ok: false,
+        outcome: 'known-failure',
+        observedAt,
+        code: 'INVALID_ISSUE',
+        nextStep: 'Issue rejected locally; nothing was sent.',
+        revocation: 'not-issued',
+      };
+    const granted = await retroPublishGrant(scope, observedAt);
+    if ('ok' in granted) return sanitized(granted);
+    const grant = granted;
+    let revocation: TokenRevocation = 'unknown';
+    // Single-use grant: revoked right after whatever happened on it (204 = revoked; anything else is reported, never claimed).
+    const revoke = async () => {
+      revocation = (await revokeToken(grant.token)).kind;
+    };
+    const unknownStep = 'The issue may have been created: find the Candidate marker before any new creation; never create blindly.';
+    try {
+      directory = await mkdtemp(join(options.root, 'run', githubScratchPrefix));
+      await verifyRepository(scope, session(scope, directory, grant));
+      await ensureIssueLabels(scope, directory, grant, draft.labels);
+      const response = await gh(
+        scope,
+        directory,
+        grant.token,
+        `/repos/${scope.repository}/issues`,
+        grant.repositoryId,
+        JSON.stringify({ title: draft.title, body: draft.body, labels: draft.labels }),
+      );
+      await revoke();
+      return response.status === 201
+        ? sanitized({ ok: true as const, observedAt, repositoryId: grant.repositoryId, value: response.body, revocation })
+        : sanitized({ ok: false as const, outcome: 'unknown' as const, observedAt, code: 'GITHUB_WRITE_UNEXPECTED_STATUS', nextStep: unknownStep, revocation });
+    } catch (error) {
+      noteRateLimit(error, scope);
+      await revoke();
+      return sanitized(issueWriteFailure(error, revocation, observedAt, unknownStep));
     } finally {
       if (directory) await rm(directory, { recursive: true, force: true });
     }
@@ -1159,6 +1309,7 @@ export function createGitHubAccess(options: { root: string; appId: number; priva
         what: 'change',
       });
     },
+    createIssue,
     setDraft(scope, pullRequest, draft, clientMutationId) {
       return pullMutation(
         scope,
@@ -1174,18 +1325,7 @@ export function createGitHubAccess(options: { root: string; appId: number; priva
       let directory: string | undefined;
       const observedAt = new Date().toISOString();
       const sanitized = <R>(value: R): R => JSON.parse(filter(JSON.stringify(value))) as R;
-      const window = rateWindows.get(scope.installationId) ?? 0;
-      if (window > Date.now())
-        return sanitized({
-          ok: false as const,
-          outcome: 'known-failure' as const,
-          observedAt,
-          code: 'GITHUB_RATE_LIMITED',
-          waitSeconds: Math.max(1, Math.ceil((window - Date.now()) / 1000)),
-          nextStep: 'Rate-limit window still open; nothing was sent.',
-          sent: false,
-          revocation: 'not-issued' as const,
-        });
+      if (rateWindowOpen(scope)) return sanitized({ ...rateWindowRefusal(scope, observedAt), sent: false });
       let grant: Grant;
       // Issuance failures happen BEFORE any request: nothing was deleted.
       try {
@@ -1297,7 +1437,7 @@ export function createGitHubAccess(options: { root: string; appId: number; priva
         await revoke();
         return sanitized({ ok: true as const, observedAt, repositoryId: grant.repositoryId, value, sent, revocation });
       } catch (error) {
-        if (error instanceof AccessFailure && error.code === 'GITHUB_RATE_LIMITED' && error.waitSeconds !== undefined) rateLimit(scope, error.waitSeconds);
+        noteRateLimit(error, scope);
         await revoke();
         const typed = failure(error);
         // Known: nothing sent or the atomic deletion answered conclusively. Unknown: it left and no conclusive answer came back.
@@ -1397,7 +1537,7 @@ export function createGitHubAccess(options: { root: string; appId: number; priva
         return sanitized({ ok: true as const, observedAt, repositoryId: grant!.repositoryId, value });
       } catch (error) {
         if (error instanceof AccessFailure && error.code === 'GITHUB_ACCESS_DENIED') grants.delete(key);
-        if (error instanceof AccessFailure && error.code === 'GITHUB_RATE_LIMITED' && error.waitSeconds !== undefined) rateLimit(scope, error.waitSeconds);
+        noteRateLimit(error, scope);
         const typed = failure(error);
         return sanitized({ ok: false as const, observedAt, ...typed, code: typed.code === 'GITHUB_DIAGNOSTIC_FAILED' ? 'GITHUB_READ_FAILED' : typed.code });
       } finally {
@@ -1416,6 +1556,7 @@ export function createGitHubAccess(options: { root: string; appId: number; priva
     stackWrite: (scope, write) => within(scope, 'stack-write', () => access.stackWrite(scope, write)),
     pullBaseWrite: (scope, pullRequest, base) => within(scope, 'stack-write', () => access.pullBaseWrite(scope, pullRequest, base)),
     removeAdmissionLabel: (scope, issueNumber, label) => within(scope, 'admission-label-remove', () => access.removeAdmissionLabel(scope, issueNumber, label)),
+    createIssue: (scope, issue) => within(scope, 'retro-publish', () => access.createIssue(scope, issue)),
     setDraft: (scope, pullRequest, draft, clientMutationId) =>
       within(scope, 'readiness-write', () => access.setDraft(scope, pullRequest, draft, clientMutationId)),
     reopen: (scope, pullRequest, clientMutationId) => within(scope, 'pull-request-reopen', () => access.reopen(scope, pullRequest, clientMutationId)),

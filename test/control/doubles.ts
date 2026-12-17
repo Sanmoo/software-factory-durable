@@ -1,6 +1,7 @@
 // Test doubles for the IssueTracker/CodeRepository contracts and the polling clock.
 // They replace GitHub only; Control, Pi Durable and SQLite stay real in every flow test.
 import { createHash } from 'node:crypto';
+import { retroCandidateMarker } from '../../src/contracts/index.js';
 import { githubDependencyObservation } from '../../src/issue-tracker/index.js';
 import type {
   DependencyReads,
@@ -164,6 +165,11 @@ export type Remote = {
   claimOutcomes?: ('unknown-created' | 'unknown-not-created' | 'failed' | 'rate-limited' | 'transport-failed')[];
   /** Consumed one per findClaim: the read answers unavailable with this code (and GitHub's wait); absent = a complete read. */
   claimSearches?: (Unavailable | undefined)[];
+  /** Consumed one per createRetroIssue: `unknown-created`/`unknown-not-created` answer an unknown outcome, `failed` a refusal, `rate-limited` a
+   * wait; absent = the issue is created and reported. */
+  retroIssueOutcomes?: ('unknown-created' | 'unknown-not-created' | 'failed' | 'rate-limited')[];
+  /** Consumed one per findRetroIssue: the read answers unavailable with this code; absent = a complete listing of the repository issues. */
+  retroIssueSearches?: (Unavailable | undefined)[];
   /** Number of next findQuestion calls that are incomplete (unavailable). */
   incompleteSearches?: number;
   /** Number of next readInputs calls that are incomplete (unavailable). */
@@ -545,6 +551,63 @@ export function githubDoubles(remote: Remote) {
     // The admission label leaving the issue at the end of a cycle: the same remote and faults (`triageWrites`) as a Triage label removal.
     removeAdmissionLabel: (ref, label) =>
       track('removeAdmissionLabel', () => applyTriageWrite(ref, { kind: 'remove-label', label }), { number: ref.number, label }),
+    findRetroIssue: (scope, retroLabel, candidateId) =>
+      track('findRetroIssue', () => {
+        const missing = remote.retroIssueSearches?.shift();
+        if (missing) return failure(scope.repository, missing);
+        const marker = retroCandidateMarker(candidateId);
+        const issues = remote.issues
+          .filter(item => item.labels.some(label => label.name.toLowerCase() === retroLabel.toLowerCase()) && (item.body ?? '').split('\n')[0] === marker)
+          .map(item => ({ repository: item.ref.repository, repositoryId: item.ref.repositoryId, number: item.ref.number, url: item.ref.url }));
+        return {
+          kind: 'observed' as const,
+          source: 'github-rest' as const,
+          observedAt: observedAt(),
+          completeness: 'complete' as const,
+          issues,
+          limitations: ['synthetic'],
+        };
+      }),
+    createRetroIssue: (scope, issue) =>
+      track('createRetroIssue', () => {
+        const outcome = remote.retroIssueOutcomes?.shift();
+        if (outcome === 'failed')
+          return { kind: 'failed' as const, observedAt: observedAt(), code: 'GITHUB_ACCESS_DENIED', nextStep: 'synthetic', revocation: 'revoked' as const };
+        if (outcome === 'rate-limited')
+          return {
+            kind: 'failed' as const,
+            observedAt: observedAt(),
+            code: 'GITHUB_RATE_LIMITED',
+            waitSeconds: 60,
+            nextStep: 'synthetic',
+            revocation: 'not-issued' as const,
+          };
+        const examined = [...remote.issues.map(item => item.ref.number), ...Object.keys(remote.pulls).map(Number)];
+        const number = Math.max(0, ...examined) + 1;
+        const ref = ticket(number);
+        if (outcome !== 'unknown-not-created')
+          remote.issues.push({
+            ref,
+            state: 'open',
+            labels: issue.labels.map((name, index) => ({ id: 500 + index, name })),
+            title: issue.title,
+            body: issue.body,
+          });
+        if (outcome === 'unknown-created' || outcome === 'unknown-not-created')
+          return {
+            kind: 'unknown' as const,
+            observedAt: observedAt(),
+            code: 'GITHUB_TRANSPORT_UNAVAILABLE',
+            nextStep: 'synthetic',
+            revocation: 'revoked' as const,
+          };
+        return {
+          kind: 'created' as const,
+          observedAt: observedAt(),
+          issue: { repository: scope.repository, repositoryId: ref.repositoryId, number: ref.number, url: ref.url },
+          revocation: 'revoked' as const,
+        };
+      }),
     // Every comment of the Ticket issue with the author's association and whether the Factory App performed it.
     readTicketComments: ref =>
       track(

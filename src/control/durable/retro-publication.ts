@@ -1,0 +1,224 @@
+import type { RetroIssueRef } from '../../issue-tracker/index.js';
+import type { AccessDependencies, ConfiguredRepository, RetroCandidateView, RetroOptions, RetroRepositoryOutput, RetroSummaryView } from '../types.js';
+import {
+  retroCandidateIssueBody,
+  retroCandidateTitle,
+  retroPublicationAttemptLimit,
+  retroPublicationBackoffMs,
+  type RetroIssueEvidence,
+} from '../rules/retro-publication.js';
+import {
+  completeRetroPublication,
+  holdRetroPublication,
+  readRetroDocument,
+  readRetros,
+  recordRetroCandidatePublication,
+  retroRepositoryTarget,
+} from './retro.js';
+import { readWorks, type WorkRecord } from './work-record.js';
+import type { Session } from './store.js';
+
+// The publication of the repository Candidates of a Retro result as GitHub issues with a Triage request: in the result order, up to
+// retro.tickets (the ceiling is already recorded in each Candidate's publication). Before creating, the Factory finds the Candidate's
+// marker, so a restart or a lost answer never creates the same issue twice; a transient failure holds and is tried again after a growing
+// spacing, up to a ceiling: once the ceiling is spent the still pending Candidates stay not published and the Retro concludes.
+
+/** The codes a pending Candidate is left with when the configured access cannot publish it. */
+const retroPublicationUnavailable = {
+  output: 'RETRO_REPOSITORY_OUTPUT_UNAVAILABLE',
+  access: 'RETRO_PUBLICATION_UNAVAILABLE',
+  search: 'RETRO_MARKER_SEARCH_FAILED',
+} as const;
+/** The code the still pending Candidates receive when the Retro spent its ceiling of publication attempts. */
+const retroPublicationExhausted = 'RETRO_PUBLICATION_ATTEMPTS_EXHAUSTED';
+const exhaustedReason = `The Retro spent its ceiling of ${retroPublicationAttemptLimit} publication attempts; this Candidate is not published.`;
+
+const outputUnavailableReason = 'The repository output is off or no GitHub Ticket source with Triage serves this repository; no issue is created.';
+const accessUnavailableReason = 'The installation composed no GitHub access to publish the issue of a Candidate.';
+
+type RetroIssueTracker = AccessDependencies['tracker'] & Required<Pick<AccessDependencies['tracker'], 'findRetroIssue' | 'createRetroIssue'>>;
+/** What the pass of one Retro needs to write its pending Candidates: the target, its configured scope, the tracker and the cited Works. */
+type Publication = {
+  scope: ConfiguredRepository;
+  target: RetroRepositoryOutput;
+  tracker: RetroIssueTracker;
+  works: ReadonlyMap<string, WorkRecord>;
+};
+/** The outcome of one Candidate of the pass: the next one, or the code that stopped the pass. */
+type Step = 'next' | { held: string };
+
+export function createRetroPublications(deps: {
+  session: Session;
+  options: RetroOptions | undefined;
+  access?: AccessDependencies | undefined;
+  /** The Control calendar instant, in ms: the spacing between publication attempts runs on it. */
+  now(): number;
+  /** One polling period in ms: the base of the growing spacing between publication attempts. */
+  baseMs: number;
+  stopped(): boolean;
+  paused(): Promise<boolean>;
+}) {
+  const { session } = deps;
+  const nowIso = () => new Date(deps.now()).toISOString();
+  const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
+  const pendingOf = (retro: RetroSummaryView) => retro.candidates.filter(candidate => candidate.publication?.state === 'pending');
+
+  /** Records every pending Candidate of the Retro with the same reason, one commit each; the last one concludes the Retro. */
+  async function notPublished(retro_id: string, pending: readonly RetroCandidateView[], code: string, reason: string) {
+    for (const candidate of pending) {
+      if (deps.stopped()) return;
+      await recordRetroCandidatePublication(session, retro_id, candidate.candidate_id, { state: 'not-published', code, reason });
+    }
+  }
+
+  /** The issue body of one Candidate: its marker, the header with the Retro, its text and the links of the Works it cites. */
+  function issueBody(retro: RetroSummaryView, candidate: RetroCandidateView, works: Publication['works']): string {
+    const evidence: RetroIssueEvidence[] = candidate.works.map(cited => {
+      const work = works.get(cited.work_id);
+      return {
+        ticket: cited.ticket,
+        ticketUrl: work?.ticket.url ?? null,
+        pullRequest: work?.pullRequest ?? work?.publication?.pullRequest ?? null,
+        moment: cited.moment,
+      };
+    });
+    return retroCandidateIssueBody({
+      candidate_id: candidate.candidate_id,
+      retro: { retro_id: retro.retro_id, repository: retro.repository, registeredAt: retro.registeredAt },
+      text: candidate.text,
+      evidence,
+    });
+  }
+
+  /** Where the publication can write, or null after recording why its pending Candidates stay not published. */
+  async function publicationOf(retro: RetroSummaryView, pending: readonly RetroCandidateView[]): Promise<Publication | null> {
+    const target = retroRepositoryTarget(deps.options, retro.repository);
+    if (!target) {
+      await notPublished(retro.retro_id, pending, retroPublicationUnavailable.output, outputUnavailableReason);
+      return null;
+    }
+    const scope = deps.access?.repositories.find(item => same(item.repository, target.repository));
+    const tracker = deps.access?.tracker;
+    if (!scope || !tracker?.findRetroIssue || !tracker.createRetroIssue) {
+      await notPublished(retro.retro_id, pending, retroPublicationUnavailable.access, accessUnavailableReason);
+      return null;
+    }
+    const works = new Map((await readWorks(session)).map(work => [work.work_id, work]));
+    return { scope, target, tracker: tracker as RetroIssueTracker, works };
+  }
+
+  /**
+   * The issue the Candidate already has, found by its marker: the lowest-numbered match when a duplicate exists, `{ held }` when the
+   * search did not conclude, `create` when none exists.
+   */
+  async function existingIssue(publication: Publication, candidate: RetroCandidateView): Promise<RetroIssueRef | { held: string } | 'create'> {
+    const found = await publication.tracker.findRetroIssue(publication.scope, publication.target.retroLabel, candidate.candidate_id).catch(() => null);
+    if (!found || found.kind !== 'observed') return { held: found?.code ?? retroPublicationUnavailable.search };
+    if (!found.issues.length) return 'create';
+    return [...found.issues].sort((a, b) => a.number - b.number)[0]!;
+  }
+
+  /**
+   * One pending Candidate: the issue it already has (published), or its creation (published, not published when the tracker refuses it,
+   * or held when the outcome is unknown or rate-limited).
+   */
+  async function publishCandidate(retro: RetroSummaryView, publication: Publication, candidate: RetroCandidateView): Promise<Step> {
+    const retro_id = retro.retro_id;
+    const existing = await existingIssue(publication, candidate);
+    if (typeof existing === 'object' && 'held' in existing) return existing;
+    if (existing !== 'create') {
+      await recordRetroCandidatePublication(session, retro_id, candidate.candidate_id, {
+        state: 'published',
+        issue: { repository: existing.repository, number: existing.number, url: existing.url },
+      });
+      return 'next';
+    }
+    const created = await publication.tracker.createRetroIssue(publication.scope, {
+      candidateId: candidate.candidate_id,
+      title: retroCandidateTitle(candidate.title),
+      body: issueBody(retro, candidate, publication.works),
+      labels: [publication.target.retroLabel, publication.target.triageRequestLabel],
+    });
+    if (created.kind === 'created') {
+      await recordRetroCandidatePublication(session, retro_id, candidate.candidate_id, {
+        state: 'published',
+        issue: { repository: created.issue.repository, number: created.issue.number, url: created.issue.url },
+      });
+      return 'next';
+    }
+    if (created.kind === 'unknown' || created.waitSeconds !== undefined) return { held: created.code };
+    await recordRetroCandidatePublication(session, retro_id, candidate.candidate_id, {
+      state: 'not-published',
+      code: created.code,
+      reason: created.nextStep,
+    });
+    return 'next';
+  }
+
+  /** The attempts a Retro already had and whether the growing spacing allows the next one on this pass. */
+  function attemptState(progress: { attempts?: number; nextAttemptAt?: string | null } | null | undefined) {
+    const attempts = progress?.attempts ?? 0;
+    const nextAt = progress?.nextAttemptAt ? Date.parse(progress.nextAttemptAt) : Number.NaN;
+    return { attempts, ready: !Number.isFinite(nextAt) || deps.now() >= nextAt };
+  }
+
+  /** One attempt over the pending Candidates: the code that held the pass, or null when all were processed or publication is off. */
+  async function attemptPending(retro: RetroSummaryView, pending: readonly RetroCandidateView[]): Promise<string | null> {
+    const publication = await publicationOf(retro, pending);
+    if (!publication) return null;
+    for (const candidate of pending) {
+      if (deps.stopped()) return null;
+      const step = await publishCandidate(retro, publication, candidate);
+      if (step !== 'next') return step.held;
+    }
+    return null;
+  }
+
+  /** A held attempt: the next one waits further away, or the ceiling spent leaves the pending Candidates not published. */
+  async function holdAfterAttempt(retro_id: string, held: string, attempts: number) {
+    if (attempts >= retroPublicationAttemptLimit) {
+      const retro = (await readRetroDocument(session, retro_id))?.retro;
+      if (retro) await notPublished(retro_id, pendingOf(retro), retroPublicationExhausted, exhaustedReason);
+      return;
+    }
+    await holdRetroPublication(session, retro_id, held, nowIso(), {
+      attempts,
+      nextAttemptAt: new Date(deps.now() + retroPublicationBackoffMs(attempts, deps.baseMs)).toISOString(),
+    });
+  }
+
+  /**
+   * One publication pass of a Retro: before the spacing it does nothing; otherwise it makes one attempt, and a hold either schedules
+   * the next attempt further away or, with the ceiling spent, concludes the Retro with the still pending Candidates not published.
+   */
+  async function drive(retro_id: string) {
+    const document = await readRetroDocument(session, retro_id);
+    const retro = document?.retro;
+    if (!retro || retro.state !== 'publishing') return;
+    const pending = pendingOf(retro);
+    if (!pending.length) {
+      await completeRetroPublication(session, retro_id);
+      return;
+    }
+    const { attempts, ready } = attemptState(document?.publishing);
+    if (!ready) return;
+    if (attempts >= retroPublicationAttemptLimit) {
+      await notPublished(retro.retro_id, pending, retroPublicationExhausted, exhaustedReason);
+      return;
+    }
+    const held = await attemptPending(retro, pending);
+    if (held !== null) await holdAfterAttempt(retro_id, held, attempts + 1);
+  }
+
+  return {
+    /** One pass: every Retro in `publishing`, in arrival order; a paused installation publishes none. */
+    async pass() {
+      if (deps.stopped() || !deps.options) return;
+      for (const retro of await readRetros(session)) {
+        if (retro.state !== 'publishing') continue;
+        if (deps.stopped() || (await deps.paused())) return;
+        await drive(retro.retro_id).catch(() => {});
+      }
+    },
+  };
+}

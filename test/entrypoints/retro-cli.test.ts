@@ -123,6 +123,7 @@ const retroKeys = [
   'costUsd',
   'endedAt',
   'passed',
+  'publishingHold',
   'registeredAt',
   'rejectedCandidates',
   'repository',

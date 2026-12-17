@@ -555,6 +555,30 @@ When('o desenvolvedor fecha o Ticket {string} como concluído', function (this: 
 When('o desenvolvedor reabre o Ticket', function (this: FactoryWorld) {
   return this.developerReopens();
 });
+/** The delivered Work with a Question: a difficult Work every Retro scenario hands over. */
+const deliveredDifficult: Step = async world => {
+  await ticket(world);
+  await developerMarksReady(world);
+  await builderAsks('Qual banco de dados usar?')(world);
+  await ticketGetsQuestion('Qual banco de dados usar?')(world);
+  await world.answersOnTicket('PostgreSQL', 'developer');
+  await (await world.factory()).agents.builderReceives(world.until.bind(world), 'PostgreSQL');
+  await builderProposes(world);
+  await reviewersFindNothing(world);
+  await builderPublishes(world);
+  await world.developerMerges();
+  await shown(world, 'Entregue', terms.Entregue);
+};
+Given('um Trabalho difícil Entregue', function (this: FactoryWorld) {
+  return deliveredDifficult(this);
+});
+Given('que o GitHub cria a issue do Candidato e responde {int}', async function (this: FactoryWorld, status: number) {
+  await this.githubIssueFault(status, true);
+});
+Given('que o GitHub recusa a criação da issue com {int}', async function (this: FactoryWorld, status: number) {
+  await this.githubIssueFault(status, false);
+});
+
 When('o operador pede a Retro do repositório', async function (this: FactoryWorld) {
   await this.operatorRunsRetro();
 });
@@ -566,6 +590,22 @@ Then('a CLI mostra a Retro em investigação', async function (this: FactoryWorl
 
 When('o Retrospector termina sem registrar resultado', async function (this: FactoryWorld) {
   await (await this.factory()).agents.retrospectorEndsWithoutResult(this.until.bind(this));
+});
+
+Then('a CLI mostra a Retro em publicação', async function (this: FactoryWorld) {
+  const retro = await this.untilRetro(r => r.state === 'publishing');
+  assert.equal(retro.state, 'publishing', JSON.stringify(retro));
+});
+
+Then('a CLI mostra a parada da publicação na Retro e no status', async function (this: FactoryWorld) {
+  const retro = await this.untilRetro(r => r.state === 'publishing' && r.publishingHold !== null);
+  assert.ok(retro.publishingHold, 'a Retro em publicação carrega a parada');
+  assert.ok(Number.isFinite(Date.parse(retro.publishingHold.at)), 'a parada carrega o instante em que foi registrada');
+  const shown = await this.retroShown(retro.retro_id);
+  assert.deepEqual(shown?.publishingHold, retro.publishingHold, 'factory retro <id> mostra a parada');
+  const status = await this.status();
+  assert.equal(status.retro?.repositories[0]?.last?.retro_id, retro.retro_id);
+  assert.deepEqual(status.retro?.repositories[0]?.last?.publishingHold, retro.publishingHold, 'o status mostra a mesma parada e o mesmo instante');
 });
 
 When('o Retrospector registra um Candidato', async function (this: FactoryWorld) {
@@ -651,6 +691,125 @@ Then('a CLI mostra a Retro concluída com o Candidato', async function (this: Fa
     'the Candidate the Operator reads',
   );
   assert.ok(retro.candidates[0]!.works.length >= 1, 'the Candidate cites the Works that sustain it');
+});
+
+When('o Retrospector registra {int} Candidatos do repositório', async function (this: FactoryWorld, count: number) {
+  const { agents } = await this.factory();
+  const retro = await this.untilRetro(r => r.state === 'investigating');
+  await agents.retrospectorConcludes(
+    (missing, probe) => this.until(missing, probe),
+    {
+      works: retro.works.map(work => ({ work_id: work.work_id, state: 'investigated' })),
+      candidates: Array.from({ length: count }, (_, index) => ({
+        destination: 'repository',
+        category: 'automated-check',
+        title: `Candidato ${index + 1} do total do carrinho`,
+        text: `O Work corrigiu o mesmo erro ${index + 1} vezes: um teste do total evitaria a Correção.`,
+        evidence: [{ work_id: retro.works[0]!.work_id, moment: `${index + 1}ª Correção` }],
+      })),
+    },
+    retro.works[0]?.ticket,
+  );
+});
+
+Then('a issue do Candidato nasce no GitHub com o cabeçalho, o texto, a evidência e as labels', async function (this: FactoryWorld) {
+  const issue = await this.until(
+    () => 'a issue do Candidato não nasceu no GitHub',
+    async () => await this.retroIssue(),
+  );
+  const retro = await this.untilRetro(r => r.candidates.length > 0);
+  const { world } = await this.factory();
+  const pull = await this.pullRequest();
+  const body = issue.body ?? '';
+  assert.equal(issue.title, 'Dizer no AGENTS.md onde estão as decisões de banco');
+  assert.match(body.split('\n')[0]!, /^<!-- software-factory:retro-candidate:[0-9a-f-]+ -->$/);
+  assert.ok(body.includes('**Candidato de Retro, gerado por IA**'));
+  assert.ok(body.includes(retro.retro_id), 'o cabeçalho nomeia a Retro');
+  assert.ok(body.includes('O Builder parou para perguntar o banco: o repositório não diz onde a decisão está registrada.'));
+  assert.ok(body.includes('[acme/project#3](https://github.com/acme/project/issues/3)'), 'a evidência liga o Ticket do Work citado');
+  assert.ok(body.includes(`[PR #${pull.number}](https://github.com/acme/project/pull/${pull.number})`), 'a evidência liga o PR do Work citado');
+  for (const label of ['factory:retro', 'needs-triage'])
+    assert.ok(
+      issue.labels.some(item => item.name === label),
+      `a issue carrega a label ${label}`,
+    );
+  for (const path of [world.root, '/workspace/checkout', '/artifacts', '/home/']) assert.ok(!body.includes(path), `o corpo não leva caminho do host (${path})`);
+});
+
+Then('a CLI mostra a Retro concluída com o Candidato e o link da issue', async function (this: FactoryWorld) {
+  const retro = await this.untilRetro(r => r.state === 'completed');
+  assert.equal(retro.state, 'completed', JSON.stringify(retro));
+  assert.equal(retro.code, null);
+  assert.deepEqual(
+    retro.works.map(work => work.state),
+    retro.works.map(() => 'investigated'),
+    'the result states every Work the Retro handed over',
+  );
+  assert.deepEqual(
+    retro.candidates.map(candidate => [candidate.destination, candidate.category, candidate.title]),
+    [['repository', 'information-access', 'Dizer no AGENTS.md onde estão as decisões de banco']],
+    'the Candidate the Operator reads',
+  );
+  assert.ok(retro.candidates[0]!.works.length >= 1, 'the Candidate cites the Works that sustain it');
+  const issue = await this.until(
+    () => 'o GitHub não tem a issue do Candidato',
+    async () => await this.retroIssue(),
+  );
+  const publication = retro.candidates[0]!.publication;
+  assert.equal(publication?.state, 'published', JSON.stringify(publication));
+  assert.equal(publication?.state === 'published' && publication.issue.url, `https://github.com/acme/project/issues/${issue.number}`);
+});
+
+Then('o GitHub tem a issue do Candidato de Retro', async function (this: FactoryWorld) {
+  const issues = await this.until(
+    () => 'o GitHub não tem a issue do Candidato de Retro',
+    async () => {
+      const found = await this.retroIssues();
+      return found.length > 0 ? found : undefined;
+    },
+  );
+  assert.equal(issues.length, 1, 'one issue, never a duplicate');
+});
+
+Then('o GitHub tem {int} issues do Candidato de Retro', async function (this: FactoryWorld, count: number) {
+  const issues = await this.until(
+    () => `o GitHub não tem ${count} issues do Candidato de Retro`,
+    async () => {
+      const found = await this.retroIssues();
+      return found.length > 0 ? found : undefined;
+    },
+  );
+  assert.equal(issues.length, count);
+  assert.deepEqual(
+    issues.map(item => item.title),
+    Array.from({ length: count }, (_, index) => `Candidato ${index + 1} do total do carrinho`),
+    'the first Candidates in the result order become issues',
+  );
+});
+
+Then(
+  'a CLI mostra a Retro concluída com {int} Candidatos publicados e {int} não publicados por teto',
+  async function (this: FactoryWorld, published: number, ceiling: number) {
+    const retro = await this.untilRetro(r => r.state === 'completed');
+    assert.equal(retro.state, 'completed', JSON.stringify(retro));
+    assert.equal(retro.code, null);
+    const publications = retro.candidates.map(candidate => candidate.publication);
+    assert.equal(publications.filter(item => item?.state === 'published').length, published);
+    const notPublished = publications.filter(item => item?.state === 'not-published');
+    assert.equal(notPublished.length, ceiling);
+    assert.ok(
+      notPublished.every(item => item?.state === 'not-published' && item.code === 'RETRO_TICKETS_CEILING'),
+      'the leftovers are the ceiling of Tickets',
+    );
+  },
+);
+
+Then('o GitHub recebeu {int} tentativas de criar a issue', async function (this: FactoryWorld, attempts: number) {
+  assert.equal(await this.issueCreationAttempts(), attempts);
+});
+
+When('o operador cancela os Pedidos de Triagem das issues', function (this: FactoryWorld) {
+  return this.operatorCancelsRetroTriage();
 });
 
 When(
@@ -753,6 +912,9 @@ When('o desenvolvedor faz o merge do PR', function (this: FactoryWorld) {
 });
 When('passam {int} dias', function (this: FactoryWorld, days: number) {
   return this.daysPass(days);
+});
+When(/^a agenda da fábrica avança (\d+) minutos?$/, function (this: FactoryWorld, minutes: string) {
+  return this.calendarMinutesPass(Number(minutes));
 });
 When('o desenvolvedor faz o merge do PR do Ticket {string}', function (this: FactoryWorld, name: string) {
   return this.developerMerges(name);
@@ -1376,6 +1538,35 @@ When('o desenvolvedor pede a Triagem do card', function (this: FactoryWorld) {
 });
 When('o Triador registra um Parecer com o desfecho {string}', function (this: FactoryWorld, outcome: OutcomeName) {
   return triagerConcludes(this, outcome);
+});
+When('o Triador da issue registra um Parecer com o desfecho {string}', async function (this: FactoryWorld, outcome: OutcomeName) {
+  recordedOutcome.set(this, outcomes[outcome]);
+  const reference = await this.retroIssueReference();
+  await (await this.factory()).agents.triagerConcludes(this.until.bind(this), outcomes[outcome], reference);
+});
+Then('a CLI mostra o Pedido de Triagem da issue em investigação', function (this: FactoryWorld) {
+  let last: unknown;
+  return this.until(
+    () => `a CLI não mostra o Pedido de Triagem da issue em investigação: ${JSON.stringify(last)}`,
+    async () => {
+      const request = await this.triageRequestFor(await this.retroIssueReference());
+      last = request && { state: request.state, endCode: request.endCode };
+      return request && terms['em investigação'](request) ? true : undefined;
+    },
+  );
+});
+Then('a CLI mostra um Trabalho em execução para a issue', async function (this: FactoryWorld) {
+  const issue = await this.until(
+    () => 'a issue do Candidato não existe no GitHub',
+    async () => await this.retroIssue(),
+  );
+  await this.until(
+    () => 'a CLI não mostra um Trabalho em execução para a issue do Candidato',
+    async () => {
+      const works = await this.works();
+      return works.some(work => work.ticket.number === issue.number && terms['em execução'](work)) ? true : undefined;
+    },
+  );
 });
 When('o Triador do Ticket {string} registra um Parecer com o desfecho {string}', function (this: FactoryWorld, name: string, outcome: OutcomeName) {
   return triagerConcludes(this, outcome, name);

@@ -11,7 +11,8 @@ import { retroWorld } from './retro-investigation-fixture.js';
 import type { SeededWork } from './retro-fixture.js';
 
 // A Retro with a difficult Work launches the Retrospector in the Investigation Environment (in process) and its result is recorded by the
-// real session of the `retro` role. Nothing is published: the result is recorded and the Retro completes.
+// real session of the `retro` role. The repository output is available in this world: the Candidate becomes a GitHub issue through the
+// tracker double and the Retro completes once the publication is resolved.
 
 /** The delivered Work with a Correction: the difficult one every scenario hands over. */
 const difficult: SeededWork = { number: 1, patch: { result: 'delivered', corrections: [{ correctionId: 'c-1' } as never] } };
@@ -133,6 +134,7 @@ test('the Retrospector reads the index and the clone, registers one Candidate, a
         sequence: 1,
         state: 'failed',
         code: 'RETRO_SESSION_FAILED',
+        publishingHold: null,
         works: [],
         candidates: [],
         rejectedCandidates: [],

@@ -40,6 +40,7 @@ test('a due Retro runs without command, the period counts from its start, and no
     retro_id: first.retro_id,
     state: 'completed',
     code: null,
+    publishingHold: null,
     registeredAt: instant(zero),
     startedAt: instant(zero),
     endedAt: instant(zero),
@@ -95,6 +96,7 @@ test('a failed Retro leaves its Works eligible, and after a long stop one Retro 
     retro_id: first.retro_id,
     state: 'failed',
     code: 'RETRO_RESULT_NOT_RECORDED',
+    publishingHold: null,
     registeredAt: instant(zero),
     startedAt: instant(zero),
     endedAt: failed.endedAt,
@@ -202,6 +204,21 @@ test('with both outputs off no repository has a Retro: the schedule registers no
   assert.deepEqual(await w.retros(), [], 'no repository has a Retro with both outputs off');
   assert.equal((await w.status()).retro, undefined, 'status shows no repository with a Retro');
   const refused = await w.control().accept({ request_id: 'run-off', operation: 'retro-run', repository: 'acme/project', origin: 'local-cli' });
+  assert.deepEqual(refused, { kind: 'refused', code: 'RETRO_NOT_ENABLED' });
+});
+
+test('an unavailable repository output behaves as off: with the factory output off the schedule, the command and the status see no Retro', async t => {
+  const w = await retroWorld(t, {
+    works: [delivered(1)],
+    settings: { repository: true, factory: false },
+    repositoryOutputs: null,
+    script: [],
+  });
+  await w.poll();
+  await w.poll();
+  assert.deepEqual(await w.retros(), [], 'no repository has a Retro when its only on output is unavailable');
+  assert.equal((await w.status()).retro, undefined, 'status shows no repository with a Retro');
+  const refused = await w.control().accept({ request_id: 'run-unavailable', operation: 'retro-run', repository: 'acme/project', origin: 'local-cli' });
   assert.deepEqual(refused, { kind: 'refused', code: 'RETRO_NOT_ENABLED' });
 });
 

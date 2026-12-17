@@ -96,6 +96,7 @@ test('the Retrospector triages before reading, checks before registering and rec
     'needs an `audience`: `operator` when the Operator',
     'Never produce a Candidate of a destination that is off',
     'in order of severity',
+    'in the language of the repository',
     'one entry per handed Work',
     'You never publish, never write to a repository and never send anything out of the',
   ]);

@@ -974,6 +974,12 @@ export class FactoryWorld {
     session.calendar += days * 86_400_000;
   }
 
+  /** `minutes` pass once on the factory's calendar: the Retro publication retries see the new instant on the next cycle. */
+  async calendarMinutesPass(minutes: number) {
+    const { session } = await this.factory();
+    session.calendar += minutes * 60_000;
+  }
+
   /**
    * Lets the factory work, a polling cycle at a time, until `probe` sees what the step expects. Work the factory does between cycles (a
    * boot, an agent's launch) is not tied to them, so the bound is a number of cycles, never a point where it looks idle. A stopped factory
@@ -1263,11 +1269,74 @@ export class FactoryWorld {
 
   /** `factory triage <Ticket>`: the Ticket's latest Triage request as the CLI shows it, or nothing while the CLI knows none. */
   async triageRequest(name?: string): Promise<TriageDetailView['request'] | undefined> {
+    return this.triageRequestFor(this.ticketReference(name));
+  }
+
+  /** `factory triage <reference>`: the latest Triage request of the Ticket or Card named by its reference, as the CLI shows it. */
+  async triageRequestFor(reference: string): Promise<TriageDetailView['request'] | undefined> {
     const { cli } = await this.factory();
-    const result = await cli('triage', this.ticketReference(name));
+    const result = await cli('triage', reference);
     if (result.code === 2 && (result.json as { kind?: string } | undefined)?.kind === 'triage-not-found') return undefined;
     if (result.code !== 0) throw new Error(`factory triage saiu com ${result.code}: ${result.stderr}`);
     return (result.json as TriageDetailView).request;
+  }
+
+  /** The issues the Factory created from Retro Candidates, as GitHub holds them now (their marker is the first line of the body). */
+  async retroIssues(): Promise<WorldIssue[]> {
+    const { world } = await this.factory();
+    let found: WorldIssue[] = [];
+    await world.update(state => {
+      found = state.issues.filter(
+        item => item.labels.some(label => label.name === 'factory:retro') && /^<!-- software-factory:retro-candidate:[0-9a-f-]+ -->/.test(item.body ?? ''),
+      );
+    });
+    return found;
+  }
+
+  /** The issue of the Retro Candidate the scenario published (the only one). */
+  async retroIssue(): Promise<WorldIssue | undefined> {
+    const [found] = await this.retroIssues();
+    return found;
+  }
+
+  /** The Ticket reference of the Retro Candidate's issue, for `factory triage`. */
+  async retroIssueReference(): Promise<string> {
+    const issue = await this.retroIssue();
+    if (!issue) throw new Error('o GitHub não tem a issue do Candidato de Retro');
+    return `acme/project#${issue.number}`;
+  }
+
+  /** GitHub answers the next `times` issue creations with `status`; `created` says whether the issue was created anyway. */
+  async githubIssueFault(status: number, created: boolean, times = 1) {
+    const { world } = await this.factory();
+    await world.update(state => {
+      state.issueFaults = [...(state.issueFaults ?? []), ...Array.from({ length: times }, () => ({ status, created }))];
+    });
+  }
+
+  /** How many POST /issues calls the GitHub world received. */
+  async issueCreationAttempts(): Promise<number> {
+    const { world } = await this.factory();
+    return (await world.trace()).filter(entry => entry.method === 'POST' && entry.endpoint.endsWith('/issues')).length;
+  }
+
+  /** `factory triage cancel` for each issue the Retro published, once discovery made its Triage request: the calls end interrupted. */
+  async operatorCancelsRetroTriage() {
+    await this.until(
+      () => 'a CLI não mostra os Pedidos de Triagem das issues do Candidato',
+      async () => {
+        const issues = await this.retroIssues();
+        if (!issues.length) return undefined;
+        const requests: (TriageDetailView['request'] | undefined)[] = [];
+        for (const issue of issues) requests.push(await this.triageRequestFor(`acme/project#${issue.number}`));
+        return requests.every(request => request !== undefined) ? true : undefined;
+      },
+    );
+    for (const issue of await this.retroIssues()) {
+      const { cli } = await this.factory();
+      const result = await cli('triage', 'cancel', `acme/project#${issue.number}`);
+      if (result.code !== 0) throw new Error(`factory triage cancel saiu com ${result.code}: ${result.stdout}${result.stderr}`);
+    }
   }
 
   /** `factory retro run <owner/repo>`: the operator registers the Retro of the repository now; the CLI's receipt. */

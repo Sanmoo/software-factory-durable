@@ -6,6 +6,7 @@ import {
   questionMarkerPrefix,
   replyMarkerPrefix,
   reportMarkerPrefix,
+  retroCandidateMarker,
   type GitHubScope,
 } from '../contracts/index.js';
 import {
@@ -15,6 +16,7 @@ import {
   type GitHubAccess,
   type GitHubRead,
   type GitHubWrite,
+  type TokenRevocation,
 } from '../platform/github/index.js';
 import { commentFact, commentSchema, commentsAfter, ownMarked, timelineEvents } from './github-ticket-facts.js';
 import {
@@ -48,6 +50,8 @@ import type {
   QuestionComment,
   QuestionSearch,
   ReportTarget,
+  RetroIssueRef,
+  RetroIssueResult,
   TicketCommentFact,
   TrackerComment,
   TrackerUnavailable,
@@ -408,6 +412,23 @@ export function createIssueTracker(options: {
       limitations: ["Only comments performed by this installation's App with the exact marker count; a listing is not an atomic snapshot."],
     };
   }
+  /** A GitHub write that failed: `unknown` may have happened; a known refusal or wait keeps its code and revocation. */
+  function failedWrite(
+    written: Extract<GitHubWrite, { ok: false }>,
+  ):
+    | { kind: 'unknown'; observedAt: string; code: string; nextStep: string; revocation: TokenRevocation }
+    | { kind: 'failed'; observedAt: string; code: string; waitSeconds?: number; nextStep: string; revocation: TokenRevocation } {
+    return written.outcome === 'unknown'
+      ? { kind: 'unknown', observedAt: written.observedAt, code: written.code, nextStep: written.nextStep, revocation: written.revocation }
+      : {
+          kind: 'failed',
+          observedAt: written.observedAt,
+          code: written.code,
+          ...(written.waitSeconds !== undefined ? { waitSeconds: written.waitSeconds } : {}),
+          nextStep: written.nextStep,
+          revocation: written.revocation,
+        };
+  }
   /**
    * ONE POST of `marker` + `body` on the conversation under a fresh reduced grant, never retried; a write whose answer is not exactly this
    * comment on this conversation is unknown (discover before any new write).
@@ -420,18 +441,8 @@ export function createIssueTracker(options: {
     grant: 'question-publish' | 'notice-publish',
   ): Promise<Awaited<ReturnType<IssueTracker['postComment']>>> {
     const written = await options.github.comment(scope, on.number, `${marker}\n${body}`, grant);
+    if (!written.ok) return failedWrite(written);
     const revocation = written.revocation;
-    if (!written.ok)
-      return written.outcome === 'unknown'
-        ? { kind: 'unknown', observedAt: written.observedAt, code: written.code, nextStep: written.nextStep, revocation }
-        : {
-            kind: 'failed',
-            observedAt: written.observedAt,
-            code: written.code,
-            ...(written.waitSeconds !== undefined ? { waitSeconds: written.waitSeconds } : {}),
-            nextStep: written.nextStep,
-            revocation,
-          };
     const parsed = commentSchema.safeParse(written.value);
     if (
       !parsed.success ||
@@ -455,6 +466,29 @@ export function createIssueTracker(options: {
       createdAt: parsed.data.created_at,
       revocation,
     };
+  }
+  /** The issue a creation response names, when its body opens with the Candidate's marker and its identity is this repository's. */
+  function createdRetroIssue(configured: GitHubTrackerScope, written: Extract<GitHubWrite, { ok: true }>, marker: string): RetroIssueResult {
+    const unverified: RetroIssueResult = {
+      kind: 'unknown',
+      observedAt: written.observedAt,
+      code: 'GITHUB_WRITE_UNVERIFIED',
+      nextStep: 'GitHub accepted a write whose result could not be verified; find the Candidate marker before any new creation.',
+      revocation: written.revocation,
+    };
+    const parsed = issueSchema.safeParse(written.value);
+    if (!parsed.success || (parsed.data.body ?? '').split('\n')[0] !== marker) return unverified;
+    try {
+      const ref = reference(configured, written.repositoryId, parsed.data);
+      return {
+        kind: 'created',
+        observedAt: written.observedAt,
+        issue: { repository: ref.repository, repositoryId: ref.repositoryId, number: ref.number, url: ref.url },
+        revocation: written.revocation,
+      };
+    } catch {
+      return unverified;
+    }
   }
   /** The repository and conversation of a report's target: the own pull request, or the Ticket issue. */
   const reportConversation = (target: ReportTarget) =>
@@ -552,6 +586,64 @@ export function createIssueTracker(options: {
     },
     removeAdmissionLabel(ticket, label) {
       return issueChange(ticket, scope => options.github.removeAdmissionLabel(scope, ticket.number, label), false);
+    },
+    async findRetroIssue(scope, retroLabel, candidateId) {
+      const configured = executableScope(scope);
+      const observedAt = new Date().toISOString();
+      if (!configured)
+        return {
+          kind: 'unavailable',
+          source: 'github-rest',
+          observedAt,
+          repository: scope.repository,
+          completeness: 'incomplete',
+          code: 'REPOSITORY_NOT_CONFIGURED',
+          nextStep: 'Only configured repositories receive the issues of a Retro.',
+        };
+      if (!uuid.test(candidateId)) throw new Error('INVALID_CANDIDATE_ID');
+      const marker = retroCandidateMarker(candidateId);
+      const read = await options.github.read(configured, 'tracker-read', async session => {
+        const query = new URLSearchParams({ state: 'all', labels: retroLabel });
+        const parsed = z.array(issueSchema).safeParse(await session.list(`/repos/${configured.repository}/issues?${query.toString()}`));
+        if (!parsed.success) throw new InvalidGitHubObservation();
+        const found: RetroIssueRef[] = [];
+        for (const item of parsed.data) {
+          if (item.pull_request !== undefined || (item.body ?? '').split('\n')[0] !== marker) continue;
+          const ref = reference(configured, session.repositoryId, item);
+          found.push({ repository: ref.repository, repositoryId: ref.repositoryId, number: ref.number, url: ref.url });
+        }
+        return found;
+      });
+      if (!read.ok) return unavailable(configured.repository, read);
+      return {
+        kind: 'observed',
+        source: 'github-rest',
+        observedAt: read.observedAt,
+        completeness: 'complete',
+        issues: read.value,
+        limitations: ['Listing is not an atomic remote snapshot; only issues carrying the Retro label and the marker as their first line count.'],
+      };
+    },
+    async createRetroIssue(scope, issue) {
+      const configured = executableScope(scope);
+      const observedAt = new Date().toISOString();
+      if (!configured)
+        return {
+          kind: 'failed',
+          observedAt,
+          code: 'REPOSITORY_NOT_CONFIGURED',
+          nextStep: 'Only configured repositories receive the issues of a Retro.',
+        };
+      const marker = retroCandidateMarker(issue.candidateId);
+      if (!uuid.test(issue.candidateId) || issue.body.split('\n')[0] !== marker)
+        return {
+          kind: 'failed',
+          observedAt,
+          code: 'INVALID_RETRO_ISSUE',
+          nextStep: 'The issue needs the Candidate identity and its marker as the first line of the body; nothing was sent.',
+        };
+      const written = await options.github.createIssue(configured, { title: issue.title, body: issue.body, labels: issue.labels });
+      return written.ok ? createdRetroIssue(configured, written, marker) : failedWrite(written);
     },
     async readLabelHistory(ticket) {
       const scope = executableScope(ticket);
