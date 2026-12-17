@@ -101,7 +101,7 @@ import {
   publicationRemote,
 } from './publication.js';
 import { purposeOf } from './execution.js';
-import { onAdapter, recordedSandbox } from './adapters.js';
+import { onAdapter, recordedSandbox, type RecordedSandbox } from './adapters.js';
 import type { SessionRef } from '../types.js';
 import { environmentEndedCode, refusedWithoutActivity } from '../rules/recovery.js';
 import { readEnvironmentAt } from './environment-read.js';
@@ -154,7 +154,7 @@ const sessionRefusal = (code: string) => /^(WORKER_)?SESSION_/.test(code);
  * cannot be asked: what its channel left is unknown, never an empty report.
  */
 async function channelReportOf(
-  recorded: ReturnType<typeof recordedSandbox>,
+  recorded: RecordedSandbox,
   environment: EnvironmentRef,
   boot: BootRef,
 ): Promise<{ report: ChannelReport | null; unread: string | null }> {
