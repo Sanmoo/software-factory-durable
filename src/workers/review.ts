@@ -19,6 +19,7 @@ import {
 import type { createRecords } from '../records/index.js';
 import type { ToolContext } from '../sandbox/index.js';
 import { resubmissionRequestText } from './resubmission.js';
+import { retryAfterSecondsSchema } from '../platform/host/index.js';
 
 /** Host-trusted reviewer input (spec §6.4), from Control through the Host launch; never from the model. */
 /** Ticket 13: how the reviewer's session of a later round was obtained by the owner launcher (never chosen by the model). */
@@ -401,6 +402,9 @@ const closedOpinion = (closedBy: keyof typeof closedOpinions | undefined) =>
 /** The reset the Harness gave with the quota that closed the session. */
 const quotaReset = ({ closedBy, quotaResetsAt }: { closedBy?: string | undefined; quotaResetsAt?: string | undefined }) =>
   closedBy === 'quota' && quotaResetsAt ? { quotaResetsAt } : {};
+/** The wait the provider asked for with the quota or rate limit that closed the session. */
+const retryAfter = ({ closedBy, retryAfterSeconds }: { closedBy?: string | undefined; retryAfterSeconds?: number | undefined }) =>
+  (closedBy === 'quota' || closedBy === 'rate') && retryAfterSeconds !== undefined ? { retryAfterSeconds } : {};
 /** The provider's status and message of a refusal that closed the session (a quota keeps only its reset). */
 const refusal = ({ closedBy, providerRefusal }: { closedBy?: string | undefined; providerRefusal?: InterruptionCause | undefined }) =>
   (closedBy === 'credential' || closedBy === 'refused') && providerRefusal?.kind === 'provider-refusal'
@@ -425,6 +429,8 @@ export function composeOpinion(input: {
    * credential the Harness refused, the quota of that credential (with the reset the Harness gave) or a rate limit of its provider. */
   closedBy?: 'requests' | 'tools' | 'provider' | 'credential' | 'quota' | 'rate' | 'refused';
   quotaResetsAt?: string | undefined;
+  /** The seconds the provider's 429 asked to wait (`Retry-After`), when it asked. */
+  retryAfterSeconds?: number | undefined;
   /** The refusal of the model's provider that closed it, with its own message. */
   providerRefusal?: InterruptionCause | undefined;
   /** The resubmission requests this attempt made, oldest first (empty or absent: all its final messages were Opinions). */
@@ -455,7 +461,7 @@ export function composeOpinion(input: {
   });
   if (input.status !== 'completed') {
     const [conclusion, code] = closedOpinion(input.closedBy);
-    return { ...failed(conclusion, code), ...quotaReset(input), ...refusal(input) };
+    return { ...failed(conclusion, code), ...quotaReset(input), ...retryAfter(input), ...refusal(input) };
   }
   const check = checkVerdict(input.finalText);
   if (!check.success) return { ...failed('failure', 'REVIEW_VERDICT_INVALID'), ...overLimit(check.issues) };
@@ -575,6 +581,7 @@ export const opinionSchema = z.strictObject({
     .max(reviewerResubmissionsPerAttempt)
     .optional(),
   quotaResetsAt: z.iso.datetime().optional(),
+  retryAfterSeconds: retryAfterSecondsSchema,
   providerRefusal: z.strictObject({ status: z.number().int().min(400).max(499), message: z.string().max(effectDescriptionLimit) }).optional(),
   recordedAt: z.iso.datetime(),
 });

@@ -27,8 +27,8 @@ export type RecoveryScript =
   /** `overage`: a request of the Builder's Harness ran in paid overage. */
   | { kind: 'complete'; overage?: true }
   | { kind: 'hang' }
-  /** `session`/`sessionAbsent`: what the failed Builder completion carries of its session. */
-  | { kind: 'fail'; code: string; session?: WorkerSessionRef; sessionAbsent?: true; quotaResetsAt?: string }
+  /** `session`/`sessionAbsent`: what the failed Builder completion carries of its session; `retryAfterSeconds`: the wait its provider asked for. */
+  | { kind: 'fail'; code: string; session?: WorkerSessionRef; sessionAbsent?: true; quotaResetsAt?: string; retryAfterSeconds?: number }
   /** Receipt written, notification lost: `started` never resolves (the worker keeps running until its boot stops). */
   | { kind: 'lose-notification' }
   /** Activation requested, the worker never wrote its receipt (dies/hangs before it). */
