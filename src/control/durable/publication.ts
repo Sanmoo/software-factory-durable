@@ -41,7 +41,7 @@ import { retryOrCancelStep } from '../rules/feedback.js';
 import { reviewIncompleteStepOf } from '../rules/recovery.js';
 import { notPublishableImpediment } from '../rules/dependencies.js';
 import { linkRequest } from './admission.js';
-import { allOf, currentExecution, guardedChange, loadWork, openCurrentWork, reconcilableWork, type WorkRecord } from './work-record.js';
+import { allOf, currentExecution, guardedChange, loadWork, openCurrentWork, reconcilableWork, workExists, type WorkRecord } from './work-record.js';
 import { requestIn } from './documents.js';
 import { withdrawFactoryQuestion } from './questions.js';
 import { applyRecoveryRequest } from './recovery-request.js';
@@ -801,6 +801,20 @@ function supersedeReconciliation(work: WorkRecord, publication: NonNullable<Work
 }
 
 /** Binds the reconciliation in force to the reconciliation Execution admitted for it (same commit as the admission). */
+/**
+ * A publication pass over the Work that failed before its discovery ended (the supervision of its stack, for one) leaves its code on the
+ * Work's history, where the Operator sees why the Work stopped moving. A failure that repeats with nothing else of the publication recorded
+ * meanwhile adds nothing, so a pass that keeps failing the same way does not fill the history.
+ */
+export async function recordPublicationPassFailure(session: Session, work_id: string, code: string) {
+  return guardedChange(session, work_id, workExists, work => {
+    const last = work.history.findLast(item => item.origin === 'controller-publication');
+    if (last?.event === 'publication-discovery-failed' && last.detail === code) return 'repeated' as const;
+    history(work, 'publication-discovery-failed', null, code);
+    return 'recorded' as const;
+  });
+}
+
 export function markReconciliationExecution(work: WorkRecord, execution: ExecutionView) {
   const inForce = work.publication ? reconciliationInForce(work.publication) : null;
   if (!inForce || execution.request.reconciliation?.divergenceId !== inForce.divergenceId) return;

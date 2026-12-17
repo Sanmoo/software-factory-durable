@@ -220,6 +220,8 @@ export type Remote = {
   stacks?: Record<string, 'unsupported' | Unavailable>;
   /** the native stacks `joinStack` built, bottom to top. */
   nativeStacks?: number[][];
+  /** `joinStack` throws this code before answering (an unexpected adapter failure, not a failed request). */
+  stackJoinThrows?: string;
   /** Pull requests queued for merge: the unstack of `moveStack` leaves them on their stack (refused when it would leave every one). */
   mergeQueue?: number[];
   /** The write of `moveStack` that does not conclude (unknown outcome), after the unstack applied. */
@@ -808,8 +810,9 @@ export function githubDoubles(remote: Remote) {
     // As GitHub's stacks API: already right above the Base is joined, on another stack or under a Base off the stack it joined is refused;
     // otherwise a new native stack [Base, top], or the top added on the stack whose top is the Base (a Base below the top is refused, naming it).
     // A pull request retargeted to the Base's branch was only seen accepted once it contains the Base's head: one that does not is refused.
-    joinStack: (_repo, input) =>
-      track(
+    joinStack: (_repo, input) => {
+      if (remote.stackJoinThrows) throw new Error(remote.stackJoinThrows);
+      return track(
         'joinStack',
         () => {
           const stacks = (remote.nativeStacks ??= []);
@@ -835,7 +838,8 @@ export function githubDoubles(remote: Remote) {
           return { kind: 'joined' as const, observedAt: observedAt(), stack: (found >= 0 ? found : stacks.length - 1) + 1 };
         },
         input,
-      ),
+      );
+    },
     // The stack the pull request is on (its number is its position in `nativeStacks`, from 1), or none.
     readStack: (repo, pullRequest) =>
       track(

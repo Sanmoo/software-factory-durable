@@ -2625,6 +2625,8 @@ export type WorkView = {
           | 'publication-linked'
           | 'publication-blocked'
           | 'publication-discovery-incomplete'
+          /** The publication pass over the Work failed before its discovery ended (the supervision of its stack, for one): `<code>`. */
+          | 'publication-discovery-failed'
           /* ticket 21 */
           | 'publication-diverged'
           | 'reconciliation-authorized'

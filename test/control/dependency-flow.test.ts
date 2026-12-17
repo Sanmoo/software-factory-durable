@@ -587,6 +587,23 @@ test("a Stacked Work's published pull request joins its Base's in a native stack
   assert.equal((await h.byNumber())[1]!.stack, undefined, 'the Base of the stack stacks on nothing');
 });
 
+test('a failure of the supervision of a Stacked Work in the publication pass is on its history, once while it repeats', async t => {
+  const { h } = await publishedPair(t, {
+    execution: remote => {
+      remote.stackJoinThrows = 'STACK_ADAPTER_BROKEN';
+      return executionDoubles(remote, []).ports;
+    },
+  });
+  for (let round = 0; round < 3; round++) await h.cycle();
+  const stacked = (await h.byNumber())[2]!;
+  assert.equal(stacked.stack, undefined, 'the join never happened');
+  assert.deepEqual(
+    stacked.history.flatMap(item => (item.event === 'publication-discovery-failed' ? [[item.origin, item.detail]] : [])),
+    [['controller-publication', 'STACK_ADAPTER_BROKEN']],
+    'recorded once, not on every pass that fails the same way',
+  );
+});
+
 const mergeCommit = '4'.repeat(40);
 /** The human merge of the Work's own pull request at `commit`, as the delivery desk records it: the Work Delivered. */
 function deliver(work: WorkRecord, commit: string | null) {
