@@ -31,12 +31,14 @@ import type { Session } from './store.js';
 import {
   fingerprint,
   queueOrder,
+  readsBaseTip,
   recordedRepairUpdate,
   repairablePublication,
   repairHumanTip,
   repairTriggers,
   observationDriven,
   ontoTrunkOnly,
+  withBaseTip,
 } from '../rules/repair.js';
 import { ownPullRequestOf } from '../rules/delivery.js';
 import { observeRepair, ontoTrunkDue, recordRepairRevalidation } from './repair.js';
@@ -276,6 +278,37 @@ export function createDispatcher(deps: {
     observe(work.work_id, outcome.kind === 'stale' ? 'publication-stale' : `publication-${outcome.decision.outcome}`, outcome.decision.reasons);
     spaceDiscovery(work.work_id, outcome.decision);
     return true;
+  }
+
+  /**
+   * The repair request a repair Execution that asked resumes with: the same one, except that a conflict or strict update goes onto the base
+   * tip read now, as a new repair would, never onto the one recorded before the Question. Null when that read decides nothing (observed).
+   */
+  async function resumedRepair(work: WorkRecord, asked: ExecutionView['request']['repair']): Promise<ExecutionView['request']['repair'] | null> {
+    if (!asked || !readsBaseTip(asked)) return asked ? structuredClone(asked) : undefined;
+    const tip = await currentBaseTip(work);
+    if (tip.kind === 'read') return withBaseTip(structuredClone(asked), tip.tip);
+    observe(work.work_id, 'refused', tip.reasons);
+    return null;
+  }
+  /**
+   * The current tip of the own pull request's base branch (its Base's branch in a stack), read again when a repair resumes after a Question.
+   * A failed read, or a pull request no longer on the Work's base, decides nothing.
+   */
+  async function currentBaseTip(work: WorkRecord): Promise<{ kind: 'read'; tip: string } | { kind: 'unread'; reasons: string[] }> {
+    const configured = deps.access.repositories.find(scope => scope.repository.toLowerCase() === work.repository.repository.toLowerCase());
+    const target = repairChecksTarget(work, configured);
+    if (!target || !configured) return { kind: 'unread', reasons: [target ? 'REPOSITORY_NOT_CONFIGURED' : 'OWN_PULL_REQUEST_NOT_PUBLISHED'] };
+    let observation;
+    try {
+      observation = await deps.access.repository.readPullRequest({ repo: configured, number: target.number, requirementsBase: target.requirementsBase });
+    } catch {
+      return { kind: 'unread', reasons: ['PULL_REQUEST_QUERY_FAILED'] };
+    }
+    if (observation.kind !== 'observed') return { kind: 'unread', reasons: [observation.kind === 'unavailable' ? observation.code : 'PULL_REQUEST_NOT_READ'] };
+    if (observation.pullRequest.baseRef !== target.expect.own.base) return { kind: 'unread', reasons: ['BASE_NOT_WORK_BASE'] };
+    if (observation.baseTip.state !== 'complete') return { kind: 'unread', reasons: ['BASE_TIP_NOT_READ'] };
+    return { kind: 'read', tip: observation.baseTip.value };
   }
 
   /**
@@ -598,7 +631,9 @@ export function createDispatcher(deps: {
       // Ticket 21: a reconciliation Execution that asked keeps its reconciliation request (the same authorization, the same preservation check).
       if (previous.request.reconciliation) reconciliation = structuredClone(previous.request.reconciliation);
       // Ticket 22: a repair Execution that asked keeps its repair request (same correction, same reasons, same charge).
-      if (previous.request.repair) repair = structuredClone(previous.request.repair);
+      const resumed = await resumedRepair(work, previous.request.repair);
+      if (resumed === null) return true;
+      repair = resumed;
     } else if (previous && work.publication?.state === 'reconciling' && reconciliationInterrupted(work, previous)) {
       // Real run q21-human-v4: the reconciliation Execution was interrupted (transient worker failure): ticket 26's operational recovery
       // continues it with the SAME reconciliation request (preserve check, later lease) and the authorization stays bound (no resume).

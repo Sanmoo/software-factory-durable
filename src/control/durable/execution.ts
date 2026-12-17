@@ -4,7 +4,7 @@ import { defineDocFamily } from '@earendil-works/pi-durable';
 import { blockedRequestReference, type RevocationResult } from '../../contracts/index.js';
 import type { CredentialGrantRecord, CredentialWithdrawal, ExecutionCharge, ExecutionView, HarnessQuota, OriginObservation } from '../types.js';
 import { installationPaused } from '../rules/admission.js';
-import { discoveryAhead, feedbackPublicationDue, freeCorrection, observationDriven, repairablePublication } from '../rules/repair.js';
+import { discoveryAhead, feedbackPublicationDue, freeCorrection, observationDriven, repairablePublication, resumedIdentity } from '../rules/repair.js';
 import { ownPullRequestOf } from '../rules/delivery.js';
 import { leftStack } from '../rules/base-merge.js';
 import { executionsOf } from '../rules/executions.js';
@@ -41,7 +41,6 @@ import {
 } from './work-record.js';
 import { installationIn } from './documents.js';
 import { questions } from './questions.js';
-import { fingerprint } from '../rules/repair.js';
 import { pendingScope } from './scope.js';
 import { accepts, write, type SlotOccupancy, type SlotReleasingWrite } from './execution-record.js';
 import type { DurableGuardWrite, DurableWrite } from '../rules/execution-phases.js';
@@ -367,13 +366,14 @@ export async function admitExecution(
     // recovery, continuation): its reasons are exactly the correction's charged reasons plus those deferred since the charge.
     if (input.request.repair && input.resume?.reason !== 'REPAIR_REQUESTED') {
       const correction = work.correction;
-      const offered = new Set(input.request.repair.reasons.map(fingerprint));
-      const allowed = new Set([...(correction?.reasons ?? []), ...(correction?.pendingReasons ?? [])].map(fingerprint));
+      // A Question resume reads the base tip again: a conflict or strict reason on the new tip is the same reason.
+      const offered = new Set(input.request.repair.reasons.map(resumedIdentity));
+      const allowed = new Set([...(correction?.reasons ?? []), ...(correction?.pendingReasons ?? [])].map(resumedIdentity));
       if (
         !correction?.consumed ||
         correction.correctionId !== input.request.repair.correctionId ||
         [...offered].some(item => !allowed.has(item)) ||
-        (correction.reasons ?? []).some(item => !offered.has(fingerprint(item)))
+        (correction.reasons ?? []).some(item => !offered.has(resumedIdentity(item)))
       )
         reasons.push('RESUME_BASIS_CHANGED');
     }
