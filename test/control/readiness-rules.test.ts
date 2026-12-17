@@ -821,6 +821,13 @@ test('a declared gate not passed blocks mark-ready until the observed label matc
   assert.deepEqual(unread.gateLabel, { wanted: true, present: null });
   assert.equal(gateLabelDiffers(unread), false);
   assert.equal(gateLabelWrite(unread), null);
+  // An explanation recorded before labels existed carries no `labels` field: the label is unread, never a crash.
+  const legacy = checksOf();
+  delete (legacy.pullRequest as { labels?: unknown }).labels;
+  const recordedBefore = evaluate({ checks: legacy, facts: { publication: failed } });
+  assert.deepEqual(recordedBefore.gateLabel, { wanted: true, present: null });
+  assert.equal(gateLabelDiffers(recordedBefore), false);
+  assert.equal(gateLabelWrite(recordedBefore), null);
   // The planned conversion only becomes mark-ready when this pass wrote the label the PR was waiting for.
   const plannedBlocked = { action: 'none' as const, blocked: ['DECLARED_GATE_LABEL_PENDING'] };
   assert.equal(conversionToApply({ planned: plannedBlocked, decided: { action: 'mark-ready' }, labelWrite: 'add' }), 'mark-ready');

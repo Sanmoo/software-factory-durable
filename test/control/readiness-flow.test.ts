@@ -798,7 +798,7 @@ const labelWrites = (h: Awaited<ReturnType<typeof world>>) =>
   });
 const prLabels = (remote: Partial<Remote>) => (remote.pullRequests![7] as Extract<PullRequestObservation, { kind: 'observed' }>).pullRequest.labels;
 
-test('ticket 1083: a Work with test-ci declared failed becomes Ready, the PR has the label, and the label was put on before the mark-ready', async t => {
+test('a Work with test-ci declared failed becomes Ready, the PR has the label, and the label was put on before the mark-ready', async t => {
   const remote: Partial<Remote> = { pullRequests: { 7: observedPull() } };
   const h = await world(t, remote);
   await seedVerifiedGates(h, [{ id: 'test-ci', outcome: 'failed', reason: 'the release family fails on a dependency I cannot fix' }]);
@@ -812,7 +812,7 @@ test('ticket 1083: a Work with test-ci declared failed becomes Ready, the PR has
   assert.ok(methods.indexOf('setGateLabel') < methods.indexOf('setDraft'), 'the label was put on before the PR was marked ready');
 });
 
-test('ticket 1083: a Work with test-ci declared not-run becomes Ready with the label', async t => {
+test('a Work with test-ci declared not-run becomes Ready with the label', async t => {
   const remote: Partial<Remote> = { pullRequests: { 7: observedPull() } };
   const h = await world(t, remote);
   await seedVerifiedGates(h, [{ id: 'test-ci', outcome: 'not-run', reason: 'the scenario needs a browser the sandbox does not have' }]);
@@ -826,7 +826,7 @@ test('ticket 1083: a Work with test-ci declared not-run becomes Ready with the l
   assert.ok(methods.indexOf('setGateLabel') < methods.indexOf('setDraft'), 'the label was put on before the PR was marked ready');
 });
 
-test('ticket 1083: a Work with every declared gate passed becomes Ready without the label and without any label write', async t => {
+test('a Work with every declared gate passed becomes Ready without the label and without any label write', async t => {
   const remote: Partial<Remote> = { pullRequests: { 7: observedPull() } };
   const h = await world(t, remote);
   await seedVerifiedGates(h, [{ id: 'test-ci', outcome: 'passed', reason: null }]);
@@ -840,7 +840,7 @@ test('ticket 1083: a Work with every declared gate passed becomes Ready without 
   assert.deepEqual(prLabels(remote), []);
 });
 
-test('ticket 1083: a new verified content whose gates all passed takes the label off the PR, and the PR stays ready', async t => {
+test('a new verified content whose gates all passed takes the label off the PR, and the PR stays ready', async t => {
   const remote: Partial<Remote> = { pullRequests: { 7: observedPull() } };
   const h = await world(t, remote);
   await seedVerifiedGates(h, [{ id: 'test-ci', outcome: 'failed', reason: 'red' }]);
@@ -863,7 +863,7 @@ test('ticket 1083: a new verified content whose gates all passed takes the label
   ]);
 });
 
-test('ticket 1083: a label a person took off a ready PR comes back, and the PR never returns to draft', async t => {
+test('a label a person took off a ready PR comes back, and the PR never returns to draft', async t => {
   const remote: Partial<Remote> = { pullRequests: { 7: observedPull() } };
   const h = await world(t, remote);
   await seedVerifiedGates(h, [{ id: 'test-ci', outcome: 'failed', reason: 'red' }]);
@@ -885,7 +885,7 @@ test('ticket 1083: a label a person took off a ready PR comes back, and the PR n
   ]);
 });
 
-test('ticket 1083: a label write that did not conclude is tried again, and the PR is not marked ready before the label is in place', async t => {
+test('a label write that did not conclude is tried again, and the PR is not marked ready before the label is in place', async t => {
   const remote: Partial<Remote> = { pullRequests: { 7: observedPull() }, gateLabels: ['unknown-not-applied', 'applied'] };
   const h = await world(t, remote);
   await seedVerifiedGates(h, [{ id: 'test-ci', outcome: 'not-run', reason: 'no runner in the guest' }]);

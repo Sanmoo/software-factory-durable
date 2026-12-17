@@ -231,10 +231,8 @@ function gateLabelOf(input: {
 }): GateLabelState {
   const { publication, pull, verified, checks } = input;
   if (publication?.state !== 'published' || !pull || !verified) return { wanted: false, present: null };
-  const observed =
-    checks && checks.pullRequest.number === pull.number && checks.completeness.pullRequest === 'complete' && checks.pullRequest.labels !== null
-      ? checks.pullRequest.labels.includes(gateNotPassedLabel)
-      : null;
+  const labels = checks && checks.pullRequest.number === pull.number && checks.completeness.pullRequest === 'complete' ? checks.pullRequest.labels : null;
+  const observed = labels != null ? labels.includes(gateNotPassedLabel) : null;
   return { wanted: gateNotPassedLabelWanted(verified.gates), present: observed };
 }
 
