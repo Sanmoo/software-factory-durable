@@ -80,6 +80,7 @@ const table: Record<Exclude<BuilderActivationKind, 'working'>, (publication: boo
     base: 'edit',
     // MCP Profiles serve the Builder that does the work, never an activation that only preserves it.
     mcp: false,
+    // A Publication Execution serves the Ticket to none of its activations: it only publishes content already reviewed against it.
     ticket: !publication,
     budget: true,
     push: 'wip',
@@ -106,6 +107,7 @@ const table: Record<Exclude<BuilderActivationKind, 'working'>, (publication: boo
     base: 'edit',
     // MCP Profiles serve the Builder that does the work, never an activation that only publishes what it holds.
     mcp: false,
+    // A Publication Execution serves the Ticket to none of its activations: it only publishes content already reviewed against it.
     ticket: !publication,
     budget: true,
     push: 'correction',
@@ -114,13 +116,15 @@ const table: Record<Exclude<BuilderActivationKind, 'working'>, (publication: boo
     question: false,
     phaseId: 'builder-preservation',
   }),
-  // The same tools and push as the activation that published; a correction of the description neither hands off nor asks.
+  // The same tools and push as the activation that published, so it can only rewrite the description of the published head.
   descriptionCorrection: () => ({
     base: 'publish-only',
+    // MCP Profiles and the Ticket serve the Builder that does the work; the Host refuses both next to the Publication push.
     mcp: false,
     ticket: false,
     budget: true,
     push: 'publication',
+    // A correction of the description only rewrites it and ends the turn: it neither hands off nor asks.
     handoff: false,
     question: false,
     phaseId: 'builder-publication',
@@ -144,11 +148,10 @@ export const wipPush = (input: { branch: string; head: string; remote: string })
   remote: input.remote,
   wip: true as const,
 });
+/** The publication whose push an activation makes: the verified head, the Work branch and the remote tip its push leases. */
+export type PublicationTarget = { branch: string; head: string; expectedRemote: { state: 'present'; sha: string } | { state: 'absent' } };
 /** The one push of a Publication: the verified head, leased on the remote tip Control expects, and the Visual evidence ref when it is on. */
-export const publicationPush = (
-  publication: { branch: string; head: string; expectedRemote: { state: 'present'; sha: string } | { state: 'absent' } },
-  input: { remote: string; visualEvidenceWork: string | null },
-) => ({
+export const publicationPush = (publication: PublicationTarget, input: { remote: string; visualEvidenceWork: string | null }) => ({
   branch: publication.branch,
   head: publication.head,
   remote: input.remote,
