@@ -15,7 +15,7 @@
 ## Onde estão os fatos
 
 - Formatação: [.prettierrc.json](../../.prettierrc.json), com as exclusões de travessia em [.prettierignore](../../.prettierignore); o reformat inicial está em [.git-blame-ignore-revs](../../.git-blame-ignore-revs). Testes que afirmam a forma do código-fonte leem a fonte por [source-text.ts](../../test/architecture/source-text.ts), para que a formatação não mude o que afirmam.
-- Linter (conjunto `recommended` do typescript-eslint, a convenção de `_` para bindings mantidos de propósito e as regras de carregamento): [eslint.config.mjs](../../eslint.config.mjs).
+- Linter (conjunto `recommended` do typescript-eslint, a convenção de `_` para bindings mantidos de propósito, as regras de carregamento e, em `src/control/`, o catch e a função vazios sem comentário): [eslint.config.mjs](../../eslint.config.mjs).
 - Supressões do ESLint: cada `eslint-disable` é um achado tolerado e precisa de entrada aprovada em [lint-tolerated.json](../../scripts/test-runner/lint-tolerated.json); uma supressão nova é corrigida, não acrescentada à política.
 - Termos evitados: as linhas _Avoid_ do [GLOSSARY.md](../../GLOSSARY.md), lidas pelo [checker](../../scripts/test-runner/avoided-terms.ts).
 - Métricas estáticas de `src/`: complexidade até 10 por função, duplicação até 3% e nenhum ciclo, medidos pelo [checker](../../scripts/test-runner/static-metrics.ts), que, rodado sozinho, mostra o que falha e o valor a alcançar. As funções acima do limite na adoção estão em [static-metrics-tolerated.json](../../scripts/test-runner/static-metrics-tolerated.json), cada uma no seu valor: uma função nova fica até 10, uma tolerada não sobe, e uma que baixa baixa a sua entrada na mesma mudança.
