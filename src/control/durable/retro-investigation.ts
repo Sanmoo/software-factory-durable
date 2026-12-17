@@ -22,7 +22,14 @@ import {
   type RetroBudget,
 } from '../rules/retro.js';
 import { retroSessionRequest, retroWorkIndexText, type RetroIndexSession, type RetroWorkIndex } from '../rules/retro-index.js';
-import { retroMemoryIssuesText, retroMemoryLeftoversText, retroMemoryReportText, retroMemoryWorks, type RetroMemoryFacts } from '../rules/retro-memory.js';
+import {
+  retroMemoryIssues,
+  retroMemoryIssuesText,
+  retroMemoryLeftoversText,
+  retroMemoryReportText,
+  retroMemoryWorks,
+  type RetroMemoryFacts,
+} from '../rules/retro-memory.js';
 import { retrospectorActivation } from '../rules/retro-prompt.js';
 import { retroResultNotRecorded, validateRetroResult } from '../rules/retro-result.js';
 import { readWorks, type WorkRecord } from './work-record.js';
@@ -58,11 +65,10 @@ import type { Session } from './store.js';
 // The schedule, the installation's queue and each attempt of a Retro: a due repository enters the queue and the queue starts one Retro
 // at a time. The Retrospector is launched in its Investigation Environment with the index of each handed Work, the sessions of its
 // Executions, the memory of earlier Retros and the clone of the repository at the tip of its base, all read-only, and its result is
-// recorded through the completion
-// tool of its session. A result outside the format is refused with a resend request in the same session, within the Reviewers' limit;
-// once the limit is spent the attempt fails with the code. An attempt that fails for a transient reason gives way to the next until the
-// attempts or the investigation time run out; a failed or cancelled Retro leaves every Work of it eligible. One attempt runs at a time,
-// and the next one starts only after the environment confirms the stop of the previous one.
+// recorded through the completion tool of its session. A result outside the format is refused with a resend request in the same
+// session, within the Reviewers' limit; once the limit is spent the attempt fails with the code. An attempt that fails for a transient
+// reason gives way to the next until the attempts or the investigation time run out; a failed or cancelled Retro leaves every Work of
+// it eligible. One attempt runs at a time, and the next one starts only after the environment confirms the stop of the previous one.
 
 type Activation = Awaited<ReturnType<RetroPorts['retrospector']['activate']>>;
 type Opened = Extract<Awaited<ReturnType<RetroPorts['environment']['open']>>, { status: 'success' }>;
@@ -335,7 +341,7 @@ export function createRetroInvestigations(deps: {
       outputs: outputs(open.repository),
       commits,
       secretCandidates: conclusion.withheldSecrets,
-      memory: { works: retroMemoryWorks(memory), issues: memory.issues.map(issue => ({ number: issue.number, url: issue.url })) },
+      memory: { works: retroMemoryWorks(memory), issues: retroMemoryIssues(memory) },
     });
     return checked.valid
       ? { status: 'recorded' as const, result: { works: checked.works, candidates: checked.candidates, rejected: checked.rejected } }
