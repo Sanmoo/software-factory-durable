@@ -736,6 +736,38 @@ export const unpublishedBeforeStopStep = (head: string, reasons: readonly string
   `The verified commit ${head} was not published before its boot ended (${reasons.join(', ')}) and Control has not confirmed it on the Work branch on origin; ` +
   'the sandbox keeps no disk, so the commit survives only if it was pushed there. If a preservation gate or a later read of origin confirms it, the block lifts by itself ' +
   'and the ordinary discovery publishes it; otherwise the operator decides explicitly (a new Execution reproduces the work from the Ticket).';
+/** #1080: the first reason of a discovery that threw. It decides nothing, as an incomplete read: `DISCOVERY_FAILED:<CODE>`. */
+export const discoveryFailedPrefix = 'DISCOVERY_FAILED:';
+/** The code of a failure without one of its own (a defect of the Factory, such as a `TypeError`). */
+const uncodedDiscoveryFailure = 'PUBLICATION_DISCOVERY_FAILED';
+/** The bound of the detail a failure's message carries after its code. */
+const discoveryFailureDetailLimit = 200;
+/**
+ * The reasons of a discovery that threw: `DISCOVERY_FAILED:<CODE>` and, when the message is `CODE: detail`, the bounded detail; a failure
+ * without a code gets the generic code and the class of the error, so that a defect of the Factory shows too.
+ */
+export function discoveryFailureReasons(error: unknown): string[] {
+  const coded = error instanceof Error ? /^([A-Z_]{1,64})(?:: ([\s\S]*))?$/.exec(error.message) : null;
+  if (coded) {
+    const detail = (coded[2] ?? '').trim().slice(0, discoveryFailureDetailLimit);
+    return [`${discoveryFailedPrefix}${coded[1]}`, ...(detail ? [detail] : [])];
+  }
+  const kind = error instanceof Error ? error.constructor.name || error.name : typeof error;
+  return [`${discoveryFailedPrefix}${uncodedDiscoveryFailure}`, kind];
+}
+/**
+ * The operator's next step of an incomplete discovery: for a failure, one text for every code (the code, the spaced retries, what a code
+ * that persists means); for an incomplete read, the safe read retried on a later cycle.
+ */
+export function incompleteDiscoveryStep(reasons: readonly string[]): string {
+  const first = reasons[0];
+  if (!first?.startsWith(discoveryFailedPrefix))
+    return 'The discovery read was incomplete: nothing is concluded or repeated; the safe read is retried on a later cycle.';
+  return (
+    `The discovery failed with ${first.slice(discoveryFailedPrefix.length)}: nothing is decided. The Factory tries the discovery again, more and ` +
+    'more spaced while the same failure repeats; a code that persists is a storage failure or a defect of the Factory: check the controller logs and report it.'
+  );
+}
 /**
  * Ticket 61: whether an operator may ask for a re-evaluation of the blocked publication: blocked ONLY by re-evaluable reasons, after an
  * attempt of the verified head, with the request's refs snapshot (the window the rule is re-applied to). A6 (`liveBasis`): or a recoverable

@@ -107,7 +107,7 @@ A branch própria de um Work e o PR próprio dele no repositório.
 _Avoid_: entrega, que é o merge (Delivered)
 
 **Discovery** (Descoberta):
-Leitura que a fábrica faz da Publication de um Work no repositório, com a decisão do próximo passo dela.
+Leitura que a fábrica faz da Publication de um Work no repositório, com a decisão do próximo passo dela. Uma Discovery que não consegue ler ou que falha fica incompleta: não decide nada, fica no history do Work e é tentada de novo, cada vez mais espaçada enquanto o resultado se repete.
 _Avoid_: reconciliação
 
 **Visual evidence** (Evidência visual):

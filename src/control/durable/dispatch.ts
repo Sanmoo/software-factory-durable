@@ -182,7 +182,8 @@ export function createDispatcher(deps: {
     for (const listed of listing) {
       if (ownerStop.signal.aborted || reads >= discoveriesPerTick) return;
       if (handles.has(listed.work_id)) continue;
-      // One Work's failure is recorded and never stops the others (review LOW).
+      // One Work's failure never stops the others (review LOW). A discovery's failure ends as an incomplete discovery, recorded in the Work
+      // and spaced as any other result (#1080); only the supervision of a Stacked Work is still observed here.
       try {
         reads += await stackedWorkDesk.supervise(listed, listing);
         if (await discoverOne(listed, listing)) reads++;

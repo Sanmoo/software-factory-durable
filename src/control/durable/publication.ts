@@ -14,6 +14,7 @@ import {
 import {
   descriptionCheck,
   descriptionVisualEvidenceOf,
+  incompleteDiscoveryStep,
   type DescriptionTicket,
   guestEffectOutOfScope,
   publicationAttempted,
@@ -772,7 +773,8 @@ export async function recordDiscovery(
           'or unlink it from Development); the discovery re-reads it on later cycles.';
         if (!repeated) history(work, 'publication-discovery-incomplete', input.executionId, decision.reasons.join(','));
       } else {
-        publication.nextStep = 'The discovery read was incomplete: nothing is concluded or repeated; the safe read is retried on a later cycle.';
+        // #1080: a discovery that threw ends here too, with the code of its failure in the next step.
+        publication.nextStep = incompleteDiscoveryStep(decision.reasons);
         if (!repeated) history(work, 'publication-discovery-incomplete', input.executionId, decision.reasons.join(','));
       }
       return copy(publication);
