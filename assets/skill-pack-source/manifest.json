@@ -315,7 +315,7 @@
     },
     {
       "path": "skills/triage/AGENT-BRIEF.md",
-      "sha256": "5a33a2a33027358cbe13f91f0ad7b36a2693a3563e600ef5f3d86e19a52b0a8f",
+      "sha256": "7de67ec7c9d50a797b9b7bc5298cefb51cf2cd56297f95bea37740a71c9f30da",
       "origin": {
         "package": "mattpocock-skills",
         "version": "1.3.1",
@@ -328,7 +328,7 @@
     },
     {
       "path": "skills/triage/SKILL.md",
-      "sha256": "624720578b7c21c71fdf728a7f5b9e131bd79cbc88e5877412db6c50e3fbb5df",
+      "sha256": "0f90732de4230d7b73ed43ee90df734e882a3d9487fa054fee19e75b7a9efb97",
       "origin": {
         "package": "mattpocock-skills",
         "version": "1.3.1",

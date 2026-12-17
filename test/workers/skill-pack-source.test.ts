@@ -517,6 +517,46 @@ test('the Triager investigates by reading, ties the defect to the report, and ta
   assert.ok(!skill.includes('or when in doubt, transcribe'), 'doubt is no reason to transcribe a source in reach');
 });
 
+test('the Triager makes the motivating case of a bug part of the brief, asks for its state out of reach and leaves cost to a person', async () => {
+  const skill = await text('skills/triage/SKILL.md');
+  const brief = await text('skills/triage/AGENT-BRIEF.md');
+  assertRules(skill, [
+    '**A motivating case.**',
+    'A Ticket of category `bug` may cite as the origin of its report a **motivating case**: a real, concrete case',
+    'in the Factory, a Work, a pull request or a Question; in another product, an order, a request or a record',
+    'Resolving the motivating case is part of the work',
+    'the Verdict names it, and the acceptance criteria of the brief include',
+    'the path that resolves the case once the correction is installed',
+    'automatic (a re-evaluation, a migration) or an act of the Operator or of the Developer, new or already existing',
+    '(answering the Question, `factory resume`), and who performs that act',
+    'a test that starts from the recorded state of the case, without sensitive data, and shows that with the correction the case leaves the wrong state by that path',
+    'when the path is not automatic, that the pull request states the act to perform after the installation',
+    'the brief asks for the path and its proof, not for the resolution in production',
+    'It does not apply to an enhancement, nor to a vague symptom without a concrete case',
+    'You never read the state of an Installation and never invent it',
+    'When the recorded state of the motivating case is neither in the Ticket nor in a source the Builder reaches, the outcome is `needs-info`',
+    'or the explicit decision not to resolve the case',
+    'an excerpt of `factory history`',
+    'only on a verifiable fact (the case was already resolved, the Work was cancelled, its state was lost), and the brief cites the evidence',
+    'Leaving it out for cost or convenience is a decision for a person: conclude `needs-info`',
+    "the test from the recorded state stays required whenever that state is in the Builder's reach",
+    'For a bug with a motivating case, its brief keeps the criteria of the motivating case',
+  ]);
+  assertRules(brief, [
+    'For a bug with a motivating case (the real, concrete case the Ticket cites as the origin of its report), they also include',
+    'the path that resolves the case once the correction is installed and who performs its act',
+    'a test that starts from the recorded state of the case, without sensitive data',
+    'when the path is not automatic, that the pull request states the act to perform after the installation',
+    '"Out of scope" cites the verifiable fact that dispenses with it',
+    'the criteria of the motivating case stay',
+    '## A good brief of a bug with a motivating case',
+    'A test starts from the recorded state of order 4821 that the Ticket carries, without customer data',
+    'The pull request states the act to perform after the installation',
+  ]);
+  // Resolving the motivating case is not a Recovery, a Repair or a Correction of the glossary.
+  for (const body of [skill, brief]) assert.doesNotMatch(body, /[Rr]ecover|\b(Repair|Correction)\b/);
+});
+
 test('the Retrospector activation prompt is a template of the pack that takes only what the Control injects', async () => {
   const pack = await loadSkillPack(directory, current);
   const template = pack.prompts.find(prompt => prompt.name === 'retro')!.content;
