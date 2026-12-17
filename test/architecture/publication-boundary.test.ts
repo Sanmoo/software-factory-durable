@@ -69,8 +69,8 @@ test('AC1/AC5: no controller push/PR-creation path, no Git/gh wrapper or shell p
   // The CodeRepository contract stays read-only for the implementation publication.
   const repository = files.find(item => item.path === 'src/code-repository/index.ts')!.text;
   const contract = /export interface CodeRepository \{([\s\S]*?)\n\}/.exec(repository)![1]!;
-  // Ticket 15 adds Q4B `readPullRequest`, a GET-only read under the reduced `checks-read` grant (no write permission).
-  // Ticket 16 adds Q4B `setDraft`: the draft/ready flag only, a controller effect decided by Control's readiness evaluation.
+  // `readPullRequest` is a GET-only read under the reduced `checks-read` grant (no write permission).
+  // `setDraft` changes the draft/ready flag only, a controller effect decided by Control's readiness evaluation.
   // The declared-gate warning label of the own PR adds `setGateLabel` under its own reduced grant.
   assert.deepEqual(
     [...contract.matchAll(/^\s+(\w+)\(/gm)].map(match => match[1]),
