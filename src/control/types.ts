@@ -2095,6 +2095,8 @@ export type ChecksEvaluation = {
     state: 'open' | 'closed' | null;
     merged: boolean | null;
     draft: boolean | null;
+    /** Names of the labels on the pull request, from the PR read; null when the PR was not read. */
+    labels: string[] | null;
   };
   /**
    * Whether some merge method the repository accepts can integrate the pull request, decided by that method's own mergeability fact:
@@ -2158,6 +2160,22 @@ export type ReadinessBasis = {
   checksOutcome: ChecksEvaluation['outcome'] | null;
   draft: boolean | null;
 };
+/** The warning label the declared gates of the verified content demand, and the label observed on the own PR. */
+export type GateLabelState = {
+  /** The rule on the verified published content: at least one declared gate has an outcome other than `passed`. */
+  wanted: boolean;
+  /** Whether the own PR carries the warning label, from the complete PR read; null when not observed. */
+  present: boolean | null;
+};
+/** One write of the warning label (put or take) attempted to make the PR match the verified content. Putting and taking a label are
+ * idempotent, so an outcome that did not land, or is unknown, is tried again on the next evaluation. */
+export type GateLabelWriteAttempt = {
+  at: string;
+  action: 'add' | 'remove';
+  outcome: 'applied' | 'known-failure' | 'unknown';
+  code: string | null;
+  revocation: string;
+};
 /** `recheck`: computed from the fresh complete read taken immediately before a conversion; `recorded`: from the latest recorded explanation. */
 export type ReadinessEvaluation = {
   at: string;
@@ -2166,6 +2184,9 @@ export type ReadinessEvaluation = {
   reasons: ReadinessReason[];
   basis: ReadinessBasis;
   notes: string[];
+  /** The warning label of the verified published content and the label observed on the own PR; absent when the PR is not published (and on
+   * evaluations recorded before it). */
+  gateLabel?: GateLabelState;
 };
 /**
  * One draft/ready conversion, a Factory (controller) effect: intent committed BEFORE the remote mutation, the attempt outside any commit, an
@@ -2225,6 +2246,9 @@ export type ReadinessView = {
   effect: ReadinessEffect | null;
   /** Earlier settled conversions, oldest first (bounded). */
   effects: ReadinessEffect[];
+  /** The last write of the warning label `factory:gate-not-passed` on the own PR (put or take); null when none was written, absent on Works
+   * recorded before it. */
+  gateLabelAttempt?: GateLabelWriteAttempt | null;
   /** Presentation of the separate stages (spec §3.3): never merged into one status. */
   stages: { internal: 'ready' | 'not-ready' | 'unknown'; flag: 'draft' | 'ready' | 'unknown'; humanReview: 'human-stage'; delivery: 'not-delivered' };
   nextStep: string;
@@ -2630,7 +2654,15 @@ export type WorkView = {
     | { at: string; event: 'ticket-presentation-changed'; origin: 'jira-polling' | 'controller-dispatch'; detail: string }
     | {
         at: string;
-        event: 'readiness-evaluated' | 'readiness-intended' | 'readiness-attempted' | 'readiness-confirmed' | 'readiness-not-applied' | 'readiness-human-flag';
+        event:
+          | 'readiness-evaluated'
+          | 'readiness-intended'
+          | 'readiness-attempted'
+          | 'readiness-confirmed'
+          | 'readiness-not-applied'
+          | 'readiness-human-flag'
+          /* one write of the declared-gate warning label on the own PR (put or take) */
+          | 'readiness-gate-label';
         origin: 'controller-readiness';
         detail: string;
       }

@@ -171,6 +171,13 @@ export type PullRequestReopen =
   | { kind: 'applied'; observedAt: string; revocation: string }
   | { kind: 'known-failure' | 'unknown'; observedAt: string; code: string; waitSeconds?: number; nextStep: string; revocation: string };
 
+/** Outcome of ONE write of the declared-gate warning label on the Work's own pull request. `applied`: GitHub's answer, or
+ * the label was already absent on removal (both directions are idempotent); `known-failure`: certainly not applied; `unknown`: may have
+ * been applied, retried on the next readiness evaluation because putting and taking a label are idempotent. */
+export type GateLabelWrite =
+  | { kind: 'applied'; observedAt: string; present: boolean; revocation: string }
+  | { kind: 'known-failure' | 'unknown'; observedAt: string; code: string; waitSeconds?: number; nextStep: string; revocation: string };
+
 /** Whether GitHub offers native stacked pull requests in the repository, or why that was not observed. */
 export type StackSupportObservation =
   | { kind: 'supported'; observedAt: string }
@@ -204,6 +211,9 @@ export interface CodeRepository {
   /** Q4B `setDraft(pr, draft, effect)` (ticket 16): one draft/ready conversion of a known own PR, correlated by the effect identity. The
    * decision and its evidence belong to Control; a remote flag never stands in for internal readiness. Never review, approval or merge. */
   setDraft(pr: { repo: GitHubScope; number: number; nodeId: string }, draft: boolean, effect: { effectId: string }): Promise<DraftConversion>;
+  /** Put or take the declared-gate warning label on a known own PR, under its own single-use grant. The decision
+   * belongs to Control (the declared gates of the verified content); both writes are idempotent. */
+  setGateLabel(pr: { repo: GitHubScope; number: number }, label: string, present: boolean): Promise<GateLabelWrite>;
   /** Narrow delivery read (GETs under `delivery-read`) of a KNOWN own pull request: merged_at/merge/closure/head/base facts, and the
    * merge commit with where it came from (a merged pull request no longer sends it, so its issue's last `merged` event does).
    * Distinct from `readPullRequest` (checks/readiness facts, no merged_at); not a delivery decision. */
@@ -474,6 +484,18 @@ export function createCodeRepository(options: { github: GitHubAccess }): CodeRep
         const value = written.value as { draft: boolean; headSha: string };
         return { kind: 'applied', observedAt: written.observedAt, draft: value.draft, headSha: value.headSha, revocation: written.revocation };
       }
+      return {
+        kind: written.outcome,
+        observedAt: written.observedAt,
+        code: written.code,
+        ...(written.waitSeconds !== undefined ? { waitSeconds: written.waitSeconds } : {}),
+        nextStep: written.nextStep,
+        revocation: written.revocation,
+      };
+    },
+    async setGateLabel(pr, label, present) {
+      const written = await options.github.setGateLabel(pr.repo, { number: pr.number }, label, present);
+      if (written.ok) return { kind: 'applied', observedAt: written.observedAt, present, revocation: written.revocation };
       return {
         kind: written.outcome,
         observedAt: written.observedAt,

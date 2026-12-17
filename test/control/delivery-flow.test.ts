@@ -341,6 +341,9 @@ test("one Work's failure never stops the cycle; a failing read of the Works neve
     setDraft() {
       throw new Error('x');
     },
+    setGateLabel() {
+      throw new Error('x');
+    },
     async readOwnMerge(ref) {
       read.push(byPr(ref.number));
       // Work 1: a malformed adapter answer makes its own decision throw (unexpected failure of ONE Work).

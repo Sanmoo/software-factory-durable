@@ -6,12 +6,25 @@ import type {
   ConfiguredRepository,
   ControlInput,
   ControlReceipt,
+  GateLabelWriteAttempt,
   ReadinessEffect,
   ReadinessEvaluation,
   ReadinessView,
 } from '../types.js';
 import { evaluateChecks, type ChecksObservation } from '../rules/checks.js';
-import { evaluateReadiness, internalReadiness, isHumanReady, readinessAction, readinessFingerprint, readinessNextStep, sameBasis } from '../rules/readiness.js';
+import {
+  conversionToApply,
+  evaluateReadiness,
+  gateLabelWrite,
+  internalReadiness,
+  isHumanReady,
+  readinessAction,
+  readinessFingerprint,
+  readinessNextStep,
+  readinessRecheck,
+  sameBasis,
+} from '../rules/readiness.js';
+import { gateNotPassedLabel } from '../../contracts/index.js';
 import { checksTarget, recordChecks, type ChecksTarget } from './checks.js';
 import { evaluateWorkDependencies } from './polling.js';
 import type { TicketAccessOf } from './ticket-access.js';
@@ -95,6 +108,7 @@ export async function recordReadiness(
           authorization: null,
           effect: null,
           effects: [],
+          gateLabelAttempt: null,
           stages: { internal: 'unknown', flag: 'unknown', humanReview: 'human-stage', delivery: 'not-delivered' },
           nextStep: '',
         };
@@ -271,6 +285,55 @@ export async function settleConversion(
     );
     present(view, effect.state === 'not-applied' ? ['CONVERSION_NOT_APPLIED_AUTHORIZATION_REQUIRED'] : []);
     return copy(effect);
+  });
+}
+
+/** Records one write of the warning label `factory:gate-not-passed` on the own PR (put or take). Putting and taking a label are idempotent:
+ * when the label observed still does not match the declared gates of the verified content, the next evaluation writes it again. */
+export async function recordGateLabelAttempt(
+  session: Session,
+  work_id: string,
+  target: Pick<ChecksTarget, 'nodeId'>,
+  attempt: GateLabelWriteAttempt,
+): Promise<'recorded' | 'stale'> {
+  return onWork(session, work_id, target.nodeId, work => {
+    const view = work.readiness;
+    if (!view) return 'stale' as const;
+    view.gateLabelAttempt = attempt;
+    history(
+      work,
+      'readiness-gate-label',
+      attempt.at,
+      `${attempt.action}:${attempt.outcome}${attempt.code ? `:${attempt.code}` : ''}:revocation=${attempt.revocation}`,
+    );
+    return 'recorded' as const;
+  });
+}
+
+/**
+ * Writes the warning label the declared gates of the verified content ask for (put or take), under its own single-use grant, and records the
+ * attempt. Putting and taking a label are idempotent: an outcome that did not land, or is unknown, is retried on the next
+ * evaluation. `stale` when the Work can no longer take the attempt.
+ */
+async function writeDeclaredGateLabel(
+  deps: Pick<ReadinessDeskOptions, 'session' | 'access'>,
+  configured: ConfiguredRepository,
+  work_id: string,
+  target: Pick<ChecksTarget, 'nodeId' | 'number'>,
+  action: 'add' | 'remove',
+): Promise<'recorded' | 'stale'> {
+  const written = await deps.access.repository.setGateLabel({ repo: configured, number: target.number }, gateNotPassedLabel, action === 'add').catch(() => ({
+    kind: 'unknown' as const,
+    code: 'GATE_LABEL_WRITE_FAILED',
+    nextStep: 'The label write did not conclude: the next evaluation reads the pull request and writes it again.',
+    revocation: 'unknown',
+  }));
+  return recordGateLabelAttempt(deps.session, work_id, target, {
+    at: new Date().toISOString(),
+    action,
+    outcome: written.kind,
+    code: written.kind === 'applied' ? null : written.code,
+    revocation: written.revocation,
   });
 }
 
@@ -457,7 +520,10 @@ export function createReadinessDesk(deps: ReadinessDeskOptions) {
         const view = await recordReadiness(deps.session, work.work_id, target, recorded, observed);
         if (view === 'stale') continue;
         const action = readinessAction({ evaluation: recorded, view, observed });
-        const recheck = action.action !== 'none' || (recorded.decision === 'ready' && view.internal !== 'ready');
+        // A label that does not match the declared gates of the verified content is written on this evaluation, even when no draft/ready
+        // conversion applies.
+        const labelAction = gateLabelWrite(recorded);
+        const recheck = readinessRecheck(recorded, view, action);
         if (!recheck || (due.get(work.work_id) ?? Number.NEGATIVE_INFINITY) > now) continue;
         remote++;
         due.set(work.work_id, now + minIntervalMs);
@@ -471,6 +537,11 @@ export function createReadinessDesk(deps: ReadinessDeskOptions) {
         } catch {
           dependenciesRead = false;
         }
+        if (signal.aborted) return;
+        // The warning label goes on (or comes off) BEFORE the fresh read that the conversion recheck uses: the PR is never marked ready
+        // while the label observed does not match the declared gates. An outcome that did not land, or is unknown, is written again on the
+        // next evaluation (the write is idempotent).
+        if (labelAction && (await writeDeclaredGateLabel(deps, configured, work.work_id, target, labelAction)) === 'stale') continue;
         const checks = await read();
         if (signal.aborted) return;
         const reread = await deps.readWorks();
@@ -490,11 +561,12 @@ export function createReadinessDesk(deps: ReadinessDeskOptions) {
         // A change between the evaluation and the recheck invalidates it: recalculated on a later pass, nothing converted now.
         if (current === 'stale' || !sameBasis(recorded.basis, rechecked.basis)) continue;
         const decided = readinessAction({ evaluation: rechecked, view: current, observed: after });
-        if (decided.action === 'none' || decided.action !== action.action) continue;
+        const conversion = conversionToApply({ planned: action, decided, labelWrite: labelAction });
+        if (!conversion) continue;
         // 7. Intent → mutation outside the commit → attempt → independent observation → durable confirmation.
         const effect = await intendConversion(deps.session, work.work_id, target, {
           evaluation: rechecked,
-          action: decided.action,
+          action: conversion,
           authorization: decided.authorization,
         });
         // Aborted after the intent: nothing is sent (the discovery then settles it as never sent).
@@ -504,7 +576,7 @@ export function createReadinessDesk(deps: ReadinessDeskOptions) {
         try {
           const result = await deps.access.repository.setDraft(
             { repo: configured, number: target.number, nodeId: target.nodeId },
-            decided.action === 'convert-to-draft',
+            conversion === 'convert-to-draft',
             { effectId: effect.effectId },
           );
           attempt = conversionAttempt(result);

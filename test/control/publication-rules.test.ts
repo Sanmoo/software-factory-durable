@@ -6,6 +6,7 @@ import {
   classifyCandidate,
   decideDiscovery,
   descriptionCheck,
+  gateNotPassedLabelWanted,
   guestEffectOutOfScope,
   publicationAttempted,
   publicationFindingLimit,
@@ -25,7 +26,7 @@ import {
   descriptionVisualEvidenceOf,
 } from '../../src/control/rules/publication.js';
 import type { ExecutionView, PublicationView, VerificationReviewerNote, VerificationTreatment } from '../../src/control/types.js';
-import { visualEvidenceCommand } from '../../src/contracts/index.js';
+import { gateNotPassedLabel, visualEvidenceCommand } from '../../src/contracts/index.js';
 
 // Rule level (R): pure publication decisions of ticket 14 (spec §9.1). No I/O; the verification is ticket 13's record, consumed as data.
 const workId = '0b9c6a52-3d3e-4c8f-9a51-000000000001';
@@ -1705,6 +1706,30 @@ test('the request lists the gates declared failed or not run, with the reason th
       ),
       'no failed or not-run gate, no section',
     );
+});
+
+test('the declared-gate warning label follows the verified declaration: any gate not passed wants it, all passed or none does not', () => {
+  assert.equal(gateNotPassedLabel, 'factory:gate-not-passed');
+  assert.equal(gateNotPassedLabelWanted([{ id: 'test-ci', outcome: 'failed', reason: 'the release family fails' }]), true, 'failed');
+  assert.equal(gateNotPassedLabelWanted([{ id: 'test-ci', outcome: 'not-run', reason: 'no runner in the guest' }]), true, 'not run');
+  assert.equal(
+    gateNotPassedLabelWanted([
+      { id: 'test-fast', outcome: 'passed', reason: null },
+      { id: 'test-ci', outcome: 'passed', reason: null },
+    ]),
+    false,
+    'all passed',
+  );
+  assert.equal(gateNotPassedLabelWanted([]), false, 'no gate declared: no label (a gate never declared has no effect)');
+  assert.equal(gateNotPassedLabelWanted(undefined), false, 'a verification without a gate list: no label');
+  assert.equal(
+    gateNotPassedLabelWanted([
+      { id: 'test-fast', outcome: 'passed', reason: null },
+      { id: 'test-ci', outcome: 'not-run', reason: 'no runner in the guest' },
+    ]),
+    true,
+    'a mixture wants the label',
+  );
 });
 
 test('the declared-gate list keeps its own bound, quotes its texts as data and never becomes a line of the request', () => {

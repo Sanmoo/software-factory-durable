@@ -2,17 +2,22 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { evaluateChecks } from '../../src/control/rules/checks.js';
 import {
+  conversionToApply,
   evaluateReadiness,
+  gateLabelDiffers,
+  gateLabelWrite,
   isHumanReady,
   internalReadiness,
   readinessAction,
   readinessFingerprint,
   readinessNextStep,
+  readinessRecheck,
   requirementsIdentity,
   sameBasis,
   withoutOwnQuestions,
   type ReadinessFacts,
 } from '../../src/control/rules/readiness.js';
+import { gateNotPassedLabel } from '../../src/contracts/index.js';
 import type { ChecksEvaluation, ExecutionView, ReadinessEvaluation, ReadinessReason, ReadinessView } from '../../src/control/types.js';
 import { basisExecution, head, observedPull, readinessFacts, readyPublication } from './readiness-fixtures.js';
 
@@ -772,4 +777,60 @@ test('a confirmed merge block names the other confirmed reasons, at most eight, 
   assert.match(step('ready', [merge]), /^Ready for human review/);
   assert.match(step('unknown', [reason('merge', 'uncertain', 'MERGE_BLOCKED_RULE')]), /^Readiness is not confirmed/);
   assert.match(step('not-ready', [reason('merge', 'confirmed', 'X_MERGE_BLOCKED_RULE')]), /: unknown \(X_MERGE_BLOCKED_RULE\)\./);
+});
+
+test('a declared gate not passed blocks mark-ready until the observed label matches, and a label divergence never returns the PR to draft', () => {
+  const publicationWith = (gates: { id: string; outcome: string; reason: string | null }[]) => ({
+    ...readyPublication(workId),
+    verified: { ...readyPublication(workId).verified!, gates },
+  });
+  const failed = publicationWith([{ id: 'test-ci', outcome: 'failed', reason: 'red' }]);
+  const passed = publicationWith([{ id: 'test-ci', outcome: 'passed', reason: null }]);
+  const missing = evaluate({ facts: { publication: failed }, checks: checksOf({ labels: [] }) });
+  assert.deepEqual(missing.gateLabel, { wanted: true, present: false });
+  assert.equal(missing.decision, 'ready', 'the label is no readiness reason: the existing evidence stays ready');
+  assert.equal(gateLabelDiffers(missing), true);
+  assert.equal(gateLabelWrite(missing), 'add');
+  assert.equal(readinessRecheck(missing, { ...view(), internal: 'ready' }, readinessAction({ evaluation: missing, view: view(), observed: 'draft' })), true);
+  assert.deepEqual(readinessAction({ evaluation: missing, view: view(), observed: 'draft' }), {
+    action: 'none',
+    blocked: ['DECLARED_GATE_LABEL_PENDING'],
+    notes: [],
+    authorization: null,
+  });
+  assert.match(readinessNextStep({ ...view(), internal: 'ready', effect: null, latest: missing }, ['DECLARED_GATE_LABEL_PENDING']), /factory:gate-not-passed/);
+  const labelled = evaluate({ facts: { publication: failed }, checks: checksOf({ labels: [gateNotPassedLabel] }) });
+  assert.deepEqual(labelled.gateLabel, { wanted: true, present: true });
+  assert.equal(gateLabelDiffers(labelled), false);
+  assert.equal(gateLabelWrite(labelled), null);
+  assert.equal(readinessAction({ evaluation: labelled, view: view(), observed: 'draft' }).action, 'mark-ready');
+  // The all-passed verified content takes the label off, and a label divergence never converts a ready PR back to draft.
+  const stale = evaluate({ facts: { publication: passed }, checks: checksOf({ labels: [gateNotPassedLabel] }) });
+  assert.deepEqual(stale.gateLabel, { wanted: false, present: true });
+  assert.equal(gateLabelWrite(stale), 'remove');
+  const ready = view({ flag: { factory: 'ready', origin: 'readiness-effect', at, observed: 'ready', observedAt: at } });
+  const action = readinessAction({ evaluation: stale, view: ready, observed: 'ready' });
+  assert.deepEqual([action.action, action.blocked], ['none', []], 'never convert-to-draft for the label: the PR stays ready');
+  assert.equal(readinessRecheck(stale, { ...view(), internal: 'ready' }, action), true, 'the label removal is rechecked');
+  const clean = evaluate({ facts: { publication: passed }, checks: checksOf({ labels: [] }) });
+  assert.equal(readinessAction({ evaluation: clean, view: view(), observed: 'draft' }).action, 'mark-ready');
+  const none = evaluate({ facts: { publication: readyPublication(workId) }, checks: checksOf({ labels: [] }) });
+  assert.deepEqual(none.gateLabel, { wanted: false, present: false }, 'no gate declared: no label');
+  // An unread PR has no observed label: nothing is written and nothing is confirmed different.
+  const unread = evaluate({ checks: null, facts: { publication: failed } });
+  assert.deepEqual(unread.gateLabel, { wanted: true, present: null });
+  assert.equal(gateLabelDiffers(unread), false);
+  assert.equal(gateLabelWrite(unread), null);
+  // The planned conversion only becomes mark-ready when this pass wrote the label the PR was waiting for.
+  const plannedBlocked = { action: 'none' as const, blocked: ['DECLARED_GATE_LABEL_PENDING'] };
+  assert.equal(conversionToApply({ planned: plannedBlocked, decided: { action: 'mark-ready' }, labelWrite: 'add' }), 'mark-ready');
+  assert.equal(conversionToApply({ planned: plannedBlocked, decided: { action: 'mark-ready' }, labelWrite: null }), null);
+  assert.equal(conversionToApply({ planned: plannedBlocked, decided: { action: 'mark-ready' }, labelWrite: 'remove' }), 'mark-ready');
+  assert.equal(conversionToApply({ planned: { action: 'mark-ready', blocked: [] }, decided: { action: 'none' }, labelWrite: 'add' }), null);
+  assert.equal(conversionToApply({ planned: { action: 'mark-ready', blocked: [] }, decided: { action: 'mark-ready' }, labelWrite: null }), 'mark-ready');
+  assert.equal(
+    conversionToApply({ planned: { action: 'convert-to-draft', blocked: [] }, decided: { action: 'mark-ready' }, labelWrite: 'add' }),
+    null,
+    'a label write never explains a different planned conversion',
+  );
 });

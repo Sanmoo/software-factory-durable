@@ -1,7 +1,9 @@
 # 0026. A fábrica confia nas validações que o Builder declara
 
-Status: aceita (ticket #794, 2026-12-12). Substitui a parte de "prova de execução" da verificação do fim da Execution (ticket 13) e
-completa a decisão do ticket 636 sobre validações não declaradas.
+Status: aceita (ticket #794, 2026-12-12). Emendada pela [0029](0029-a-declared-gate-that-did-not-pass-gains-a-label-on-the-pr.md): uma
+Validação declarada `failed` ou `not-run` continua sem impedir a publicação nem a prontidão, e agora põe o rótulo `factory:gate-not-passed`
+no PR. Substitui a parte de "prova de execução" da verificação do fim da Execution (ticket 13) e completa a decisão do ticket 636 sobre
+validações não declaradas.
 
 ## Contexto
 

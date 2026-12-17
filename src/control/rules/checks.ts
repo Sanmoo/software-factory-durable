@@ -106,6 +106,8 @@ export type ChecksObservation =
         mergeableState: string | null;
         rebaseable: boolean | null;
         author: { id: number; login: string; type: string };
+        /** Names of the labels on the PR, from the PR read itself. */
+        labels: string[];
       };
       baseTip: Known<string>;
       classic: Known<Classic>;
@@ -413,6 +415,7 @@ export function evaluateChecks(input: { at: string; expect: ChecksExpectation; o
         state: null,
         merged: null,
         draft: null,
+        labels: null,
       },
       conflict: 'unknown',
       conflictEvidence: null,
@@ -455,6 +458,7 @@ export function evaluateChecks(input: { at: string; expect: ChecksExpectation; o
     state: pull.state,
     merged: pull.merged,
     draft: pull.draft,
+    labels: pull.labels,
   };
   const reads: ChecksEvaluation['completeness'] = {
     pullRequest: 'complete',

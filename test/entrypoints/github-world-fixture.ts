@@ -62,6 +62,8 @@ export type WorldPull = {
   reviewComments?: object[];
   /** the pull request's timeline events served at /issues/{n}/timeline (paginated). */
   timeline?: object[];
+  /** Labels of the pull request (`labels` of the pull payload; absent = none). */
+  labels?: { id: number; name: string }[];
 };
 /** Issue comment as GitHub REST returns it (html_url/performed_via_github_app computed by the fixture when absent). */
 export type WorldComment = {
@@ -105,6 +107,8 @@ export type World = {
   issueFaults?: { status: number; created: boolean }[];
   /** The label and closing writes answer with this status; `applied` decides whether the change happened anyway. */
   triageFault?: { status: number; applied: boolean };
+  /** The pull request label write answers with this status; `applied` decides whether the label changed anyway. */
+  gateLabelFault?: { status: number; applied: boolean };
   /** Status of DELETE /installation/token (default 204). */
   revokeFault?: number;
   pulls: WorldPull[];
@@ -379,7 +383,10 @@ exit "\${response%%"
   }
   // The writes of a Triage publication (a label added or removed by relative operation, the closing of an issue).
   const stackWrite = method === 'POST' && /^\\/stacks(\\/\\d+\\/(add|unstack))?$/.test(rest);
-  const triageWrite = (method === 'POST' && /^\\/issues\\/\\d+\\/labels$/.test(rest)) || (method === 'DELETE' && /^\\/issues\\/\\d+\\/labels\\/[^/]+$/.test(rest)) || (method === 'PATCH' && /^\\/issues\\/\\d+$/.test(rest));
+  const labelWrite = (method === 'POST' && /^\\/issues\\/\\d+\\/labels$/.test(rest)) || (method === 'DELETE' && /^\\/issues\\/\\d+\\/labels\\/[^/]+$/.test(rest));
+  const triageWrite = labelWrite || (method === 'PATCH' && /^\\/issues\\/\\d+$/.test(rest));
+  // A pull request is an issue too; its labels are written under a pull_requests:write grant, not an issues:write one.
+  const pullLabelWrite = labelWrite && world.pulls.some(p => p.number === Number(rest.split('/')[2]));
   const retroWrite = (method === 'POST' && rest === '/issues') || (method === 'POST' && rest === '/labels');
   const issuesOf = r => world.issues.filter(i => (i.repository ?? 'acme/project').toLowerCase() === r.name.toLowerCase());
   const repoLabels = () => (world.labels ?? ${JSON.stringify(defaultRepoLabels)});
@@ -392,7 +399,7 @@ exit "\${response%%"
     ...(given === null ? {} : { issue_dependencies_summary: given === undefined ? summary : given }) };
   };
   // A pull request as GitHub's listing and its read by number show it.
-  const listedPull = p => ({ draft: false, ...p, head: { sha: 'c'.repeat(40), ...p.head }, html_url: 'https://github.com/acme/project/pull/' + p.number,
+  const listedPull = p => ({ draft: false, labels: [], ...p, head: { sha: 'c'.repeat(40), ...p.head }, html_url: 'https://github.com/acme/project/pull/' + p.number,
     base: { ref: p.base?.ref ?? 'main', repo: { id: 3 } } });
   // A cursor listing (as GitHub pages the push activity) keeps page=1 and moves an opaque after= cursor.
   function page(items, cursor = false) {
@@ -574,6 +581,27 @@ exit "\${response%%"
   trace.body = request.body;
   if (fault) { status = fault.status; body = { message: 'synthetic-installation-secret-leak' }; for (const [name, value] of Object.entries(fault.headers ?? {})) headers += name + ': ' + value + '\\r\\n'; }
   else { status = 201; body = { ...comment, html_url: 'https://github.com/' + repo.name + (pull ? '/pull/' : '/issues/') + number + '#issuecomment-' + comment.id }; }
+  } else if (pullLabelWrite) {
+  const known = lines(issuedFile).find(entry => entry.token === token);
+  const number = Number(rest.split('/')[2]);
+  const found = world.pulls.find(p => p.number === number);
+  let request;
+  if (method !== 'DELETE') { if (args[args.indexOf('--input') + 1] !== '-') process.exit(19); let input = ''; for await (const data of process.stdin) input += data; request = JSON.parse(input); trace.request = request; }
+  const name = method === 'DELETE' ? decodeURIComponent(url.pathname.split('/labels/')[1]) : undefined;
+  if ((known?.permissions ?? {}).pull_requests !== 'write') { status = 403; body = { message: 'Resource not accessible by integration' }; }
+  else if (method === 'DELETE' && !(found.labels ?? []).some(l => l.name.toLowerCase() === name.toLowerCase())) { status = 404; body = { message: 'Label does not exist' }; }
+  else {
+    if (method === 'POST' && (Object.keys(request).join() !== 'labels' || request.labels.length !== 1 || typeof request.labels[0] !== 'string')) process.exit(20);
+    const fault = world.gateLabelFault;
+    if (!fault || fault.applied) {
+      found.labels = found.labels ?? [];
+      if (method === 'POST') { if (!found.labels.some(l => l.name.toLowerCase() === request.labels[0].toLowerCase())) found.labels = [...found.labels, { id: 800 + found.labels.length, name: request.labels[0] }]; }
+      else found.labels = found.labels.filter(l => l.name.toLowerCase() !== name.toLowerCase());
+      saveWorld(world);
+    }
+    if (fault) { status = fault.status; body = { message: 'synthetic' }; }
+    else body = found.labels;
+  }
   } else if (triageWrite) {
   const known = lines(issuedFile).find(entry => entry.token === token);
   const found = issuesOf(repo).find(i => i.number === Number(rest.split('/')[2]));
@@ -614,7 +642,7 @@ exit "\${response%%"
   else if (refs[request.head] === undefined) { status = 422; body = { message: 'Validation Failed: head does not exist' }; }
   else {
     const number = Math.max(0, ...world.pulls.map(p => p.number), ...world.issues.map(i => i.number)) + 1;
-    const created = { id: 9000 + number, node_id: 'PR_node' + number, number, title: request.title, body: request.body ?? null, state: 'open', merged_at: null, draft: request.draft === true,
+    const created = { id: 9000 + number, node_id: 'PR_node' + number, number, title: request.title, body: request.body ?? null, state: 'open', merged_at: null, draft: request.draft === true, labels: [],
       head: { ref: request.head, sha: refs[request.head], repo: { id: repo.id } }, base: { ref: request.base }, user: { id: 41898282, login: 'factory-app[bot]', type: 'Bot' } };
     const fault = world.pullFault;
     if (!fault || fault.created) { world.pulls = [...world.pulls, created]; saveWorld(world); }
@@ -693,7 +721,7 @@ exit "\${response%%"
       const mergeable = detail.mergeable === undefined ? true : detail.mergeable;
       // A conflicting pull request is not replayable either: GitHub reports it so, and an explicit rebaseable says otherwise.
       const rebaseable = detail.rebaseable === undefined ? (mergeable === null ? null : mergeable) : detail.rebaseable;
-      body = { ...found, html_url: 'https://github.com/acme/project/pull/' + number, draft: detail.draft ?? true, merged,
+      body = { ...found, html_url: 'https://github.com/acme/project/pull/' + number, draft: detail.draft ?? true, merged, labels: found.labels ?? [],
         mergeable, mergeable_state: detail.mergeable_state ?? 'clean', rebaseable, ...mergeCommit,
         head: { ...found.head, sha: head }, base: { ref: detail.base_ref ?? 'main', sha: detail.base_sha ?? 'a'.repeat(40), repo: { id: 3 } } };
     }

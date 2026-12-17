@@ -15,8 +15,9 @@ import { acceptAnswer, readQuestions } from '../../src/control/durable/questions
 import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context';
 import type { PullRequestObservation } from '../../src/code-repository/index.js';
 import { githubDoubles, githubTicketAccessOf, remoteIssue, scope, ticket, type Remote } from './doubles.js';
-import { observedPull, seedReady } from './readiness-seed.js';
+import { basisExecution, observedPull, seedReady } from './readiness-seed.js';
 import { untilHolds } from '../runner/budget.js';
+import { gateNotPassedLabel, type DeclaredGateResult } from '../../src/contracts/index.js';
 
 // Ticket 16 flow level (S): real Pi Durable/SQLite commits, the real checks tracker (ticket 15) and readiness desk; GitHub is doubled at the
 // CodeRepository contract. Not evidence of the real GitHub boundary (test/entrypoints/github-readiness*.test.ts and the real-run recipe).
@@ -735,4 +736,180 @@ test('a Work recorded with a pending human draft opens and has the PR taken out 
   assert.deepEqual([h.calls('setDraft').length, restored.flag.factory, restored.effects.at(-1)!.authorization], [2, 'ready', null]);
   assert.equal('humanDraft' in restored, false, 'the legacy record is dropped');
   assert.equal(restored.authorization?.request_id, 'op-old', 'kept, so forgetting the Work still erases its text');
+});
+
+/** Seeds the declared gates of the Work's verified published content (its verification and the publication record carry them). */
+async function seedVerifiedGates(h: Awaited<ReturnType<typeof world>>, gates: DeclaredGateResult[]) {
+  await h.session.commit(async tx => {
+    const document = await tx.doc(works, h.id, null);
+    const work = document.work!;
+    const execution = work.execution!;
+    document.work = {
+      ...work,
+      execution: {
+        ...execution,
+        review: {
+          ...execution.review!,
+          verification: { ...execution.review!.verification!, gates: gates.map(gate => ({ ...gate, requiredCheck: null })) },
+        },
+      },
+      publication: { ...work.publication!, verified: { ...work.publication!.verified!, gates } },
+    };
+  }, BACKGROUND_CONTEXT);
+}
+
+/** A new verified content of the Work (a later Execution) published on the same own PR, with its own declared gates. */
+async function publishNewVerifiedContent(h: Awaited<ReturnType<typeof world>>, head: string, gates: DeclaredGateResult[]) {
+  const basis = basisExecution('second-execution', head);
+  basis.review!.verification!.gates = gates.map(gate => ({ ...gate, requiredCheck: null }));
+  await h.session.commit(async tx => {
+    const document = await tx.doc(works, h.id, null);
+    const work = document.work!;
+    const publication = work.publication!;
+    document.work = {
+      ...work,
+      previousExecutions: [...work.previousExecutions, work.execution!],
+      execution: basis,
+      publication: {
+        ...publication,
+        state: 'published',
+        basisExecutionId: 'second-execution',
+        verified: {
+          executionId: 'second-execution',
+          head,
+          contentSha256: head.slice(0, 1).repeat(64),
+          verifiedAt: basis.review!.verification!.at,
+          reviewedRound: 1,
+          gates,
+          requiredChecks: [],
+        },
+        description: { conformant: true, reasons: [] },
+        linkedHeads: [...new Set([...(publication.linkedHeads ?? []), head])],
+        pullRequest: { ...publication.pullRequest!, headSha: head },
+      },
+    };
+  }, BACKGROUND_CONTEXT);
+}
+
+const labelWrites = (h: Awaited<ReturnType<typeof world>>) =>
+  h.calls('setGateLabel').map(call => {
+    const args = call.args as { label: string; present: boolean };
+    return { label: args.label, present: args.present };
+  });
+const prLabels = (remote: Partial<Remote>) => (remote.pullRequests![7] as Extract<PullRequestObservation, { kind: 'observed' }>).pullRequest.labels;
+
+test('ticket 1083: a Work with test-ci declared failed becomes Ready, the PR has the label, and the label was put on before the mark-ready', async t => {
+  const remote: Partial<Remote> = { pullRequests: { 7: observedPull() } };
+  const h = await world(t, remote);
+  await seedVerifiedGates(h, [{ id: 'test-ci', outcome: 'failed', reason: 'the release family fails on a dependency I cannot fix' }]);
+  await h.cycle();
+  const readiness = (await h.work()).readiness!;
+  assert.deepEqual([readiness.internal, readiness.flag.factory, readiness.flag.observed], ['ready', 'ready', 'ready'], 'Ready for human review');
+  assert.deepEqual(prLabels(remote), [gateNotPassedLabel], 'the warning label is on the PR');
+  assert.deepEqual(labelWrites(h), [{ label: gateNotPassedLabel, present: true }]);
+  assert.equal(h.calls('setDraft').length, 1, 'the exchange of draft for ready happened once');
+  const methods = h.github.calls.map(call => call.method);
+  assert.ok(methods.indexOf('setGateLabel') < methods.indexOf('setDraft'), 'the label was put on before the PR was marked ready');
+});
+
+test('ticket 1083: a Work with test-ci declared not-run becomes Ready with the label', async t => {
+  const remote: Partial<Remote> = { pullRequests: { 7: observedPull() } };
+  const h = await world(t, remote);
+  await seedVerifiedGates(h, [{ id: 'test-ci', outcome: 'not-run', reason: 'the scenario needs a browser the sandbox does not have' }]);
+  await h.cycle();
+  const readiness = (await h.work()).readiness!;
+  assert.deepEqual([readiness.internal, readiness.flag.factory, readiness.flag.observed], ['ready', 'ready', 'ready'], 'Ready for human review');
+  assert.deepEqual(prLabels(remote), [gateNotPassedLabel], 'a gate not run is not green: the PR has the label');
+  assert.deepEqual(labelWrites(h), [{ label: gateNotPassedLabel, present: true }]);
+  assert.equal(h.calls('setDraft').length, 1);
+  const methods = h.github.calls.map(call => call.method);
+  assert.ok(methods.indexOf('setGateLabel') < methods.indexOf('setDraft'), 'the label was put on before the PR was marked ready');
+});
+
+test('ticket 1083: a Work with every declared gate passed becomes Ready without the label and without any label write', async t => {
+  const remote: Partial<Remote> = { pullRequests: { 7: observedPull() } };
+  const h = await world(t, remote);
+  await seedVerifiedGates(h, [{ id: 'test-ci', outcome: 'passed', reason: null }]);
+  await h.cycle();
+  const readiness = (await h.work()).readiness!;
+  assert.deepEqual(
+    [readiness.internal, readiness.flag.factory, readiness.flag.observed, h.calls('setGateLabel').length, h.calls('setDraft').length],
+    ['ready', 'ready', 'ready', 0, 1],
+    'Ready without the warning label, and no label write at all',
+  );
+  assert.deepEqual(prLabels(remote), []);
+});
+
+test('ticket 1083: a new verified content whose gates all passed takes the label off the PR, and the PR stays ready', async t => {
+  const remote: Partial<Remote> = { pullRequests: { 7: observedPull() } };
+  const h = await world(t, remote);
+  await seedVerifiedGates(h, [{ id: 'test-ci', outcome: 'failed', reason: 'red' }]);
+  await h.cycle();
+  assert.deepEqual(prLabels(remote), [gateNotPassedLabel]);
+  const newHead = 'e'.repeat(40);
+  await publishNewVerifiedContent(h, newHead, [{ id: 'test-ci', outcome: 'passed', reason: null }]);
+  remote.pullRequests![7] = observedPull({ headSha: newHead, draft: false, labels: [gateNotPassedLabel] });
+  await h.until(async () => h.calls('setGateLabel').length === 2);
+  const readiness = (await h.work()).readiness!;
+  assert.deepEqual(
+    [readiness.internal, readiness.flag.factory, readiness.flag.observed, h.calls('setDraft').length],
+    ['ready', 'ready', 'ready', 1],
+    'the PR stays ready: taking the label off is not a draft conversion',
+  );
+  assert.deepEqual(prLabels(remote), []);
+  assert.deepEqual(labelWrites(h), [
+    { label: gateNotPassedLabel, present: true },
+    { label: gateNotPassedLabel, present: false },
+  ]);
+});
+
+test('ticket 1083: a label a person took off a ready PR comes back, and the PR never returns to draft', async t => {
+  const remote: Partial<Remote> = { pullRequests: { 7: observedPull() } };
+  const h = await world(t, remote);
+  await seedVerifiedGates(h, [{ id: 'test-ci', outcome: 'failed', reason: 'red' }]);
+  await h.cycle();
+  assert.equal((remote.pullRequests![7] as Extract<PullRequestObservation, { kind: 'observed' }>).pullRequest.draft, false, 'ready');
+  // A person takes the warning label off the open, ready PR.
+  remote.pullRequests![7] = observedPull({ draft: false, labels: [] });
+  await h.until(async () => h.calls('setGateLabel').length === 2);
+  const readiness = (await h.work()).readiness!;
+  assert.deepEqual(
+    [readiness.internal, readiness.flag.factory, readiness.flag.observed, h.calls('setDraft').length],
+    ['ready', 'ready', 'ready', 1],
+    'the label comes back and the PR stays ready: no conversion back to draft',
+  );
+  assert.deepEqual(prLabels(remote), [gateNotPassedLabel]);
+  assert.deepEqual(labelWrites(h), [
+    { label: gateNotPassedLabel, present: true },
+    { label: gateNotPassedLabel, present: true },
+  ]);
+});
+
+test('ticket 1083: a label write that did not conclude is tried again, and the PR is not marked ready before the label is in place', async t => {
+  const remote: Partial<Remote> = { pullRequests: { 7: observedPull() }, gateLabels: ['unknown-not-applied', 'applied'] };
+  const h = await world(t, remote);
+  await seedVerifiedGates(h, [{ id: 'test-ci', outcome: 'not-run', reason: 'no runner in the guest' }]);
+  await h.cycle();
+  const first = (await h.work()).readiness!;
+  assert.deepEqual(
+    [h.calls('setGateLabel').length, h.calls('setDraft').length, first.flag.observed, first.gateLabelAttempt?.outcome],
+    [1, 0, 'draft', 'unknown'],
+    'the unknown label write is recorded; the PR stays in draft',
+  );
+  assert.deepEqual(prLabels(remote), [], 'the label is not on the PR yet');
+  await h.cycle();
+  const second = (await h.work()).readiness!;
+  assert.deepEqual(
+    [h.calls('setGateLabel').length, h.calls('setDraft').length, second.internal, second.flag.factory, second.flag.observed, second.gateLabelAttempt?.outcome],
+    [2, 1, 'ready', 'ready', 'ready', 'applied'],
+    'the next evaluation writes the label again and only then marks the PR ready',
+  );
+  assert.deepEqual(prLabels(remote), [gateNotPassedLabel]);
+  assert.deepEqual(labelWrites(h), [
+    { label: gateNotPassedLabel, present: true },
+    { label: gateNotPassedLabel, present: true },
+  ]);
+  const methods = h.github.calls.map(call => call.method);
+  assert.ok(methods.indexOf('setGateLabel') < methods.indexOf('setDraft'), 'the label write precedes the mark-ready conversion');
+  assert.equal(events(await h.work()).filter(event => event === 'readiness-gate-label').length, 2, 'both label writes stay in the history');
 });

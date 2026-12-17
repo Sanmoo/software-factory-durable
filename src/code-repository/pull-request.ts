@@ -59,6 +59,8 @@ export type PullRequestFacts = {
   /** Whether GitHub can replay the branch's commits onto the base: true, false, or null (still computing, or not reported). */
   rebaseable: boolean | null;
   author: { id: number; login: string; type: string };
+  /** Names of the labels on the pull request, read with it (the declared-gate warning label). */
+  labels: string[];
 };
 /** `unless`: a light read — when the open PR still has exactly this head and base (and, ticket 16, this draft flag when given), only the PR is
  * read and `unchanged` is returned. */
@@ -114,6 +116,7 @@ const pullSchema = z.object({
   head: z.object({ ref: z.string().min(1).max(512), sha, repo: z.object({ id }).nullable() }),
   base: z.object({ ref: z.string().min(1).max(512), sha }),
   user,
+  labels: z.array(z.object({ name: z.string().min(1).max(100) })).default([]),
 });
 const path = (ref: string) => ref.split('/').map(encodeURIComponent).join('/');
 const known = <T>(read: GitHubRead<T>): Known<T> =>
@@ -147,6 +150,7 @@ const facts = (pull: z.infer<typeof pullSchema>): PullRequestFacts => ({
   mergeableState: pull.mergeable_state ?? null,
   rebaseable: pull.rebaseable ?? null,
   author: { id: pull.user.id, login: pull.user.login, type: pull.user.type },
+  labels: [...new Set(pull.labels.map(label => label.name))].slice(0, 64),
 });
 
 /** The branch whose rules a read applies. */

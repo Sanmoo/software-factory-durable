@@ -94,6 +94,10 @@ test('production composition: the release profile for all three roles, the deriv
   assert.match(productionProfile.prompts.builder, /treat ONLY the findings the results list/);
   assert.match(
     productionProfile.prompts.builder,
+    /failed or not run is shown to the human reviewer, puts the label `factory:gate-not-passed` on the pull request and blocks nothing/,
+  );
+  assert.match(
+    productionProfile.prompts.builder,
     /You decide whether to adopt each finding: declaring a treatment for each one is recommended, goes to the pull request and does not block/,
   );
   assert.doesNotMatch(productionProfile.prompts.builder, /call the handoff tool once/, 'the multi-round pack hands off again');

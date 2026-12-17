@@ -250,7 +250,7 @@
     },
     {
       "path": "skills/pr/SKILL.md",
-      "sha256": "b92d47c9c93f78d3eac75f6c0271b6936692a73b333271f5b4fdb84efb99df56",
+      "sha256": "96e08fedab04b982e3ecceee9a0c0bcd66f982dcaff7831e8e0387cb165c8a7d",
       "origin": {
         "package": "mattpocock-skills",
         "version": "1.3.1",
