@@ -24,7 +24,7 @@ import { readQuestion } from './questions.js';
 import { pendingScope } from './scope.js';
 import { publicationAttempted, publicationResumes, publicationStep } from '../rules/publication.js';
 import { awaitingExecution, reconciliationInForce } from '../rules/reconciliation.js';
-import { evaluatePublication } from './publication.js';
+import { evaluatePublication, recordPublicationPassFailure } from './publication.js';
 import { installationCapacity } from './adapters.js';
 import { builderBudgetPolicy, reviewerBudgetPolicy } from '../rules/budget-continuation.js';
 import type { Session } from './store.js';
@@ -185,6 +185,16 @@ export function createDispatcher(deps: {
   };
   const spaceDiscovery = (work_id: string, decision: { outcome: string; reasons: readonly string[] }) =>
     discoverySpacing.read(work_id, `${decision.outcome}:${decision.reasons.join(',')}`);
+  /**
+   * A failure of the publication pass over one Work, on its history; when the store refuses that record too, the observation is what is
+   * left of it and the next pass, failing again, tries to record it again.
+   */
+  async function passFailed(work_id: string, code: string) {
+    observe(work_id, 'publication-discovery-failed', [code]);
+    await recordPublicationPassFailure(session, work_id, code).catch(error =>
+      observe(work_id, 'publication-discovery-failure-unrecorded', [codeOf(error, 'PUBLICATION_DISCOVERY_FAILURE_UNRECORDED')]),
+    );
+  }
   async function publicationPass() {
     let reads = 0;
     let listing = await deps.readWorks();
@@ -194,12 +204,12 @@ export function createDispatcher(deps: {
       if (ownerStop.signal.aborted || reads >= discoveriesPerTick) return;
       if (handles.has(listed.work_id)) continue;
       // One Work's failure never stops the others. A discovery's failure ends as an incomplete discovery, recorded in the Work and
-      // spaced as any other result; only the supervision of a Stacked Work is still observed here.
+      // spaced as any other result; any other failure of the pass (the supervision of a Stacked Work, for one) is recorded here.
       try {
         reads += await stackedWorkDesk.supervise(listed, listing);
         if (await discoverOne(listed, listing)) reads++;
       } catch (error) {
-        observe(listed.work_id, 'publication-discovery-failed', [codeOf(error, 'PUBLICATION_DISCOVERY_FAILED')]);
+        await passFailed(listed.work_id, codeOf(error, 'PUBLICATION_DISCOVERY_FAILED'));
       }
     }
   }
