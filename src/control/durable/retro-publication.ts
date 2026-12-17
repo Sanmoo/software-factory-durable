@@ -62,6 +62,11 @@ type Publication =
 type Held = { held: string; waitSeconds?: number | undefined };
 /** The outcome of one Candidate of the pass: the next one, or what stopped the pass. */
 type Step = 'next' | Held;
+/** The item the tracker already has for a Candidate, found by its marker. */
+type Existing<Ref> = { kind: 'found'; ref: Ref } | Held | 'create';
+/** The result of one creation on either tracker, as the publication reads it. */
+type RetroCreateResult<Ref> =
+  { kind: 'created'; ref: Ref } | { kind: 'failed'; code: string; nextStep: string; waitSeconds?: number | undefined } | { kind: 'unknown'; code: string };
 
 export function createRetroPublications(deps: {
   session: Session;
@@ -150,33 +155,27 @@ export function createRetroPublications(deps: {
   }
 
   /**
-   * The issue the Candidate already has, found by its marker: the lowest-numbered match when a duplicate exists, `{ held }` when the
-   * search did not conclude, `create` when none exists.
+   * The issue the Candidate already has, found by its marker: the lowest-numbered match when a duplicate exists, a hold when the search
+   * did not conclude, `create` when none exists.
    */
-  async function existingIssue(
-    publication: Extract<Publication, { kind: 'github' }>,
-    candidate: RetroCandidateView,
-  ): Promise<RetroIssueRef | Held | 'create'> {
+  async function existingIssue(publication: Extract<Publication, { kind: 'github' }>, candidate: RetroCandidateView): Promise<Existing<RetroIssueRef>> {
     const found = await publication.tracker.findRetroIssue(publication.scope, publication.target.retroLabel, candidate.candidate_id).catch(() => null);
     if (!found) return { held: retroPublicationUnavailable.search };
     if (found.kind !== 'observed') return { held: found.code, waitSeconds: found.waitSeconds };
     if (!found.issues.length) return 'create';
-    return [...found.issues].sort((a, b) => a.number - b.number)[0]!;
+    return { kind: 'found', ref: [...found.issues].sort((a, b) => a.number - b.number)[0]! };
   }
 
   /**
-   * The Card the Candidate already has, found by its marker: the lowest-numbered match when a duplicate exists, `{ held }` when the
-   * search did not conclude, `create` when none exists.
+   * The Card the Candidate already has, found by its marker: the lowest-numbered match when a duplicate exists, a hold when the search
+   * did not conclude, `create` when none exists.
    */
-  async function existingCard(
-    publication: Extract<Publication, { kind: 'jira' }>,
-    candidate: RetroCandidateView,
-  ): Promise<JiraTicketRef | Held | 'create'> {
+  async function existingCard(publication: Extract<Publication, { kind: 'jira' }>, candidate: RetroCandidateView): Promise<Existing<JiraTicketRef>> {
     const found = await publication.tracker.findRetroCard(publication.scope, candidate.candidate_id).catch(() => null);
     if (!found) return { held: retroPublicationUnavailable.search };
     if (found.kind !== 'observed') return { held: found.code, waitSeconds: found.waitSeconds };
     if (!found.cards.length) return 'create';
-    return [...found.cards].sort((a, b) => Number(a.issueId) - Number(b.issueId))[0]!;
+    return { kind: 'found', ref: [...found.cards].sort((a, b) => Number(a.issueId) - Number(b.issueId))[0]! };
   }
 
   const githubPublished = (issue: RetroIssueRef): RetroCandidatePublication => ({
@@ -188,73 +187,76 @@ export function createRetroPublications(deps: {
     issue: { tracker: 'jira', siteId: card.siteId, issueId: card.issueId, key: card.key, url: card.url },
   });
 
-  /** One pending Candidate on GitHub: the issue it already has, its creation, a refusal or a hold for the next attempt. */
-  async function publishGitHub(
-    retro: RetroRecord,
-    publication: Extract<Publication, { kind: 'github' }>,
+  /**
+   * One pending Candidate on either tracker: the item it already has (found by its marker), its creation, a definitive refusal recorded as
+   * not published, or a hold for the next attempt. `existing` and `create` are the tracker's own operations; `published` is how its item
+   * reads in the report.
+   */
+  async function publishCandidate<Ref>(
+    retro_id: string,
     candidate: RetroCandidateView,
+    tracker: {
+      existing: () => Promise<Existing<Ref>>;
+      create: () => Promise<RetroCreateResult<Ref>>;
+      published: (ref: Ref) => RetroCandidatePublication;
+    },
   ): Promise<Step> {
-    const retro_id = retro.retro_id;
-    const existing = await existingIssue(publication, candidate);
-    if (typeof existing === 'object' && 'held' in existing) return existing;
-    if (existing !== 'create') {
-      await recordRetroCandidatePublication(session, retro_id, candidate.candidate_id, githubPublished(existing));
+    const existing = await tracker.existing();
+    if (existing === 'create') {
+      const created = await tracker.create();
+      if (created.kind === 'created') {
+        await recordRetroCandidatePublication(session, retro_id, candidate.candidate_id, tracker.published(created.ref));
+        return 'next';
+      }
+      if (created.kind === 'unknown') return { held: created.code };
+      if (created.waitSeconds !== undefined) return { held: created.code, waitSeconds: created.waitSeconds };
+      await recordRetroCandidatePublication(session, retro_id, candidate.candidate_id, {
+        state: 'not-published',
+        code: created.code,
+        reason: created.nextStep,
+      });
       return 'next';
     }
-    const created = await publication.tracker.createRetroIssue(publication.scope, {
-      candidateId: candidate.candidate_id,
-      title: retroCandidateTitle(candidate.title),
-      body: issueBody(retro, candidate, publication.works),
-      labels: [publication.target.retroLabel, publication.target.triageRequestLabel],
-    });
-    if (created.kind === 'created') {
-      await recordRetroCandidatePublication(session, retro_id, candidate.candidate_id, githubPublished(created.issue));
-      return 'next';
-    }
-    if (created.kind === 'unknown') return { held: created.code };
-    if (created.waitSeconds !== undefined) return { held: created.code, waitSeconds: created.waitSeconds };
-    await recordRetroCandidatePublication(session, retro_id, candidate.candidate_id, {
-      state: 'not-published',
-      code: created.code,
-      reason: created.nextStep,
-    });
+    if ('held' in existing) return existing;
+    await recordRetroCandidatePublication(session, retro_id, candidate.candidate_id, tracker.published(existing.ref));
     return 'next';
   }
 
-  /** One pending Candidate on Jira: the Card it already has, its creation, a refusal or a hold for the next attempt. */
-  async function publishJira(
-    retro: RetroRecord,
-    publication: Extract<Publication, { kind: 'jira' }>,
-    candidate: RetroCandidateView,
-  ): Promise<Step> {
-    const retro_id = retro.retro_id;
-    const existing = await existingCard(publication, candidate);
-    if (typeof existing === 'object' && 'held' in existing) return existing;
-    if (existing !== 'create') {
-      await recordRetroCandidatePublication(session, retro_id, candidate.candidate_id, cardPublished(existing));
-      return 'next';
-    }
-    const created = await publication.tracker.createRetroCard(publication.scope, {
-      candidateId: candidate.candidate_id,
-      title: retroCandidateTitle(candidate.title),
-      body: issueBody(retro, candidate, publication.works),
-      markdown: true,
-      labels: [publication.target.retroLabel, publication.target.triageRequestLabel],
-      issueTypeId: publication.target.issueTypeId,
-      componentId: publication.target.componentId,
+  /** One pending Candidate on GitHub: an issue with the Retro and Triage request labels. */
+  function publishGitHub(retro: RetroRecord, publication: Extract<Publication, { kind: 'github' }>, candidate: RetroCandidateView) {
+    return publishCandidate(retro.retro_id, candidate, {
+      existing: () => existingIssue(publication, candidate),
+      create: async () => {
+        const created = await publication.tracker.createRetroIssue(publication.scope, {
+          candidateId: candidate.candidate_id,
+          title: retroCandidateTitle(candidate.title),
+          body: issueBody(retro, candidate, publication.works),
+          labels: [publication.target.retroLabel, publication.target.triageRequestLabel],
+        });
+        return created.kind === 'created' ? { kind: 'created' as const, ref: created.issue } : created;
+      },
+      published: githubPublished,
     });
-    if (created.kind === 'created') {
-      await recordRetroCandidatePublication(session, retro_id, candidate.candidate_id, cardPublished(created.card));
-      return 'next';
-    }
-    if (created.kind === 'unknown') return { held: created.code };
-    if (created.waitSeconds !== undefined) return { held: created.code, waitSeconds: created.waitSeconds };
-    await recordRetroCandidatePublication(session, retro_id, candidate.candidate_id, {
-      state: 'not-published',
-      code: created.code,
-      reason: created.nextStep,
+  }
+
+  /** One pending Candidate on Jira: a Card of the configured type and route component, with the Retro and Triage request labels. */
+  function publishJira(retro: RetroRecord, publication: Extract<Publication, { kind: 'jira' }>, candidate: RetroCandidateView) {
+    return publishCandidate(retro.retro_id, candidate, {
+      existing: () => existingCard(publication, candidate),
+      create: async () => {
+        const created = await publication.tracker.createRetroCard(publication.scope, {
+          candidateId: candidate.candidate_id,
+          title: retroCandidateTitle(candidate.title),
+          body: issueBody(retro, candidate, publication.works),
+          markdown: true,
+          labels: [publication.target.retroLabel, publication.target.triageRequestLabel],
+          issueTypeId: publication.target.issueTypeId,
+          componentId: publication.target.componentId,
+        });
+        return created.kind === 'created' ? { kind: 'created' as const, ref: created.card } : created;
+      },
+      published: cardPublished,
     });
-    return 'next';
   }
 
   /** The attempts a Retro already had and whether the growing spacing allows the next one on this pass. */

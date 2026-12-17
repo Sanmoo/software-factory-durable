@@ -289,7 +289,7 @@ function searchPageOf(body: unknown, projectId: string) {
   return parsed.data;
 }
 /** The card identity of a listed issue of a configured scope: (site, issue) with the key and URL as presentation. */
-const retroCardRef = (scope: JiraTrackerScope, issueId: string, key: string): JiraTicketRef => ({
+const ticketRefOf = (scope: JiraTrackerScope, issueId: string, key: string): JiraTicketRef => ({
   tracker: 'jira',
   siteId: scope.siteId,
   issueId,
@@ -536,7 +536,7 @@ export function createJiraTracker(options: {
       const dependencySummaries: Record<string, DependencySummary> = {};
       for (const item of listed.issues) {
         if (seen.has(item.id)) continue;
-        seen.set(item.id, retroCardRef(configured, item.id, item.key));
+        seen.set(item.id, ticketRefOf(configured, item.id, item.key));
         dependencySummaries[item.id] = listedLinkSummary(item.fields.issuelinks);
       }
       return {
@@ -603,7 +603,7 @@ export function createJiraTracker(options: {
         const parsed = adfDocSchema.safeParse(description);
         if (!parsed.success) return invalid(scope.siteId, listed.observedAt);
         if (adfProjection(parsed.data).split('\n')[0] !== marker) continue;
-        cards.push(retroCardRef(configured, item.id, item.key));
+        cards.push(ticketRefOf(configured, item.id, item.key));
       }
       return {
         kind: 'observed' as const,
@@ -626,7 +626,7 @@ export function createJiraTracker(options: {
         if (!parsed.success) return invalid(scope.siteId, listed.observedAt);
         const state = parsed.data.status.statusCategory.key === 'done' ? ('closed' as const) : ('open' as const);
         cards.push({
-          ticket: retroCardRef(configured, item.id, item.key),
+          ticket: ticketRefOf(configured, item.id, item.key),
           title: parsed.data.summary ?? null,
           state,
           stateReason: state === 'closed' ? (parsed.data.resolution?.name ?? null) : null,
@@ -683,7 +683,7 @@ export function createJiraTracker(options: {
           code: 'JIRA_CREATE_RESPONSE_INVALID',
           nextStep: 'Jira accepted the creation with an unreadable answer; the Candidate marker is searched before any new creation.',
         };
-      return { kind: 'created' as const, observedAt: response.observedAt, card: retroCardRef(configured, created.data.id, created.data.key) };
+      return { kind: 'created' as const, observedAt: response.observedAt, card: ticketRefOf(configured, created.data.id, created.data.key) };
     },
     async readLabelHistory(ticket) {
       // By entry id: an entry repeated on a later page (a concurrent change) is read once, at its first position (a Map keeps it).
