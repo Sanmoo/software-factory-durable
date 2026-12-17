@@ -22,3 +22,14 @@
 - Segredos: o gitleaks fixado em [mise.toml](../../mise.toml) varre o histórico de HEAD e os arquivos não commitados, casados com [secrets-tolerated.json](../../scripts/test-runner/secrets-tolerated.json) pelo [wrapper](../../scripts/test-runner/secrets.ts). Fora da validação integral, um commit que uma varredura já leu não é lido de novo: o registro do que ela leu e achou fica no diretório git, que nenhum commit nem arquivo de uma mudança alcança. Um token sintético de teste é escrito em partes concatenadas (`'ghs_' + '…'`), para que o scanner não o reconheça; um achado novo é corrigido antes do commit, porque depois dele só sai do histórico com push forçado.
 - Tipos estritos: [tsconfig.json](../../tsconfig.json).
 - Quais quality gates existem e sobre qual escopo: [scripts/test-runner/policy.json](../../scripts/test-runner/policy.json).
+
+## Mensagens de commit
+
+O merge é rebase-merge: cada commit do PR entra na `main` com a mensagem que tem.
+
+- O assunto começa com `tipo(escopo opcional): ` e uma descrição. Os tipos aceitos são `feat`, `fix`, `docs`, `refactor`, `perf`, `test`, `style`, `chore`, `build`, `ci` e `revert`.
+- O assunto tem no máximo 120 caracteres, contados como caracteres e não como bytes.
+- O corpo é opcional. Quando existe, uma linha em branco o separa do assunto.
+- A regra não fixa idioma nem modo verbal.
+
+A conferência ([commit-messages.ts](../../scripts/test-runner/commit-messages.ts)) lê os commits entre a merge base com a base da validação por mudança e o HEAD, no `npm run test:ci` e no `npm run test:full` (o check `commit-messages`). Ela pula só os commits de merge, cujo assunto vem do git; o commit `WIP: automatic Factory checkpoint` e o de qualquer autor seguem a regra. Na própria base ela lê 0 commits. Rodado sozinho, com a base como argumento opcional, o checker mostra cada commit fora da regra, com o SHA curto, o assunto e a regra.
