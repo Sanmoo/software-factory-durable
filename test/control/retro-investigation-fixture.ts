@@ -302,9 +302,9 @@ export async function retroWorld(
     return waitFor(
       () => `the Retro to reach ${state} (last seen: ${seen}; ${bodies.length} model requests)`,
       async () => {
-        const current = await retro(retro_id);
-        seen = current ? `${current.state} ${current.code ?? ''}` : 'no Retro';
-        return current?.state === state ? current : undefined;
+        const found = await retro(retro_id);
+        seen = found ? `${found.state} ${found.code ?? ''}` : 'no Retro';
+        return found?.state === state ? found : undefined;
       },
     );
   };
