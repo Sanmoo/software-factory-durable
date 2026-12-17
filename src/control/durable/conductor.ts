@@ -2445,9 +2445,9 @@ function conductorOf(deps: ConductorDependencies) {
         // A confirmation of another branch name is nothing the Operator decided about: explicit block, as before.
         return { kind: 'blocked', origin: { cause: 'divergent', code: read.code, current: read.current ?? null, confirmed: read.confirmed } };
       } else continuity = read;
-      // The review base stays the commit the Work started from; a later Execution starts at whatever the Work branch holds on `origin`.
+      // The checkout stays on the base the Work started from; a later Execution starts at whatever the Work branch holds on `origin`.
       // (`work` is the record read before this Execution was admitted: its `execution` is the previous one.) A Work restarted from the base
-      // (decision 8) is reviewed against the base it restarted from, from then on.
+      // (decision 8) is built on the base it restarted from, from then on; the review capture chooses its base on its own (`reviewBase`).
       const before = [...(work.previousExecutions ?? []), ...(work.execution && work.execution.executionId !== executionId ? [work.execution] : [])];
       const firstBase = continuity.outcome === 'restarted' ? startBase : startedBase(before);
       const { move, baseCommit } = await trunkMoveOf(work, execution, before, continuity, firstBase ?? startBase);
