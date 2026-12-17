@@ -62,7 +62,9 @@ export async function readConfinedFile(root: string, ref: string, options: { all
   } catch {
     return { state: 'invalid', code: 'SESSION_FILE_UNREADABLE' };
   } finally {
-    await file.close().catch(() => {});
+    await file.close().catch(() => {
+      // The read is already answered; a handle that fails to close only ends with the process.
+    });
   }
 }
 /** Reads one preserved session file under `root` (relative `ref`), confined as described above, and requires its Builder session header. */

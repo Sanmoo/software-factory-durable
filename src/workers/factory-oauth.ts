@@ -263,7 +263,10 @@ export async function openFactoryOAuth(
       },
       async settleCredentialWrites() {
         try {
-          if (creating) await creating.catch(() => {});
+          if (creating)
+            await creating.catch(() => {
+              // A runtime that failed to start answered that failure to whoever asked for it; here it only has to be settled.
+            });
           await runtime?.settleCredentialWrites();
         } catch {
           throw unavailable();

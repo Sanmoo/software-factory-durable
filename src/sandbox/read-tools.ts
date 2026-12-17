@@ -484,8 +484,9 @@ export async function serveReadTools(options: ReadBinding & { vm: GuestOwner }) 
           signal: command.signal,
           windowBytes: 65536,
         });
-        // Observe rejection immediately, even when the stream itself fails first.
-        void process.result.catch(() => {});
+        void process.result.catch(() => {
+          // Observed at once, even when the stream itself fails first; the result is read below.
+        });
         let prefix = Buffer.alloc(0);
         let inspected = false;
         // Existing coarse magic routes capture format ONLY; native Workers MIME
@@ -622,14 +623,19 @@ export async function serveReadTools(options: ReadBinding & { vm: GuestOwner }) 
   signal.addEventListener(
     'abort',
     () => {
-      void close().catch(() => {});
+      void close().catch(() => {
+        // The binding is revoked; a close that fails leaves only a socket nobody serves.
+      });
     },
     { once: true },
   );
   // Covers an already-revoked binding and revocation during listen/chmod awaits.
   if (signal.aborted) await close();
   /** Resolves once every call that was in flight has answered (v2 ticket 10: what the adapter waits for after cancelling them). */
-  const idle = () => Promise.allSettled([...active]).then(() => {});
+  const idle = () =>
+    Promise.allSettled([...active]).then(() => {
+      // Only the moment matters: each call already answered its own outcome.
+    });
   return { endpoint: options.endpoint, close, idle };
 }
 

@@ -155,7 +155,9 @@ async function writeAtomically(path: string, bytes: string | Buffer, mode: numbe
   try {
     await rename(temporary, path);
   } catch (error) {
-    await unlink(temporary).catch(() => {});
+    await unlink(temporary).catch(() => {
+      // The error of the rename is the one thrown; a temporary file left behind is never read as the target.
+    });
     throw error;
   }
   await syncDirectory(resolve(path, '..'));

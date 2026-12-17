@@ -240,7 +240,9 @@ export async function run(input: unknown, parentSignal: AbortSignal, ipc?: Worke
               const { id, round, attempt, content } = parsed.data;
               void writeReviewContext(bootstrap.context, projection, { round, attempt, content }, signal)
                 .then(result => ipc.send({ kind: 'review-context-result', id, result }))
-                .catch(() => {});
+                .catch(() => {
+                  // The write already answers its failure as a result; a result that cannot be sent ends on the host as REVIEW_CONTEXT_WRITE_UNCONFIRMED.
+                });
             });
             signal.addEventListener('abort', aborted, { once: true });
             if (signal.aborted) {

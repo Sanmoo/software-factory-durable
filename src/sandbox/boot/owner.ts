@@ -114,7 +114,9 @@ export async function serveChannelBootOwner(
           opened.channel.close();
         }
       })
-      .catch(() => {});
+      .catch(() => {
+        // Best effort: nothing of the boot or of the credential's delivery depends on the loss marker.
+      });
     return marker;
   };
   try {

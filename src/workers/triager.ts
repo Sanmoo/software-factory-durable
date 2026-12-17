@@ -144,7 +144,9 @@ export function createTriager(configuration: TriagerConfiguration) {
         mcpProfiles: [...(configuration.mcp?.active ?? [])],
         completed,
         async close() {
-          await server.close().catch(() => {});
+          await server.close().catch(() => {
+            // The channel is closing whatever the server answers; the attempt ends as closed below.
+          });
           settle({ status: 'failure', code: 'TRIAGER_CHANNEL_CLOSED' });
         },
       };
@@ -205,7 +207,9 @@ export async function runTriagerAgent(
       const code = typeof named === 'string' && /^[A-Z][A-Z0-9_]{2,63}$/.test(named) ? named : 'TRIAGER_SESSION_FAILED';
       completion = { status: 'failure', code };
     }
-    await ask('triager-completed', completion).catch(() => {});
+    await ask('triager-completed', completion).catch(() => {
+      // A completion that cannot be sent leaves the host with a closed channel, which it records as TRIAGER_CHANNEL_CLOSED.
+    });
   } finally {
     lifetime.abort();
     channel.close();

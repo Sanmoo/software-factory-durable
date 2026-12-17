@@ -97,7 +97,10 @@ export async function preserveEvidence(input: {
       },
     };
   } catch (error) {
-    if (directory) await rm(directory, { recursive: true, force: true }).catch(() => {});
+    if (directory)
+      await rm(directory, { recursive: true, force: true }).catch(() => {
+        // The failure is answered with its code below; a partial directory left behind holds no complete preservation.
+      });
     const code = error instanceof Error && /^[A-Z_]{1,64}$/.test(error.message) ? error.message : 'EVIDENCE_PRESERVATION_FAILED';
     return { status: 'failed', code };
   }

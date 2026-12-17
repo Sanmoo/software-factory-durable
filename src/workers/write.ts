@@ -8,7 +8,13 @@ import { indeterminateResultText, isIndeterminateResult } from './indeterminate.
  * local callbacks replaced. New or existing regular files; all symlinks denied.
  * Callback cwd/env never grants authority; the owner independently binds context.
  */
-export function builderWrite(context: ToolContext, sandbox: ToolProjection, onCritical: () => void = () => {}): ToolDefinition {
+export function builderWrite(
+  context: ToolContext,
+  sandbox: ToolProjection,
+  onCritical: () => void = () => {
+    // A caller without a critical-failure listener has nothing to interrupt.
+  },
+): ToolDefinition {
   const native = (cwd: string) => {
     const operation = async (call: Parameters<ToolProjection['executeTool']>[1]) => {
       const result = await sandbox.executeTool(context, call);

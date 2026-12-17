@@ -44,7 +44,14 @@ function withoutFinalEmptyLine<T extends { content: { type: string; text?: strin
   const trimmed = text.replace(/\n\n\[1 more lines in file\. Use offset=\d+ to continue\.\]$/, '');
   return trimmed === text ? result : { ...result, content: [{ ...block, text: trimmed }] };
 }
-export function reviewerRead(context: ToolContext, sandbox: ToolProjection, criticalFailure = () => {}, imageSourceMaxBytes?: number) {
+export function reviewerRead(
+  context: ToolContext,
+  sandbox: ToolProjection,
+  criticalFailure = () => {
+    // A caller without a critical-failure listener has nothing to interrupt.
+  },
+  imageSourceMaxBytes?: number,
+) {
   const definition = createReadTool('/workspace');
   // Fixed host composition: the shared channel admits one tool at a time.
   return {

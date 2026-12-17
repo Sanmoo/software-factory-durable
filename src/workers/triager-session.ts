@@ -81,8 +81,12 @@ const resources = (systemPrompt: string): ResourceLoader => ({
   getSystemPromptSource: () => undefined,
   getAppendSystemPrompt: () => [],
   getAppendSystemPromptSources: () => [],
-  extendResources() {},
-  async reload() {},
+  extendResources() {
+    // The Triager's resources are fixed at the start: there is nothing to extend.
+  },
+  async reload() {
+    // The Triager's resources are fixed at the start: there is nothing to reload.
+  },
 });
 
 /**
@@ -230,7 +234,13 @@ function resultOf(state: Conversation, aborted: boolean, qualification: Qualific
 
 /** The conversation itself: the first prompt, then whatever the model does with its tools until it concludes, stops or is closed. */
 async function converse<Host>(options: RoleSessionOptions<Host>, runtime: ModelRuntime, secrets: string[], signal: AbortSignal, qualification: Qualification) {
-  const state: Conversation = { concluded: false, interrupted: false, abort() {} };
+  const state: Conversation = {
+    concluded: false,
+    interrupted: false,
+    abort() {
+      // No session is open yet; the abort is replaced once it is.
+    },
+  };
   // After the accepted Verdict the investigation is over: the request itself is refused, not merely aborted later.
   const stream = runtime.streamSimple.bind(runtime);
   runtime.streamSimple = (...args: Parameters<typeof stream>) => {
@@ -258,7 +268,10 @@ async function converse<Host>(options: RoleSessionOptions<Host>, runtime: ModelR
     await mcp.close();
     throw error;
   });
-  state.abort = () => void session.abort().catch(() => {});
+  state.abort = () =>
+    void session.abort().catch(() => {
+      // The conversation is being interrupted; a session that fails to abort ends with the attempt.
+    });
   const abort = () => {
     state.interrupted = true;
     state.abort();

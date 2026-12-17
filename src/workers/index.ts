@@ -802,8 +802,12 @@ export function createWorkers(configuration?: Configuration) {
           completedResolve = resolve;
           completedReject = reject;
         });
-        void started.catch(() => {});
-        void completed.catch(() => {});
+        void started.catch(() => {
+          // Observed at once; the start is awaited, and its failure answered, by the launch.
+        });
+        void completed.catch(() => {
+          // Observed at once; the completion is awaited, and its failure answered, by the launch.
+        });
         const questionSchema = z.strictObject({ context: z.record(z.string(), z.string()), question: workerQuestionSchema });
         void (async () => {
           let start: z.infer<typeof startSchema> | undefined;

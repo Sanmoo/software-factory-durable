@@ -355,7 +355,9 @@ export async function prepareLambdaImage({
 
   // The ledger is consumption evidence, not a step of Prepare: a line that cannot be written never fails or repeats a build.
   const ledger = (event: 'requested' | 'created' | 'failed') =>
-    recordLambdaImageBuild(root, { at: new Date(now()).toISOString(), event, key, name, workId }, 'lambda').catch(() => {});
+    recordLambdaImageBuild(root, { at: new Date(now()).toISOString(), event, key, name, workId }, 'lambda').catch(() => {
+      // The ledger is consumption evidence: a line that cannot be written never fails or repeats a build.
+    });
   /** Uploads the artifact and asks for ONE build. `conflict`: another Prepare created the image meanwhile, which is then simply read. */
   const build = async (): Promise<PrepareResult | null> => {
     // What was verified of an earlier image of this key says nothing about the one built now.
@@ -509,7 +511,9 @@ async function verifyContract({
       await clock.sleep(verificationWaits.intervalSeconds * 1000);
     }
   } finally {
-    await terminateAndConfirm(service, microvmId, clock).catch(() => {});
+    await terminateAndConfirm(service, microvmId, clock).catch(() => {
+      // A MicroVM not seen ended is the inventory's at the next controller start, and ends by itself at its maximum duration.
+    });
   }
 }
 

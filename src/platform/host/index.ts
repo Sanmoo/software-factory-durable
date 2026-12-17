@@ -121,7 +121,9 @@ export function onParentLost(lost: () => void): void {
     return; // fd 3 closed, or not a pipe (a file such as flock's lock when started outside the chain).
   }
   pipe
-    .on('error', () => {})
+    .on('error', () => {
+      // A broken pipe ends in its close, which is the parent loss this watch reports.
+    })
     .once('close', lost)
     .resume()
     .unref();

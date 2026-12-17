@@ -192,7 +192,9 @@ type BuiltImage = { imageId: string; bases: { reference: string; digest: string 
 
 /** The build ledger is consumption evidence, not a step of Prepare: a line that cannot be written never fails or repeats a build. */
 const ledger = ({ root, key, name, workId, wait }: ImageInput, event: 'requested' | 'created' | 'failed') =>
-  recordLambdaImageBuild(root, { at: new Date(wait.now()).toISOString(), event, key, name, workId }, 'lizard').catch(() => {});
+  recordLambdaImageBuild(root, { at: new Date(wait.now()).toISOString(), event, key, name, workId }, 'lizard').catch(() => {
+    // The ledger is consumption evidence: a line that cannot be written never fails or repeats a build.
+  });
 
 /**
  * The account's settle of a snapshot this host asked for, recorded in the build ledger: `created` once it is ready, `failed` when the
@@ -403,7 +405,11 @@ async function claimBuild(input: ImageInput): Promise<{ own: number } | { other:
   const known = await readBuildRecord(path);
   if (known !== null && input.wait.now() - known < input.wait.buildTimeoutSeconds * 1000) return { other: known };
   // A build whose Prepare ended without removing its record (a dead host) is not waited for: the key is built again.
-  if (known !== null) await rm(path, { force: true }).catch(() => {});
+  if (known !== null)
+    await rm(path, { force: true }).catch(() => {
+      // A stale record that cannot be removed is found again just below: the Prepare then ends incomplete, saying the build did not
+      // finish in time, and asks to Prepare again.
+    });
   return createBuildRecord(input, path);
 }
 
@@ -429,7 +435,11 @@ async function createBuildRecord(input: ImageInput, path: string): Promise<{ own
 /** The build record is this Prepare's to remove, unless another Prepare of the key wrote its own meanwhile. */
 async function releaseBuild(input: ImageInput, own: number): Promise<void> {
   const path = await buildRecordPath(input.root, input.key).catch(() => null);
-  if (path !== null && (await readBuildRecord(path)) === own) await rm(path, { force: true }).catch(() => {});
+  if (path !== null && (await readBuildRecord(path)) === own)
+    await rm(path, { force: true }).catch(() => {
+      // A record left behind expires with its build timeout: until then the next Prepare of the key waits for the snapshot of this
+      // build, and after it the record is removed as stale.
+    });
 }
 
 /** The snapshot of a key another Prepare on this host is building: the Work waits for it instead of building the key a second time. */
@@ -511,7 +521,9 @@ async function buildSnapshot(input: ImageInput): Promise<{ snapshot: LizardSnaps
     // A snapshot another Prepare of the key saved first is not this build's export: the identity says so instead of naming this image.
     return isRefusal(snapshot) ? snapshot : { snapshot: snapshot.snapshot, built: snapshot.own ? built.image : null };
   } finally {
-    await input.service.deleteSandbox(id).catch(() => {});
+    await input.service.deleteSandbox(id).catch(() => {
+      // The build Sandbox is deleted by Lizard on its own at its deadline.
+    });
   }
 }
 
@@ -539,7 +551,9 @@ async function readySnapshot(input: ImageInput, snapshot: LizardSnapshot, built:
   if (verification.contract === 'unmet') {
     // A snapshot that does not serve as the environment is worth nothing: it is deleted, and every later Work of the key is refused until
     // the Operator's retry builds it again.
-    await input.service.deleteSnapshot(snapshot.id).catch(() => {});
+    await input.service.deleteSnapshot(snapshot.id).catch(() => {
+      // The refusal is recorded either way; the Operator's retry deletes the refused snapshot before it builds the key again.
+    });
     return unmet(`The image does not meet the Environment contract: ${unmetItems(verification.items)}`);
   }
   const record: LizardWorkImage = {
@@ -595,7 +609,9 @@ async function verified(input: ImageInput, snapshot: LizardSnapshot, built: Buil
 async function recordedOrMerged(input: ImageInput, known: Verification, built: BuiltImage | null): Promise<Verification> {
   if (built === null || known.imageDigest !== null) return known;
   const merged: Verification = { ...known, imageDigest: built.imageId, bases: built.bases.length ? built.bases : known.bases };
-  await writeRecord(await verificationPath(input.root, input.key, 'lizard'), merged).catch(() => {});
+  await writeRecord(await verificationPath(input.root, input.key, 'lizard'), merged).catch(() => {
+    // This Work gets the merged identity; a later one reads the recorded verification, whose identity then says it is unknown.
+  });
   return merged;
 }
 
@@ -624,14 +640,18 @@ async function verifyContract(input: ImageInput, snapshot: LizardSnapshot) {
     });
     // A snapshot that cannot boot the agent does not serve as the environment: it is worth nothing, and it is deleted.
     if (!booted.ok) {
-      await input.service.deleteSnapshot(snapshot.id).catch(() => {});
+      await input.service.deleteSnapshot(snapshot.id).catch(() => {
+        // Nothing recorded the snapshot as verified: the next Prepare of the key verifies it again, is refused the same way and deletes it.
+      });
       return failed(`The image did not boot the Factory agent: ${booted.detail}.`, 'ENVIRONMENT_CONTRACT_UNMET');
     }
     const ran = await input.service.run(id, doctorInRootfs());
     if (!ran.ok) return verificationIncomplete(`the doctor did not run (${describeFailure(ran.failure)})`);
     return parseReport(ran.value.stdout) ?? verificationIncomplete('the report of the doctor is unreadable');
   } finally {
-    await input.service.deleteSandbox(id).catch(() => {});
+    await input.service.deleteSandbox(id).catch(() => {
+      // The verification Sandbox is deleted by Lizard on its own at its deadline.
+    });
   }
 }
 

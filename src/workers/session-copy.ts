@@ -53,7 +53,9 @@ export async function readCopy(root: string, workId: string, file: string, sha25
   } catch {
     return { state: 'unavailable', code: 'SESSION_COPY_UNREADABLE' };
   } finally {
-    await handle.close().catch(() => {});
+    await handle.close().catch(() => {
+      // The read is already answered; a handle that fails to close only ends with the process.
+    });
   }
 }
 

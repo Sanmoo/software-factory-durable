@@ -332,7 +332,10 @@ export async function preserveSessionCopy(
     await syncDirectory(directory);
     return { status: 'preserved', sha256, bytes: data.length };
   } catch {
-    if (temporary) await unlink(temporary).catch(() => {});
+    if (temporary)
+      await unlink(temporary).catch(() => {
+        // The failure is answered with its code below; a temporary file left behind is never read as the preserved session.
+      });
     return { status: 'failed', code: 'SESSION_PRESERVATION_FAILED' };
   }
 }
@@ -385,7 +388,9 @@ export async function removeRecordsDetail(
         await privateDirectory(path);
       } catch (error) {
         if (missing(error)) {
-          await privateDirectory(join(directory, 'evidence')).catch(() => {});
+          await privateDirectory(join(directory, 'evidence')).catch(() => {
+            // The capture is absent whatever the check of the evidence area answers.
+          });
           return { outcome: 'absent', code: null };
         }
         throw error;
