@@ -43,8 +43,8 @@ import { installationIn } from './documents.js';
 import { questions } from './questions.js';
 import { fingerprint } from '../rules/repair.js';
 import { pendingScope } from './scope.js';
-import { acceptsDurableWrite, applyDurableOnlyWrite, applyDurableWrite } from './execution-pair.js';
-import { durableWriteOf, type DurableGuardWrite, type DurableWrite } from '../rules/execution-phases.js';
+import { accepts, write } from './execution-record.js';
+import type { DurableGuardWrite, DurableWrite } from '../rules/execution-phases.js';
 import { markReconciliationExecution } from './publication.js';
 import { attemptsOf, publicationResumes } from '../rules/publication.js';
 import { awaitingExecution, reconciliationInForce } from '../rules/reconciliation.js';
@@ -649,11 +649,11 @@ async function recordWrite(
   session: Session,
   work_id: string,
   executionId: string,
-  write: DurableWrite,
+  named: DurableWrite,
   change: (execution: ExecutionView, work: WorkRecord, at: string, tx: WorkTx) => void | Promise<void>,
 ): Promise<WriteResult> {
   return commitOnCurrent(session, work_id, executionId, workExists, async (execution, work, at, tx) => {
-    if (applyDurableWrite(execution, write, at) === 'stale') return { kind: 'stale' as const };
+    if (write(execution, named, at) === 'stale') return { kind: 'stale' as const };
     await change(execution, work, at, tx);
     return { kind: 'advanced' as const, execution: committedRecord(execution) };
   });
@@ -687,13 +687,13 @@ const notLive =
     Boolean(execution) && !live(execution!.executionId);
 /**
  * One commit of a write that records other data of the current Execution and only verifies the phase in which it is valid: the pair comes from
- * the table (`write`), never from the caller, and a record in another pair — another process changed it — is `stale` and nothing is written.
+ * `accepts`, never from the caller, and a record in another pair — another process changed it — is `stale` and nothing is written.
  */
-const onExecution = <T>(session: Session, work_id: string, executionId: string, write: DurableGuardWrite, change: (execution: ExecutionView) => T) =>
+const onExecution = <T>(session: Session, work_id: string, executionId: string, named: DurableGuardWrite, change: (execution: ExecutionView) => T) =>
   guardedChange(
     session,
     work_id,
-    allOf(currentExecution(executionId), work => acceptsDurableWrite(work.execution!, write)),
+    allOf(currentExecution(executionId), work => accepts(work.execution!, named)),
     work => {
       const execution = work.execution!;
       lifecycleOf(execution);
@@ -729,7 +729,7 @@ export async function beginRenewal(
     const reasons: string[] = [];
     // Ticket 25: a closed own PR does not cut a still-authorized activity (closure is not proof of anything about it); cancel/delivery do.
     if (work.result !== 'open' && work.result !== 'closed-unmerged') reasons.push('WORK_NOT_OPEN');
-    if (!acceptsDurableWrite(execution, { kind: 'credential-renewal' }) || execution.held) reasons.push('ACTIVITY_NOT_AUTHORIZED');
+    if (!accepts(execution, { kind: 'credential-renewal' }) || execution.held) reasons.push('ACTIVITY_NOT_AUTHORIZED');
     if (lifecycle.state !== 'active') reasons.push('CREDENTIALS_WITHDRAWN');
     if (lifecycle.renewal !== 'enabled') reasons.push('RENEWAL_STOPPED');
     if (!facts.repositoryConfigured) reasons.push('REPOSITORY_NOT_CONFIGURED');
@@ -1020,7 +1020,7 @@ export async function releaseAfterCessation(
     async (work, tx) => {
       const execution = work.execution!;
       execution.end!.cessation = cessation;
-      applyDurableOnlyWrite(execution, { kind: 'cessation-release' });
+      write(execution, { kind: 'cessation-release' }, new Date().toISOString());
       if (budgetEnd && execution.end!.code === budgetExhaustedCode) {
         // Ticket 48: progress is decided from the Host's two fingerprints only (start recorded at preparation, end after the clean stop).
         if (budgetEnd.origin && execution.origin) execution.origin.atEnd = budgetEnd.origin;
@@ -1065,7 +1065,7 @@ export function applyConfirmedCessation(
   let answered: 'recovery' | 'blocked' | null = null;
   const end = execution.end!;
   end.cessation = 'confirmed';
-  applyDurableOnlyWrite(execution, { kind: 'cessation-confirmed' });
+  write(execution, { kind: 'cessation-confirmed' }, new Date().toISOString());
   delete occupancy.held[executionId];
   execution.slot = { ...execution.slot, held: false, releasedAt: new Date().toISOString() };
   // A Question wait occupies no Slot: the Work returns to its SAME category/position; its impediment (until answered) still blocks.
@@ -1200,7 +1200,7 @@ export type ReleasedBeforeStart = { code: string; nextStep: string; detail: stri
  * the state alone says it, and every caller declares this guard instead of writing the state by hand.
  */
 export const unstartedReservation = (work: Pick<WorkRecord, 'execution'>): boolean =>
-  Boolean(work.execution) && durableWriteOf({ kind: 'release-before-start' }, { state: work.execution!.state, phase: work.execution!.dispatch.phase }) !== null;
+  Boolean(work.execution) && accepts(work.execution!, { kind: 'release-before-start' });
 
 /**
  * The release of a reservation that never started, applied inside a commit the caller already holds: the pair comes from the table — the
@@ -1216,7 +1216,7 @@ export async function releaseUnstarted(
   released: ReleasedBeforeStart,
   also?: (work: WorkRecord, at: string) => void,
 ): Promise<'released' | 'stale'> {
-  if (applyDurableWrite(execution, { kind: 'release-before-start' }, at) === 'stale') return 'stale';
+  if (write(execution, { kind: 'release-before-start' }, at) === 'stale') return 'stale';
   const occupancy = await slotsOf(tx, execution);
   delete occupancy.held[execution.executionId];
   execution.slot = { ...execution.slot, held: false, releasedAt: at };
