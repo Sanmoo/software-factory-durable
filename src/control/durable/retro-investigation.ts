@@ -426,15 +426,15 @@ export function createRetroInvestigations(deps: {
     try {
       deadline = investigationDeadline(remainingMs, (ms, signal) => clock.sleep(ms, signal), stop);
       halt = attemptHalt(attempt, deadline, stop);
-      const running = await openAttempt(attempt, intent, works, facts, clone, now => {
+      const environment = await openAttempt(attempt, intent, works, facts, clone, now => {
         opened = now;
         openAttempts.set(attempt, now.record);
       });
       await beforeActivation(retro_id, halt);
-      activation = await activateAttempt(retro_id, taken, attempt, works, facts, clone, running.mounted, remainingMs);
-      await recordRetroPack(session, retro_id, attempt, running.started.skillPack);
-      await recordRetroInvocation(session, retro_id, attempt, running.opened.record.invocation, stamp());
-      const completion = await Promise.race([activation.completed, agentGone(running.opened.record, attempt)]);
+      activation = await activateAttempt(retro_id, taken, attempt, works, facts, clone, environment.mounted, remainingMs);
+      await recordRetroPack(session, retro_id, attempt, environment.started.skillPack);
+      await recordRetroInvocation(session, retro_id, attempt, environment.opened.record.invocation, stamp());
+      const completion = await Promise.race([activation.completed, agentGone(environment.opened.record, attempt)]);
       code = completionCode(completion, halt, taken);
     } catch (error) {
       code = halt?.due() ? halt.code() : ownCode(error);
