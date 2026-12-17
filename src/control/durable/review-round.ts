@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import type { BootRef, EnvironmentRef } from '../../sandbox/index.js';
-import type { ProposalIdentity, ReviewerRole, ReviewOpinion } from '../../contracts/index.js';
+import type { ProposalHandoff, ProposalIdentity, ReviewerRole, ReviewOpinion } from '../../contracts/index.js';
 import type { HandoffEvent, ReviewContextWrite } from '../../workers/index.js';
 import {
   classifyRepairCapture,
@@ -9,7 +9,9 @@ import {
   deliveryPrompt,
   exemptionPrompt,
   lastReviewed,
+  mergeCommitCapture,
   planReviews,
+  refusalPrompt,
   reviewContext,
   type CaptureClass,
   type ReviewPlan,
@@ -38,6 +40,7 @@ import type { AccessDependencies, AdapterExecutionPorts, ExecutionPorts, Executi
 import { readWork, type WorkRecord } from './work-record.js';
 import { ticketBriefOf, workingTicket } from './ticket-comments.js';
 import { incorporatedChanges } from '../rules/divergence.js';
+import { humanTips, verifiedHeads } from '../rules/preservation-gate.js';
 import { onAdapter } from './adapters.js';
 import type { Session } from './store.js';
 
@@ -49,6 +52,46 @@ function launchError(error: unknown): [code: string | null, waitSeconds?: number
   const wait = error instanceof Error && 'waitSeconds' in error ? error.waitSeconds : undefined;
   return typeof wait === 'number' && Number.isFinite(wait) && wait > 0 ? [code, Math.ceil(wait)] : [code];
 }
+/** What a capture is classified from. */
+type CaptureFacts = {
+  multi: boolean;
+  failure: string | null;
+  event: HandoffEvent;
+  before: ProposalIdentity | null;
+  /** The Work as Control read it for this round (multi only): its Execution's earlier rounds, its checks and its publication. */
+  shown: WorkRecord | undefined;
+  work: WorkRecord;
+  execution: ExecutionView;
+  last: boolean;
+};
+/**
+ * The class of a capture. A merge commit a rebase-only repository cannot integrate goes back to the Builder once, before any reviewer,
+ * verification or publication (`mergeCommitCapture`); otherwise no new round only when demonstrably unchanged or held exactly by a new commit
+ * (spec §6.4), and an old approval is never reused. A single round (no `multi`) or a failed capture is always a review.
+ */
+function captureClass(input: CaptureFacts): CaptureClass {
+  const { event } = input;
+  if (!input.multi || input.failure || event.status !== 'captured') return { kind: 'review' };
+  const rounds = input.shown?.execution?.review?.rounds ?? [];
+  return (
+    mergeRefusalOf(input, event.summary, rounds) ??
+    classifyRepairCapture({ summary: event.summary, identity: input.before, rounds, rebased: rebaseBasis(input.work, input.execution) })
+  );
+}
+/** The merge commit refusal of a capture, from the facts Control recorded: methods, human tips, verified heads and the earlier rounds. */
+function mergeRefusalOf({ shown, execution, last }: CaptureFacts, summary: ProposalHandoff, rounds: ReviewRoundView[]) {
+  const publication = shown?.publication;
+  return mergeCommitCapture({
+    summary,
+    methods: shown?.checks?.latest.acceptedMergeMethods,
+    human: humanTips(publication).length > 0 || Boolean(execution.request.reconciliation),
+    verified: verifiedHeads(publication),
+    rounds,
+    last,
+  });
+}
+/** What the Work observes of a recorded capture, by its class. */
+const handoffOutcome: Record<CaptureClass['kind'], string> = { review: 'reviewing', exemption: 'review-exempted', refusal: 'review-refused' };
 /** The session of each role's opinion in the last reviewed round, which a later round prefers to continue (null: none). */
 /** The calendar's now (ISO), as the persisted waits record it. */
 const nowOf = (ports: Pick<ExecutionPorts, 'calendar'>) => new Date((ports.calendar ?? Date).now()).toISOString();
@@ -106,7 +149,8 @@ export function createReviewRound(deps: {
     // Ticket 13: repeated captures (handoffs and the Host's closing capture) with exemptions; absent = the single ticket 12 round.
     const multi = reviews.rounds !== undefined;
     const lastSlot = multi && round >= firstRound + reviews.rounds!.max - 1;
-    const prior = multi ? ((await deps.readWorks()).find(item => item.work_id === work.work_id)?.execution?.review?.rounds ?? []) : [];
+    const shown = multi ? (await deps.readWorks()).find(item => item.work_id === work.work_id) : undefined;
+    const prior = shown?.execution?.review?.rounds ?? [];
     // The Execution's own hold. Control withdraws the Builder credentials in the settle of the stop that follows the round, after
     // its check of the workspace, so the work that is not on origin is published by the Factory's checkpoint; no reviewer gets that grant.
     const hold = async (code: string, nextStep: string, quota?: HarnessQuota) => {
@@ -155,11 +199,7 @@ export function createReviewRound(deps: {
     // The host-read index must be the very index the Builder host reported; otherwise no reviewer starts on it.
     if (!failure && event.status === 'captured' && before?.status === 'observed' && before.indexSha256 !== event.summary.indexSha256)
       failure = 'PROPOSAL_INDEX_MISMATCH';
-    // No new round only when demonstrably unchanged or held exactly by a new commit (spec §6.4); an old approval is never reused otherwise.
-    const classification: CaptureClass =
-      multi && !failure && event.status === 'captured'
-        ? classifyRepairCapture({ summary: event.summary, identity: before, rounds: prior, rebased: rebaseBasis(work, execution) })
-        : { kind: 'review' };
+    const classification = captureClass({ multi, failure, event, before, shown, work, execution, last: lastSlot });
     // A later round prefers each role's compatible session of the last reviewed round (the Workers decide and record continuation/replacement).
     const previous = lastReviewed(prior);
     let plans: ReviewPlan[] =
@@ -225,7 +265,7 @@ export function createReviewRound(deps: {
         `REVIEW_HANDOFF_${recorded.toUpperCase()}`,
         'The handoff could not be recorded for this Execution; the Builder stays suspended. Operator recovery (ticket 26).',
       );
-    observe(work.work_id, failure ? 'review-handoff-failed' : classification.kind === 'exemption' ? 'review-exempted' : 'reviewing', failure ? [failure] : []);
+    observe(work.work_id, failure ? 'review-handoff-failed' : handoffOutcome[classification.kind], failure ? [failure] : []);
     await scope.activity(`review-handoff-r${round}`);
     // Ticket 13: the finding ids of each role's effective opinion travel with the results, so the Builder's handoff refuses unknown treatments.
     const deliver = async (prompt: string, end: boolean, findings?: { standards: string[]; spec: string[] }) => {
@@ -262,15 +302,21 @@ export function createReviewRound(deps: {
         );
       return true;
     };
-    if (classification.kind === 'exemption') {
+    /** A capture no reviewer runs for: its prompt, whether it ends the activation (an exempted closing capture) and what the Work observes. */
+    const unreviewed = (): [prompt: string, end: boolean, observed: string] | null => {
+      if (classification.kind === 'refusal')
+        return [refusalPrompt({ round, base: execution.request.base, refusal: classification.refusal }), false, classification.refusal.code];
+      if (classification.kind === 'review') return null;
       const reviewed = exemptionBasis(classification.exemption, prior, rebaseBasis(work, execution));
-      const ok = await deliver(
-        exemptionPrompt({ round, exemption: classification.exemption, conclusion: reviewed?.conclusion ?? 'unknown' }),
-        event.closing === true,
-        { standards: [], spec: [] },
-      );
+      const prompt = exemptionPrompt({ round, exemption: classification.exemption, conclusion: reviewed?.conclusion ?? 'unknown' });
+      return [prompt, event.closing === true, `exempt:${classification.exemption.kind}`];
+    };
+    const unreviewedDelivery = unreviewed();
+    if (unreviewedDelivery) {
+      const [prompt, end, observed] = unreviewedDelivery;
+      const ok = await deliver(prompt, end, { standards: [], spec: [] });
       if (ok) {
-        observe(work.work_id, 'review-delivered', [`exempt:${classification.exemption.kind}`]);
+        observe(work.work_id, 'review-delivered', [observed]);
         await scope.activity(`review-delivered-r${round}`);
       }
       return ok;

@@ -10,9 +10,20 @@ import {
   type ReviewerNote,
   type ReviewOpinion,
 } from '../../contracts/index.js';
-import type { ExecutionView, QuestionView, ReviewerFailure, ReviewRoundView, TreatmentDivergence, VerificationTreatment, VerificationView } from '../types.js';
+import type {
+  AcceptedMergeMethods,
+  ExecutionView,
+  QuestionView,
+  ReviewerFailure,
+  ReviewRoundView,
+  TreatmentDivergence,
+  VerificationTreatment,
+  VerificationView,
+} from '../types.js';
 import { fenced } from './continuation.js';
 import { freeCorrection } from './repair.js';
+import { rebaseOnly } from './checks.js';
+import { mergeCommitRefusalCode } from './preservation.js';
 import { executionsOf } from './executions.js';
 import { reviewContextLines, type ReviewTicket } from './review-context.js';
 
@@ -406,7 +417,10 @@ export function sameProposal(input: { now: ProposalHandoff; identity: ProposalId
 }
 
 type Reviewed = Pick<ReviewRoundView, 'round' | 'kind' | 'conclusion' | 'applicability'> & { handoff: Pick<ReviewRoundView['handoff'], 'summary'> };
-export type CaptureClass = { kind: 'review' } | { kind: 'exemption'; exemption: NonNullable<ReviewRoundView['exemption']> };
+export type CaptureClass =
+  | { kind: 'review' }
+  | { kind: 'exemption'; exemption: NonNullable<ReviewRoundView['exemption']> }
+  | { kind: 'refusal'; refusal: NonNullable<ReviewRoundView['refusal']> };
 /** The latest round whose two reviewers actually ran (legacy rounds without `kind` are reviews). */
 export const lastReviewed = <T extends Pick<ReviewRoundView, 'kind'>>(rounds: readonly T[]): T | undefined =>
   [...rounds].reverse().find(item => (item.kind ?? 'review') === 'review');
@@ -486,6 +500,39 @@ export function rebaseBasis(
   return rounds.find(item => item.round === verification.reviewedRound && (item.kind ?? 'review') === 'review') ?? null;
 }
 
+/**
+ * Pure: the merge commit refusal of a capture, before any reviewer, any verification and any publication. It turns the capture back to the
+ * Builder when rebase is the only method the repository accepts (`methods`, as Control last read them: unknown never refuses), the branch
+ * holds no commit someone else pushed (no `human` tip recorded, no reconciliation capture) and the capture's own range over the base holds a
+ * merge commit. Once per Execution (`rounds`, its earlier captures): the next capture is classified as usual even if the merge commit is still
+ * there. Never in the last capture of the activation, which no other capture could follow, and never for a head the Work already verified or
+ * published (`verified`), whose pull request a rebase would leave without review.
+ */
+export function mergeCommitCapture(input: {
+  summary: ProposalHandoff;
+  methods: AcceptedMergeMethods | undefined;
+  human: boolean;
+  verified: readonly string[];
+  rounds: readonly Pick<ReviewRoundView, 'kind'>[];
+  last: boolean;
+}): Extract<CaptureClass, { kind: 'refusal' }> | null {
+  const { summary } = input;
+  const merges = summary.merges ?? [];
+  if (input.last || input.human || summary.preserved || merges.length === 0 || !rebaseOnly(input.methods)) return null;
+  if (input.rounds.some(round => round.kind === 'refusal') || input.verified.includes(summary.head)) return null;
+  return { kind: 'refusal', refusal: { code: mergeCommitRefusalCode, head: summary.head, merges: [...merges] } };
+}
+/** Pure: what the Builder receives when the Factory turns a capture back before any reviewer ({@link mergeCommitCapture}). */
+export function refusalPrompt(input: { round: number; base: string; refusal: NonNullable<ReviewRoundView['refusal']> }): string {
+  const { refusal } = input;
+  return [
+    `FACTORY REVIEW — capture ${input.round}: no reviewer ran and nothing was verified or published: ${refusal.code}: ${refusal.head} holds the merge ` +
+      `commit(s) ${refusal.merges.join(', ')} in the Work's own range over ${input.base}. The repository accepts only rebase, and a rebase-merge drops a merge commit.`,
+    `Redo the update of the Work branch over its base by rebase: replay your own commits onto the base commit you merged (for example \`git rebase <that commit>\`, ` +
+      'or reset to the commit before the merge and rebase), keep the same content, resolve any conflict and run the gates again. Then call handoff again.',
+    'This refusal is returned once in this Execution: the next capture is reviewed as usual, whatever it holds. Your tools are available again.',
+  ].join('\n');
+}
 /** Pure: what the Builder receives when no new round is needed (or, for the closing capture, the ending notice). */
 export function exemptionPrompt(input: { round: number; exemption: NonNullable<ReviewRoundView['exemption']>; conclusion: string }): string {
   const why =

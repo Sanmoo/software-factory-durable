@@ -1536,10 +1536,13 @@ export type ReviewRoundView = {
   /** `exemption` = no reviewer ran because the content of the last reviewed round is demonstrably unchanged (`unchanged`) or
    * held exactly by a new commit (`identical-commit`), or the same patch rebased onto its Base's head by a base update Repair (`rebased`:
    * the reviewed round is the one of the Execution the published pull request carries); `closing` = the Host's capture after the Builder
-   * session ended. Absent = review. */
-  kind?: 'review' | 'exemption';
+   * session ended. `refusal` = no reviewer ran because the capture went back to the Builder first: its own range over the base holds a merge
+   * commit in a repository that accepts only rebase (`MERGE_COMMIT_REBASE_ONLY`, once per Execution). Absent = review. */
+  kind?: 'review' | 'exemption' | 'refusal';
   closing?: boolean;
   exemption?: { kind: 'unchanged' | 'identical-commit' | 'rebased'; reviewedRound: number; head: string; reviewedHead: string; contentSha256: string } | null;
+  /** A `refusal` capture: its code and the merge commits of its own range the Builder was asked to redo by rebase. */
+  refusal?: { code: 'MERGE_COMMIT_REBASE_ONLY'; head: string; merges: string[] } | null;
   /** Treatments and the gates the Builder declared with this capture. */
   declarations?: HandoffDeclarations | null;
   handoff: { at: string; invocationId: string; status: 'captured' | 'failure'; code: string | null; detail: string | null; summary: ProposalHandoff | null };
@@ -2485,6 +2488,7 @@ export type WorkView = {
           | 'review-concluded'
           | 'review-delivered'
           | 'review-exempted'
+          | 'review-refused'
           | 'review-verified'
           /* ticket 28 */
           | 'reviewer-retried'

@@ -362,6 +362,8 @@ export type GateEffects<Grant> = {
   ownMerges(commit: string): Promise<OwnMerges>;
   /** The heads the Work verified or published (`verifiedHeads`), as Control recorded them. */
   verifiedHeads(): Promise<readonly string[]>;
+  /** Whether a capture of this Execution already went back to the Builder for its merge commit, before any reviewer (`mergeCommitCapture`). */
+  handoffRefused(): Promise<boolean>;
   /** `checkpoint`: the check after the Factory's checkpoint, and whether it accepted the commit that checkpoint published. */
   recordCheck(check: {
     occasion: PreservationOccasion;
@@ -533,11 +535,12 @@ export function preservationGate<Grant>({
   }
   /**
    * Whether the merge commit refusal may turn `commit` down before its range is read: outside a Publication Execution, over no human lease,
-   * in a repository that accepts only rebase, and for a head the Work neither verified nor published.
+   * in a repository that accepts only rebase, for a head the Work neither verified nor published, and in an Execution whose handoff did not
+   * already make that refusal: it goes back to the Builder once.
    */
   async function mergeRefusable(commit: string, lease: GateLease | null): Promise<boolean> {
     if (publication || lease?.human || !rebaseOnly(await effects.mergeMethods())) return false;
-    return !(await effects.verifiedHeads()).includes(commit);
+    return !(await effects.verifiedHeads()).includes(commit) && !(await effects.handoffRefused());
   }
   /**
    * One check of a return of control and the lease its correction carries. While it is due (`merges.due`, cleared once it is made), an

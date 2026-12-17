@@ -347,6 +347,28 @@ test('the handoff lists the commits of the branch since the base, oldest first, 
   assert.deepEqual(index.commits, summary.commits, 'the reviewer reads the same list in the index');
 });
 
+test('the handoff names the merge commits of the branch since the base, and none for a branch without one', async t => {
+  const f = await fixture(t);
+  assert.deepEqual(parseHandoffSummary(run(f), 1, f.base).merges, [], 'a linear branch has no merge commit');
+  // The base moved on main and the Work branch took it by merge.
+  git(f.checkout, 'stash', '-q', '--include-untracked');
+  git(f.checkout, 'checkout', '-q', 'main');
+  git(f.checkout, 'commit', '-q', '--allow-empty', '-m', 'main moved');
+  const moved = git(f.checkout, 'rev-parse', 'HEAD');
+  git(f.checkout, 'checkout', '-q', 'factory/3-abcdef12');
+  git(f.checkout, 'merge', '-q', '--no-ff', '-m', 'Merge main', 'main');
+  const merge = git(f.checkout, 'rev-parse', 'HEAD');
+  const summary = parseHandoffSummary(run(f, '2'), 2, f.base);
+  assert.deepEqual(summary.merges, [merge]);
+  assert.ok(
+    summary.commits!.some(commit => commit.sha === moved),
+    'the base commits it took are in its range as well, never as a merge',
+  );
+  const index = JSON.parse(await readFile(join(f.artifacts, 'review', 'r2', 'index.json'), 'utf8'));
+  assert.deepEqual(index.merges, [merge], 'the reviewer reads the same list in the index');
+  assert.deepEqual(parseHandoffSummary(run({ ...f, base: moved }, '3'), 3, moved).merges, [merge], 'over the moved base, the merge is still its own');
+});
+
 test('a branch with more than 20 commits lists the latest 20 and declares the truncation', async t => {
   const f = await fixture(t);
   for (let i = 0; i < 22; i++) git(f.checkout, 'commit', '-q', '--allow-empty', '-m', `step ${i}`);

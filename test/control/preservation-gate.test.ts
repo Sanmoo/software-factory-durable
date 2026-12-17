@@ -1009,6 +1009,12 @@ test('a head the Work already verified or published is never refused for a merge
   assert.deepEqual(codes(elsewhere.log), ['MERGE_COMMIT_REBASE_ONLY', head]);
 });
 
+test('an Execution whose handoff already returned the merge commit to the Builder never refuses it again at the gate', async () => {
+  const refused = mergedWorld({ handoffRefused: true });
+  assert.deepEqual(await refused.gate.gate('ci-wait', returned()), { outcome: 'accepted' });
+  assert.deepEqual([codes(refused.log), refused.log.launched.length, refused.log.merges], [[head], 0, []]);
+});
+
 test('the verified or published heads of a Work: the verified head and the one it named before the Base merge, every attempted and every linked head', () => {
   const [a, b, c, d] = ['1', '2', '3', '4'].map(digit => digit.repeat(40)) as [string, string, string, string];
   const verified = { executionId: 'e', head: a, contentSha256: 'x', verifiedAt: null, reviewedRound: 1, gates: [], requiredChecks: [] };
