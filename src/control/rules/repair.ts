@@ -413,6 +413,20 @@ export function repairHumanTip(publication: Parameters<typeof humanTips>[0]): Pi
 }
 /** The reasons that update the branch onto the Execution's own base. */
 const onTheBase: readonly RepairReason['code'][] = ['MERGE_CONFLICT', 'STRICT_UPDATE_REQUIRED', 'BASE_MERGED'];
+/** The reasons that update the branch onto a base tip read when they were observed, not onto a tip of their own. */
+const unpinnedOnTheBase: readonly RepairReason['code'][] = ['MERGE_CONFLICT', 'STRICT_UPDATE_REQUIRED'];
+/** Whether a repair request updates onto a base tip read from the pull request (a conflict or a strict update), which a resumption reads again. */
+export const readsBaseTip = (repair: { reasons: readonly RepairReason[] }) => repair.reasons.some(item => unpinnedOnTheBase.includes(item.code));
+/**
+ * The repair request a resumption after a Question carries: the base tip read again from the pull request replaces the one recorded, in the
+ * request and in each conflict or strict reason together, so the earlier tip is neither the target nor a required ancestor any more. The
+ * reasons that pin their own tip (a Base update, a move onto the trunk) are kept as they are.
+ */
+export function withBaseTip<T extends { reasons: readonly RepairReason[]; baseTip: string | null }>(repair: T, tip: string): T {
+  return { ...repair, baseTip: tip, reasons: repair.reasons.map(item => (unpinnedOnTheBase.includes(item.code) ? { ...item, baseTip: tip } : item)) };
+}
+/** The identity of a reason across a re-read of the base tip: a conflict or a strict update is the same reason on another base tip. */
+export const resumedIdentity = (reason: RepairReason) => fingerprint(unpinnedOnTheBase.includes(reason.code) ? { ...reason, baseTip: null } : reason);
 /** The reasons that only move a Stacked Work: onto its Base's new head, or onto the trunk once its Base was delivered. */
 const stackMoves: readonly RepairReason['code'][] = ['BASE_UPDATE_REQUIRED', 'BASE_MERGED'];
 /** A correction that only moves a Stacked Work onto its new base: required for the merge, so never charged to the budget. */

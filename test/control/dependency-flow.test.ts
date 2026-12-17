@@ -3194,3 +3194,125 @@ test('a merge of the whole stack whose reach to the trunk cannot be read neither
   assert.doesNotMatch(show.chain.phase.code, /awaiting-human/, 'a merged pull request is no human review');
   assert.equal(show.chain.phase.waitingFor, 'delivery');
 });
+
+const stackHead = '3'.repeat(40);
+const stackRepaired = '4'.repeat(40);
+/** The tip of #1's branch, the Base's, as the reader of #2's stacked pull request reports it; the trunk stands elsewhere. */
+const baseBranchTip = reviewedOn;
+/** #2's pull request #11 (as its publication linked it) over #1's branch, at `sha`, as GitHub reports it: its base tip is the Base branch's. */
+const stackedPull = (remote: Remote, sha: string, mergeable: boolean | null, baseTip = baseBranchTip) => {
+  const own = (remote.pulls[2] ?? []).find(item => item.number === 11)!;
+  const observed = pull(11, own.headRef, 'factory/1-a', sha);
+  observed.pullRequest = {
+    ...observed.pullRequest,
+    mergeable,
+    url: own.url,
+    pullRequestId: own.pullRequestId,
+    nodeId: own.nodeId,
+    author: { ...observed.pullRequest.author, ...own.author },
+  };
+  observed.baseTip = { state: 'complete', value: baseTip };
+  if (observed.recheck.state === 'complete') observed.recheck = { ...observed.recheck, value: { ...observed.recheck.value, headSha: sha } };
+  observed.final = { baseTip: observed.baseTip, classic: observed.classic, rules: observed.rules };
+  remote.pullRequests![11] = observed;
+};
+/** The Repair's publication of #2: the leased push of its new head to its branch, which its pull request follows (GitHub still computes it). */
+const publishStackedRepair = (remote: Remote, activation: Activation) => {
+  const { branch, head } = facts(activation.prompt);
+  (remote.refs ??= {})[branch] = head;
+  for (const item of remote.pulls[2] ?? []) if (item.headRef === branch) item.headSha = head;
+  stackedPull(remote, head, null);
+};
+/**
+ * #1 published with pull request #7 and ready; #2 stacks over it, implements `stackHead` and opens #11 against #1's branch. Then #11
+ * conflicts with #1's branch (its ancestry with #1's head unread, so not only with the trunk), with the trunk at another tip: the conflict
+ * Repair starts, and the Builder does what `scripts` say.
+ */
+async function stackedConflict(t: { after(fn: () => Promise<void>): void }, scripts: Script[]) {
+  const remote: Remote = {
+    pulls: {},
+    issues: [remoteIssue(1), remoteIssue(2, { blockedBy: [1] })],
+    pullRequests: { 7: { ...observedPull(), pullRequest: { ...observedPull().pullRequest, headRef: 'factory/1-a' } } },
+    refs: { 'factory/1-a': reviewedOn },
+    main: trunkHead,
+  };
+  const queue: Script[] = [];
+  const doubles = executionDoubles(remote, queue);
+  const h = await harness(t, remote, { ...scope, stackedPullRequests: true, correctionLimit: 1 }, doubles.ports, app);
+  await (await h.start()).time.sleeping();
+  const ids = Object.fromEntries(Object.entries(await h.byNumber()).map(([number, work]) => [number, work.work_id]));
+  await h.stop();
+  const opened = await openStore(h.storagePath);
+  await seedReady(opened.session, ids[1]!, work => {
+    Object.assign(work.publication!, { branch: 'factory/1-a' });
+    Object.assign(work.publication!.pullRequest!, { headRef: 'factory/1-a' });
+    work.branch = 'factory/1-a';
+  });
+  await opened.close();
+  queue.push({ kind: 'implement', head: stackHead, pushes: true }, { kind: 'publish', publish: publishOver, end: 'success' }, ...scripts);
+  await (await h.start()).time.sleeping();
+  const show = async () => ((await h.control().inspect({ kind: 'show', work_id: ids[2]! })) as Extract<ShowView, { kind: 'work' }>).work;
+  for (let round = 0; round < 20 && (await show()).publication?.state !== 'published'; round++) await h.cycle();
+  assert.deepEqual([(await show()).publication?.state, (await show()).publication?.base], ['published', 'factory/1-a'], '#2 published over #1');
+  remote.comparisons = { [`${'d'.repeat(40)}...${stackHead}`]: 'unknown' };
+  stackedPull(remote, stackHead, false);
+  const activations = () => doubles.calls.filter(call => call.kind === 'activate').map(call => call.detail as Activation);
+  return { h, remote, ids, show, activations };
+}
+
+test("a stacked pull request's conflict Repair is dispatched onto its Base branch's tip and reviewed against it, never the trunk's", async t => {
+  const { h, show, activations } = await stackedConflict(t, [
+    { kind: 'implement', head: stackRepaired },
+    { kind: 'publish', publish: publishStackedRepair, end: 'success' },
+  ]);
+  for (let round = 0; round < 30 && ((await show()).corrections ?? []).length === 0; round++) await h.cycle();
+  const work = await show();
+  const repair = [...work.previousExecutions, ...(work.execution ? [work.execution] : [])].find(item => item.request.repair)!;
+  assert.deepEqual(
+    [repair.request.repair?.baseTip, repair.request.repair?.reasons.map(item => [item.code, item.subject, item.baseTip])],
+    [baseBranchTip, [['MERGE_CONFLICT', 'factory/1-a', baseBranchTip]]],
+    "the dispatched tip is the Base branch's, coherent with the reason's subject",
+  );
+  const builder = activations().find(item => item.executionId === repair.executionId && item.phaseId === 'builder-continuation')!;
+  assert.ok(builder.prompt.includes(`fetch origin factory/1-a and check that`), "fetches the Base's branch");
+  assert.ok(builder.prompt.includes(`FETCH_HEAD succeeds for ${baseBranchTip}.`) && !builder.prompt.includes(trunkHead), 'the trunk tip is no target');
+  assert.ok(builder.prompt.includes(`rebase every commit of your branch onto ${baseBranchTip}`));
+  assert.equal((builder.handoff as { baseCommit: string }).baseCommit, baseBranchTip, "reviewed against the Base branch's tip");
+  await h.stop();
+});
+
+test('a conflict Repair resumed after a Question goes onto the base tip read again, which alone must be an ancestor', async t => {
+  const questionId = '0b9c6a52-3d3e-4c8f-9a51-000000001118';
+  const rewritten = '5'.repeat(40);
+  const { h, remote, show, activations } = await stackedConflict(t, [
+    { kind: 'ask', head: stackHead, question: 'The recorded base tip is not on the Base branch: which one?', questionId },
+    { kind: 'implement', head: stackRepaired },
+    { kind: 'publish', publish: publishStackedRepair, end: 'success' },
+  ]);
+  for (let round = 0; round < 30 && (await show()).execution?.end?.outcome !== 'question'; round++) await h.cycle();
+  const asked = (await show()).execution!;
+  assert.equal(asked.request.repair?.baseTip, baseBranchTip, 'the tip read when the Repair started');
+  // The Base's branch is rewritten while the Question waits: the recorded tip is no longer on it.
+  stackedPull(remote, stackHead, false, rewritten);
+  const answered = (await h.control().accept({ request_id: 'a1118', operation: 'answer', question_id: questionId, text: 'continue', origin: 'local-cli' })) as {
+    outcome?: string;
+  };
+  assert.equal(answered.outcome, 'accepted');
+  for (let round = 0; round < 30 && ((await show()).corrections ?? []).length === 0; round++) await h.cycle();
+  const work = await show();
+  const resumed = [...work.previousExecutions, ...(work.execution ? [work.execution] : [])].find(item => item.request.resume?.reason === 'QUESTION_ANSWERED')!;
+  assert.deepEqual(
+    [resumed.request.repair?.correctionId, resumed.request.repair?.baseTip, resumed.request.repair?.reasons.map(item => [item.code, item.baseTip])],
+    [asked.request.repair?.correctionId, rewritten, [['MERGE_CONFLICT', rewritten]]],
+    'the same correction, its request and reason on the tip read again',
+  );
+  const builder = activations().find(item => item.executionId === resumed.executionId && item.phaseId === 'builder-continuation')!;
+  assert.ok(
+    builder.prompt.includes(`FETCH_HEAD succeeds for ${rewritten}.`) && !builder.prompt.includes(`for ${baseBranchTip}`),
+    'the earlier tip is no ancestor to check',
+  );
+  assert.ok(builder.prompt.includes(`rebase every commit of your branch onto ${rewritten}`));
+  assert.equal((builder.handoff as { baseCommit: string }).baseCommit, rewritten, 'reviewed against the tip read again');
+  assert.deepEqual(work.impediments, [], 'no block');
+  await h.stop();
+});
