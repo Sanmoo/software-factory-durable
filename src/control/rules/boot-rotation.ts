@@ -1,7 +1,7 @@
 import { bootDeleteSlackSeconds, type BuilderGrant } from '../../contracts/index.js';
 import { impediment } from './impediment-owner.js';
 import { bootNoticeDue, newBootNotice, originContinuity, type OriginComparison } from './boot-notice.js';
-import { gateCorrectionPush, gateRefusedCode } from './preservation.js';
+import { gateCorrectionPush, gateRefusedCode, publicationPreservationLines, type PublicationPreservation } from './preservation.js';
 import { bootCapacityWait, environmentEndedCode, isBootCapacityRefusal } from './recovery.js';
 import { codeOf, quietly } from './effect-failures.js';
 import type { inheritedFindings } from './review.js';
@@ -57,31 +57,46 @@ export function cessationRecheckWait(attempt: number, sinceBootMs: number, sched
 
 /**
  * V2-13: the swap notice, delivered as its own activation of the SAME Builder session before the boot ends. It asks only for the work
- * in progress on `origin`; the preservation gate decides afterwards, and only then is the boot replaced.
+ * in progress on `origin`; the preservation gate decides afterwards, and only then is the boot replaced. In a Publication Execution
+ * (`publication`) there is no work in progress: it asks for the verified head on `origin`, with the Publication push.
  */
-export function swapNoticePrompt(input: { branch: string; push: string; secondsLeft: number; interrupted: boolean; pullRequest: boolean }): string {
+export function swapNoticePrompt(input: {
+  branch: string;
+  push: string;
+  secondsLeft: number;
+  interrupted: boolean;
+  pullRequest: boolean;
+  publication?: PublicationPreservation | null;
+}): string {
+  const { publication } = input;
   return [
     'Factory notice (planned boot swap): this environment reached its rotation margin and will be REPLACED by a new one. You continue afterwards, in this same session, ' +
       `in the new environment. This environment keeps NO disk: whatever is not on the Work branch ${input.branch} on origin when it ends is lost.`,
     ...(input.interrupted
       ? [
           'The call that was running was interrupted by the Factory because it did not return in time: its effects may have happened in part. ' +
-            'Inspect the state before committing; do not repeat it here.',
+            `Inspect the state before ${publication ? 'publishing' : 'committing'}; do not repeat it here.`,
         ]
       : []),
-    `You have about ${Math.max(0, Math.floor(input.secondsLeft))} seconds. Publish your work in progress NOW, in /workspace/checkout, and end your turn; the Factory checks by itself. ` +
+    `You have about ${Math.max(0, Math.floor(input.secondsLeft))} seconds. ${publication ? 'Put the verified commit on origin' : 'Publish your work in progress'} NOW, ` +
+      'in /workspace/checkout, and end your turn; the Factory checks by itself. ' +
       'It accepts only: no uncommitted change, no untracked file that is not ignored, no stash, and HEAD equal to the tip of the Work branch on origin.',
-    '- Commit what belongs to the work as work in progress (a WIP commit is fine), delete or ignore what is disposable, and apply or drop every stash.',
-    `- Then publish with exactly this command, ALONE as its own bash call (any other push is refused): ${input.push}`,
-    '- If origin moved (the push is rejected as non-fast-forward), fetch and integrate the remote tip first, then push again with the same command.',
-    '- If nothing is pending and HEAD is already the tip on origin, just end your turn.',
-    input.pullRequest ? '- Do not open, close or edit pull requests here.' : '- No pull request is needed to publish work in progress; do not open one here.',
-    'This procedure does not authorize committing secrets, credentials or data that must not be versioned. If the work cannot be published safely, do not commit it: ' +
-      'say what blocks it as your final message and end your turn.',
+    ...(publication ? [...publicationPreservationLines(publication), nothingPending] : wipNoticeLines(input)),
     'Do not continue the implementation, do not start long commands, do not ask questions and do not hand off for review in this activation. ' +
       'Ignored files, installed packages, caches and Docker data will not exist in the new environment.',
   ].join('\n');
 }
+const nothingPending = '- If nothing is pending and HEAD is already the tip on origin, just end your turn.';
+/** The steps of a notice that asks for the work in progress: commit it, then the one push of the Work branch. */
+const wipNoticeLines = (input: { push: string; pullRequest: boolean }) => [
+  '- Commit what belongs to the work as work in progress (a WIP commit is fine), delete or ignore what is disposable, and apply or drop every stash.',
+  `- Then publish with exactly this command, ALONE as its own bash call (any other push is refused): ${input.push}`,
+  '- If origin moved (the push is rejected as non-fast-forward), fetch and integrate the remote tip first, then push again with the same command.',
+  nothingPending,
+  input.pullRequest ? '- Do not open, close or edit pull requests here.' : '- No pull request is needed to publish work in progress; do not open one here.',
+  'This procedure does not authorize committing secrets, credentials or data that must not be versioned. If the work cannot be published safely, do not commit it: ' +
+    'say what blocks it as your final message and end your turn.',
+];
 
 /**
  * The answer to a handoff that arrived once the working Builder was asked to yield. No review round opens in a boot that may end
@@ -269,6 +284,8 @@ export function bootRotation(input: {
   executionId: string;
   branch: string;
   remote: string;
+  /** In a Publication Execution, the Publication its swap notice asks for instead of the work in progress. */
+  publication?: PublicationPreservation | null;
   checkoutPath: string;
   scope: AbortSignal;
   effects: BootClockEffects;
@@ -386,6 +403,7 @@ export function bootRotation(input: {
       secondsLeft: Math.max(0, (schedule.endAtMs - (effects.monotonic() - mono)) / 1000),
       interrupted,
       pullRequest,
+      publication: input.publication ?? null,
     });
     if (!credential) {
       await fx.recordNotice({ invocationId, status: 'not-started', code: 'CREDENTIALS_WITHDRAWN' });

@@ -77,6 +77,23 @@ export function gateCorrectionPush(branch: string, remote: string, lease: GateLe
   return lease?.human ? `git -C /workspace/checkout merge-base --is-ancestor ${lease.sha} HEAD && ${push}` : push;
 }
 
+/** The Publication a Publication Execution preserves: its verified head, the remote tip its push leases and the exact command of that push. */
+export type PublicationPreservation = { head: string; expected: string | null; command: string };
+/**
+ * What an activation that preserves the work of a Publication Execution is asked: nothing to commit, since the Execution only publishes
+ * the verified head, and the Publication push, the only one its Builder Host allows. Its lease is the Publication's, never one read again.
+ */
+export function publicationPreservationLines(publication: PublicationPreservation): string[] {
+  const leased = publication.expected === null ? 'while the Work branch does not exist on origin' : `while origin is still at ${publication.expected}`;
+  return [
+    `- This Execution only publishes the verified commit ${publication.head}: do not commit, amend, rebase or reset anything, and keep HEAD at ${publication.head}. ` +
+      'Restore every modified file, remove every untracked file that is not ignored and drop every stash.',
+    `- If the Work branch on origin is not at ${publication.head} yet, publish it with exactly this command, ALONE as its own bash call (any other push is refused): ${publication.command}`,
+    `- That push replaces the Work branch only ${leased}, the tip the Factory recorded for this publication. If it is rejected, never fetch to retry with another lease: end your turn; the Factory decides.`,
+    '- Do not open, close or edit pull requests here.',
+  ];
+}
+
 /**
  * V2-07 as amended by the Operator on 2026-11-21 (decision 7): refusals in a row no longer block the Work for the Operator. The loss path
  * applies: Control ends the boot at once and records a loss whose reason is this text, with the diagnostic of the last refusal; a
