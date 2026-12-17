@@ -248,6 +248,8 @@ export class FactoryWorld {
   private retroSettings: RetroSettings = { ...retro };
   /** The installation has the Retro turned on (the `retro` block of the Factory definition); off by default. */
   private retroOn = false;
+  /** The Impediments of every Work while the Retro of the scenario was still investigating, before it ended. */
+  private impedimentsBeforeRetro: string | undefined;
   /** The local upstream the Retro's repository clone is fetched from, created once per world: `main` with one commit of history. */
   private retroUpstreamPath: string | undefined;
   /** The scenario's Card has no component: no route to the repository until one is put on it. */
@@ -1337,6 +1339,22 @@ export class FactoryWorld {
       const result = await cli('triage', 'cancel', `acme/project#${issue.number}`);
       if (result.code !== 0) throw new Error(`factory triage cancel saiu com ${result.code}: ${result.stdout}${result.stderr}`);
     }
+  }
+
+  /** The Impediments of every Work as `factory list` shows them, one entry per Work. */
+  private impedimentsSnapshot(works: ListedWork[]) {
+    return JSON.stringify(works.map(work => [work.work_id, work.impediments]));
+  }
+
+  /** Keeps the Impediments of every Work as they are now, while the Retro still investigates: what its end must leave unchanged. */
+  async rememberImpedimentsBeforeRetroEnds(): Promise<void> {
+    this.impedimentsBeforeRetro = this.impedimentsSnapshot(await this.works());
+  }
+
+  /** Whether no Work gained or lost an Impediment since they were remembered while the Retro investigated. */
+  async impedimentsUnchangedSinceRetro(): Promise<{ same: boolean; before: string | undefined; after: string }> {
+    const after = this.impedimentsSnapshot(await this.works());
+    return { same: after === this.impedimentsBeforeRetro, before: this.impedimentsBeforeRetro, after };
   }
 
   /** `factory retro run <owner/repo>`: the operator registers the Retro of the repository now; the CLI's receipt. */

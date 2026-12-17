@@ -1504,11 +1504,12 @@ export async function openControl(input: {
   control.inspect = query => operator.inspect(query, inspectRecords);
   const acceptWorks = control.accept;
   control.accept = input => operator.accept(input, acceptWorks);
-  // The Retro's own commands, before the table of the operational ones: `retro run` is registered here, `retros`/`retro <id>` are read here.
+  // The Retro's own commands, before the table of the operational ones: `retro run`/`retro cancel` are accepted here, `retros`/`retro <id>` read here.
   const retro = retroDesk({
     session: state,
     options: options.retro,
     now: retroNow,
+    interrupt: retro_id => retroInvestigations.interrupt(retro_id),
   });
   const inspectRetros = control.inspect;
   control.inspect = query => retro.inspect(query, inspectRetros);

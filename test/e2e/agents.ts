@@ -483,6 +483,13 @@ export function narratedAgents(input: {
       return { completed, close: async () => void startedRetrospectors.delete(attempt) };
     },
   };
+  /** The call of the Retrospector of the Retro whose activation data names `ticket` (any, without it), waiting for a step. */
+  const takeRetrospector = (until: Until, ticket?: string) =>
+    until(
+      () => `a fábrica não chamou o Retrospector${ticket === undefined ? '' : ` de ${ticket}`} neste ponto`,
+      () => retrospecting.find(entry => ticket === undefined || entry.activation.index.includes(ticket)),
+    );
+
   /** How the Investigation Environment starts the agent of an attempt: the call waits for a step until the environment stops it. */
   const investigationLaunch = (_agent: InvestigationAgent, attempt: string) => {
     const entry = activated.get(attempt);
@@ -537,10 +544,7 @@ export function narratedAgents(input: {
      * call the real session uses, then its session ends.
      */
     async retrospectorConcludes(until: Until, result: Record<string, unknown>, ticket?: string) {
-      const call = await until(
-        () => `a fábrica não chamou o Retrospector${ticket === undefined ? '' : ` de ${ticket}`} neste ponto`,
-        () => retrospecting.find(entry => ticket === undefined || entry.activation.index.includes(ticket)),
-      );
+      const call = await takeRetrospector(until, ticket);
       retrospecting.splice(retrospecting.indexOf(call), 1);
       const recorded = await call.conclude(result);
       if (recorded.status !== 'recorded') throw new Error(`a fábrica recusou o resultado do Retrospector: ${JSON.stringify(recorded)}`);
@@ -555,6 +559,16 @@ export function narratedAgents(input: {
       );
       retrospecting.splice(retrospecting.indexOf(call), 1);
       call.finish({ status: 'completed', concluded: false, transcript: null, closedBy: null });
+    },
+
+    /**
+     * The Retrospector of the Retro whose activation data names `ticket` (any, without it) fails for a transient reason, ending its
+     * session without a result.
+     */
+    async retrospectorFails(until: Until, ticket?: string) {
+      const call = await takeRetrospector(until, ticket);
+      retrospecting.splice(retrospecting.indexOf(call), 1);
+      call.finish({ status: 'failure', code: 'RETRO_SESSION_FAILED' });
     },
 
     /**

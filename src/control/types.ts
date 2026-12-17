@@ -262,7 +262,9 @@ export type ControlInput =
    * read) and re-applies the discovery rule to the persisted window with the current Control state. Never repeats or adopts anything. */
   | { request_id: string; operation: 'reevaluate-publication'; work_id: string; reason: string; origin: 'local-cli' }
   /** The Retro of one repository, entered now in the installation's queue by the operator's command (`factory retro run <owner/repo>`), which ignores the period. */
-  | { request_id: string; operation: 'retro-run'; repository: string; origin: 'local-cli' };
+  | { request_id: string; operation: 'retro-run'; repository: string; origin: 'local-cli' }
+  /** `factory retro cancel <id>`: a Retro not yet finished ends as failed with `CANCELLED_BY_OPERATOR`; one already ended is refused. */
+  | { request_id: string; operation: 'retro-cancel'; retro_id: string; origin: 'local-cli' };
 /** `answer`: `accepted` removed only that Question's impediment; `not-applied` (already answered, unknown, closed Work...) changed nothing. */
 export type ControlReceipt =
   | { kind: 'durable'; request_id: string; operation: 'pause' | 'unpause'; paused: boolean; historySequence: number }
@@ -317,6 +319,8 @@ export type ControlReceipt =
       code: string | null;
       works: RetroWorkView[];
     }
+  /** The receipt of `retro cancel`: the Retro as the command left it, or why nothing changed. */
+  | RetroCancelReceipt
   /** `accepted`: recorded for the next conversion of that purpose (consumed once); `not-applied`: nothing to authorize, nothing changed. */
   | {
       kind: 'durable';
@@ -4302,6 +4306,23 @@ export type RetroRepositoryView = {
 };
 /** The Retro section of `status`: one entry per served repository, in the configured order. */
 export type RetroStatusView = { repositories: RetroRepositoryView[] };
+/**
+ * The receipt of `factory retro cancel <id>`: `accepted` when the Retro was still running or waiting and ends as failed with
+ * `CANCELLED_BY_OPERATOR`; `not-applied` when it does not exist or already ended, with the reason. `attempt`: the attempt the command
+ * interrupted (its stop is confirmed later). Nothing is published and every Work of it stays eligible.
+ */
+export type RetroCancelReceipt = {
+  kind: 'durable';
+  request_id: string;
+  operation: 'retro-cancel';
+  retro_id: string;
+  outcome: 'accepted' | 'not-applied';
+  reason: string | null;
+  state: RetroSummaryView['state'] | null;
+  code: string | null;
+  attempt: string | null;
+  nextStep: string;
+};
 /** The `retro` block of the Factory definition, as Control reads it (`factory.yaml` validated by the entry points). */
 export type RetroSettings = {
   everyDays: number;

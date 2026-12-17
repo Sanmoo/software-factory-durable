@@ -30,8 +30,8 @@ Funcionalidade: Retro
     Dado a Retro está ligada
     E um Trabalho cancelado porque o desenvolvedor tirou a label do Ticket
     Então a CLI mostra a Retro em investigação
-    Quando o Retrospector termina sem registrar resultado
-    Então a CLI mostra no status a última Retro falha, com o código "RETRO_RESULT_NOT_RECORDED", e a próxima em 7 dias
+    Quando o Retrospector termina sem registrar resultado nas duas tentativas
+    Então a CLI mostra no status a última Retro falha, com o código "RETRO_ATTEMPTS_EXHAUSTED", e a próxima em 7 dias
     E a CLI continua sem mostrar outra Retro em investigação
     Quando passam 7 dias
     Então a CLI mostra a Retro em investigação
@@ -44,8 +44,8 @@ Funcionalidade: Retro
     Dado a Retro está ligada
     E um Trabalho cancelado porque o desenvolvedor tirou a label do Ticket
     Então a CLI mostra a Retro em investigação
-    Quando o Retrospector termina sem registrar resultado
-    Então a CLI mostra no status a última Retro falha, com o código "RETRO_RESULT_NOT_RECORDED", e a próxima em 7 dias
+    Quando o Retrospector termina sem registrar resultado nas duas tentativas
+    Então a CLI mostra no status a última Retro falha, com o código "RETRO_ATTEMPTS_EXHAUSTED", e a próxima em 7 dias
     Quando o operador pede a Retro do repositório
     Então a CLI mostra a Retro em investigação
     Quando o Retrospector registra um Candidato
@@ -146,4 +146,21 @@ Funcionalidade: Retro
     Então a CLI mostra a Retro concluída com o Candidato e o link da issue
     E o GitHub tem a issue do Candidato de Retro
     E o GitHub recebeu 2 tentativas de criar a issue
+    Quando o operador cancela os Pedidos de Triagem das issues
+
+  Cenário: A Retro que falha não cria Bloqueio e deixa os Works elegíveis
+    Dado a Retro está ligada
+    E um Ticket no GitHub
+    Quando o desenvolvedor marca o Ticket como pronto para agente
+    Então a CLI mostra um Trabalho em execução para o Ticket
+    Quando o desenvolvedor tira a label do Ticket
+    Então a CLI mostra o Trabalho como Cancelado
+    E a CLI mostra a Retro em investigação
+    Quando o Retrospector falha por um motivo passageiro nas duas tentativas
+    Então a CLI mostra a Retro como falha com o código "RETRO_ATTEMPTS_EXHAUSTED"
+    E o Trabalho não ganha Bloqueio pela Retro
+    Quando o operador pede a Retro do repositório
+    Então a CLI mostra a Retro em investigação com o Trabalho do Ticket
+    Quando o Retrospector registra um Candidato
+    Então a CLI mostra a Retro concluída com o Candidato
     Quando o operador cancela os Pedidos de Triagem das issues

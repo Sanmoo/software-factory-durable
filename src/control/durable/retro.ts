@@ -5,10 +5,25 @@ import { z } from 'zod';
 import { ticketLabel } from '../rules/admission.js';
 import { availableOf } from '../rules/budget.js';
 import { executionsOf } from '../rules/executions.js';
-import { difficultWorkSignals, retroEligible, retroEnabled, retroOutputs, retroSettlement, retroWorkPasses, type RetroWorkFacts } from '../rules/retro.js';
+import {
+  difficultWorkSignals,
+  holdsRetroCapacity,
+  retroCancelledByOperator,
+  retroEligible,
+  retroEnabled,
+  retroOutputs,
+  retroSettlement,
+  retroWorkPasses,
+  type RetroWorkFacts,
+} from '../rules/retro.js';
 import { retroNextDueAt } from '../rules/retro-schedule.js';
 import { retroPublicationPlan } from '../rules/retro-publication.js';
-import type { RetroCandidateRejection, RetroCandidateView as RetroResultCandidate, RetroWorkResult } from '../rules/retro-result.js';
+import {
+  retroResultNotRecorded,
+  type RetroCandidateRejection,
+  type RetroCandidateView as RetroResultCandidate,
+  type RetroWorkResult,
+} from '../rules/retro-result.js';
 import type {
   BudgetCounter,
   Control,
@@ -19,6 +34,7 @@ import type {
   ExecutionView,
   RetroCandidatePublication,
   RetroCandidateView,
+  RetroCancelReceipt,
   RetroOptions,
   RetroRepositoryOutput,
   RetroStatusView,
@@ -27,26 +43,39 @@ import type {
   RetroWorkView,
   RetrosView,
 } from '../types.js';
-import type { InvestigationIntent } from '../../sandbox/index.js';
-import { requestIn } from './documents.js';
+import type { InvestigationIntent, InvestigationStop } from '../../sandbox/index.js';
+import { acceptOnce, requestIn } from './documents.js';
 import { readWorks, type WorkRecord } from './work-record.js';
 import type { Session } from './store.js';
 
 // The Retro as the factory records it: one document per Retro, the installation-wide index of them, and the reading of both. Every rule
 // about WHICH Works a Retro takes is in rules/retro.ts; here the facts of each Work are taken from its record, a Retro enters the queue in
-// ONE commit (idempotent by the identity of the operator's request), it starts in another commit that settles its Works, and the
-// Retrospector's one attempt and its result are recorded on top of it.
+// ONE commit (idempotent by the identity of the operator's request), it starts in another commit that settles its Works, and each attempt
+// of the Retrospector and its result are recorded on top of it.
 
-/** The Retrospector's one attempt of a Retro: the Control records the intent before the environment exists, then the invocation. */
+/** How one attempt of the Retrospector ended: its code, what the environment answered to the stop and the investigation time it took. */
+export type RetroAttemptEnd = {
+  at: string;
+  code: string;
+  cessation: InvestigationStop;
+  spentMs: number;
+};
+/** What the session of one attempt cost, read from the file the Harness left: never reported by the agent. */
+export type RetroUsageRecord = { state: 'measured' | 'unavailable'; usd: number | null; code: string | null };
+
+/** One attempt of a Retro: the Control records the intent before the environment exists, then the invocation, its end and its cost. */
 export type RetroAttempt = {
   attempt: string;
+  ordinal: number;
   startedAt: string;
   environment: InvestigationIntent & { invocation?: string };
   /** The pack the session runs, as the activation reported it (operator metadata). */
   skillPack: { id: string; version: string; manifestSha256: string } | null;
+  /** When the session was activated, the last instant its record gained before an interruption: null until then. */
+  activatedAt: string | null;
+  end: RetroAttemptEnd | null;
+  usage: RetroUsageRecord | null;
 };
-/** What the session of the attempt cost, read from the file the Harness left: never reported by the agent. */
-export type RetroUsageRecord = { state: 'measured' | 'unavailable'; usd: number | null; code: string | null };
 
 /** The publication of a Retro still `publishing`: its latest hold, the attempts already made and when the next one may run. */
 export type RetroPublishing = {
@@ -56,14 +85,11 @@ export type RetroPublishing = {
   /** The instant (ISO) the next attempt may run; absent: the next pass. */
   nextAttemptAt?: string | null;
 };
-/** One Retro as it is recorded: what the Operator reads, the attempt of its Retrospector and the cost of that session. */
-export type RetroDocument = {
-  retro: RetroSummaryView | null;
-  attempt?: RetroAttempt | null;
-  usage?: RetroUsageRecord | null;
-  publishing?: RetroPublishing | null;
-};
+/** One Retro as it is recorded: what the Operator reads, the attempts of its Retrospector and, while it publishes, its publication. */
+export type RetroDocument = { retro: RetroSummaryView | null; attempts?: RetroAttempt[]; publishing?: RetroPublishing | null };
 export type RetroRecord = RetroSummaryView;
+/** What an older document (one attempt only) recorded, read as the same document with its attempt list. */
+type LegacyRetroDocument = Omit<RetroDocument, 'retro'> & { retro?: RetroSummaryView | null; attempt?: RetroAttempt | null; usage?: RetroUsageRecord | null };
 
 /** The installation-wide index of the Retros: their arrival order and, per Work, the completed Retro that passed it. */
 export type RetroIndexRecord = { sequence: number; order: string[]; passed: Record<string, string> };
@@ -96,10 +122,57 @@ const normalizedCandidate = (candidate: RetroCandidateView): RetroCandidateView 
 /** A record written before the queue has no `startedAt`: its registration is the start it knew. */
 const startedAtOf = (retro: RetroSummaryView): string | null => (retro.startedAt === undefined ? retro.registeredAt : retro.startedAt);
 /** The hold of the publication as the view shows it: the latest hold of a publishing Retro, null otherwise. */
-const publishingHoldOf = (document: Readonly<RetroDocument>): RetroSummaryView['publishingHold'] => document.publishing?.hold ?? null;
+const publishingHoldOf = (document: Readonly<Pick<RetroDocument, 'publishing'>>): RetroSummaryView['publishingHold'] => document.publishing?.hold ?? null;
+/** The code an attempt that registered its result ends with (the success code of `RetroAttemptEnd.code`). */
+export const retroResultRecorded = 'RETRO_RESULT_RECORDED';
+
+/**
+ * The end of the one attempt an older document recorded. A Retro still investigating has its attempt open: the reconciliation stops and
+ * ends it. A Retro the older release already ended had its attempt stopped before it settled, so the attempt ends with the Retro, its
+ * stop confirmed: it holds no capacity and is never reconciled again, and the cost it recorded stays as it is.
+ */
+function legacyEnd(retro: RetroSummaryView | null | undefined, attempt: RetroAttempt): RetroAttemptEnd | null {
+  if (!retro || retro.state === 'investigating' || retro.state === 'queued') return null;
+  const at = retro.endedAt ?? attempt.startedAt;
+  return {
+    at,
+    code: retro.state === 'failed' ? (retro.code ?? retroResultNotRecorded) : retroResultRecorded,
+    cessation: { cessationConfirmed: true, evidence: 'unit-inactive' },
+    spentMs: Math.max(0, Date.parse(at) - Date.parse(attempt.startedAt)),
+  };
+}
+
+/** The attempts an older document recorded as one attempt, with its cost and the defaults of the fields it did not have. */
+function legacyAttempts(document: LegacyRetroDocument): RetroAttempt[] {
+  const attempt = document.attempt;
+  if (!attempt) return [];
+  const partial = attempt as Partial<RetroAttempt>;
+  return [
+    {
+      attempt: attempt.attempt,
+      ordinal: partial.ordinal ?? 1,
+      startedAt: attempt.startedAt,
+      environment: attempt.environment,
+      skillPack: attempt.skillPack ?? null,
+      activatedAt: partial.activatedAt ?? null,
+      end: partial.end ?? legacyEnd(document.retro, attempt),
+      usage: partial.usage ?? document.usage ?? null,
+    },
+  ];
+}
+
+/** The attempts of a document inside a commit, converting a document of the older shape once (the transaction writes the new shape). */
+function attemptsOfDocument(document: LegacyRetroDocument): RetroAttempt[] {
+  if (!document.attempts) {
+    document.attempts = legacyAttempts(document);
+    delete document.attempt;
+    delete document.usage;
+  }
+  return document.attempts;
+}
 
 /** A Retro document as this release reads it: a field an older document did not record is its default, never a guess. */
-const normalized = (document: Readonly<RetroDocument> | null | undefined): RetroDocument | null =>
+const normalized = (document: Readonly<LegacyRetroDocument> | null | undefined): RetroDocument | null =>
   document?.retro
     ? {
         retro: {
@@ -112,8 +185,7 @@ const normalized = (document: Readonly<RetroDocument> | null | undefined): Retro
           candidates: (document.retro.candidates ?? []).map(normalizedCandidate),
           works: document.retro.works.map(work => ({ ...work, state: work.state ?? null, reference: work.reference ?? null })),
         },
-        attempt: document.attempt ?? null,
-        usage: document.usage ?? null,
+        attempts: document.attempts ?? legacyAttempts(document),
         publishing: document.publishing ?? null,
       }
     : null;
@@ -391,54 +463,85 @@ export function scheduleFactsOf(
 }
 
 /**
- * The Retrospector's attempt as the Control records it BEFORE the environment starts, with the pack the activation reported. Only a Retro
- * `investigating` without an attempt takes one: an attempt is never started twice for the same Retro.
+ * One attempt of the Retrospector, recorded BEFORE the environment starts: only a Retro `investigating`, with every earlier attempt
+ * confirmed stopped, takes one.
  */
 export async function startRetroAttempt(
   session: Session,
   retro_id: string,
-  attempt: Omit<RetroAttempt, 'skillPack'> & { skillPack: RetroAttempt['skillPack'] },
+  attempt: { attempt: string; startedAt: string; environment: InvestigationIntent },
 ): Promise<boolean> {
   return session.commit(async tx => {
     const document = await tx.doc(retros, retro_id, null);
-    if (!document.retro || document.retro.state !== 'investigating' || document.attempt) return false;
-    document.attempt = attempt;
+    if (!document.retro || document.retro.state !== 'investigating') return false;
+    const attempts = attemptsOfDocument(document);
+    if (attempts.some(holdsRetroCapacity)) return false;
+    attempts.push({
+      attempt: attempt.attempt,
+      ordinal: attempts.length + 1,
+      startedAt: attempt.startedAt,
+      environment: attempt.environment,
+      skillPack: null,
+      activatedAt: null,
+      end: null,
+      usage: null,
+    });
     return true;
   }, BACKGROUND_CONTEXT);
 }
 
-/** The pack the session of the attempt runs, as the activation reported it (operator metadata; absent when the activation never came). */
-export async function recordRetroPack(session: Session, retro_id: string, skillPack: NonNullable<RetroAttempt['skillPack']>): Promise<void> {
+/** The pack the session of an attempt runs, as the activation reported it (operator metadata; absent when the activation never came). */
+export async function recordRetroPack(session: Session, retro_id: string, attempt: string, skillPack: NonNullable<RetroAttempt['skillPack']>): Promise<void> {
   await session.commit(async tx => {
     const document = await tx.doc(retros, retro_id, null);
-    if (document.attempt) document.attempt.skillPack = skillPack;
+    const found = attemptsOfDocument(document).find(item => item.attempt === attempt);
+    if (found) found.skillPack = skillPack;
   }, BACKGROUND_CONTEXT);
 }
 
 /** The invocation the environment gave the attempt, recorded once it is open (a start whose outcome was never recorded keeps none). */
-export async function recordRetroInvocation(session: Session, retro_id: string, invocation: string): Promise<void> {
+export async function recordRetroInvocation(session: Session, retro_id: string, attempt: string, invocation: string, at: string): Promise<void> {
   await session.commit(async tx => {
     const document = await tx.doc(retros, retro_id, null);
-    if (document.attempt && !document.attempt.environment.invocation) document.attempt.environment = { ...document.attempt.environment, invocation };
+    const found = attemptsOfDocument(document).find(item => item.attempt === attempt);
+    if (found && !found.environment.invocation) {
+      found.environment = { ...found.environment, invocation };
+      found.activatedAt = at;
+    }
+  }, BACKGROUND_CONTEXT);
+}
+
+/** The cost of one attempt, recorded before the Retro settles; the Retro shows the sum of the measured attempts, never a zero. */
+export async function recordRetroAttemptUsage(session: Session, retro_id: string, attempt: string, usage: RetroUsageRecord): Promise<void> {
+  await session.commit(async tx => {
+    const document = await tx.doc(retros, retro_id, null);
+    const attempts = attemptsOfDocument(document);
+    const found = attempts.find(item => item.attempt === attempt);
+    if (!found || !document.retro) return;
+    found.usage = usage;
+    const measured = attempts.flatMap(item => (item.usage?.usd === null || item.usage?.usd === undefined ? [] : [item.usage.usd]));
+    document.retro.costUsd = measured.length ? measured.reduce((total, usd) => total + usd, 0) : null;
   }, BACKGROUND_CONTEXT);
 }
 
 /**
- * The Retrospector's result, recorded in ONE commit: the state of every handed Work, the Candidates in the order it gave them, each with
- * its identity and where its publication stands, and the ones that fell alone with the reason. A handed Work passes only when its state
- * passes (`investigated` or `addressed`); `not-reached` stays eligible. The repository's eligible Works that are not difficult pass in the
- * first completed Retro after their closure, so they pass here too. With repository Candidates to publish the Retro stays `publishing`
- * until they are resolved; otherwise it completes. `tickets` is `retro.tickets`, the ceiling of Tickets the Retro creates.
+ * The Retrospector's result, recorded in ONE commit together with the end of its attempt: the state of every handed Work, the Candidates in
+ * the order it gave them, each with its identity and where its publication stands, and the ones that fell alone with the reason. A handed
+ * Work passes only when its state passes (`investigated` or `addressed`); `not-reached` stays eligible. The repository's eligible Works
+ * that are not difficult pass in the first completed Retro after their closure, so they pass here too. With repository Candidates to
+ * publish the Retro stays `publishing` until they are resolved; otherwise it completes. `tickets` is `retro.tickets`, the ceiling of
+ * Tickets the Retro creates.
  */
 export async function recordRetroResult(
   session: Session,
   retro_id: string,
+  attempt: string,
   result: {
     works: readonly RetroWorkResult[];
     candidates: readonly RetroResultCandidate[];
     rejected: readonly RetroCandidateRejection[];
   },
-  at: string,
+  end: RetroAttemptEnd,
   tickets: number,
 ): Promise<'recorded' | 'not-investigating'> {
   // Read before the one commit: the repository's eligible Works that are not difficult, under the Works already passed.
@@ -456,6 +559,8 @@ export async function recordRetroResult(
     : [];
   return session.commit(async tx => {
     const document = await tx.doc(retros, retro_id, null);
+    const found = attemptsOfDocument(document).find(item => item.attempt === attempt);
+    if (found) found.end = end;
     if (!document.retro || document.retro.state !== 'investigating') return 'not-investigating' as const;
     const states = new Map(result.works.map(work => [work.work_id, work]));
     const overCeiling = new Set(retroPublicationPlan(result.candidates, tickets).overCeiling);
@@ -476,7 +581,7 @@ export async function recordRetroResult(
     const publishing = candidates.some(candidate => candidate.publication?.state === 'pending');
     document.retro.state = publishing ? 'publishing' : 'completed';
     document.retro.code = null;
-    document.retro.endedAt = at;
+    document.retro.endedAt = end.at;
     document.retro.candidates = candidates;
     document.retro.rejectedCandidates = [...result.rejected];
     document.publishing = publishing ? { hold: null, attempts: 0, nextAttemptAt: null } : null;
@@ -546,6 +651,42 @@ export async function completeRetroPublication(session: Session, retro_id: strin
   }, BACKGROUND_CONTEXT);
 }
 
+/**
+ * The end of an attempt that registered no result, in ONE commit: the attempt keeps its end and the Retro either stays `investigating`
+ * for its next attempt or fails with the code the outcome names. A Retro that already ended (cancelled by the operator) keeps its code.
+ */
+export async function endRetroAttempt(
+  session: Session,
+  retro_id: string,
+  attempt: string,
+  end: RetroAttemptEnd,
+  outcome: (attempts: readonly RetroAttempt[]) => { retry: true } | { retry: false; code: string },
+): Promise<'retrying' | 'failed' | 'not-investigating'> {
+  return session.commit(async tx => {
+    const document = await tx.doc(retros, retro_id, null);
+    const attempts = attemptsOfDocument(document);
+    const found = attempts.find(item => item.attempt === attempt);
+    if (!found) return 'not-investigating' as const;
+    found.end = end;
+    if (!document.retro || document.retro.state !== 'investigating') return 'not-investigating' as const;
+    const decision = outcome(attempts);
+    if (decision.retry) return 'retrying' as const;
+    document.retro.state = 'failed';
+    document.retro.code = decision.code;
+    document.retro.endedAt = end.at;
+    return 'failed' as const;
+  }, BACKGROUND_CONTEXT);
+}
+
+/** The stop of an ended attempt that the environment had not confirmed is confirmed later: the capacity it held is released. */
+export async function recordRetroCessation(session: Session, retro_id: string, attempt: string, cessation: InvestigationStop): Promise<void> {
+  await session.commit(async tx => {
+    const document = await tx.doc(retros, retro_id, null);
+    const found = attemptsOfDocument(document).find(item => item.attempt === attempt);
+    if (found?.end) found.end = { ...found.end, cessation };
+  }, BACKGROUND_CONTEXT);
+}
+
 /** A Retro that ends without a result: the code says why, and every Work of it stays eligible (nothing passes). */
 export async function failRetro(session: Session, retro_id: string, code: string, at: string): Promise<void> {
   await session.commit(async tx => {
@@ -557,16 +698,6 @@ export async function failRetro(session: Session, retro_id: string, code: string
   }, BACKGROUND_CONTEXT);
 }
 
-/** What the Retrospector's session cost, recorded once its file stopped growing (null: not measurable, never a zero). */
-export async function recordRetroUsage(session: Session, retro_id: string, usage: RetroUsageRecord): Promise<void> {
-  await session.commit(async tx => {
-    const document = await tx.doc(retros, retro_id, null);
-    if (!document.retro) return;
-    document.usage = usage;
-    document.retro.costUsd = usage.usd;
-  }, BACKGROUND_CONTEXT);
-}
-
 /** The `retro-run` request as the controller accepts it: the identity, the repository as the operator typed it and the origin. */
 const retroRunRequest = z.strictObject({
   request_id: z.string().regex(/^[a-zA-Z0-9_-]{1,128}$/),
@@ -574,12 +705,87 @@ const retroRunRequest = z.strictObject({
   repository: z.string().regex(/^[a-zA-Z0-9_.-]+\/[a-zA-Z0-9_.-]+$/),
   origin: z.literal('local-cli'),
 });
+/** The `retro-cancel` request: the identity of the command, the Retro it names and the origin. */
+const retroCancelRequest = z.strictObject({
+  request_id: z.string().regex(/^[a-zA-Z0-9_-]{1,128}$/),
+  operation: z.literal('retro-cancel'),
+  retro_id: z.uuid(),
+  origin: z.literal('local-cli'),
+});
+
+const cancelSteps = {
+  shown: (id: string) => `factory retro ${id} shows the Retro as it is now.`,
+  notFound: 'No Retro with this identity; list them with `factory retros`.',
+  stopped: 'The Retro is over and its Retrospector is being stopped; the next Retro starts only once that stop is confirmed.',
+  cancelled: 'The Retro is over: nothing was published, no report was written and its Works stay eligible for the next Retro.',
+  ended: 'This Retro already ended: a Retro that completed or failed never moves.',
+  publishing:
+    'This Retro already ended its investigation and recorded its result; some of its issues may already exist, so it is not cancelled. Its publication ends by itself, within its ceiling of attempts.',
+};
+/** What the operator does after `retro cancel`: what the command changed, or why nothing changed. */
+function cancelStep(input: { retro_id: string }, after: { attempt: string | null } | null, reason: string | null): string {
+  if (reason === 'RETRO_NOT_FOUND') return cancelSteps.notFound;
+  if (reason === 'RETRO_ALREADY_ENDED') return `${cancelSteps.ended} ${cancelSteps.shown(input.retro_id)}`;
+  if (reason === 'RETRO_PUBLISHING') return `${cancelSteps.publishing} ${cancelSteps.shown(input.retro_id)}`;
+  return after?.attempt ? cancelSteps.stopped : cancelSteps.cancelled;
+}
+
+/** The receipt of `retro cancel`: the Retro as the command left it, or why nothing changed. */
+function cancelReceipt(
+  input: { request_id: string; retro_id: string },
+  after: { state: RetroSummaryView['state']; code: string | null; attempt: string | null } | null,
+  outcome: RetroCancelReceipt['outcome'],
+  reason: string | null,
+): RetroCancelReceipt {
+  const nextStep = cancelStep(input, after, reason);
+  return {
+    kind: 'durable',
+    request_id: input.request_id,
+    operation: 'retro-cancel',
+    retro_id: input.retro_id,
+    outcome,
+    reason,
+    state: after?.state ?? null,
+    code: after?.code ?? null,
+    attempt: after?.attempt ?? null,
+    nextStep,
+  };
+}
 
 /**
- * The Retro's own commands, wrapped around the installation's: `retro run <owner/repo>` is registered here and `retros`/`retro <id>` are
- * read here; the Retro section of `status` is read here too; every other operation and query belongs to the installation's own tables.
+ * `factory retro cancel <id>`: a Retro not yet finished (queued or investigating) ends as failed with `CANCELLED_BY_OPERATOR` in the commit
+ * that records the receipt, so the intent is durable before the attempt is interrupted; a Retro that already ended is refused with its
+ * reason. Nothing is published and every Work of it stays eligible.
  */
-export function retroDesk(deps: { session: Session } & RetroEnqueueDependencies) {
+export async function acceptRetroCancel(
+  session: Session,
+  input: { request_id: string; operation: 'retro-cancel'; retro_id: string; origin: 'local-cli' },
+  deps: { now: () => string; interrupt?: ((retro_id: string) => Promise<void>) | undefined },
+): Promise<RetroCancelReceipt | { kind: 'refused'; code: 'REQUEST_ID_CONFLICT' }> {
+  const result = await acceptOnce(session, input, async tx => {
+    const document = await tx.doc(retros, input.retro_id, null);
+    const retro = document.retro;
+    if (!retro) return cancelReceipt(input, null, 'not-applied', 'RETRO_NOT_FOUND');
+    if (retro.state === 'publishing') return cancelReceipt(input, { state: retro.state, code: retro.code, attempt: null }, 'not-applied', 'RETRO_PUBLISHING');
+    if (retro.state !== 'investigating' && retro.state !== 'queued')
+      return cancelReceipt(input, { state: retro.state, code: retro.code, attempt: null }, 'not-applied', 'RETRO_ALREADY_ENDED');
+    const attempt = attemptsOfDocument(document).find(item => !item.end)?.attempt ?? null;
+    retro.state = 'failed';
+    retro.code = retroCancelledByOperator;
+    retro.endedAt = deps.now();
+    return cancelReceipt(input, { state: retro.state, code: retro.code, attempt }, 'accepted', null);
+  });
+  // After the receipt: the answer never waits for the stop, which the environment may take long to confirm.
+  if (result.kind === 'durable' && result.outcome === 'accepted' && result.attempt) void deps.interrupt?.(input.retro_id).catch(() => {});
+  return result;
+}
+
+/**
+ * The Retro's own commands, wrapped around the installation's: `retro run <owner/repo>` and `retro cancel <id>` are accepted here,
+ * `retros`/`retro <id>` and the Retro section of `status` are read here; every other operation and query belongs to the installation's own
+ * tables.
+ */
+export function retroDesk(deps: { session: Session; interrupt?: ((retro_id: string) => Promise<void>) | undefined } & RetroEnqueueDependencies) {
   const { session } = deps;
   async function withStatus(view: Awaited<ReturnType<Control['inspect']>>): Promise<Awaited<ReturnType<Control['inspect']>>> {
     if (!deps.options || !deps.options.repositories.some(repository => retroActiveFor(deps.options, repository))) return view;
@@ -593,6 +799,10 @@ export function retroDesk(deps: { session: Session } & RetroEnqueueDependencies)
       return query.kind === 'status' ? withStatus(view) : view;
     },
     async accept(input: ControlInput, inner: Control['accept']): ReturnType<Control['accept']> {
+      if (input.operation === 'retro-cancel') {
+        const parsed = retroCancelRequest.safeParse(input);
+        return parsed.success ? acceptRetroCancel(session, parsed.data, deps) : { kind: 'refused' as const, code: 'INVALID_COMMAND' };
+      }
       if (input.operation !== 'retro-run') return inner(input);
       const parsed = retroRunRequest.safeParse(input);
       return parsed.success ? acceptRetroRun(session, parsed.data, deps) : { kind: 'refused' as const, code: 'INVALID_COMMAND' };

@@ -80,8 +80,9 @@ test('a failed Retro leaves its Works eligible, and after a long stop one Retro 
   let workId = '';
   const w = await retroWorld(t, {
     works: [difficult(1)],
+    // One attempt only: the attempt that ends without a result spends the attempts, the Retro fails and its Work stays eligible.
+    settings: { attempts: 1 },
     script: [
-      // The first attempt ends without a result: the Retro fails and its Work stays eligible.
       () => 'Investigação concluída sem registrar.',
       () => call('concluir_retro', { works: [{ work_id: workId, state: 'investigated' }], candidates: [] }),
     ],
@@ -89,13 +90,13 @@ test('a failed Retro leaves its Works eligible, and after a long stop one Retro 
   workId = w.ids[0]!;
   const first = await w.firstRetro();
   const failed = await w.settled(first.retro_id, 'failed');
-  assert.equal(failed.code, 'RETRO_RESULT_NOT_RECORDED');
+  assert.equal(failed.code, 'RETRO_ATTEMPTS_EXHAUSTED');
   assert.equal(failed.startedAt, instant(zero));
   const status = await w.status();
   assert.deepEqual(status.retro?.repositories[0]?.last, {
     retro_id: first.retro_id,
     state: 'failed',
-    code: 'RETRO_RESULT_NOT_RECORDED',
+    code: 'RETRO_ATTEMPTS_EXHAUSTED',
     publishingHold: null,
     registeredAt: instant(zero),
     startedAt: instant(zero),

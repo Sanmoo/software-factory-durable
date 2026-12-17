@@ -14,6 +14,7 @@ import type { Control, ControlStatus, RetroOptions, RetroPorts, RetroSettings, R
 import { works, type WorkRecord } from '../../src/control/durable/work-record.js';
 import { createInvestigationClones, investigationEnvironmentRoot, retroOccupantKind, type InvestigationAgent } from '../../src/sandbox/index.js';
 import { createRetrospector, createRetrospectorDetails, runRetrospectorAgent, type RetrospectorConfiguration } from '../../src/workers/index.js';
+import { readRetroDocument, type RetroDocument } from '../../src/control/durable/retro.js';
 import { createInProcessInvestigationEnvironment } from '../sandbox/investigation-in-process.js';
 import { until } from '../runner/budget.js';
 import { githubDoubles, manualClock, remoteIssue, scope, type Remote } from './doubles.js';
@@ -287,19 +288,24 @@ export async function retroWorld(
   };
   /** The first Retro the schedule registered for the repository (the world starts with eligible Works: the first one runs by itself). */
   const firstRetro = () => until('the scheduled Retro to be registered', async () => (await retros())[0]);
+  /** What the probe waits for, one polling cycle at a time while it finds nothing (a cycle is driven by microtasks). */
+  const waitFor = <T>(missing: string | (() => string), probe: () => Promise<T | undefined> | T | undefined): Promise<T> =>
+    until(missing, async () => {
+      const found = await probe();
+      if (found !== undefined) return found;
+      if (current!.polling.isSleeping()) await poll();
+      return undefined;
+    });
   /** The Retro `retro run` queued, once it reached `state`: the controller runs a cycle whenever its poller is sleeping. */
   const settled = async (retro_id: string, state: RetroSummaryView['state']) => {
     let seen = 'nothing';
-    return until(
+    return waitFor(
       () => `the Retro to reach ${state} (last seen: ${seen}; ${bodies.length} model requests)`,
       async () => {
-        const found = await retro(retro_id);
-        seen = found ? `${found.state} ${found.code ?? ''}` : 'no Retro';
-        if (found?.state === state) return found;
-        if (current!.polling.isSleeping()) await poll();
-        return undefined;
+        const current = await retro(retro_id);
+        seen = current ? `${current.state} ${current.code ?? ''}` : 'no Retro';
+        return current?.state === state ? current : undefined;
       },
-      1,
     );
   };
 
@@ -312,6 +318,7 @@ export async function retroWorld(
     agents,
     environment,
     ports,
+    time: clock,
     ids,
     remote,
     github,
@@ -332,6 +339,16 @@ export async function retroWorld(
     updateWork,
     settled,
     control: controlNow,
+    waitFor,
+    /** One recorded Retro document as the storage holds it (the attempts and their ends are not part of the CLI view). */
+    async retroDocument(retro_id: string): Promise<RetroDocument | undefined> {
+      const store = await openStore(storagePath);
+      try {
+        return await readRetroDocument(store.session, retro_id);
+      } finally {
+        await store.close();
+      }
+    },
     /** `factory retro run acme/project`, as the CLI asks the controller. */
     async runRetro(repository = 'acme/project') {
       const receipt = (await controlNow().accept({
@@ -346,6 +363,16 @@ export async function retroWorld(
       };
       assert.ok(receipt.retro_id, JSON.stringify(receipt));
       return receipt as { retro_id: string; state: string; works: { work_id: string }[] };
+    },
+    /** `factory retro cancel <id>`, as the CLI asks the controller. */
+    async cancelRetro(retro_id: string, requestId = `retro-cancel-${++requestSequence}`) {
+      return (await controlNow().accept({ request_id: requestId, operation: 'retro-cancel', retro_id, origin: 'local-cli' })) as {
+        outcome?: string;
+        reason?: string | null;
+        state?: string;
+        code?: string | null;
+        attempt?: string | null;
+      };
     },
     /** `factory usage` of the installation. */
     async usage() {

@@ -175,6 +175,11 @@ test('an attempt holds the Retro capacity until its stop is confirmed; a confirm
   assert.equal(holdsRetroCapacity({ end: null }), true, 'an open attempt holds it');
   assert.equal(holdsRetroCapacity({ end: { cessation: { cessationConfirmed: false } } }), true, 'an ended attempt whose stop is not confirmed keeps it');
   assert.equal(holdsRetroCapacity({ end: { cessation: { cessationConfirmed: true } } }), false);
+  assert.equal(
+    holdsRetroCapacity({ end: { cessation: { cessationConfirmed: false }, attestation: { by: 'operator' } } }),
+    false,
+    'an attestation releases it without a confirmed stop',
+  );
 });
 
 test('the operator cancellation code names the cancellation of the Retro', () => {
