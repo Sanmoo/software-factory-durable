@@ -178,7 +178,7 @@ export function qualifySession(
    * default `fetch`). */
   provider?: { fetch: typeof fetch; retryAfterSeconds: () => number | undefined },
 ) {
-  const providerFetch = provider?.fetch;
+  const providerFetch = provider ? { fetch: provider.fetch } : {};
   const providerRetryAfter = provider?.retryAfterSeconds;
   let requests = 0,
     tools = 0,
@@ -252,7 +252,7 @@ export function qualifySession(
       cacheRetention: 'short',
       // #48: the role's reasoning level is a Host fact of every request, never whatever the session happened to pass.
       reasoning: thinkingLevel,
-      ...(providerFetch ? { fetch: providerFetch } : {}),
+      ...providerFetch,
       async onProviderStreamEvent(data) {
         providerBytes += size(data); // awaited by native Responses BEFORE normalization
         check();

@@ -161,10 +161,15 @@ export function applyBootDeferral(work: WorkRecord, input: { executionId: string
  */
 function harnessWaitOf(code: string, quota: HarnessWait | undefined, atMs: number) {
   if (quota?.retryAfterSeconds !== undefined) return { ...harnessRetryAfterWait(quota.retryAfterSeconds, atMs), source: 'retry-after' as const };
-  const reset = quota?.resetsAt ? Date.parse(quota.resetsAt) : Number.NaN;
-  const given = Number.isFinite(reset) && reset > atMs;
-  if (code !== harnessRateCode || given) return { ...harnessQuotaWait(given ? reset : null, atMs), source: given ? ('reset' as const) : ('fixed' as const) };
+  const reset = resetAhead(quota, atMs);
+  if (reset !== null) return { ...harnessQuotaWait(reset, atMs), source: 'reset' as const };
+  if (code !== harnessRateCode) return { ...harnessQuotaWait(null, atMs), source: 'fixed' as const };
   return { ...harnessRateWait(quota?.streak ?? 0, atMs), source: 'rate' as const };
+}
+/** The reset the Harness gave, when it is still ahead of `atMs`; else null. */
+function resetAhead(quota: HarnessQuota | undefined, atMs: number) {
+  const reset = quota?.resetsAt ? Date.parse(quota.resetsAt) : Number.NaN;
+  return Number.isFinite(reset) && reset > atMs ? reset : null;
 }
 /** Why the wait lasts that long, as its event says it (nothing for a reset the Harness gave). */
 function harnessWaitWhy(source: ReturnType<typeof harnessWaitOf>['source'], quota: HarnessWait | undefined, waitSeconds: number, streak: number) {

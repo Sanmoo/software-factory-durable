@@ -19,7 +19,6 @@ import {
 import type { createRecords } from '../records/index.js';
 import type { ToolContext } from '../sandbox/index.js';
 import { resubmissionRequestText } from './resubmission.js';
-import { retryAfterSecondsSchema } from '../platform/host/index.js';
 
 /** Host-trusted reviewer input (spec §6.4), from Control through the Host launch; never from the model. */
 /** Ticket 13: how the reviewer's session of a later round was obtained by the owner launcher (never chosen by the model). */
@@ -581,7 +580,7 @@ export const opinionSchema = z.strictObject({
     .max(reviewerResubmissionsPerAttempt)
     .optional(),
   quotaResetsAt: z.iso.datetime().optional(),
-  retryAfterSeconds: retryAfterSecondsSchema,
+  retryAfterSeconds: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER).optional(),
   providerRefusal: z.strictObject({ status: z.number().int().min(400).max(499), message: z.string().max(effectDescriptionLimit) }).optional(),
   recordedAt: z.iso.datetime(),
 });
