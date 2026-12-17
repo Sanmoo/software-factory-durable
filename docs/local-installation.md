@@ -735,6 +735,18 @@ retro:
   cada Candidato que caiu com o motivo, sem mostrar o segredo. Nenhum mostra conteúdo de sessão. `status` mostra, por
   repositório atendido, a última Retro com o resultado dela (inclusive o código de uma falha) e quando vence a próxima, também
   em `--json`.
+- Uma Retro que lançou o Retrospector e concluiu deixa um **Relatório da Retro** em Markdown, um arquivo por Retro em
+  `data/retro-reports/<id>.md` nos dados da Instalação, que `factory retro <id>` mostra no campo `report`. Uma Retro
+  concluída sem investigação e uma que falhou não têm relatório. O relatório traz a Retro, o repositório, a data e a Release
+  em uso; o estado de cada Work entregue, com a referência dos já tratados; os Candidatos publicados, com o link da issue; os
+  não publicados, com o motivo (o teto de Tickets, um item inválido); e os Candidatos da fábrica, separados por `audience`
+  (`operator` ou `maintainer`), cada um com as datas dos Works que cita. Nunca leva caminho do host. A fábrica nunca envia o
+  relatório — não há webhook nem alerta: o Operador o lê na Instalação e, se quiser, encaminha à mão ao mantenedor do produto
+  os Candidatos de `audience: maintainer`. Os relatórios seguem a retenção dos detalhes de Work (`retentionDays`), menos o
+  último de cada repositório, que fica como memória e a limpeza de retenção preserva.
+- Com `retro.repository: false` ou `retro.factory: false`, a fábrica descarta os Candidatos daquele destino: eles não
+  aparecem no relatório, e os de destino `repository` não viram issue. Um repositório com as duas saídas desligadas ou
+  indisponíveis não tem Retro, e `factory retro run` é recusado com `RETRO_NOT_ENABLED`.
 - A saída de repositório depende de `retro.repository` e de uma Ticket source do GitHub com Triagem ligada para o repositório
   (com mais de uma, vale a primeira na ordem de `ticketSources`). Sem ela, a saída se comporta como desligada e os Candidatos de
   destino `repository` são descartados. Ligada, cada Candidato de destino `repository` vira uma issue no repositório da Ticket

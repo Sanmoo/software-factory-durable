@@ -50,6 +50,7 @@ import {
   type RetroDocument,
   type RetroUsageRecord,
 } from './retro.js';
+import type { RetroReports } from './retro-report.js';
 import type { Session } from './store.js';
 
 // The schedule, the installation's queue and each attempt of a Retro: a due repository enters the queue and the queue starts one Retro
@@ -267,6 +268,7 @@ export function createRetroInvestigations(deps: {
   session: Session;
   options: RetroOptions | undefined;
   ports: RetroPorts | undefined;
+  reports?: RetroReports | undefined;
   paused(): Promise<boolean>;
   stopped(): boolean;
   /** The installation's calendar instant, in ISO: the Retro period and the start of each Retro run on it. */
@@ -549,7 +551,7 @@ export function createRetroInvestigations(deps: {
     };
     // The cost is recorded before the Retro settles: once the Operator sees it completed or failed, its cost is already there.
     await recordRetroAttemptUsage(session, retro_id, attempt, await usageOf(attempt));
-    if (result) await recordRetroResult(session, retro_id, attempt, result, end, deps.options?.settings.tickets ?? 0);
+    if (result) await recordRetroResult(session, retro_id, attempt, result, end, deps.options?.settings.tickets ?? 0, deps.reports);
     else await endRetroAttempt(session, retro_id, attempt, end, attempts => afterRetroAttempt(budget, attempts));
   }
 
@@ -667,7 +669,7 @@ export function createRetroInvestigations(deps: {
     const attempt = `r${retro.sequence}-${attempts.length + 1}-${randomBytes(4).toString('hex')}`;
     const intent = await ports.environment.plan(attempt);
     const startedAt = stamp();
-    if (await startRetroAttempt(session, retro.retro_id, { attempt, startedAt, environment: intent }))
+    if (await startRetroAttempt(session, retro.retro_id, { attempt, startedAt, environment: intent, release: ports.release ?? null }))
       runAttempt(retro.retro_id, attempt, intent, balance.remainingMs, startedAt);
   }
 

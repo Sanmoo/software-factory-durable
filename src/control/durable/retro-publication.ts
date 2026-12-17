@@ -16,6 +16,7 @@ import {
   retroRepositoryTarget,
 } from './retro.js';
 import { codeOf } from '../rules/effect-failures.js';
+import type { RetroReports } from './retro-report.js';
 import { readWorks, type WorkRecord } from './work-record.js';
 import type { Session } from './store.js';
 
@@ -61,6 +62,7 @@ export function createRetroPublications(deps: {
   now(): number;
   /** One polling period in ms: the base of the growing spacing between publication attempts. */
   baseMs: number;
+  reports?: RetroReports | undefined;
   stopped(): boolean;
   paused(): Promise<boolean>;
 }) {
@@ -73,7 +75,7 @@ export function createRetroPublications(deps: {
   async function notPublished(retro_id: string, pending: readonly RetroCandidateView[], code: string, reason: string) {
     for (const candidate of pending) {
       if (deps.stopped()) return;
-      await recordRetroCandidatePublication(session, retro_id, candidate.candidate_id, { state: 'not-published', code, reason });
+      await recordRetroCandidatePublication(session, retro_id, candidate.candidate_id, { state: 'not-published', code, reason }, deps.reports);
     }
   }
 
@@ -134,10 +136,13 @@ export function createRetroPublications(deps: {
     const existing = await existingIssue(publication, candidate);
     if (typeof existing === 'object' && 'held' in existing) return existing;
     if (existing !== 'create') {
-      await recordRetroCandidatePublication(session, retro_id, candidate.candidate_id, {
-        state: 'published',
-        issue: { repository: existing.repository, number: existing.number, url: existing.url },
-      });
+      await recordRetroCandidatePublication(
+        session,
+        retro_id,
+        candidate.candidate_id,
+        { state: 'published', issue: { repository: existing.repository, number: existing.number, url: existing.url } },
+        deps.reports,
+      );
       return 'next';
     }
     const created = await publication.tracker.createRetroIssue(publication.scope, {
@@ -147,19 +152,28 @@ export function createRetroPublications(deps: {
       labels: [publication.target.retroLabel, publication.target.triageRequestLabel],
     });
     if (created.kind === 'created') {
-      await recordRetroCandidatePublication(session, retro_id, candidate.candidate_id, {
-        state: 'published',
-        issue: { repository: created.issue.repository, number: created.issue.number, url: created.issue.url },
-      });
+      await recordRetroCandidatePublication(
+        session,
+        retro_id,
+        candidate.candidate_id,
+        { state: 'published', issue: { repository: created.issue.repository, number: created.issue.number, url: created.issue.url } },
+        deps.reports,
+      );
       return 'next';
     }
     if (created.kind === 'unknown') return { held: created.code };
     if (created.waitSeconds !== undefined) return { held: created.code, waitSeconds: created.waitSeconds };
-    await recordRetroCandidatePublication(session, retro_id, candidate.candidate_id, {
-      state: 'not-published',
-      code: created.code,
-      reason: created.nextStep,
-    });
+    await recordRetroCandidatePublication(
+      session,
+      retro_id,
+      candidate.candidate_id,
+      {
+        state: 'not-published',
+        code: created.code,
+        reason: created.nextStep,
+      },
+      deps.reports,
+    );
     return 'next';
   }
 
@@ -213,7 +227,7 @@ export function createRetroPublications(deps: {
     if (!retro || retro.state !== 'publishing') return;
     const pending = pendingOf(retro);
     if (!pending.length) {
-      await completeRetroPublication(session, retro_id);
+      await completeRetroPublication(session, retro_id, deps.reports);
       return;
     }
     const { attempts, ready } = attemptState(document?.publishing);

@@ -17,6 +17,7 @@ import {
   type RetroWorkFacts,
 } from '../rules/retro.js';
 import { retroNextDueAt } from '../rules/retro-schedule.js';
+import { retroHasReport, retroReportsToRemove } from '../rules/retro-report.js';
 import { retroPublicationPlan } from '../rules/retro-publication.js';
 import {
   retroResultNotRecorded,
@@ -45,6 +46,7 @@ import type {
 } from '../types.js';
 import type { InvestigationIntent, InvestigationStop } from '../../sandbox/index.js';
 import { acceptOnce, requestIn } from './documents.js';
+import { retroReportTextOf, type RetroReports } from './retro-report.js';
 import { readWorks, type WorkRecord } from './work-record.js';
 import type { Session } from './store.js';
 
@@ -69,6 +71,8 @@ export type RetroAttempt = {
   ordinal: number;
   startedAt: string;
   environment: InvestigationIntent & { invocation?: string };
+  /** The identity of the running release, recorded when it ran (null on records older than this field). */
+  release: string | null;
   /** The pack the session runs, as the activation reported it (operator metadata). */
   skillPack: { id: string; version: string; manifestSha256: string } | null;
   /** When the session was activated, the last instant its record gained before an interruption: null until then. */
@@ -123,6 +127,14 @@ const normalizedCandidate = (candidate: RetroCandidateView): RetroCandidateView 
 const startedAtOf = (retro: RetroSummaryView): string | null => (retro.startedAt === undefined ? retro.registeredAt : retro.startedAt);
 /** The hold of the publication as the view shows it: the latest hold of a publishing Retro, null otherwise. */
 const publishingHoldOf = (document: Readonly<Pick<RetroDocument, 'publishing'>>): RetroSummaryView['publishingHold'] => document.publishing?.hold ?? null;
+/** One handed Work as this release reads it: a field an older record did not keep is its default. */
+const normalizedWork = (work: RetroWorkView): RetroWorkView => ({
+  ...work,
+  state: work.state ?? null,
+  reference: work.reference ?? null,
+  admittedAt: work.admittedAt ?? null,
+  endedAt: work.endedAt ?? null,
+});
 /** The code an attempt that registered its result ends with (the success code of `RetroAttemptEnd.code`). */
 export const retroResultRecorded = 'RETRO_RESULT_RECORDED';
 
@@ -153,6 +165,7 @@ function legacyAttempts(document: LegacyRetroDocument): RetroAttempt[] {
       ordinal: partial.ordinal ?? 1,
       startedAt: attempt.startedAt,
       environment: attempt.environment,
+      release: partial.release ?? null,
       skillPack: attempt.skillPack ?? null,
       activatedAt: partial.activatedAt ?? null,
       end: partial.end ?? legacyEnd(document.retro, attempt),
@@ -183,9 +196,9 @@ const normalized = (document: Readonly<LegacyRetroDocument> | null | undefined):
           endedAt: document.retro.endedAt ?? null,
           costUsd: document.retro.costUsd ?? null,
           candidates: (document.retro.candidates ?? []).map(normalizedCandidate),
-          works: document.retro.works.map(work => ({ ...work, state: work.state ?? null, reference: work.reference ?? null })),
+          works: document.retro.works.map(normalizedWork),
         },
-        attempts: document.attempts ?? legacyAttempts(document),
+        attempts: (document.attempts ?? legacyAttempts(document)).map(attempt => ({ ...attempt, release: attempt.release ?? null })),
         publishing: document.publishing ?? null,
       }
     : null;
@@ -269,6 +282,13 @@ const detailsExist = (work: WorkRecord) => work.retention?.state !== 'expired' &
 const correctionsOf = (work: WorkRecord) => (work.corrections?.length ?? 0) + (work.correction ? 1 : 0);
 /** The human changes the Factory incorporated into the Work. */
 const humanCommitsOf = (work: WorkRecord) => work.incorporationReports?.length ?? 0;
+/** When the Work ended: the confirmed merge of a delivered one or the cancellation of a cancelled one; null when not recorded. */
+const endedAtOf = (work: WorkRecord): string | null =>
+  work.result === 'delivered'
+    ? (work.delivery?.merge?.confirmedAt ?? null)
+    : work.result === 'cancelled'
+      ? (work.cancellation?.ceasedAt ?? work.cancellation?.requestedAt ?? null)
+      : null;
 
 /**
  * What one Work tells a Retro, taken from its record: how it ended, whether its details still exist, whether a completed Retro passed it,
@@ -398,6 +418,7 @@ export async function startQueuedRetro(session: Session, retro_id: string, deps:
     document.retro.startedAt = startedAt;
     document.retro.code = null;
     if (settlement.state === 'investigating') {
+      const byId = new Map(works.map(work => [work.work_id, work]));
       const chosen: RetroWorkView[] = settlement.chosen.map(work => ({
         work_id: work.work_id,
         ticket: work.ticket,
@@ -405,6 +426,8 @@ export async function startQueuedRetro(session: Session, retro_id: string, deps:
         costUsd: work.costUsd,
         state: null,
         reference: null,
+        admittedAt: byId.get(work.work_id)?.admittedAt ?? null,
+        endedAt: byId.get(work.work_id) ? endedAtOf(byId.get(work.work_id)!) : null,
       }));
       document.retro.state = 'investigating';
       document.retro.works = chosen;
@@ -469,7 +492,7 @@ export function scheduleFactsOf(
 export async function startRetroAttempt(
   session: Session,
   retro_id: string,
-  attempt: { attempt: string; startedAt: string; environment: InvestigationIntent },
+  attempt: { attempt: string; startedAt: string; environment: InvestigationIntent; release?: string | null },
 ): Promise<boolean> {
   return session.commit(async tx => {
     const document = await tx.doc(retros, retro_id, null);
@@ -481,6 +504,7 @@ export async function startRetroAttempt(
       ordinal: attempts.length + 1,
       startedAt: attempt.startedAt,
       environment: attempt.environment,
+      release: attempt.release ?? null,
       skillPack: null,
       activatedAt: null,
       end: null,
@@ -543,6 +567,7 @@ export async function recordRetroResult(
   },
   end: RetroAttemptEnd,
   tickets: number,
+  reports?: RetroReports,
 ): Promise<'recorded' | 'not-investigating'> {
   // Read before the one commit: the repository's eligible Works that are not difficult, under the Works already passed.
   const open = await readRetroDocument(session, retro_id);
@@ -599,6 +624,7 @@ export async function recordRetroResult(
       index.passed[work_id] = retro_id;
       document.retro.passed += 1;
     }
+    await writeDocumentReport(document, reports).catch(() => {});
     return 'recorded' as const;
   }, BACKGROUND_CONTEXT);
 }
@@ -612,6 +638,7 @@ export async function recordRetroCandidatePublication(
   retro_id: string,
   candidate_id: string,
   publication: RetroCandidatePublication,
+  reports?: RetroReports,
 ): Promise<void> {
   await session.commit(async tx => {
     const document = await tx.doc(retros, retro_id, null);
@@ -622,6 +649,7 @@ export async function recordRetroCandidatePublication(
     document.publishing = { ...(document.publishing ?? {}), hold: null, nextAttemptAt: null };
     if (document.retro.candidates.some(item => item.publication?.state === 'pending')) return;
     document.retro.state = 'completed';
+    await writeDocumentReport(document, reports).catch(() => {});
   }, BACKGROUND_CONTEXT);
 }
 
@@ -641,13 +669,14 @@ export async function holdRetroPublication(
 }
 
 /** Concludes a Retro whose publication has nothing pending left (a record that got there without the last Candidate commit). */
-export async function completeRetroPublication(session: Session, retro_id: string): Promise<void> {
+export async function completeRetroPublication(session: Session, retro_id: string, reports?: RetroReports): Promise<void> {
   await session.commit(async tx => {
     const document = await tx.doc(retros, retro_id, null);
     if (!document.retro || document.retro.state !== 'publishing') return;
     if (document.retro.candidates.some(item => item.publication?.state === 'pending')) return;
     document.retro.state = 'completed';
     document.publishing = { ...(document.publishing ?? {}), hold: null, nextAttemptAt: null };
+    await writeDocumentReport(document, reports).catch(() => {});
   }, BACKGROUND_CONTEXT);
 }
 
@@ -757,38 +786,11 @@ function cancelReceipt(
  * that records the receipt, so the intent is durable before the attempt is interrupted; a Retro that already ended is refused with its
  * reason. Nothing is published and every Work of it stays eligible.
  */
-export async function acceptRetroCancel(
-  session: Session,
-  input: { request_id: string; operation: 'retro-cancel'; retro_id: string; origin: 'local-cli' },
-  deps: { now: () => string; interrupt?: ((retro_id: string) => Promise<void>) | undefined },
-): Promise<RetroCancelReceipt | { kind: 'refused'; code: 'REQUEST_ID_CONFLICT' }> {
-  const result = await acceptOnce(session, input, async tx => {
-    const document = await tx.doc(retros, input.retro_id, null);
-    const retro = document.retro;
-    if (!retro) return cancelReceipt(input, null, 'not-applied', 'RETRO_NOT_FOUND');
-    if (retro.state === 'publishing') return cancelReceipt(input, { state: retro.state, code: retro.code, attempt: null }, 'not-applied', 'RETRO_PUBLISHING');
-    if (retro.state !== 'investigating' && retro.state !== 'queued')
-      return cancelReceipt(input, { state: retro.state, code: retro.code, attempt: null }, 'not-applied', 'RETRO_ALREADY_ENDED');
-    const attempt = attemptsOfDocument(document).find(item => !item.end)?.attempt ?? null;
-    retro.state = 'failed';
-    retro.code = retroCancelledByOperator;
-    retro.endedAt = deps.now();
-    return cancelReceipt(input, { state: retro.state, code: retro.code, attempt }, 'accepted', null);
-  });
-  // After the receipt: the answer never waits for the stop, which the environment may take long to confirm.
-  if (result.kind === 'durable' && result.outcome === 'accepted' && result.attempt)
-    void deps.interrupt?.(input.retro_id).catch(() => {
-      // The cancellation is already recorded and acknowledged; a stop that fails is settled from the observation of the attempt.
-    });
-  return result;
-}
-
-/**
- * The Retro's own commands, wrapped around the installation's: `retro run <owner/repo>` and `retro cancel <id>` are accepted here,
- * `retros`/`retro <id>` and the Retro section of `status` are read here; every other operation and query belongs to the installation's own
- * tables.
- */
-export function retroDesk(deps: { session: Session; interrupt?: ((retro_id: string) => Promise<void>) | undefined } & RetroEnqueueDependencies) {
+export function retroDesk(deps: {
+  session: Session;
+  reports?: RetroReports | undefined;
+  interrupt?: ((retro_id: string) => Promise<void>) | undefined;
+} & RetroEnqueueDependencies) {
   const { session } = deps;
   async function withStatus(view: Awaited<ReturnType<Control['inspect']>>): Promise<Awaited<ReturnType<Control['inspect']>>> {
     if (!deps.options || !deps.options.repositories.some(repository => retroActiveFor(deps.options, repository))) return view;
@@ -796,8 +798,8 @@ export function retroDesk(deps: { session: Session; interrupt?: ((retro_id: stri
   }
   return {
     async inspect(query: ControlQuery, inner: Control['inspect']): ReturnType<Control['inspect']> {
-      if (query.kind === 'retros') return retroListView(await readRetros(session));
-      if (query.kind === 'retro') return retroDetailView(await readRetros(session), query.retro_id);
+      if (query.kind === 'retros') return retroListView(await readRetros(session), deps.reports);
+      if (query.kind === 'retro') return retroDetailView(await readRetros(session), query.retro_id, deps.reports);
       const view = await inner(query);
       return query.kind === 'status' ? withStatus(view) : view;
     },
@@ -865,12 +867,51 @@ export function retroUsageView(documents: readonly RetroDocument[]) {
   };
 }
 
+/** The release that ran the Retro: the latest attempt's, or the one-attempt shape of an older document. */
+const releaseOf = (document: Readonly<RetroDocument>): string | null =>
+  document.attempts?.at(-1)?.release ?? (document as Readonly<RetroDocument & { attempt?: RetroAttempt | null }>).attempt?.release ?? null;
+
+/** Writes the report a document describes when it leaves one and the stored text is not the current one. */
+async function writeDocumentReport(document: Readonly<RetroDocument> | null | undefined, reports: RetroReports | undefined): Promise<void> {
+  if (!reports || !document?.retro || !retroHasReport(document.retro)) return;
+  const text = retroReportTextOf(document.retro, releaseOf(document));
+  if ((await reports.read(document.retro.retro_id)) === text) return;
+  await reports.write(document.retro.retro_id, text);
+}
+
+/** Removes the reports past the Work details retention, keeping the last report of each repository; returns the identities removed. */
+export async function sweepRetroReports(session: Session, reports: RetroReports, input: { days: number; nowMs: number }): Promise<string[]> {
+  const existing = new Set(await reports.list());
+  const records = (await readRetros(session))
+    .filter(retro => existing.has(retro.retro_id) && retroHasReport(retro))
+    .map(retro => ({
+      retro_id: retro.retro_id,
+      repository: retro.repository,
+      sequence: retro.sequence,
+      atMs: Date.parse(retro.endedAt ?? retro.startedAt ?? retro.registeredAt),
+    }));
+  const remove = retroReportsToRemove(records, input);
+  for (const retro_id of remove) await reports.remove(retro_id).catch(() => 'failed' as const);
+  return remove;
+}
+
+/** One Retro's report text when it has one, or null. */
+export async function readRetroReport(retro: RetroRecord, reports: RetroReports | undefined): Promise<string | null> {
+  return reports && retroHasReport(retro) ? reports.read(retro.retro_id) : null;
+}
+
+const withReport = async (retro: RetroRecord, reports: RetroReports | undefined): Promise<RetroSummaryView> => ({
+  ...retro,
+  report: await readRetroReport(retro, reports),
+});
+
 /** The Retros as `factory retros` lists them, in arrival order. */
-export function retroListView(records: readonly RetroRecord[]): RetrosView {
+export async function retroListView(records: readonly RetroRecord[], reports?: RetroReports | undefined): Promise<RetrosView> {
+  const sorted = [...records].sort((a, b) => a.sequence - b.sequence);
   return {
     kind: 'retros',
     scope: 'installation',
-    retros: [...records].sort((a, b) => a.sequence - b.sequence),
+    retros: await Promise.all(sorted.map(retro => withReport(retro, reports))),
     nextStep: records.length
       ? 'Inspect one with `factory retro <id>`.'
       : 'No Retro was registered yet: with the `retro` block in the Factory definition, the schedule registers one when a repository is due, and `factory retro run <owner/repo>` queues one now.',
@@ -878,7 +919,9 @@ export function retroListView(records: readonly RetroRecord[]): RetrosView {
 }
 
 /** One Retro by identity, or the absence of one with that identity. */
-export function retroDetailView(records: readonly RetroRecord[], retro_id: string): RetroView {
+export async function retroDetailView(records: readonly RetroRecord[], retro_id: string, reports?: RetroReports | undefined): Promise<RetroView> {
   const retro = records.find(record => record.retro_id === retro_id);
-  return retro ? { kind: 'retro', retro } : { kind: 'retro-not-found', retro_id, nextStep: 'No Retro with this identity; list them with `factory retros`.' };
+  return retro
+    ? { kind: 'retro', retro: await withReport(retro, reports) }
+    : { kind: 'retro-not-found', retro_id, nextStep: 'No Retro with this identity; list them with `factory retros`.' };
 }
