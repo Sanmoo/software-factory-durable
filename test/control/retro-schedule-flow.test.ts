@@ -32,6 +32,7 @@ test('a due Retro runs without command, the period counts from its start, and no
   const first = await w.firstRetro();
   assert.deepEqual([first.state, first.passed, first.startedAt], ['completed', 1, instant(zero)], 'the first Retro runs by itself');
   assert.equal(first.report ?? null, null, 'a Retro completed without investigation has no report');
+  assert.equal(first.leavesReport, false, 'a Retro completed without investigation leaves no report');
   const status = await w.status();
   assert.deepEqual(
     status.retro?.repositories.map(item => item.repository),

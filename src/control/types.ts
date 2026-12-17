@@ -4482,6 +4482,11 @@ export type RetroSummaryView = RetroSharedView & {
   /** The Candidates of the recorded result, without their text (the report carries it); empty before a result is recorded. */
   candidates: RetroSummaryCandidate[];
   /**
+   * Whether the Retro leaves a Report: it handed Works to its Retrospector and completed, the same rule that decides whether the Control
+   * stores one. `report` is null both when the Retro leaves none and when its stored text is gone, and this tells them apart.
+   */
+  leavesReport?: boolean;
+  /**
    * The Markdown of the Retro report, stored in the installation data when the Retro concluded and read only for `factory retro <id>`;
    * absent from `factory retros`, and null when the Retro leaves none or the retention already removed it.
    */
