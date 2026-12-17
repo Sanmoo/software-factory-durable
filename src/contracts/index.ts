@@ -322,6 +322,8 @@ export type ReviewOpinion = {
   resubmissions?: ReviewResubmission[];
   /** `WORKER_HARNESS_QUOTA_LIMIT`: the reset the Harness gave, when it gave one. */
   quotaResetsAt?: string;
+  /** `WORKER_HARNESS_QUOTA_LIMIT`, `WORKER_HARNESS_RATE_LIMIT`: the seconds the provider's 429 asked to wait (`Retry-After`), when it asked. */
+  retryAfterSeconds?: number;
   /** A refusal of the model's provider (`WORKER_CREDENTIAL_REFUSED`, `WORKER_PROVIDER_REFUSED`): its HTTP status and its own message. */
   providerRefusal?: { status: number; message: string };
   recordedAt: string;
@@ -684,5 +686,6 @@ export type {
   ObservedDependency,
 } from './dependencies.js';
 export { ticketKey } from './ticket-key.js';
+export { retryAfterSeconds } from './retry-after.js';
 export type { GitHubConsumption, GitHubOrigin, GitHubQuota, GitHubQuotaView, GitHubRequestCount, GitHubUsage } from './github-usage.js';
 export { attributed } from './github-usage.js';

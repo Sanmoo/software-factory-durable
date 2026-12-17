@@ -704,8 +704,9 @@ export type ExecutionPorts = {
 /**
  * A Harness wait (a used-up quota, or a rate limit of the provider with the quota left): the reset the Harness gave (null: none) and the
  * credential it holds (null: the unnamed one). `streak`, of a rate limit only: how many rate limits of that credential came right before it.
+ * `retryAfterSeconds`: the wait the provider's 429 asked for (`Retry-After`), which prevails over the reset and the rate wait.
  */
-export type HarnessWait = { resetsAt: string | null; credential: string | null; streak?: number };
+export type HarnessWait = { resetsAt: string | null; credential: string | null; streak?: number; retryAfterSeconds?: number };
 export type CredentialWithdrawal =
   'ended' | 'external-wait' | 'cancelled' | 'held' | 'refused' | 'owner-stopped' | 'controller-restart' | 'timeout' | 'delivered';
 /**

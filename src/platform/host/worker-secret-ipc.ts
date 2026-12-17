@@ -69,6 +69,8 @@ export const interruptionCauseField = interruptionCauseSchema.optional().catch(u
 export const mcpCallsSchema = z.record(z.string().max(128), z.number().int().nonnegative());
 /** A request of the Claude Code Harness ran in the subscription's paid overage, on every hop to Control. */
 export const overageSchema = z.literal(true).optional();
+/** The seconds a 429 of the provider of an API-key session asked to wait (`Retry-After`), on every hop to Control, which bounds the wait. */
+export const retryAfterSecondsSchema = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER).optional();
 /**
  * The Host's review context of one attempt of a round, for the suspended Builder's host to write through its own binding. The
  * frame of the owner channel bounds the content; the write itself has no bound of its own.
@@ -115,9 +117,10 @@ const ownerLifecycleSchema = z.union([
     budgetExhausted: z.enum(['requests', 'tools']).optional(),
     providerUnavailable: z.literal(true).optional(),
     // One whose credential was refused, whose model does not exist, whose quota ran out (with its reset, if given), whose provider limited
-    // its rate, or whose provider refused its request for good.
+    // its rate, or whose provider refused its request for good; a quota or rate limit with the wait its provider asked for, if any.
     harnessFailure: z.enum(harnessFailures).optional(),
     quotaResetsAt: z.iso.datetime().optional(),
+    retryAfterSeconds: retryAfterSecondsSchema,
     // #109: one closed by a byte limit of its qualification (tool result, context, provider stream).
     limitExceeded: z.enum(['tool-bytes', 'context', 'provider-bytes']).optional(),
     cause: interruptionCauseField,

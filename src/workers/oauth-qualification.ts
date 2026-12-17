@@ -174,7 +174,12 @@ export function qualifySession(
   limits: QualificationLimits = oauthQualification,
   thinkingLevel: WorkerThinkingLevel = defaultWorkerThinkingLevel,
   qualified: QualifiedModel = oauthModel,
+  /** An API-key session's own `fetch` for its provider requests and the wait its last error response asked for (absent: the provider's
+   * default `fetch`). */
+  provider?: { fetch: typeof fetch; retryAfterSeconds: () => number | undefined },
 ) {
+  const providerFetch = provider?.fetch;
+  const providerRetryAfter = provider?.retryAfterSeconds;
   let requests = 0,
     tools = 0,
     failed = false;
@@ -247,6 +252,7 @@ export function qualifySession(
       cacheRetention: 'short',
       // #48: the role's reasoning level is a Host fact of every request, never whatever the session happened to pass.
       reasoning: thinkingLevel,
+      ...(providerFetch ? { fetch: providerFetch } : {}),
       async onProviderStreamEvent(data) {
         providerBytes += size(data); // awaited by native Responses BEFORE normalization
         check();
@@ -275,6 +281,8 @@ export function qualifySession(
     exhausted: () => exhausted,
     providerFailed: () => providerFailed,
     providerError: () => providerError,
+    /** The wait the provider's last error response asked for, when the session has its own `fetch` and the response gave one. */
+    providerRetryAfter: () => providerRetryAfter?.(),
     limit: () => limit ?? (overflowed ? ('context' as const) : null),
     tool(tool: ToolDefinition): ToolDefinition {
       return {

@@ -500,6 +500,31 @@ test('rate limits in a row of the credential wait 60, 120, 240, 480 and 960 s, t
   assert.deepEqual([first.budget!.recoveries.consumed, second.budget!.recoveries.consumed], [0, 0], 'no wait charged a recovery');
 });
 
+test("the provider's Retry-After sets the wait of a quota or rate limit, before the reset the Harness gave, and is cut at 7 days", async t => {
+  const resetsAt = new Date(Date.now() + 2 * 3600_000).toISOString();
+  const cases: [string, number, number, RegExp][] = [
+    ['WORKER_HARNESS_QUOTA_LIMIT', 300, 300, /^WORKER_HARNESS_QUOTA_LIMIT; the Harness quota of the Builder credential waits until \S+ \(Retry-After: 300 s\); nothing charged$/],
+    [rateCode, 90, 90, /^WORKER_HARNESS_RATE_LIMIT; the provider's rate limit of the Builder credential waits until \S+ \(Retry-After: 90 s\); nothing charged$/],
+    ['WORKER_HARNESS_QUOTA_LIMIT', 30 * 86400, 7 * 86400, /\(Retry-After cut to 604800 s\); nothing charged$/],
+  ];
+  for (const [code, asked, waitSeconds, detail] of cases) {
+    const h = await harness(t, { issues: [3] });
+    await h.start([{ kind: 'fail', code, quotaResetsAt: resetsAt, retryAfterSeconds: asked }, { kind: 'complete' }]);
+    await h.until(async () => (await h.work(3)).bootDeferral?.code === code, `${code} ${asked}`);
+    const work = await h.work(3);
+    const deferral = work.bootDeferral!;
+    assert.deepEqual(
+      [deferral.waitSeconds, Date.parse(deferral.notBefore) - Date.parse(deferral.requestedAt), work.budget!.recoveries.consumed],
+      [waitSeconds, waitSeconds * 1000, 0],
+      `${code} ${asked}`,
+    );
+    const waits = work.history.flatMap(item => (item.event === 'harness-quota-wait' || item.event === 'harness-rate-wait' ? [item.detail] : []));
+    assert.equal(waits.length, 1);
+    assert.match(waits[0]!, detail);
+    await h.halt();
+  }
+});
+
 test('AC7: an administrative stop is clean only after confirmed cessation and persistence; it continues in a new Execution without a recovery charge', async t => {
   const h = await harness(t);
   await h.start([{ kind: 'hang' }]);
