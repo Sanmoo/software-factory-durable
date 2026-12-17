@@ -20,8 +20,10 @@ import {
   recordRevocation,
   recordRevocationIntent,
   recordTimeout,
+  applyConfirmedCessation,
   releaseAfterCessation,
   releaseBeforeStart,
+  slotsOf,
   stopRenewal,
   withdrawCredentials,
 } from '../../src/control/durable/execution.js';
@@ -78,6 +80,12 @@ async function store(t: { after(fn: () => Promise<void>): void }) {
     return result.work_id;
   };
   return { session: opened.session, admit };
+}
+
+/** The release every write that frees the Slot leaves: the Slot free at the instant of its commit and no occupancy left on the adapter. */
+async function assertSlotReleasedAt(session: Awaited<ReturnType<typeof store>>['session'], work_id: string, at: string) {
+  const execution = (await readWork(session, work_id))!.execution!;
+  assert.deepEqual([execution.slot.held, execution.slot.releasedAt, await heldSlots(session, ['test'])], [false, at, 0]);
 }
 
 test('AC1: the reservation accepts only a satisfied evaluation of ITS OWN attempt, and a free Slot', async t => {
@@ -694,6 +702,7 @@ test('the release before the start frees an unstarted reservation only, in its p
   );
   assert.deepEqual([work.execution!.slot.held, await heldSlots(session, ['test']), work.queue.pending], [false, 0, true]);
   assert.equal(work.history.filter(item => item.event === 'execution-released').length, 1);
+  await assertSlotReleasedAt(session, work_id, work.execution!.held!.at);
 });
 
 test('the block before the start releases the same reservation, with its impediment and the phase the record carries', async t => {
@@ -806,7 +815,7 @@ test('the release before the start applies to the reservation alone, keeping its
   await reserve(session, work_id);
   const release = await session.commit(async tx => {
     const record = (await tx.doc(works, work_id, null)).work!;
-    const applied = write(record.execution!, { kind: 'release-before-start' }, 'at-3');
+    const applied = write(record.execution!, { kind: 'release-before-start' }, 'at-3', await slotsOf(tx, record.execution!));
     const pair = [record.execution!.state, record.execution!.dispatch.phase];
     // A released record is in neither the pair the end accepts nor one the hold accepts: nothing is written.
     const acceptedEnd = accepts(record.execution!, { kind: 'end' });
@@ -815,6 +824,23 @@ test('the release before the start applies to the reservation alone, keeping its
     return [applied, pair, acceptedEnd, ended, held];
   }, BACKGROUND_CONTEXT);
   assert.deepEqual(release, ['applied', ['released', 'reserved'], false, 'stale', 'stale']);
+  await assertSlotReleasedAt(session, work_id, 'at-3');
+});
+
+test('a write that releases the Slot of a record another process changed is stale, and the Slot stays held', async t => {
+  const { session, admit } = await store(t);
+  const work_id = await admit(1);
+  const execution = await startedExecution(session, work_id);
+  const before = JSON.stringify(await readWork(session, work_id));
+  const released = await session.commit(async tx => {
+    const record = (await tx.doc(works, work_id, null)).work!;
+    const occupancy = await slotsOf(tx, record.execution!);
+    const written = write(record.execution!, { kind: 'release-before-start' }, 'at-1', occupancy);
+    return [written, record.execution!.slot.held, record.execution!.slot.releasedAt, Object.keys(occupancy.held)];
+  }, BACKGROUND_CONTEXT);
+  assert.deepEqual(released, ['stale', true, null, [execution.executionId]]);
+  assert.equal(JSON.stringify(await readWork(session, work_id)), before, 'a stale release writes nothing of the record');
+  assert.equal(await heldSlots(session, ['test']), 1, 'the Slot stays occupied');
 });
 
 test('the release a rewritten history asks for goes by the table: released in the phase the record carries, with the write stamp', async t => {
@@ -911,6 +937,23 @@ test('the release after the cessation and the confirmed cessation write the stop
     ['ended', 'stopped', false, 'confirmed'],
     'the confirmed cessation keeps the same pair and releases the Slot',
   );
+  assert.equal(await heldSlots(session, ['test']), 0);
+});
+
+test('the confirmed cessation releases the Slot at the instant of its commit', async t => {
+  const { session, admit } = await store(t);
+  const work_id = await admit(1);
+  const execution = await activated(session, work_id);
+  assert.equal((await startThrough(session, work_id, execution)).kind, 'recorded');
+  await recordEnd(session, work_id, execution.executionId, 'completed', null);
+  assert.equal(await releaseAfterCessation(session, work_id, execution.executionId, 'unconfirmed'), 'kept');
+  await session.commit(async tx => {
+    const record = (await tx.doc(works, work_id, null)).work!;
+    applyConfirmedCessation(record, record.execution!, await slotsOf(tx, record.execution!), 'at-9', { returned: true });
+  }, BACKGROUND_CONTEXT);
+  await assertSlotReleasedAt(session, work_id, 'at-9');
+  const work = (await readWork(session, work_id))!;
+  assert.equal(work.history.at(-1)!.event, 'slot-released', 'the caller still records the release, last');
 });
 
 test('the Recovery releases an Execution that proved it never started by its own row, keeping the phase it was in', async t => {
@@ -936,6 +979,7 @@ test('the Recovery releases an Execution that proved it never started by its own
     'the release writes the state alone: the recorded phase and the queue position stay as they were',
   );
   assert.deepEqual([work.execution!.held!.code, work.execution!.held!.phase], ['INTERRUPTED_BEFORE_START', 'prepared']);
+  await assertSlotReleasedAt(session, work_id, work.execution!.held!.at);
 });
 
 test('the Recovery settles an uncertain start by its own rows, releasing the Slot and blocking the Work', async t => {
@@ -959,6 +1003,7 @@ test('the Recovery settles an uncertain start by its own rows, releasing the Slo
     [work.execution!.end!.outcome, work.execution!.end!.code, work.execution!.end!.cessation],
     ['failure', 'START_RECEIPT_OBSERVATION_NOT_COMPOSED', 'confirmed'],
   );
+  await assertSlotReleasedAt(session, work_id, work.execution!.end!.at);
   assert.ok(work.history.some(item => item.event === 'slot-released'));
   assert.ok(work.history.some(item => item.event === 'internal-loss-recovered' && item.detail === 'RECOVERY_START_UNCERTAIN'));
   assert.deepEqual(
