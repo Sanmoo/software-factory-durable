@@ -95,7 +95,16 @@ import {
   type GateRefusal,
   type PublicationPreservation,
 } from '../rules/preservation.js';
-import { humanTips, preservationGate, preservedHeads, type GateCorrected, type GateCorrection, type GateOriginRead } from '../rules/preservation-gate.js';
+import {
+  humanTips,
+  ownMergesOf,
+  preservationGate,
+  preservedHeads,
+  type GateCorrected,
+  type GateCorrection,
+  type GateOriginRead,
+  type OwnMerges,
+} from '../rules/preservation-gate.js';
 import { credentialLifecycle as credentialRules } from '../rules/credential-lifecycle.js';
 import { followRewrittenHistory, settleBranchAbsent } from './origin-divergence.js';
 import { acceptCancel } from './cycles.js';
@@ -1510,6 +1519,16 @@ function conductorOf(deps: ConductorDependencies) {
     const origin: OriginObservation = result ? { state: 'unknown', code: result.code, ...causeOf(result) } : { state: 'unknown', code: 'ORIGIN_NOT_READ' };
     return { origin, comparison: null, activity: undefined };
   }
+  /**
+   * The merge commits of the Work's own range on origin: GitHub's comparison of the base tip Control reads with `commit`, the Work branch tip
+   * the gate accepted. A read that does not conclude is unknown.
+   */
+  async function readOwnMerges(access: AccessDependencies, work: WorkRecord, branch: string, base: string, commit: string): Promise<OwnMerges> {
+    const tips = await readOrigin(access)(work, branch, undefined, base).catch(() => null);
+    if (tips?.kind !== 'observed') return { state: 'unknown', code: tips?.code ?? 'ORIGIN_NOT_READ' };
+    const compared = await readOrigin(access)(work, branch, tips.base, base).catch(() => null);
+    return ownMergesOf(compared?.kind === 'observed' ? compared.comparison : null, tips.base, commit);
+  }
   /** v2 ticket 12 (V2-16/V2-17): the loss of the environment of `execution`, recorded from Control's own reads of `origin` (`loss.ts`). */
   async function recordLossOf(
     access: AccessDependencies,
@@ -1916,6 +1935,14 @@ function conductorOf(deps: ConductorDependencies) {
           const current = await readWork(session, work.work_id);
           return { human: humanTips(current?.publication), preserved: current ? preservedHeads(current) : [], app: await appIdentity() };
         },
+        // The methods of the Work's latest checks evaluation: the Factory's last read of them, unknown before its pull request is read.
+        mergeMethods: async () =>
+          (await readWork(session, work.work_id))?.checks?.latest.acceptedMergeMethods ?? {
+            state: 'unknown',
+            code: 'MERGE_METHODS_NOT_READ',
+            nextStep: 'the methods are read with the checks of the Work pull request',
+          },
+        ownMerges: commit => readOwnMerges(access(), work, execution.request.branch, execution.request.base, commit),
         recordCheck: check => recordGateCheck(session, work.work_id, executionId, { ...check, boot: state.boot!, branch: execution.request.branch }),
         recordCorrection: correction => recordGateCorrection(session, work.work_id, executionId, correction),
         grant: () => state.lifecycle?.current ?? null,

@@ -253,6 +253,9 @@ export function acceptedMergeMethods(settings: Known<RepositoryMergeSettings>, r
   ];
   return { state: 'complete', value: ofSettings.filter(([method, on]) => on && (allowed === null || allowed.includes(method))).map(([method]) => method) };
 }
+/** Whether rebase is the only merge method the repository accepts: the one fact that makes a merge update unable to help. */
+export const rebaseOnly = (accepted: AcceptedMergeMethods | undefined) =>
+  accepted?.state === 'complete' && accepted.value.length === 1 && accepted.value[0] === 'rebase';
 /**
  * The conflict with the base, decided by the accepted methods: `none` when one of them integrates the pull request (a merge commit or a squash
  * needs `mergeable`, a rebase needs `rebaseable`), `conflict` when none does and every result is confirmed, `unknown` otherwise — a method

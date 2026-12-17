@@ -14,7 +14,8 @@ export type BranchComparison =
       status: string;
       aheadBy: number;
       behindBy: number;
-      commits: { sha: string; author: { login: string; id: number } | null; authorName: string | null; subject: string }[];
+      /** `merge`: a commit with more than one parent (absent otherwise). */
+      commits: { sha: string; author: { login: string; id: number } | null; authorName: string | null; subject: string; merge?: true }[];
       files: string[];
       truncated: boolean;
     }
@@ -271,9 +272,10 @@ const comparedCommit = z.object({
       .optional(),
     message: z.string(),
   }),
+  parents: z.array(z.object({ sha: z.string() })).optional(),
 });
-/** GitHub's `from...to` comparison: commits oldest first, at most 50, with their subject line; files at most 100; `truncated` when GitHub
- * has more. */
+/** GitHub's `from...to` comparison: commits oldest first, at most 50, with their subject line and whether each is a merge commit; files at
+ * most 100; `truncated` when GitHub has more. */
 export function comparisonOf(from: string, to: string, body: unknown): BranchComparison | null {
   const parsed = z
     .object({
@@ -299,6 +301,7 @@ export function comparisonOf(from: string, to: string, body: unknown): BranchCom
       author: item.author ? { login: item.author.login, id: item.author.id } : null,
       authorName: item.commit.author?.name ?? null,
       subject: (item.commit.message.split('\n')[0] ?? '').slice(0, 200),
+      ...((item.parents?.length ?? 0) > 1 ? { merge: true as const } : {}),
     })),
     files: (value.files ?? []).slice(0, 100).map(item => item.filename),
     truncated: value.total_commits > Math.min(50, value.commits.length) || (value.files?.length ?? 0) > 100,

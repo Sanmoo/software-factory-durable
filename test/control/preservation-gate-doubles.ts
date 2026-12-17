@@ -1,13 +1,15 @@
 import type { CheckpointOutcome, PreservationObservation } from '../../src/contracts/index.js';
-import type { OriginObservation } from '../../src/control/types.js';
+import type { AcceptedMergeMethods, OriginObservation } from '../../src/control/types.js';
 import type { OriginComparison } from '../../src/control/rules/boot-notice.js';
 import type { PushActivity } from '../../src/control/rules/publication.js';
+import type { PublicationPreservation } from '../../src/control/rules/preservation.js';
 import {
   preservationGate,
   type GateCorrected,
   type GateCorrection,
   type GateEffects,
   type GateOriginRead,
+  type OwnMerges,
   type TipFacts,
 } from '../../src/control/rules/preservation-gate.js';
 
@@ -57,8 +59,12 @@ export type GateWorld = {
   /** Control's comparison of a commit with the branch tip, by the commit compared. */
   comparisons?: Record<string, OriginComparison>;
   /** The push activity a read that asks for it brings. */
-  activity?: PushActivity;
+  activity?: PushActivity | undefined;
   facts?: Partial<Omit<TipFacts, 'activity'>>;
+  /** The merge methods the repository accepts; unknown when absent. */
+  methods?: AcceptedMergeMethods;
+  /** The merge commits of the Work's own range over its base; none when absent. */
+  merges?: OwnMerges;
   grant?: string | null;
   pullRequest?: boolean;
   /** How a correction ends; it completes with the session unchanged when absent. */
@@ -73,6 +79,8 @@ export type GateWorld = {
   checkpoint?: CheckpointOutcome;
   /** The records of the checkpoint and of the check after it fail. */
   failedRecords?: boolean;
+  /** The Publication a Publication Execution preserves; none when absent. */
+  publication?: PublicationPreservation;
 };
 
 /** The gate of one Execution over `world`, and the log of its calls. */
@@ -80,6 +88,8 @@ export function gateOver(world: GateWorld) {
   const log = {
     observed: 0,
     facts: 0,
+    methods: 0,
+    merges: [] as string[],
     reads: [] as Read[],
     compares: [] as [string, string][],
     checks: [] as Parameters<GateEffects<string>['recordCheck']>[0][],
@@ -111,6 +121,14 @@ export function gateOver(world: GateWorld) {
     tipFacts: async () => {
       log.facts += 1;
       return { human: [], preserved: [], app, ...world.facts };
+    },
+    mergeMethods: async () => {
+      log.methods += 1;
+      return world.methods ?? { state: 'unknown', code: 'MERGE_METHODS_NOT_READ', nextStep: 'read the pull request again' };
+    },
+    ownMerges: async commit => {
+      log.merges.push(commit);
+      return world.merges ?? { state: 'complete', merges: [] };
     },
     recordCheck: async check => {
       log.checks.push(check);
@@ -154,7 +172,7 @@ export function gateOver(world: GateWorld) {
       log.events.push([event, detail]);
     },
   };
-  return { log, gate: preservationGate({ branch, base, remote, effects }) };
+  return { log, gate: preservationGate({ branch, base, remote, effects, publication: world.publication ?? null }) };
 }
 
 /** The decision of one check of what the guest shows, with Control's own read of `origin` answering `origin`, as the single check records it. */

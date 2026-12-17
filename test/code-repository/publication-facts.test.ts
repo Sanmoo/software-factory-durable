@@ -260,6 +260,20 @@ test('a comparison reports commits oldest first with their subject, the files, a
   const long = comparisonOf(head, head, body([{ ...commit(2), commit: { message: 'x'.repeat(300) } }], undefined));
   assert.equal(long?.state === 'complete' && long.commits[0]!.subject.length, 200);
   assert.equal(comparisonOf(head, head, { status: 'ahead' }), null);
+  // A commit with more than one parent is a merge commit; one parent, or none listed, is not.
+  const parents = (n: number) => Array.from({ length: n }, (_, i) => ({ sha: String(i).repeat(40) }));
+  const merges = comparisonOf(
+    head,
+    head,
+    body([{ ...commit(2), parents: parents(2) }, { ...commit(3), parents: parents(1) }, commit(4), { ...commit(5), parents: parents(3) }], undefined),
+  );
+  assert.deepEqual(merges?.state === 'complete' && merges.commits.map(item => [item.sha[0], item.merge]), [
+    ['2', true],
+    ['3', undefined],
+    ['4', undefined],
+    ['5', true],
+  ]);
+  assert.equal(comparisonOf(head, head, body([{ ...commit(2), parents: 'x' }], undefined)), null);
 });
 
 test('a comparison is read only from a well-formed expected tip that differs from the present tip of the own branch', () => {
