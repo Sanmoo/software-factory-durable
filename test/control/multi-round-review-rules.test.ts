@@ -517,7 +517,7 @@ test('the refusal prompt names the head, the merge commits and the base, asks fo
     refusal: { code: 'MERGE_COMMIT_REBASE_ONLY', head: 'b'.repeat(40), merges: [merge, '8'.repeat(40)] },
   });
   assert.match(prompt, /^FACTORY REVIEW — capture 3: no reviewer ran and nothing was verified or published: MERGE_COMMIT_REBASE_ONLY: /);
-  assert.ok(prompt.includes(`${'b'.repeat(40)} holds the merge commit(s) ${merge}, ${'8'.repeat(40)} in the Work's own range over main.`), prompt);
+  assert.ok(prompt.includes(`${'b'.repeat(40)} holds the merge commit(s) ${merge}, ${'8'.repeat(40)} in the Work's own range over main: `), prompt);
   assert.match(prompt, /accepts only rebase, and a rebase-merge drops a merge commit/);
   assert.match(prompt, /Redo the update of the Work branch over its base by rebase/);
   assert.match(prompt, /Then call handoff again\.\nThis refusal is returned once in this Execution: the next capture is reviewed as usual/);
