@@ -19,6 +19,7 @@ export { attemptShell, cartSource };
 // (the agent as a child process, the pinned binary, the Anthropic API scripted on loopback) and the Harness doubled in process.
 
 export const validResult = { works: [{ work_id: 'w-1', state: 'investigated' }], candidates: [] };
+type RetrospectorConclusion = Parameters<RetrospectorHost['conclude']>[0];
 
 export type RetrospectorAttemptOptions = {
   /** The Anthropic API the profile points at; absent, an address nothing answers. */
@@ -42,22 +43,22 @@ export async function retrospectorAttempt(t: TestContext, options: RetrospectorA
     prefix: 'fcc-retro-',
     credential: options.credential,
   });
-  const conclusions: Record<string, unknown>[] = [];
+  const conclusions: RetrospectorConclusion[] = [];
   const conclude =
     options.conclude ??
-    (async (result: Record<string, unknown>) => {
-      if (!Array.isArray(result.works) || result.works.length === 0)
+    (async conclusion => {
+      if (!Array.isArray(conclusion.result.works) || conclusion.result.works.length === 0)
         return {
           status: 'refused' as const,
           errors: [{ code: 'RETRO_RESULT_WORKS_INVALID', message: 'The result must list the works.' }],
-          terminal: true as const,
+          terminal: false,
         };
       return { status: 'recorded' as const };
     });
   const host: RetrospectorHost = {
-    async conclude(result) {
-      conclusions.push(result);
-      return conclude(result);
+    async conclude(conclusion) {
+      conclusions.push(conclusion);
+      return conclude(conclusion);
     },
   };
   const retrospector = createRetrospector({

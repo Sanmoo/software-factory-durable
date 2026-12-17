@@ -376,8 +376,8 @@ fábrica para o seu papel, o orçamento `reviewer-v1` e o mesmo formato de parec
 `request_clone`, `concluir_triagem` e as ferramentas selecionadas dos Perfis MCP ativos), o orçamento
 `triager-v1` e o mesmo Veredito. O Retrospector no Claude Code tem as mesmas ferramentas que no Pi
 (`bash`, `read` e `concluir_retro`, sem MCP nem `ask_user`), o orçamento `retro-v1`, a mesma skill
-`retro` no primeiro pedido, a mesma validação do resultado e o mesmo registro de consumo, de onde
-`usage` mede o custo da Retro.
+`retro` no primeiro pedido, a mesma validação do resultado, o mesmo Pedido de reenvio e o mesmo
+registro de consumo, de onde `usage` mede o custo da Retro.
 
 - O provedor `anthropic` vai com `harness: claude-code`, e só com ele. `pi` com `anthropic`, ou
   `claude-code` com outro provedor, são recusados com `HARNESS_PROVIDER_MISMATCH`.

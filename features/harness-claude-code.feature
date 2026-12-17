@@ -46,7 +46,6 @@ Funcionalidade: Harness Claude Code
   Cenário: O Retrospector no Harness Claude Code registra um Candidato e a CLI mostra a Retro concluída
     Dado uma instalação com o Retrospector no Harness Claude Code
     E um Trabalho difícil entregue
-    Quando o operador pede a Retro do repositório
     Então a CLI mostra a Retro em investigação
     Quando o Retrospector registra um Candidato
     Então a CLI mostra a Retro concluída com o Candidato

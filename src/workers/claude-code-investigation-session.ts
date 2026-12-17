@@ -75,6 +75,21 @@ async function converse(turns: ReturnType<typeof sessionTurns>, input: ReturnTyp
   return (await turns.next())?.subtype === 'success';
 }
 
+/** A throw after the Host concluded is a result the binary sees, not an error that would send the turn back to the model. */
+function concludedResult(tool: ToolDefinition, concluded: () => boolean): ToolDefinition {
+  return {
+    ...tool,
+    async execute(...args) {
+      try {
+        return await tool.execute(...args);
+      } catch (error) {
+        if (!concluded()) throw error;
+        return { content: [{ type: 'text' as const, text: error instanceof Error ? error.message : String(error) }], details: {} };
+      }
+    },
+  };
+}
+
 /**
  * One investigation session on the Claude Code Harness, always a new one: the role's Pi tools behind the Factory's MCP server, in the
  * attempt's Investigation Environment, and none of the binary's own. An accepted result ends it: no further model request or tool call
@@ -118,7 +133,7 @@ export async function runClaudeCodeInvestigationSession<Host>(options: ClaudeCod
     abort,
     deadlineMs,
     systemPrompt: profile.systemPrompt,
-    tools: tools.map(definition => budget.tool(definition)),
+    tools: tools.map(definition => concludedResult(budget.tool(definition), () => state.concluded)),
     stop: concluded,
     exits,
   });

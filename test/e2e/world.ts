@@ -349,9 +349,10 @@ export class FactoryWorld {
     this.claudeCodeReviewers = true;
   }
 
-  /** The installation's Retrospector runs on the Claude Code Harness, with the credential file `factory login` writes, before the factory starts. */
+  /** The installation's Retro is on and its Retrospector runs on the Claude Code Harness, with the credential file `factory login` writes. */
   retrospectorOnClaudeCode() {
     if (this.started) throw new Error('a instalação muda antes de a fábrica começar');
+    this.enableRetro();
     this.claudeCodeRetro = true;
   }
 

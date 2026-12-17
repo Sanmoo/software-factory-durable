@@ -67,7 +67,7 @@ test(
         closedBy: null,
       },
     );
-    assert.deepEqual(run.attempt.conclusions, [validResult]);
+    assert.deepEqual(run.attempt.conclusions, [{ result: validResult, withheldSecrets: [] }]);
 
     const bodies = run.api.messages();
     assert.equal(bodies.length, 3, 'the accepted result ended the session: no request after it');
@@ -91,17 +91,45 @@ test(
   },
 );
 
-test('a result refused by the Host ends a Retrospector session on Claude Code with no further request to the model', { timeout: remainingMs() }, async t => {
-  const run = await started(t, () => [call('concluir_retro', validResult), { text: 'A request after the refused result.' }], {
-    conclude: async () => ({ status: 'refused', errors: [{ code: 'RETRO_RESULT_WORKS_INVALID', message: 'The result must list the works.' }], terminal: true }),
-  });
+test('a result refused by the Host goes back as a resend request on Claude Code, and the corrected result records', { timeout: remainingMs() }, async t => {
+  const invalid = { works: [], candidates: [] };
+  const run = await started(t, () => [call('concluir_retro', invalid), call('concluir_retro', validResult)]);
   const completion = await run.attempt.activation.completed;
   assert.deepEqual(await run.exited, { code: 0, signal: null });
   assert.deepEqual(
     [completion.status, 'concluded' in completion && completion.concluded, 'toolCalls' in completion && completion.toolCalls],
-    ['completed', true, { concluir_retro: 1 }],
+    ['completed', true, { concluir_retro: 2 }],
   );
-  assert.deepEqual(run.attempt.conclusions, [validResult]);
-  assert.equal(run.api.messages().length, 1, 'the refused result is terminal: the session asked the model nothing more');
+  assert.deepEqual(run.attempt.conclusions, [
+    { result: invalid, withheldSecrets: [] },
+    { result: validResult, withheldSecrets: [] },
+  ]);
+  const bodies = run.api.messages();
+  assert.equal(bodies.length, 2, 'the resend request was one more model request of the same session');
+  assert.match(JSON.stringify(bodies[1]!.messages), /Your result was not accepted by the Factory/);
+  assert.match(JSON.stringify(bodies[1]!.messages), /RETRO_RESULT_WORKS_INVALID/);
   assert.deepEqual(await claudeCodeProcesses(run.attempt.profileDirectory), [], 'the binary ended with the attempt');
 });
+
+test(
+  'a terminal refusal of the result ends a Retrospector session on Claude Code with no further request to the model',
+  { timeout: remainingMs() },
+  async t => {
+    const run = await started(t, () => [call('concluir_retro', validResult), { text: 'A request after the refused result.' }], {
+      conclude: async () => ({
+        status: 'refused',
+        errors: [{ code: 'RETRO_RESULT_WORKS_INVALID', message: 'The result must list the works.' }],
+        terminal: true,
+      }),
+    });
+    const completion = await run.attempt.activation.completed;
+    assert.deepEqual(await run.exited, { code: 0, signal: null });
+    assert.deepEqual(
+      [completion.status, 'concluded' in completion && completion.concluded, 'toolCalls' in completion && completion.toolCalls],
+      ['completed', true, { concluir_retro: 1 }],
+    );
+    assert.deepEqual(run.attempt.conclusions, [{ result: validResult, withheldSecrets: [] }]);
+    assert.equal(run.api.messages().length, 1, 'the terminal refusal is terminal: the session asked the model nothing more');
+    assert.deepEqual(await claudeCodeProcesses(run.attempt.profileDirectory), [], 'the binary ended with the attempt');
+  },
+);
