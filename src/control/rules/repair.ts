@@ -15,6 +15,7 @@ import { feedbackSection, isHumanReason, retryOrCancelStep } from './feedback.js
 import { notPublishableImpediment } from './dependencies.js';
 import { humanTips } from './preservation-gate.js';
 import { notYetPublished, type TrunkMove } from './base-merge.js';
+import { sinceRestart } from './environment.js';
 
 // Pure rules of ticket 22 (spec §4.3, §9.2, §9.3, §10): which observed facts of the Work's OWN pull request are EFFECTIVE impediments the
 // Builder can repair (confirmed conflict, a current required check that failed, a strict requirement that effectively demands updating
@@ -321,9 +322,9 @@ export function updateTarget(
   const tip = (pinned ? null : baseTip) ?? tips[0] ?? null;
   return { tip, branch: pinned?.code === 'BASE_UPDATE_REQUIRED' ? pinned.subject : null, ancestors: [...new Set(tip ? [...tips, tip] : tips)] };
 }
-/** An Execution as far as the review base of the Work goes: the base it was prepared on, the rounds it recorded and a restart from the base. */
+/** An Execution as far as the review base of the Work goes: the base it was prepared on, the repair and rounds it recorded and a restart. */
 type ReviewBaseExecution = {
-  request: { baseCommit?: string | null };
+  request: { baseCommit?: string | null; repair?: { reasons: readonly RepairReason[]; baseTip: string | null } | null };
   bootNotice?: { origin?: 'rewritten' | 'restarted' | undefined } | undefined;
   review?: {
     rounds: readonly {
@@ -332,9 +333,11 @@ type ReviewBaseExecution = {
     }[];
   } | null;
 };
-/** The base of the last captured round of `executions` (oldest first), or null. */
-function lastCapturedBase(executions: readonly ReviewBaseExecution[]): string | null {
+/** The base of the last captured round of an Execution whose repair updated the base, or null. */
+function lastUpdatedBase(executions: readonly ReviewBaseExecution[]): string | null {
   for (const execution of [...executions].reverse()) {
+    const repair = execution.request.repair;
+    if (!repair || !updateTarget(repair.reasons, repair.baseTip)) continue;
     const round = [...(execution.review?.rounds ?? [])].reverse().find(item => item.handoff.status === 'captured' && item.handoff.summary);
     if (round?.versions.base) return round.versions.base;
   }
@@ -343,16 +346,16 @@ function lastCapturedBase(executions: readonly ReviewBaseExecution[]): string | 
 /** The Executions whose rounds can decide the review base: since the last restart, and since the merge commit on a move onto the trunk. */
 function reviewBaseExecutions(input: { move?: { onto: string } | null; restarted?: boolean; executions: readonly ReviewBaseExecution[] }) {
   if (input.restarted) return [];
-  const restart = input.executions.findLastIndex(item => item.bootNotice?.origin === 'restarted');
-  const since = restart < 0 ? input.executions : input.executions.slice(restart);
+  const since = sinceRestart(input.executions);
   if (!input.move) return since;
   const moved = since.findIndex(item => item.request.baseCommit === input.move?.onto);
   return moved < 0 ? [] : since.slice(moved);
 }
 /**
- * The base a review capture of an Execution uses: the tip a repair updates the branch onto; else the base in which the Work's content was
- * last reviewed, since its last restart from the base and, on a move onto the trunk, since the Execution prepared on the merge commit;
- * else the base the Execution was prepared on.
+ * The base a review capture of an Execution uses: the tip a repair updates the branch onto; else the base in which an update repair last
+ * had the Work's content reviewed, since the last restart from the base and, on a move onto the trunk, since the Execution prepared on the
+ * merge commit; else the merge commit of the move or the base the Execution was prepared on. A round captured on any other base never
+ * decides it.
  */
 export function reviewBase(input: {
   repair?: { reasons: readonly RepairReason[]; baseTip: string | null } | null;
@@ -366,7 +369,7 @@ export function reviewBase(input: {
   executions: readonly ReviewBaseExecution[];
 }): string {
   const update = input.repair ? updateTarget(input.repair.reasons, input.repair.baseTip) : null;
-  return update?.tip ?? lastCapturedBase(reviewBaseExecutions(input)) ?? input.move?.onto ?? input.prepared;
+  return update?.tip ?? lastUpdatedBase(reviewBaseExecutions(input)) ?? input.move?.onto ?? input.prepared;
 }
 /** The reason whose own tip the update goes onto: the Base update, else the Repair onto the trunk. */
 const pinnedReason = (reasons: readonly RepairReason[]) => reasons.find(item => item.code === 'BASE_UPDATE_REQUIRED') ?? mergedBase(reasons);

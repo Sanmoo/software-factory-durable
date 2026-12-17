@@ -1079,7 +1079,7 @@ test('a repair records the latest commit someone else pushed as its human tip, a
   assert.deepEqual(repairHumanTip(null), {});
 });
 
-test('the review base of an Execution is the tip a repair updates onto, else the base the Work last reviewed its content on, else the one it was prepared on', () => {
+test('the review base of an Execution is the tip a repair updates onto, else the base the last update repair reached, else the one it was prepared on', () => {
   const base = 'c'.repeat(40);
   const merge = '7'.repeat(40);
   const later = '6'.repeat(40);
@@ -1087,65 +1087,128 @@ test('the review base of an Execution is the tip a repair updates onto, else the
     handoff: { status, summary: status === 'captured' ? { base: versionsBase ?? '' } : null },
     versions: { base: versionsBase },
   });
-  const execution = (baseCommit: string | null, rounds: ReturnType<typeof round>[] = [], restarted = false) => ({
-    request: { baseCommit },
-    ...(restarted ? { bootNotice: { origin: 'restarted' as const } } : {}),
-    review: { rounds },
-  });
   const conflict = [reason('MERGE_CONFLICT', 'main', head, newer)];
   const human = [reason('HUMAN_CHANGES_REQUESTED', 'f1', head, null)];
+  const execution = (
+    baseCommit: string | null,
+    rounds: ReturnType<typeof round>[] = [],
+    options: { restarted?: boolean; repair?: RepairReason[] | null } = {},
+  ) => ({
+    request: { baseCommit, ...(options.repair ? { repair: { reasons: options.repair, baseTip: null } } : {}) },
+    ...(options.restarted ? { bootNotice: { origin: 'restarted' as const } } : {}),
+    review: { rounds },
+  });
 
   assert.equal(reviewBase({ prepared: base, executions: [] }), base, 'no round yet: the base the Execution was prepared on');
-  assert.equal(reviewBase({ prepared: base, executions: [execution(tip, [round(tip)])] }), tip, 'the base the last captured round reviewed');
   assert.equal(
-    reviewBase({ prepared: base, executions: [execution(tip, [round(newer), round(base, 'failure')])] }),
+    reviewBase({ prepared: base, executions: [execution(base, [round(later)])] }),
+    base,
+    'a round of an Execution that carried no base update never decides the base',
+  );
+  assert.equal(
+    reviewBase({ prepared: base, executions: [execution(base, [round(tip)], { repair: conflict })] }),
+    tip,
+    'the base the last round of an update repair was captured on',
+  );
+  assert.equal(
+    reviewBase({ prepared: base, executions: [execution(base, [round(newer), round(base, 'failure')], { repair: conflict })] }),
     newer,
     'a round that was never captured is no review base',
   );
-  assert.equal(reviewBase({ prepared: base, executions: [execution(tip, [round(tip, 'failure')])] }), base, 'a failed capture falls back');
   assert.equal(
-    reviewBase({ repair: { reasons: conflict, baseTip: newer }, prepared: base, executions: [execution(tip, [round(tip)])] }),
+    reviewBase({ prepared: base, executions: [execution(base, [round(tip, 'failure')], { repair: conflict })] }),
+    base,
+    'a failed capture falls back',
+  );
+  assert.equal(
+    reviewBase({
+      repair: { reasons: conflict, baseTip: newer },
+      prepared: base,
+      executions: [execution(base, [round(tip)], { repair: conflict })],
+    }),
     newer,
     'an update repair goes onto its tip',
   );
   assert.equal(
-    reviewBase({ repair: { reasons: human, baseTip: null }, prepared: base, executions: [execution(tip, [round(tip)])] }),
+    reviewBase({
+      repair: { reasons: human, baseTip: null },
+      prepared: base,
+      executions: [execution(base, [round(tip)], { repair: conflict })],
+    }),
     tip,
-    'a repair with no update reviews against the last review base',
+    'a repair with no update reviews against the base the last update repair reached',
   );
   assert.equal(
-    reviewBase({ repair: { reasons: human, baseTip: later }, prepared: base, executions: [execution(tip, [round(tip)])] }),
+    reviewBase({
+      repair: { reasons: human, baseTip: later },
+      prepared: base,
+      executions: [execution(base, [round(tip)], { repair: conflict })],
+    }),
     tip,
     'a base tip recorded without an update reason updates nothing',
   );
   {
+    const [b1, b2] = ['1'.repeat(40), '2'.repeat(40)];
+    const updating = [reason('MERGE_CONFLICT', 'main', head, b2)];
+    const history = [
+      execution(b1, [round(b1)]),
+      execution(b1, [round(b2)], { repair: updating }),
+      execution(b1, [round(b1)], { repair: human }),
+      execution(b1, [round(b1)], { repair: [reason('EXPLICIT_REPAIR', 'f2', head, null)] }),
+    ];
+    assert.equal(
+      reviewBase({ repair: { reasons: human, baseTip: null }, prepared: b1, executions: history }),
+      b2,
+      'a later round captured on the stale base never replaces the base an update repair reached',
+    );
+    assert.equal(reviewBase({ prepared: b1, executions: history }), b2, 'any Execution with no base update uses it');
+  }
+  {
     const older = 'e'.repeat(40);
     const restart = 'f'.repeat(40);
     assert.equal(
-      reviewBase({ prepared: restart, restarted: true, executions: [execution(older, [round(older)]), execution(tip, [round(tip)])] }),
+      reviewBase({
+        prepared: restart,
+        restarted: true,
+        executions: [execution(older, [round(older)], { repair: conflict }), execution(tip, [round(tip)], { repair: conflict })],
+      }),
       restart,
       'a restart from the base inherits no round from before it',
     );
     assert.equal(
-      reviewBase({ prepared: restart, executions: [execution(older, [round(older)]), execution(restart, [], true)] }),
+      reviewBase({
+        prepared: restart,
+        executions: [execution(older, [round(older)], { repair: conflict }), execution(restart, [], { restarted: true })],
+      }),
       restart,
       'the Executions after a restart count no round from before it',
     );
     assert.equal(
-      reviewBase({ prepared: restart, executions: [execution(restart, [], true), execution(restart, [round(newer)])] }),
+      reviewBase({
+        prepared: restart,
+        executions: [
+          execution(older, [round(older)], { repair: conflict }),
+          execution(restart, [], { restarted: true }),
+          execution(restart, [round(newer)], { repair: conflict }),
+        ],
+      }),
       newer,
-      'a round of the restarted Work counts',
+      'a round of an update repair of the restarted Work counts',
     );
   }
   {
     const stacked = 'a'.repeat(40);
     assert.equal(
-      reviewBase({ move: { onto: merge }, prepared: merge, executions: [execution(stacked, [round(stacked)])] }),
+      reviewBase({ move: { onto: merge }, prepared: merge, executions: [execution(stacked, [round(stacked)], { repair: conflict })] }),
       merge,
       "a move onto the trunk is reviewed against the Base's merge commit, not the Base's branch the content was reviewed on",
     );
     assert.equal(
-      reviewBase({ move: { onto: merge }, prepared: merge, executions: [execution(stacked, [round(stacked)]), execution(merge, [])] }),
+      reviewBase({
+        move: { onto: merge },
+        prepared: merge,
+        executions: [execution(stacked, [round(stacked)], { repair: conflict }), execution(merge, [])],
+      }),
       merge,
       'the merge commit still decides while the moved Work has no captured round',
     );
@@ -1153,10 +1216,15 @@ test('the review base of an Execution is the tip a repair updates onto, else the
       reviewBase({
         move: { onto: merge },
         prepared: merge,
-        executions: [execution(stacked, [round(stacked)]), execution(merge, [round(merge)]), execution(merge, [round(later)])],
+        executions: [
+          execution(stacked, [round(stacked)], { repair: conflict }),
+          execution(merge, [round(merge)]),
+          execution(merge, [round(later)], { repair: conflict }),
+          execution(merge, [round(merge)], { repair: human }),
+        ],
       }),
       later,
-      'a round captured after the move, onto a newer tip, is the last review base',
+      'an update repair after the move decides the base, and later rounds on the stale one never replace it',
     );
   }
   const merged = [{ ...reason('BASE_MERGED', 'main', head, merge), upstream: '8'.repeat(40) }];
@@ -1165,7 +1233,7 @@ test('the review base of an Execution is the tip a repair updates onto, else the
       repair: { reasons: merged, baseTip: later },
       move: { onto: merge },
       prepared: merge,
-      executions: [execution('a'.repeat(40), [round(later)])],
+      executions: [execution('a'.repeat(40), [round(later)], { repair: conflict })],
     }),
     merge,
     'a repair onto the trunk goes onto exactly the merge commit it pins',

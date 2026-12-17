@@ -77,17 +77,22 @@ function pinnedOutcome(current: WorkEnvironment, observation: Extract<Environmen
   };
 }
 
+/** An Execution as far as a restart of the Work from the base goes: whether its boot notice names one. */
+type RestartNotice = { bootNotice?: { origin?: 'rewritten' | 'restarted' | undefined } | undefined };
+/** (pure) The Executions from the last restart of the Work from the base on (oldest first), or all of them when it never restarted. */
+export function sinceRestart<T extends RestartNotice>(executions: readonly T[]): readonly T[] {
+  const restart = executions.findLastIndex(item => item.bootNotice?.origin === 'restarted');
+  return restart < 0 ? executions : executions.slice(restart);
+}
 /** An Execution as far as the base of its checkout goes: the commit it was built on (null: none was) and whether it restarted from the base. */
-type StartedExecution = {
+type StartedExecution = RestartNotice & {
   executionId: string;
   request: { baseCommit: string | null };
-  bootNotice?: { origin?: 'rewritten' | 'restarted' | undefined } | undefined;
 };
 
 /** (pure) The Execution whose checkout the Work was first built on since its last restart from the base (Executions oldest first), or null. */
 export function startedExecution<T extends StartedExecution>(executions: readonly T[]): T | null {
-  const restart = executions.findLastIndex(item => item.bootNotice?.origin === 'restarted');
-  return executions.slice(Math.max(0, restart)).find(item => typeof item.request.baseCommit === 'string') ?? null;
+  return sinceRestart(executions).find(item => typeof item.request.baseCommit === 'string') ?? null;
 }
 /** (pure) The base commit the Work's checkout was first built on since its last restart from the base (Executions oldest first), or null. */
 export const startedBase = (executions: readonly StartedExecution[]): string | null => startedExecution(executions)?.request.baseCommit ?? null;
