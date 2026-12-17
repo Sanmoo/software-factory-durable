@@ -12,6 +12,7 @@ import { factorySkillPackIds } from '../../src/contracts/skill-pack.js';
 import { openControl, openStore } from './flow-storage.js';
 import type { Control, ControlStatus, RetroOptions, RetroPorts, RetroSettings, RetroSummaryView, RetrosView } from '../../src/control/types.js';
 import { works, type WorkRecord } from '../../src/control/durable/work-record.js';
+import type { RetroReports } from '../../src/control/durable/retro-report.js';
 import { createInvestigationClones, investigationEnvironmentRoot, retroOccupantKind, type InvestigationAgent } from '../../src/sandbox/index.js';
 import {
   createRetrospector,
@@ -124,6 +125,8 @@ export async function retroWorld(
     paused?: boolean;
     /** The available repository outputs; null: none (the repository output behaves as off). */
     repositoryOutputs?: RetroOptions['repositoryOutputs'] | null;
+    /** The store of the Retro reports over the installation data (default: its files); a test gives one whose write fails. */
+    retroReports?: (data: string) => RetroReports;
   },
 ) {
   const dir = await mkdtemp(join(tmpdir(), 'factory-retro-inv-'));
@@ -214,6 +217,7 @@ export async function retroWorld(
   const remote: Remote = { issues: options.works.map(work => remoteIssue(work.number)), pulls: {} };
   const github = githubDoubles(remote);
   const storagePath = join(root, 'data', 'control.sqlite');
+  const retroReports = options.retroReports?.(join(root, 'data'));
   const repositories = options.repositories ?? ['acme/project'];
   const calendar = { now: Date.UTC(2026, 0, 1) };
   let requestSequence = 0;
@@ -224,6 +228,7 @@ export async function retroWorld(
     const polling = manualClock();
     const control = await openControl({
       storagePath,
+      retroReports,
       runtimeInventory: 'empty',
       calendar: { now: () => calendar.now },
       // The repository is served by a Ticket source: a Work whose source disappeared is swept, and this world wants the Works to stay.
@@ -317,6 +322,15 @@ export async function retroWorld(
     );
   };
 
+  /** The Retro once its report is stored: the completion commit leaves it pending, and the store follows that commit. */
+  const reported = (retro_id: string) =>
+    until('the report of the Retro to be stored', async () => {
+      const found = await retro(retro_id);
+      if (found?.report) return found;
+      if (current!.polling.isSleeping()) await poll();
+      return undefined;
+    });
+
   return {
     dir,
     root,
@@ -346,6 +360,7 @@ export async function retroWorld(
     advance,
     updateWork,
     settled,
+    reported,
     control: controlNow,
     waitFor,
     /** One recorded Retro document as the storage holds it (the attempts and their ends are not part of the CLI view). */

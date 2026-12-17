@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
   retroHasReport,
+  retroReportSlice,
   retroReportText,
   retroReportsToRemove,
   type RetroReportCandidate,
@@ -89,14 +90,14 @@ test('the report has the five parts: header with the release, Works, published, 
     `- Data: ${facts().date}`,
     `- Concluída em: ${facts().completedAt}`,
     '- Release: release-under-test',
-    '## Works entregues',
+    '## Works da Retro',
     'acme/project#1 — `investigated`',
     `acme/project#2 — \`addressed\` — \`${reference}\``,
     'acme/project#3 — `not-reached`',
     '## Candidatos publicados',
     '[Um check para o total](https://github.com/acme/project/issues/9)',
     '## Candidatos não publicados',
-    'Sobra do teto — `RETRO_TICKETS_CEILING` — The Retro already reaches the ceiling of 3 Tickets.',
+    'Sobra do teto — `RETRO_TICKETS_CEILING` — The Retro already reaches the ceiling of 3 Tickets. — O Builder gastou chamadas repetindo a leitura.',
     'Longo demais — `RETRO_CANDIDATE_TOO_LONG`',
     'Candidato 5 — `RETRO_CANDIDATE_CONTAINS_SECRET`',
     '## Candidatos da fábrica',
@@ -116,7 +117,7 @@ test('the report has the five parts: header with the release, Works, published, 
 test('an empty report keeps the five parts, and a null release says it was not recorded', () => {
   const text = retroReportText(facts({ works: [], candidates: [], rejected: [], release: null, completedAt: null }));
   for (const heading of [
-    '## Works entregues',
+    '## Works da Retro',
     '## Candidatos publicados',
     '## Candidatos não publicados',
     '## Candidatos da fábrica',
@@ -176,4 +177,32 @@ test('the retention removes old reports and preserves the last report of each re
     [],
     'a report without a readable instant is kept',
   );
+});
+
+test('a report that fits the budget is one page with no next page', () => {
+  assert.deepEqual(retroReportSlice('# Relatório\n- linha\n', 0, 1000), { text: '# Relatório\n- linha\n', offset: 0, length: 20, nextOffset: null });
+});
+
+test('a report larger than the budget comes in pages that end after a whole line, fit the encoded budget and give back the report', () => {
+  const report = Array.from({ length: 50 }, (_, index) => `- linha ${index} com "aspas" e ção\n`).join('');
+  const pages: string[] = [];
+  let offset: number | null = 0;
+  while (offset !== null) {
+    const page = retroReportSlice(report, offset, 200);
+    assert.ok(Buffer.byteLength(JSON.stringify(page.text)) <= 200, 'the encoded page fits the budget');
+    assert.ok(page.nextOffset === null || page.text.endsWith('\n'), 'a page that goes on ends after a whole line');
+    pages.push(page.text);
+    offset = page.nextOffset;
+  }
+  assert.ok(pages.length > 1);
+  assert.equal(pages.join(''), report);
+});
+
+test('a line longer than the budget is cut at the budget without splitting a character', () => {
+  const report = '😀'.repeat(100);
+  const page = retroReportSlice(report, 0, 41);
+  assert.ok(Buffer.byteLength(JSON.stringify(page.text)) <= 41);
+  assert.equal(page.text.length % 2, 0, 'no surrogate pair is split');
+  assert.equal(page.nextOffset, page.text.length);
+  assert.deepEqual(retroReportSlice(report, report.length + 10, 41), { text: '', offset: report.length, length: report.length, nextOffset: null });
 });

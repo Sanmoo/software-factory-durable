@@ -76,10 +76,10 @@ import { createTriagePublications, type TriagePublications } from './triage-publ
 import { githubTriagePublisher } from './triage-publication-github.js';
 import { jiraTriagePublisher } from './triage-publication-jira.js';
 import { readTriageRequests } from './triage-requests.js';
-import { readRetroDocuments, retroDesk, retroUsageView } from './retro.js';
+import { readRetroDocuments, retroDesk, retroUsageView, storePendingRetroReports } from './retro.js';
 import { createRetroInvestigations } from './retro-investigation.js';
 import { createRetroPublications } from './retro-publication.js';
-import { createRetroReports } from './retro-report.js';
+import { createRetroReports, type RetroReports } from './retro-report.js';
 import { createQuestionDesk } from './question-desk.js';
 import { createConversation } from './conversation.js';
 import { githubConversation } from './conversation-github.js';
@@ -541,8 +541,9 @@ const retroPublicationBaseMs = (polling: PollingOptions | undefined) => (polling
 /** What `openStore` is told of the durability: the caller's choice, or nothing for the installed factory's own. */
 const storeDurability = (durability: StorageDurability | undefined) => (durability === undefined ? {} : { durability });
 
-/** The report store of one Control: the declared installation data root, or the directory of the storage (`<root>/data`). */
-const retroReportsFor = (input: { storagePath: string; dataRoot?: string | undefined }) => createRetroReports(input.dataRoot ?? dirname(input.storagePath));
+/** The report store of one Control: the one given, else the declared installation data root, or the directory of the storage (`<root>/data`). */
+const retroReportsFor = (input: { storagePath: string; dataRoot?: string | undefined; retroReports?: RetroReports | undefined }) =>
+  input.retroReports ?? createRetroReports(input.dataRoot ?? dirname(input.storagePath));
 
 export async function openControl(input: {
   storagePath: string;
@@ -551,6 +552,8 @@ export async function openControl(input: {
    * an installed factory). Absent in a composed fixture that keeps its own data root.
    */
   dataRoot?: string | undefined;
+  /** The store of the Retro reports (default: the files under the installation data); a flow test gives one whose write fails. */
+  retroReports?: RetroReports | undefined;
   /**
    * What a commit of this storage survives (default `power-loss`, the installed factory's). A flow test that proves no power cut opens its
    * storage with `process-loss` and pays no fsync per commit: the flows that drive thousands of commits through a real Control.
@@ -818,7 +821,6 @@ export async function openControl(input: {
     session: state,
     options: options.retro,
     ports: options.retroInvestigation,
-    reports: retroReports,
     paused: async () => installationPaused(await readInstallation(state)),
     stopped: () => stopped,
     now: retroNow,
@@ -831,7 +833,6 @@ export async function openControl(input: {
     access: options.access,
     now: () => calendar.now(),
     baseMs: retroPublicationBaseMs(options.polling),
-    reports: retroReports,
     paused: async () => installationPaused(await readInstallation(state)),
     stopped: () => stopped,
   });
@@ -842,6 +843,9 @@ export async function openControl(input: {
     // The Retro is not a Triage and not a Work: its own activity, its own environment, its own cost, after the Triage's passes.
     await cyclePass('retro-investigations', () => attributedTo('triage', () => retroInvestigations.pass()));
     await cyclePass('retro-publications', () => attributedTo('triage', () => retroPublications.pass()));
+    // A report the completion left pending, or whose store failed, is stored here, outside any transaction; without the `retro` block
+    // no Retro concludes and the pass reads nothing.
+    if (options.retro) await cyclePass('retro-reports', () => storePendingRetroReports(state, retroReports, retroNow()));
     await cyclePass('triage-operator', () => operator.sweep());
     await cyclePass('checks', () => attributedTo('readiness', async () => checks?.pass(tracking.signal)));
     await cyclePass('readiness', () => attributedTo('readiness', async () => readiness?.pass(tracking.signal)));

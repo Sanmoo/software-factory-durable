@@ -98,7 +98,8 @@ function notPublishedLine(candidate: RetroReportCandidate): string | null {
   if (candidate.destination !== 'repository' || candidate.publication?.state === 'published') return null;
   const code = unpublishedCode(candidate.publication);
   const reason = unpublishedReason(candidate.publication);
-  return `- ${oneLine(candidate.title)} — \`${code}\` — ${oneLine(reason)}`;
+  const text = candidate.text ? ` — ${oneLine(candidate.text)}` : '';
+  return `- ${oneLine(candidate.title)} — \`${code}\` — ${oneLine(reason)}${text}`;
 }
 
 function rejectedLine(rejection: RetroCandidateRejection): string {
@@ -149,7 +150,7 @@ export function retroReportText(facts: RetroReportFacts): string {
   });
   const lines = [
     ...headerLines(facts),
-    '## Works entregues',
+    '## Works da Retro',
     '',
     ...listed(facts.works.map(workLine)),
     '',
@@ -188,4 +189,34 @@ export function retroReportsToRemove(records: readonly RetroReportRetention[], i
       return Number.isFinite(record.atMs) && input.nowMs >= record.atMs + limitMs;
     })
     .map(record => record.retro_id);
+}
+
+/** One page of a stored report: its text, where it starts, the size of the whole report and where the next page starts (null: the end). */
+export type RetroReportSlice = { text: string; offset: number; length: number; nextOffset: number | null };
+
+/**
+ * The page of a report that starts at `offset` (in characters) and whose JSON encoding fits `budgetBytes`: it ends after the last whole
+ * line that fits, or at the budget when not even one line fits, and never splits a character. An offset past the end gives an empty page.
+ */
+export function retroReportSlice(report: string, offset: number, budgetBytes: number): RetroReportSlice {
+  const start = Math.min(Math.max(0, Math.floor(offset)), report.length);
+  const encoded = (end: number) => Buffer.byteLength(JSON.stringify(report.slice(start, end)));
+  // Every character takes at least one byte of the encoding: the page never reaches past `start + budgetBytes`.
+  const furthest = Math.min(report.length, start + Math.max(0, budgetBytes));
+  let fits = start;
+  let over = furthest + 1;
+  if (encoded(furthest) <= budgetBytes) fits = furthest;
+  else
+    while (over - fits > 1) {
+      const middle = Math.floor((fits + over) / 2);
+      if (encoded(middle) <= budgetBytes) fits = middle;
+      else over = middle;
+    }
+  let end = fits;
+  if (end < report.length) {
+    const line = report.lastIndexOf('\n', end - 1);
+    if (line >= start) end = line + 1;
+    else if (end > start && /[\uD800-\uDBFF]/.test(report[end - 1]!)) end -= 1;
+  }
+  return { text: report.slice(start, end), offset: start, length: report.length, nextOffset: end < report.length ? end : null };
 }

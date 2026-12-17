@@ -529,9 +529,6 @@ Given('uma instalação com uma vaga de investigação por Retro', function (thi
 Given('uma instalação com a saída de repositório desligada', function (this: FactoryWorld) {
   this.configureRetro({ repository: false });
 });
-Given('uma instalação com a saída da fábrica desligada', function (this: FactoryWorld) {
-  this.configureRetro({ factory: false });
-});
 Given(
   'os Tickets {string} e {string} no GitHub, cada um com o seu Trabalho e o seu PR aberto contra o tronco',
   async function (this: FactoryWorld, first: string, second: string) {
@@ -709,14 +706,13 @@ When('o Retrospector registra um Candidato da fábrica para o operador', async f
 Then('a CLI mostra a Retro concluída com o Relatório da Retro', async function (this: FactoryWorld) {
   const retro = await this.untilRetro(r => r.state === 'completed');
   assert.equal(retro.code, null, JSON.stringify(retro));
-  const shown = await this.retroShown(retro.retro_id);
-  assert.ok(shown?.report, 'a CLI não mostra o Relatório da Retro');
+  const shown = await this.untilRetroReport(retro.retro_id);
   for (const part of [
     '# Relatório da Retro',
     retro.retro_id,
     'acme/project',
     'release-under-test',
-    '## Works entregues',
+    '## Works da Retro',
     '## Candidatos publicados',
     '## Candidatos não publicados',
     '## Candidatos da fábrica',
@@ -727,8 +723,7 @@ Then('a CLI mostra a Retro concluída com o Relatório da Retro', async function
 Then(
   'o Relatório da Retro traz o Candidato da fábrica sob o audience {string} com as datas do Work citado',
   async function (this: FactoryWorld, audience: string) {
-    const shown = await this.retroShown();
-    assert.ok(shown?.report, 'a CLI não mostra o Relatório da Retro');
+    const shown = await this.untilRetroReport();
     const report = shown.report;
     assert.ok(report.includes('A fábrica repetiu a mesma leitura'), 'o Candidato da fábrica não está no relatório');
     assert.ok(report.includes(`### ${audience}`), 'o relatório não separa o Candidato pelo audience');
@@ -741,8 +736,7 @@ Then(
 );
 
 Then('o Relatório da Retro não traz o Candidato do repositório', async function (this: FactoryWorld) {
-  const shown = await this.retroShown();
-  assert.ok(shown?.report, 'a CLI não mostra o Relatório da Retro');
+  const shown = await this.untilRetroReport();
   assert.ok(!shown.report.includes('Dizer no AGENTS.md onde estão as decisões de banco'), 'o Candidato do repositório descartado não aparece no relatório');
 });
 

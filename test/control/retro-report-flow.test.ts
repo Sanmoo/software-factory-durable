@@ -3,7 +3,8 @@ import { test } from 'node:test';
 import { readdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { builderNoteMaxChars } from '../../src/contracts/index.js';
-import { retroReportsDirectoryName } from '../../src/control/durable/retro-report.js';
+import { createRetroReports, retroReportsDirectoryName, type RetroReports } from '../../src/control/durable/retro-report.js';
+import { until } from '../runner/budget.js';
 import { call } from './triage-investigation-fixture.js';
 import { retroWorld } from './retro-investigation-fixture.js';
 import type { SeededWork } from './retro-fixture.js';
@@ -72,7 +73,8 @@ test('a completed Retro with Retrospector leaves a report in the installation da
   workId = w.ids[0]!;
   const registered = await w.firstRetro();
   assert.equal(registered.report ?? null, null, 'an investigating Retro has no report yet');
-  const retro = await w.settled(registered.retro_id, 'completed');
+  await w.settled(registered.retro_id, 'completed');
+  const retro = await w.reported(registered.retro_id);
   assert.deepEqual(
     retro.candidates.map(candidate => [candidate.destination, candidate.title, candidate.publication?.state ?? null]),
     [
@@ -96,12 +98,12 @@ test('a completed Retro with Retrospector leaves a report in the installation da
     '- Repositório: `acme/project`',
     `- Data: ${retro.startedAt}`,
     '- Release: release-under-test',
-    '## Works entregues',
+    '## Works da Retro',
     '- acme/project#1 — `investigated`',
     '## Candidatos publicados',
     `[Um check para o total](${issueUrl})`,
     '## Candidatos não publicados',
-    'Sobra do teto — `RETRO_TICKETS_CEILING`',
+    'Sobra do teto — `RETRO_TICKETS_CEILING` — The Retro already reaches the ceiling of 1 Tickets (retro.tickets); this Candidate was not published. — Este passa do teto de Tickets.',
     'Longo demais — `RETRO_CANDIDATE_TOO_LONG`',
     '## Candidatos da fábrica',
     '### maintainer',
@@ -113,6 +115,13 @@ test('a completed Retro with Retrospector leaves a report in the installation da
     assert.ok(!report.includes(hostPath), `the report carries no host path (${hostPath})`);
   const file = join(reportsDir(w.root), `${retro.retro_id}.md`);
   assert.equal(await readFile(file, 'utf8'), report, 'the report is one Markdown file in the installation data');
+  const listed = (await w.retros()).find(item => item.retro_id === retro.retro_id);
+  assert.ok(listed, 'factory retros lists the Retro');
+  assert.ok(!('report' in listed), 'factory retros never carries the report: only factory retro <id> reads it');
+  assert.ok(
+    [...listed.candidates, ...retro.candidates].every(candidate => !('text' in candidate)),
+    'the Candidate text is not repeated beside the report',
+  );
   assert.deepEqual(
     retroIssues(w).map(issue => issue.title),
     ['Um check para o total'],
@@ -156,7 +165,8 @@ test('with retro.factory off the Factory Candidate is discarded and absent from 
     });
     workId = w.ids[0]!;
     const registered = await w.firstRetro();
-    const retro = await w.settled(registered.retro_id, 'completed');
+    await w.settled(registered.retro_id, 'completed');
+    const retro = await w.reported(registered.retro_id);
     const report = retro.report;
     assert.ok(report, `${name}: the completed Retro with Retrospector still has a report`);
     if (settings.factory === false) {
@@ -203,10 +213,13 @@ test('the retention removes old reports and preserves the last of each repositor
   });
   firstWork = w.ids[0]!;
   secondWork = w.ids[1]!;
-  const first = await w.settled((await w.firstRetro()).retro_id, 'completed');
+  const firstId = (await w.firstRetro()).retro_id;
+  await w.settled(firstId, 'completed');
+  const first = await w.reported(firstId);
   assert.ok(first.report);
   const manual = await w.runRetro();
-  const second = await w.settled(manual.retro_id, 'completed');
+  await w.settled(manual.retro_id, 'completed');
+  const second = await w.reported(manual.retro_id);
   assert.ok(second.report);
   const before = (await readdir(reportsDir(w.root))).sort();
   assert.deepEqual(before, [`${first.retro_id}.md`, `${second.retro_id}.md`].sort());
@@ -220,4 +233,61 @@ test('the retention removes old reports and preserves the last of each repositor
   w.advance(31 * 86_400_000);
   await w.poll();
   assert.deepEqual(await readdir(reportsDir(w.root)), [`${second.retro_id}.md`], 'the last report of the repository is preserved even when it is old');
+});
+
+test('a report whose store fails once leaves the Retro completed with the failure visible to the Operator, and a later pass stores it', async t => {
+  let workId = '';
+  let writes = 0;
+  let release = () => {};
+  const released = new Promise<void>(resolve => (release = resolve));
+  const failingOnce = (data: string): RetroReports => {
+    const files = createRetroReports(data);
+    return {
+      ...files,
+      async write(retro_id, text) {
+        writes += 1;
+        if (writes === 1) throw new Error('EIO: the disk refused the write');
+        // The retry waits for the test, so the refusal stays observable until it is released.
+        await released;
+        return files.write(retro_id, text);
+      },
+    };
+  };
+  const w = await retroWorld(t, {
+    works: [difficult(1)],
+    retroReports: failingOnce,
+    script: [() => call('concluir_retro', { works: [{ work_id: workId, state: 'investigated' }], candidates: [] })],
+  });
+  t.after(release);
+  workId = w.ids[0]!;
+  const retro_id = (await w.firstRetro()).retro_id;
+  const completed = await w.settled(retro_id, 'completed');
+  assert.equal(completed.state, 'completed', 'the Retro concludes even though its report could not be stored');
+
+  // The completion commit only leaves the report pending: the store runs in the pass that follows it, outside that commit.
+  const refused = await until('the refused store to be visible', async () => {
+    const found = await w.retro(retro_id);
+    if (found?.reportCode) return found;
+    if (writes === 0) await w.poll();
+    return undefined;
+  });
+  assert.equal(refused.state, 'completed');
+  assert.equal(refused.reportCode, 'RETRO_REPORT_WRITE_FAILED', 'factory retro <id> names the refused store');
+  assert.equal(refused.report ?? null, null, 'there is no report yet');
+  const last = (await w.status()).retro?.repositories.find(item => item.repository === 'acme/project')?.last;
+  assert.equal(last?.retro_id, retro_id);
+  assert.equal(last?.reportCode, 'RETRO_REPORT_WRITE_FAILED', 'status names the refused store of the last Retro');
+
+  release();
+  const stored = await until('a later pass to store the report', async () => {
+    const found = await w.retro(retro_id);
+    if (found?.report) return found;
+    if (!found?.report && writes >= 2) return undefined;
+    await w.poll();
+    return undefined;
+  });
+  assert.equal(writes, 2, 'one refused write, then the retry of a later pass');
+  assert.equal(stored.reportCode ?? null, null, 'the stored report clears the failure');
+  assert.equal(await readFile(join(reportsDir(w.root), `${retro_id}.md`), 'utf8'), stored.report);
+  assert.equal((await w.status()).retro?.repositories[0]?.last?.reportCode ?? null, null);
 });

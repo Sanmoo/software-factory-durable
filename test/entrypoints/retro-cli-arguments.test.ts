@@ -28,6 +28,10 @@ test('`retros` and `retro <id>` are the two views, and only a view of them; `ret
     json: true,
     requestId: undefined,
   });
+  assert.deepEqual(parseRetroCommand(['retro', id, '--offset', '57000'])?.request, {
+    mode: 'inspect',
+    payload: { kind: 'retro', retro_id: id, reportOffset: 57000 },
+  });
   const run = parseRetroCommand(['retro', 'run', 'acme/project', '--request-id', 'req-1']);
   assert.equal(run?.request.mode, 'accept');
   assert.equal(run?.requestId, 'req-1');
@@ -48,7 +52,7 @@ test('`retros` and `retro <id>` are the two views, and only a view of them; `ret
   });
 });
 
-test('a malformed line is refused as a whole: a missing operand, a bad repository or identity, an unknown or repeated flag', () => {
+test('a malformed line is refused as a whole: a missing operand, a bad repository or identity, an unknown or repeated flag, an offset that is not a page start', () => {
   for (const line of [
     [],
     ['triage', id],
@@ -68,6 +72,11 @@ test('a malformed line is refused as a whole: a missing operand, a bad repositor
     ['retros', '--json', '--json'],
     ['retros', '--root'],
     ['retros', '--unknown'],
+    ['retros', '--offset', '10'],
+    ['retro', id, '--offset', '-1'],
+    ['retro', id, '--offset', '01'],
+    ['retro', id, '--offset', 'ten'],
+    ['retro', 'run', 'acme/project', '--offset', '10'],
   ])
     assert.equal(parseRetroCommand(line), null, line.join(' '));
 });

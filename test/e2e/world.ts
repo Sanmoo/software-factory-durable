@@ -1379,6 +1379,17 @@ export class FactoryWorld {
     }).trim();
   }
 
+  /** `factory retro <id>` once it shows the report: the completion commit leaves the report to be stored right after it. */
+  untilRetroReport(id?: string): Promise<RetroSummaryView & { report: string }> {
+    return this.until(
+      () => 'a CLI não mostra o Relatório da Retro',
+      async () => {
+        const shown = await this.retroShown(id);
+        return shown?.report ? { ...shown, report: shown.report } : undefined;
+      },
+    );
+  }
+
   /** `factory retro <id>`: the Retro as the CLI shows it (the last one the operator registered or the latest listed, without `id`). */
   async retroShown(id?: string): Promise<RetroSummaryView | undefined> {
     const target = id ?? this.lastRetro ?? (await this.retros()).at(-1)?.retro_id;
