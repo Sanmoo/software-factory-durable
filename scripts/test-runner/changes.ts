@@ -13,7 +13,7 @@ type Git = (args: readonly string[]) => string | undefined;
 export function gitIn(root: string): Git {
   return args => {
     try {
-      return execFileSync('git', [...args], { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
+      return execFileSync('git', [...args], { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], maxBuffer: 64 * 1024 * 1024 });
     } catch {
       return undefined;
     }
