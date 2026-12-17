@@ -2500,6 +2500,7 @@ export type WorkView = {
     requestedAt: string;
     notBefore: string;
     waitSeconds: number;
+    /** the index of this wait in its run: of capacity refusals in a row, or (`WORKER_HARNESS_RATE_LIMIT`) of rate limits in a row of the credential. */
     attempt: number;
     /** v2 (Operator decision 5): the cause the sandbox gave for the refusal, when it gave one (the reason shown for the wait). */ detail?: string | null;
     /** a Harness wait (`WORKER_HARNESS_QUOTA_LIMIT`, `WORKER_HARNESS_RATE_LIMIT`) holds every role of this credential (`ExecutionPorts.builderCredential`, `reviewerCredentials`). */
