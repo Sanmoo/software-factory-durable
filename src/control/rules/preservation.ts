@@ -9,7 +9,7 @@ export const gateRefusalLimit = 3;
 export const gateRefusedCode = 'PRESERVATION_GATE_REFUSED';
 /**
  * The refusal of a Work branch whose own range over its base holds a merge commit, in a repository that accepts only rebase: returned to the
- * Builder once per return of control, to redo the update by rebase, and never counted toward the loss (spec #862, "Gate de preservação").
+ * Builder once per return of control, to redo the update by rebase, and never counted toward the loss.
  */
 export const mergeCommitRefusalCode = 'MERGE_COMMIT_REBASE_ONLY';
 export type GateRefusalCode =
