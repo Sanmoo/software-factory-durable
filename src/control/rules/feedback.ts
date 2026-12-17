@@ -23,6 +23,10 @@ import { authorizeCommentAuthor, parseFactoryCommand } from './questions.js';
 export const humanCodes: readonly HumanFeedbackCode[] = ['HUMAN_CHANGES_REQUESTED', 'EXPLICIT_REPAIR'];
 export const isHumanReason = (reason: Pick<RepairReason, 'code'>) => (humanCodes as readonly string[]).includes(reason.code);
 export const feedbackLimits = Object.freeze({ content: 4000, comments: 10, comment: 1000, requests: 50, ignored: 20 });
+/** A human request's content within the content limit; when cut, the original length is kept so the review context can say so. */
+export function boundFeedbackContent(text: string): { content: string; originalContentLength?: number } {
+  return text.length > feedbackLimits.content ? { content: text.slice(0, feedbackLimits.content), originalContentLength: text.length } : { content: text };
+}
 type Digest = (text: string) => string;
 
 export type ReviewOutcome = { active: HumanFeedback[]; inactive: Record<string, 'APPROVED_LATER' | 'DISMISSED'>; ignored: { origin: string; code: string }[] };
@@ -60,7 +64,8 @@ export function reviewRequests(input: { reviews: readonly ReviewFact[]; reviewCo
       .sort((a, b) => a.commentId - b.commentId)
       .slice(0, feedbackLimits.comments)
       .map(item => ({ path: item.path.slice(0, 300), line: item.line, body: item.body.slice(0, feedbackLimits.comment), url: item.url }));
-    const content = review.body.slice(0, feedbackLimits.content);
+    const bounded = boundFeedbackContent(review.body);
+    const content = bounded.content;
     active.push({
       feedbackId,
       origin: 'github-review',
@@ -70,6 +75,7 @@ export function reviewRequests(input: { reviews: readonly ReviewFact[]; reviewCo
       submittedAt: review.submittedAt!,
       sha256: input.digest(JSON.stringify({ content, comments: comments.map(item => [item.path, item.line, item.body]) })),
       content,
+      ...(bounded.originalContentLength !== undefined ? { originalContentLength: bounded.originalContentLength } : {}),
       comments,
     });
   }

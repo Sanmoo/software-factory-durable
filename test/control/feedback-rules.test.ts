@@ -395,6 +395,17 @@ test('a review request keeps its own first inline comments in id order, bounds e
   assert.equal(request!.sha256, JSON.stringify({ content: request!.content, comments: request!.comments.map(item => [item.path, item.line, item.body]) }));
 });
 
+test('a review body over the content limit is cut at record time and keeps its original length; one within the limit keeps none', () => {
+  const over = review('CHANGES_REQUESTED', developer, '2026-11-15T10:00:00Z', old, 'b'.repeat(feedbackLimits.content + 1));
+  const exact = review('CHANGES_REQUESTED', developer, '2026-11-15T10:00:00Z', old, 'c'.repeat(feedbackLimits.content));
+  const whole = review('CHANGES_REQUESTED', developer, '2026-11-15T10:00:00Z', old, 'd'.repeat(2500));
+  const [cut, notCut, plain] = reviewRequests({ reviews: [over, exact, whole], reviewComments: [], digest }).active;
+  assert.deepEqual([cut!.content.length, cut!.originalContentLength], [feedbackLimits.content, feedbackLimits.content + 1]);
+  assert.equal('originalContentLength' in notCut!, false, 'a body at the limit was not cut');
+  assert.equal('originalContentLength' in plain!, false, 'a body within the limit keeps no cut mark');
+  assert.equal(plain!.content.length, 2500);
+});
+
 test('a comment command is prose, a refused author keeps the answer it named, and an answer skips the repair timing', () => {
   const admittedAt = 1_000_000;
   const answer = '/factory answer 5e55a0b0-0000-4000-8000-000000000001 yes';
