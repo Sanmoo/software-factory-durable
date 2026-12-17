@@ -692,7 +692,8 @@ retro:
   escrita em issues de uso único, só daquele repositório, revogado em seguida; antes de criar, a fábrica procura o marcador no
   repositório, então um reinício ou uma resposta perdida não cria a mesma issue duas vezes. Uma falha passageira do GitHub é
   tentada de novo com espaçamento crescente entre as tentativas, até um teto; esgotado o teto, os Candidatos ainda pendentes
-  ficam não publicados com um código próprio e a Retro conclui. Daí em diante a issue não tem
+  ficam não publicados com um código próprio e a Retro conclui. Um rate limit do GitHub não gasta tentativa do teto: a próxima
+  espera a janela inteira que o GitHub informa. Daí em diante a issue não tem
   tratamento especial: ela vira um Pedido de Triagem como o de um desenvolvedor, e um Parecer "pronto para agente" leva a um
   Work.
 - Cada Ticket source aceita um bloco `retro:` com `label` (padrão `factory:retro`), a label de retro das issues que a fábrica
