@@ -122,6 +122,9 @@ export type ReadBinding = {
   copyOutput?: boolean;
   /** Exact Host-selected reviewer copies; absent is empty, never Builder authority. */
   selectedOutputCopies?: readonly string[];
+  /** Builder only: the Execution's base branch (the same as `base=` in its context), delivered to its Bash commands as `FACTORY_BASE`.
+   * Host-only, never accepted from tool JSON or the model. */
+  factoryBase?: string;
   /** Builder only: the exact guest paths of the files of the Execution's skill pack version, as seeded (Host manifest). These
    * paths, and nothing else new, become readable by the Builder Read; they are guest-writable copies (integrity not promised). */
   skillPackFiles?: readonly string[];

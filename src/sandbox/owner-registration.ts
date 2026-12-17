@@ -23,6 +23,8 @@ function frame(id: string, kind: string, payload: Envelope['payload'], replyTo: 
   return { protocol_version: protocolVersion, controller_run_id: null, message_id: id, reply_to: replyTo, kind, payload };
 }
 
+/** The Execution base of a launch's tool binding, absent when the launch carries none. */
+const factoryBaseBinding = (factoryBase: string | undefined) => (factoryBase === undefined ? {} : { factoryBase });
 type Launched = Awaited<ReturnType<typeof launchWorker>>;
 /** A launched worker; one that cannot write a review context (a reviewer's, or a launcher without it) is refused the write. */
 type LaunchedWorker = Omit<Launched, 'writeReviewContext'> & Partial<Pick<Launched, 'writeReviewContext'>>;
@@ -224,6 +226,7 @@ export async function serveBootOwner(root: string, identity: { workId: string; e
               records,
               ...(credential === undefined ? {} : { credential: Object.freeze({ current: () => credential.token }) }),
               ...(parsed.data.selectedOutputCopies === undefined ? {} : { selectedOutputCopies: parsed.data.selectedOutputCopies }),
+              ...factoryBaseBinding(parsed.data.factoryBase),
               ...(parsed.data.skillPackFiles === undefined ? {} : { skillPackFiles: parsed.data.skillPackFiles }),
               ...(parsed.data.editSourceMaxBytes === undefined ? {} : { editSourceMaxBytes: parsed.data.editSourceMaxBytes }),
               ...(parsed.data.imageSourceMaxBytes === undefined ? {} : { imageSourceMaxBytes: parsed.data.imageSourceMaxBytes }),

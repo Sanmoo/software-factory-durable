@@ -85,6 +85,14 @@ export const reviewerEnvironment = Object.freeze([
  * HOME stays its own). */
 const homePrelude = 'umask 022; mkdir -p -m 700 "$HOME"; exec /bin/bash -c "$1"';
 const identityPart = /^[A-Za-z0-9 ._@+-]{1,128}$/;
+/** The branch-name rule of the Execution base the Host delivers: a branch outside it never reaches a Builder command. */
+const factoryBaseName = /^(?!-)(?!.*\.\.)(?!.*\/\/)(?!.*@\{)[A-Za-z0-9._/-]{1,200}(?<![./])$/;
+/** The fixed `FACTORY_BASE` entry of a Builder command's environment, or none when the Execution delivered no base. */
+function factoryBaseEnv(base: string | undefined): string[] {
+  if (base === undefined) return [];
+  if (!factoryBaseName.test(base)) throw new Error('FACTORY_BASE_INVALID');
+  return [`FACTORY_BASE=${base}`];
+}
 export function commitIdentityEnv(identity: Readonly<{ name: string; email: string }> = factoryCommitIdentity): string[] {
   if (!identityPart.test(identity.name) || !identityPart.test(identity.email) || !identity.email.includes('@')) throw new Error('COMMIT_IDENTITY_INVALID');
   return [
@@ -150,16 +158,24 @@ function rolePolicy(options: ReadBinding, role: ToolContext['role'], revoke: () 
   };
 }
 function noop() {}
-/** The fixed variables and the program name of a command: the reviewer's own environment, or the Builder's identity, PATH and HOME. */
-function commandEnvironment(reviewer: boolean, identity: readonly string[]) {
+/** The fixed variables and the program name of a command: the reviewer's own environment, or the Builder's identity, PATH, HOME and
+ * (when the Execution delivered one) its base branch as FACTORY_BASE. */
+function commandEnvironment(reviewer: boolean, identity: readonly string[], baseEnv: readonly string[]) {
   return reviewer
     ? { name: 'factory-reviewer', fixed: [...reviewerEnvironment] }
-    : { name: 'factory-builder', fixed: [...identity, `PATH=${guestPath}`, `HOME=${guestHome}`] };
+    : { name: 'factory-builder', fixed: [...identity, `PATH=${guestPath}`, `HOME=${guestHome}`, ...baseEnv] };
 }
 
 /** The guest argv of one command: the channel prelude (Lambda) or the Builder's own preludes. */
-function commandArgv(channel: boolean, reviewer: boolean, credential: string | undefined, identity: readonly string[], command: string) {
-  const { name, fixed } = commandEnvironment(reviewer, identity);
+function commandArgv(
+  channel: boolean,
+  reviewer: boolean,
+  credential: string | undefined,
+  identity: readonly string[],
+  baseEnv: readonly string[],
+  command: string,
+) {
+  const { name, fixed } = commandEnvironment(reviewer, identity, baseEnv);
   if (channel) return ['/bin/bash', '-c', channelPrelude, name, command, ...fixed];
   if (credential === undefined) return ['/usr/bin/env', '-i', ...fixed, '/bin/bash', '-c', homePrelude, name, command];
   return ['/usr/bin/env', '-i', ...fixed, '/bin/bash', '-c', credentialPrelude, 'factory-builder-credential', command];
@@ -206,6 +222,7 @@ export function boundBashTools(options: ReadBinding & { vm: GuestOwner }, valid:
   const holder = bound.role === 'builder' ? options.credential : undefined;
   // Host snapshot before any await; tool JSON can never set it.
   const identity = commitIdentityEnv(options.commitIdentity);
+  const baseEnv = reviewer ? [] : factoryBaseEnv(options.factoryBase);
   let latest: { reference: { workId: string; id: string }; bytes: number; callId: string } | undefined;
   let running = false;
   return async (context: ToolContext, call: BashCall, progress: (frame: BashProgress) => Promise<void>): Promise<ReadResult> => {
@@ -264,7 +281,7 @@ export function boundBashTools(options: ReadBinding & { vm: GuestOwner }, valid:
       // A fixed, EXPORTED guest PATH (ticket 14 real run): with `env -i` bash only has an unexported default PATH, so child programs that
       // resolve executables from their environment (gh resolving git) found none. Never the host's PATH.
       const channel = options.guestConventions === 'ssh-channel';
-      const argv = commandArgv(channel, reviewer, credential, identity, call.command);
+      const argv = commandArgv(channel, reviewer, credential, identity, baseEnv, call.command);
       const process = options.vm.exec(argv, {
         stdout: 'pipe',
         stderr: 'pipe',

@@ -127,3 +127,16 @@ test("real-run fix: the launch payload carries the exact seeded file list of the
     assert.ok((launch.payload.skillPackFiles as string[]).includes(`/artifacts/factory/skill-pack/${pack}/skills/implement/SKILL.md`));
   }
 });
+
+test('the launch payload carries the Execution base the activation received', async t => {
+  const o = await owner(t);
+  const handle = await createWorkers({ root: o.root, profile, knownSecrets: [] }).activate({ ...invocation(), factoryBase: 'factory/3-abcdef12' }, undefined, {
+    async question() {
+      return { status: 'recorded' };
+    },
+  });
+  await handle.completed.catch(() => {});
+  handle.close();
+  const launch = o.received.find(message => message.kind === 'launch-worker')!;
+  assert.equal(launch.payload.factoryBase, 'factory/3-abcdef12');
+});

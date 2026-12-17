@@ -197,6 +197,7 @@ export async function run(input: unknown, parentSignal: AbortSignal, ipc?: Worke
     signal,
     ...(bootstrap.copyOutput === undefined ? {} : { copyOutput: bootstrap.copyOutput }),
     ...(bootstrap.skillPack === undefined ? {} : { skillPack: bootstrap.skillPack }),
+    ...present('factoryBase', bootstrap.factoryBase),
     ...(bootstrap.modelBudget === undefined ? {} : { modelBudget: bootstrap.modelBudget }),
     ...(bootstrap.builderBudget === undefined ? {} : { builderBudget: bootstrap.builderBudget }),
     ...present('reviewerBudget', bootstrap.reviewerBudget),

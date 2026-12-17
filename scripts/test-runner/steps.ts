@@ -464,7 +464,7 @@ export function realSteps(root: string, env: NodeJS.ProcessEnv, log: (line: stri
       const text = await readFile(join(root, 'scripts/test-runner/policy.json'), 'utf8');
       return parsePolicy(JSON.parse(text), text);
     },
-    changedSet: async (base, lists) => changedSet(root, env.VALIDATION_BASE || base, gitIn(root), lists),
+    changedSet: async (base, lists) => changedSet(root, base, gitIn(root), lists, env),
     loadIntegral: async () => {
       try {
         return JSON.parse(await readFile(integralRecordPath(env), 'utf8')) as IntegralRecord;

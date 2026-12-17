@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { openControl, openStore } from './flow-storage.js';
 import type { Control, AdapterExecutionPorts, ListView, WorkView } from '../../src/control/types.js';
 import { head, observedPull, seedReady } from './readiness-seed.js';
-import { executionDoubles } from './publication-doubles.js';
+import { executionDoubles, type Activation } from './publication-doubles.js';
 import { githubDoubles, manualClock, scope, setPullState, unstack, type Remote } from './doubles.js';
 import { blockedBy, card, jiraDoubles, jiraSource, relabel, type JiraRemote } from './jira-doubles.js';
 import type { WorkRecord } from '../../src/control/durable/work-record.js';
@@ -118,9 +118,14 @@ test("a stacked Card starts its Execution at the head of its Base's pull request
   const remote: Remote = { issues: [], pulls: {}, pullRequests: { 7: observedPull() }, refs: { 'factory/3-abcdef12': head } };
   let execution: ReturnType<typeof executionDoubles> | undefined;
   const { h } = await withReadyCard(t, { ...scope, stackedPullRequests: true }, world => (execution = executionDoubles(world, [])).ports, remote);
-  for (let round = 0; round < 3 && !(await h.byKey())['PAG-2']?.execution; round++) await h.cycle();
+  for (let round = 0; round < 5 && !execution!.calls.some(call => call.kind === 'activate'); round++) await h.cycle();
   const work = (await h.byKey())['PAG-2']!;
   assert.deepEqual([work.execution?.request.base, work.dependencies.latest?.stackedOn?.label], ['factory/3-abcdef12', 'PAG-1']);
+  assert.equal(
+    (execution!.calls.find(call => call.kind === 'activate')?.detail as Activation | undefined)?.factoryBase,
+    'factory/3-abcdef12',
+    'the base branch of the Stacked Work reaches its Builder activation',
+  );
   // The boot of this Work's Execution, and the preparation of its guest right before it.
   const calls = execution!.calls;
   const started = calls.findIndex(call => call.kind === 'start' && (call.detail as { branch?: string } | null)?.branch === work.execution?.request.branch);

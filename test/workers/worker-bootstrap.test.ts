@@ -9,7 +9,7 @@ import { workerBootstrapSchema } from '../../src/platform/host/index.js';
 import type { ToolContext } from '../../src/sandbox/index.js';
 
 // The worker's bootstrap admission, run by import: the fixed entrypoint only forwards the refusal code (worker-process.test.ts).
-const context: ToolContext = {
+const baseContext: ToolContext = {
   workId: 'work-05',
   executionId: 'execution-05',
   invocationId: 'standards-05',
@@ -19,7 +19,8 @@ const context: ToolContext = {
   phaseId: 'review-1',
 };
 
-async function world(t: TestContext) {
+async function world(t: TestContext, role: ToolContext['role'] = 'standards') {
+  const context = { ...baseContext, role };
   let guestCalls = 0;
   const f = await nativeOwner(context, {
     exec() {
@@ -92,7 +93,7 @@ test('an invalid bootstrap is refused before any start, provider request or gues
     { ...bootstrap, unexpected: 'not allowed' },
     { ...bootstrap, version: 2 },
     { ...bootstrap, prompt: 'x'.repeat(65537) },
-    { ...bootstrap, context: { ...context, role: 'administrator' } },
+    { ...bootstrap, context: { ...baseContext, role: 'administrator' as const } },
     { ...bootstrap, profile: { ...bootstrap.profile, systemPrompt: 'Never persist synthetic-key' } },
   ])
     await assert.rejects(run(invalid, new AbortController().signal), { message: 'WORKER_BOOTSTRAP_INVALID' });
@@ -130,3 +131,17 @@ for (const [escape, secret] of [
     assert.deepEqual(effects(), { guestCalls: 0, providerRequests: 0 });
     assert.deepEqual(await persisted(), before, 'no start publication or session append');
   });
+
+test('a base outside the branch-name rule, or given to a Reviewer, is refused at the worker bootstrap before any start or effect', async t => {
+  for (const [role, factoryBase] of [
+    ['builder', 'bad name'],
+    ['builder', '../x'],
+    ['standards', 'factory/3-abcdef12'],
+  ] as const) {
+    const { bootstrap, persisted, effects } = await world(t, role);
+    const before = await persisted();
+    await assert.rejects(run({ ...bootstrap, factoryBase }, new AbortController().signal), { message: 'WORKER_BOOTSTRAP_INVALID' });
+    assert.deepEqual(effects(), { guestCalls: 0, providerRequests: 0 });
+    assert.deepEqual(await persisted(), before);
+  }
+});

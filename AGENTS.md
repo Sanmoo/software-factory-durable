@@ -58,6 +58,8 @@ cd /workspace/checkout && TMPDIR=/tmp npm run test:ci
 cd /workspace/checkout && TMPDIR=/tmp npm run test:fast
 ```
 
+O gate documentado já usa a base da Execution: com `FACTORY_BASE` no ambiente, `npm run test:ci` compara contra `origin/$FACTORY_BASE`, e o Builder não define `VALIDATION_BASE` por conta própria.
+
 As regras para quem escreve teste estão em [docs/guides/testing-strategy.md](docs/guides/testing-strategy.md).
 
 Se um Entry Point falhar com `Disk quota exceeded` (o `/tmp` desta máquina tem limite de uso por usuário, e os testes da
