@@ -74,16 +74,16 @@ const working = (publication: boolean, phaseId: string): BuilderActivationPolici
 const table: Record<Exclude<BuilderActivationKind, 'working'>, (publication: boolean) => BuilderActivationPolicies> = {
   // The same policies as the working activation it continues; only its phase differs, and it always continues a session.
   swapSuccessor: publication => working(publication, 'builder-continuation'),
-  // Incoherent, kept until #1094 corrects it: in a Publication Execution this notice still gets the edit tool and a push of work in
-  // progress, which a Publication never allows.
+  // A Publication Execution never edits nor pushes work in progress: its notice is publish-only, with the same leased push as the
+  // activation that publishes. The swap itself stays allowed there, since refusing it would end the Sandbox and lose the Work.
   swapNotice: publication => ({
-    base: 'edit',
+    base: publication ? 'publish-only' : 'edit',
     // MCP Profiles serve the Builder that does the work, never an activation that only preserves it.
     mcp: false,
     // A Publication Execution serves the Ticket to none of its activations: it only publishes content already reviewed against it.
     ticket: !publication,
     budget: true,
-    push: 'wip',
+    push: publication ? 'publication' : 'wip',
     // A notice only preserves the work and ends the turn: it neither hands off nor asks.
     handoff: false,
     question: false,
@@ -101,16 +101,15 @@ const table: Record<Exclude<BuilderActivationKind, 'working'>, (publication: boo
     question: false,
     phaseId: 'builder-publication',
   }),
-  // Incoherent, kept until #1094 corrects it: in a Publication Execution this correction still gets the edit tool, which a Publication
-  // never allows.
+  // A Publication Execution never edits: there this correction is publish-only, with the Publication push.
   preservationCorrection: publication => ({
-    base: 'edit',
+    base: publication ? 'publish-only' : 'edit',
     // MCP Profiles serve the Builder that does the work, never an activation that only publishes what it holds.
     mcp: false,
     // A Publication Execution serves the Ticket to none of its activations: it only publishes content already reviewed against it.
     ticket: !publication,
     budget: true,
-    push: 'correction',
+    push: publication ? 'publication' : 'correction',
     // A correction only publishes the work the gate refused and ends the turn: it neither hands off nor asks.
     handoff: false,
     question: false,
