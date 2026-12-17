@@ -66,10 +66,12 @@ export type PullRequestQuery = {
   repo: GitHubScope;
   number: number;
   unless?: { headSha: string; baseRef: string; draft?: boolean };
-  /** The branch whose rules apply (default: the pull request's base): the trunk's, also for a pull request on a native stack. */
+  /** The branch whose rules apply (default: the pull request's base): the trunk's, also for a pull request on a native stack. The base tip is
+   * always the pull request's own base branch's: a stacked pull request is updated onto, and compared with, its Base's branch. */
   requirementsBase?: string;
 };
-/** Base tip and requirements (classic + rules + the repository's own merge settings), read at collection start and again at its end. */
+/** Base tip (of the pull request's base branch) and requirements (classic + rules of the rules branch, and the repository's own merge settings), read
+ * at collection start and again at its end. */
 export type Requirements = {
   baseTip: Known<string>;
   classic: Known<ClassicChecks>;
@@ -159,10 +161,17 @@ export function createPullRequestReader(options: { github: GitHubAccess }) {
    * permissions. */
   const readMergeSettings = <T>(repo: GitHubScope, inspect: (session: GitHubSession) => Promise<T>) =>
     options.github.read(repo, 'merge-settings-read', inspect);
-  /** Base branch: tip and the classic protection summary; strictness/integrations from the protection detail; then every active rule. */
-  async function requirements(repo: GitHubScope, base: string): Promise<Requirements> {
-    const branch = await read(repo, async session => parse(branchSchema, await session.get(`/repos/${repo.repository}/branches/${path(base)}`)));
-    const baseTip: Known<string> = branch.ok ? { state: 'complete', value: branch.value.commit.sha } : known(branch);
+  const branchRead = (repo: GitHubScope, name: string) =>
+    read(repo, async session => parse(branchSchema, await session.get(`/repos/${repo.repository}/branches/${path(name)}`)));
+  const tipOf = (branch: Awaited<ReturnType<typeof branchRead>>): Known<string> =>
+    branch.ok ? { state: 'complete', value: branch.value.commit.sha } : known(branch);
+  /**
+   * Rules branch `base`: the classic protection summary; strictness/integrations from the protection detail; then every active rule. The tip
+   * is `tipBranch`'s (the pull request's base), read apart only when it is not the rules branch (a stacked pull request).
+   */
+  async function requirements(repo: GitHubScope, base: string, tipBranch: string): Promise<Requirements> {
+    const branch = await branchRead(repo, base);
+    const baseTip = tipOf(tipBranch === base ? branch : await branchRead(repo, tipBranch));
     // V-09.f: classic protection exists unless the branch read proves otherwise; then its merge-blocking settings are read in full.
     const settings = async (): Promise<Known<ClassicSettings | null>> => {
       if (!branch.ok || !classicSettingsRead(branch.value)) return { state: 'complete', value: null };
@@ -230,7 +239,7 @@ export function createPullRequestReader(options: { github: GitHubAccess }) {
       };
     }
     const base = rulesBranch(query, pull);
-    if (!/^(?!-)(?!.*\.\.)[A-Za-z0-9._/-]{1,200}$/.test(base))
+    if (![base, pull.baseRef].every(name => /^(?!-)(?!.*\.\.)[A-Za-z0-9._/-]{1,200}$/.test(name)))
       return {
         kind: 'unavailable',
         source: 'github-rest',
@@ -239,7 +248,7 @@ export function createPullRequestReader(options: { github: GitHubAccess }) {
         code: 'INVALID_GITHUB_PAYLOAD',
         nextStep: 'The pull request base is not a supported branch name; nothing about its checks is concluded.',
       };
-    const start = await requirements(repo, base);
+    const start = await requirements(repo, base, pull.baseRef);
     // Every attempt of every check run and every status of the CURRENT head (complete pagination; an item that fails its schema is unknown alone).
     const checkRuns = cappedCheckRuns(
       known(
@@ -266,7 +275,7 @@ export function createPullRequestReader(options: { github: GitHubAccess }) {
               return { status: compared.status, aheadBy: compared.ahead_by, behindBy: compared.behind_by };
             }),
           );
-    const final = await requirements(repo, base);
+    const final = await requirements(repo, base, pull.baseRef);
     const again = await read(repo, pullOf);
     return {
       kind: 'observed',
