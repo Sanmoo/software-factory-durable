@@ -96,13 +96,13 @@ test('the notice of a planned swap edits and pushes work in progress, with the T
   });
 });
 
-test('the notice of a planned swap in a Publication Execution still edits and pushes work in progress, without the Ticket', () => {
+test('the notice of a planned swap in a Publication Execution is publish-only with the Publication push, never work in progress', () => {
   assert.deepEqual(builderActivationPolicies({ kind: 'swapNotice', publication: true }), {
-    base: 'edit',
+    base: 'publish-only',
     mcp: false,
     ticket: false,
     budget: true,
-    push: 'wip',
+    push: 'publication',
     handoff: false,
     question: false,
     phaseId: 'builder-swap-notice',
@@ -137,13 +137,13 @@ test('the correction of a Preservation gate refusal edits, with the Ticket, the 
   });
 });
 
-test('the correction of a Preservation gate refusal in a Publication Execution still edits, without the Ticket', () => {
+test('the correction of a Preservation gate refusal in a Publication Execution is publish-only with the Publication push', () => {
   assert.deepEqual(builderActivationPolicies({ kind: 'preservationCorrection', publication: true }), {
-    base: 'edit',
+    base: 'publish-only',
     mcp: false,
     ticket: false,
     budget: true,
-    push: 'correction',
+    push: 'publication',
     handoff: false,
     question: false,
     phaseId: 'builder-preservation',
