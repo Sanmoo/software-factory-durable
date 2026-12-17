@@ -37,6 +37,15 @@ test('`retros` and `retro <id>` are the two views, and only a view of them; `ret
     repository: 'acme/project',
     origin: 'local-cli',
   });
+  const cancel = parseRetroCommand(['retro', 'cancel', id, '--request-id', 'req-2']);
+  assert.equal(cancel?.request.mode, 'accept');
+  assert.equal(cancel?.requestId, 'req-2');
+  assert.deepEqual(cancel?.request.mode === 'accept' ? cancel.request.payload('req-2') : null, {
+    request_id: 'req-2',
+    operation: 'retro-cancel',
+    retro_id: id,
+    origin: 'local-cli',
+  });
 });
 
 test('a malformed line is refused as a whole: a missing operand, a bad repository or identity, an unknown or repeated flag', () => {
@@ -48,6 +57,10 @@ test('a malformed line is refused as a whole: a missing operand, a bad repositor
     ['retro', 'run', 'acme/project', 'acme/other'],
     ['retro', 'run', 'not-a-repository'],
     ['retro', 'not-an-identity'],
+    ['retro', 'cancel'],
+    ['retro', 'cancel', 'not-an-identity'],
+    ['retro', 'cancel', id, id],
+    ['retro', 'cancel', id, '--request-id', 'bad identity'],
     ['retros', 'extra'],
     ['retros', '--request-id', 'req-1'],
     ['retro', id, '--request-id', 'req-1'],

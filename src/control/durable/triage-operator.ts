@@ -41,7 +41,8 @@ import {
 } from '../rules/triage-operator.js';
 import { viewBudgetBytes } from './inspection.js';
 import type { Session } from './store.js';
-import { acceptOnce, isTriageIntervention } from './triage-intervention.js';
+import { acceptOnce } from './documents.js';
+import { isTriageIntervention } from './triage-intervention.js';
 import { readTriageRequest, readTriageRequests, readTriageVerdictText, ticketTriageRequests, triageRequests, triageVerdicts } from './triage-requests.js';
 
 // The operator's side of the Triage requests. Views (`triages`, `triage`, the sections of `status` and `usage`)

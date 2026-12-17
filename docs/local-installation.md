@@ -652,8 +652,8 @@ retro:
   environment: { memoryGiB: 2, processes: 512, commandSeconds: 120 } # limites do Ambiente de Investigação, como triager.environment
   investigatedWorks: 5 # teto de Works investigados por Retro
   tickets: 3 # teto de Tickets criados por Retro
-  investigationMinutes: 60
-  attempts: 2
+  investigationMinutes: 60 # relógio da investigação da Retro inteira, em minutos
+  attempts: 2 # número de tentativas da Retro
 ```
 
 - `retro` vale para a instalação inteira; os valores acima são os padrões, e um campo desconhecido invalida a configuração
@@ -679,15 +679,41 @@ retro:
   sem rede e sem credencial de tracker. A fábrica confere o resultado inteiro: um resultado fora do formato, um Work entregue
   sem estado ou um estado para Work que não foi entregue, mais Works `investigated` que `retro.investigatedWorks`, um `addressed`
   cuja referência não é um commit do clone, ou categoria fora da lista fixa e `audience` fora da regra do destino gera um Pedido
-  de reenvio na mesma sessão, com o mesmo limite de 2 dos Revisores. Esgotado o limite de reenvios, ou com o fim da sessão sem
-  resultado, a Retro termina como falha com código e os Works continuam elegíveis. Um Candidato inválido (evidência que cita um
+  de reenvio na mesma sessão, com o mesmo limite de 2 dos Revisores. Esgotado o limite de reenvios, a tentativa falha com o
+  código da validação e a Retro termina como falha com esse código, sem outra tentativa; o fim da sessão sem resultado é uma
+  falha passageira (ver `retro.attempts`) e os Works continuam elegíveis. Um Candidato inválido (evidência que cita um
   Work fora dos entregues, segredo conhecido, caracteres de controle ou tamanho acima dos limites da Nota do Builder) cai
   sozinho e fica registrado com o motivo, sem mostrar o segredo. Um Work `investigated` ou `addressed` passa e não volta na
   Retro seguinte; um `not-reached` continua elegível. Sem Work difícil, ela conclui sem investigação e os Works elegíveis
   passam, sem lançar agente.
-- `factory retro run <owner/repo>` põe uma Retro na fila agora, ignorando só o período; `factory retros` lista as Retros, em
-  ordem de chegada, e `factory retro <id>` mostra o estado de uma: o repositório, o estado (`queued`, `investigating`,
-  `publishing`, `completed` ou `failed`), o início e o código da falha, o custo da sessão, o estado de cada Work entregue, de
+- `retro.investigationMinutes` (padrão 60) é o relógio da investigação da Retro inteira, com o sentido de
+  `triager.investigationMinutes`: só o tempo das tentativas é gasto, esperar na fila não custa nada e um reinício do controlador
+  não devolve o tempo já registrado. Cada pedido de ativação diz ao Retrospector quanto tempo resta; quando o tempo acaba, a
+  fábrica para a tentativa (o agente e os comandos dele, no Ambiente de Investigação) e a Retro termina como falha com
+  `RETRO_INVESTIGATION_TIME_EXHAUSTED`.
+- `retro.attempts` (padrão 2) é o número de tentativas da Retro, com o sentido de `triager.attempts`: uma tentativa que falha
+  por um motivo passageiro (sessão encerrada sem resultado, falha do provedor, ambiente ou clone indisponível, tentativa
+  interrompida) dá lugar à seguinte, com o tempo que restou. Esgotadas as tentativas, a Retro termina como falha com
+  `RETRO_ATTEMPTS_EXHAUSTED`. Um resultado fora do formato esgota os reenvios na mesma sessão (o limite de 2 dos Revisores);
+  esgotado o limite, a tentativa falha com o código da validação (por exemplo `RETRO_RESULT_WORK_MISSING`) e a Retro termina
+  como falha com esse código, sem outra tentativa. O fim de cada tentativa guarda o próprio código (`RETRO_RESULT_NOT_RECORDED`
+  quando a sessão termina sem resultado, `RETRO_SESSION_FAILED`, `RETRO_ENVIRONMENT_UNAVAILABLE`, `RETRO_CLONE_UNAVAILABLE`,
+  `RETRO_ATTEMPT_INTERRUPTED`, `CONTROLLER_STOPPED`).
+- Só uma tentativa de Retro roda por vez; a fila só dá a vez à Retro seguinte depois disso. A tentativa seguinte, da mesma Retro
+  ou da seguinte, só começa depois de o ambiente confirmar a parada da anterior. Depois de um reinício do controlador, uma
+  tentativa em curso é reconciliada como a de uma Triagem: o ambiente é parado, a tentativa termina com `RETRO_ATTEMPT_INTERRUPTED`
+  e a Retro segue para a tentativa seguinte ou falha com o código do limite que acabou.
+- `factory retro cancel <id>` encerra uma Retro que ainda não terminou, em fila ou em curso, como falha com o código
+  `CANCELLED_BY_OPERATOR`; se houver uma tentativa em curso, ela é parada e a capacidade só é liberada quando o ambiente confirma
+  a parada. Cancelar uma Retro já terminada é recusado com `RETRO_ALREADY_ENDED` no motivo. Uma Retro em `publishing` já
+  terminou a investigação e registrou o resultado, e as issues dela podem já existir: o cancelamento é recusado com
+  `RETRO_PUBLISHING` no motivo, e a publicação termina sozinha, dentro do teto de tentativas.
+- Uma Retro que esgota as tentativas, passa do tempo ou é cancelada termina como falha: não publica nada, não cria issue, não
+  deixa relatório, não vira Bloqueio de nenhum Work e aparece em `factory retros` e `factory retro <id>` com o código. Os
+  Works dela continuam elegíveis para a Retro seguinte. `factory usage` soma o custo de todas as tentativas medidas da Retro.
+- `factory retro run <owner/repo>` põe uma Retro na fila agora, ignorando só o período; `factory retro cancel <id>` encerra uma
+  que não terminou; `factory retros` lista as Retros, em ordem de chegada, e `factory retro <id>` mostra o estado de uma: o repositório, o estado (`queued`, `investigating`,
+  `publishing`, `completed` ou `failed`), o início e o código da falha, o custo somado das tentativas, o estado de cada Work entregue, de
   cada Candidato o título, o destino, a categoria, os Works citados e a publicação: o link da issue de cada Candidato
   publicado, `pending` enquanto a issue não sai, ou `not-published` com o código e o motivo (o teto de Tickets, por exemplo), e
   cada Candidato que caiu com o motivo, sem mostrar o segredo. Nenhum mostra conteúdo de sessão. `status` mostra, por

@@ -2,11 +2,13 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { test } from 'node:test';
 import { builderNoteMaxChars } from '../../src/contracts/index.js';
+import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context';
 import { until } from '../runner/budget.js';
 import { retroIndexFacts } from '../../src/control/durable/retro-investigation.js';
-import { retroUsageView } from '../../src/control/durable/retro.js';
+import { retros, retroUsageView } from '../../src/control/durable/retro.js';
+import { openStore } from '../../src/control/durable/store.js';
 import type { WorkRecord } from '../../src/control/durable/work-record.js';
-import { call, firstPrompt, toolNames, toolResults } from './triage-investigation-fixture.js';
+import { call, firstPrompt, hang, toolNames, toolResults } from './triage-investigation-fixture.js';
 import { retroWorld } from './retro-investigation-fixture.js';
 import type { SeededWork } from './retro-fixture.js';
 
@@ -143,8 +145,7 @@ test('the Retrospector reads the index and the clone, registers one Candidate, a
         endedAt: '2026-01-01T00:01:00.000Z',
         costUsd: null,
       },
-      attempt: null,
-      usage: null,
+      attempts: [],
     },
   ]);
   assert.deepEqual([unmeasured.state, unmeasured.usd], ['unavailable', null], 'nothing measured names no cost, never a zero');
@@ -208,7 +209,7 @@ test('the resend requests have the Reviewers limit: once it is spent, the attemp
     [['acme/project#1', null]],
     'no state is recorded from a refused result',
   );
-  // The Work stayed eligible: the next Retro hands over the same one.
+  // The Work stayed eligible: the next Retro hands over the same one and gets its attempts.
   const again = await w.runRetro();
   assert.deepEqual([again.state, again.works], ['queued', []], 'the manual Retro waits in the queue for its turn');
   const restarted = await w.settled(again.retro_id, 'completed');
@@ -345,11 +346,18 @@ test('investigated and addressed Works do not return in the next Retro; a not-re
 test('the result of the Retrospector comes through the completion tool only: a final message registers nothing', async t => {
   const w = await retroWorld(t, {
     works: [difficult],
-    script: [() => 'Investigação concluída: nada a propor.'],
+    script: [() => 'Investigação concluída: nada a propor.', () => 'Nada a propor nesta tentativa também.'],
   });
   const registered = await w.firstRetro();
   const failed = await w.settled(registered.retro_id, 'failed');
-  assert.equal(failed.code, 'RETRO_RESULT_NOT_RECORDED');
+  assert.equal(failed.code, 'RETRO_ATTEMPTS_EXHAUSTED', 'a session without a result is transient: the next session gets the same chance');
+  assert.equal(w.bodies.length, 2, 'two attempts, each in a new session');
+  assert.deepEqual(failed.candidates, [], 'no result was recorded');
+  assert.deepEqual(
+    failed.works.map(work => [work.state, work.reference]),
+    [[null, null]],
+    'no state is recorded from a session without a result',
+  );
 });
 
 test('the index of a Jira Work carries its key, every reason of its Corrections and the signal of a spent budget', async t => {
@@ -450,4 +458,316 @@ test('the index carries the gates the Builder declared on delivery, with the rea
     null,
   );
   assert.deepEqual(captured.gates, [{ at: '2026-01-04T00:00:00.000Z', gate: 'test:ci', outcome: 'not-run', reason: 'no time' }]);
+});
+
+/** The storage of a Control that died with its latest attempt open, written over a stopped Control. */
+async function asKilled(w: Awaited<ReturnType<typeof retroWorld>>, retro_id: string) {
+  const store = await openStore(w.storagePath);
+  try {
+    await store.session.commit(async tx => {
+      const document = await tx.doc(retros, retro_id, null);
+      const last = document.attempts?.at(-1);
+      if (last) {
+        last.end = null;
+        last.usage = null;
+      }
+      if (document.retro) {
+        document.retro.state = 'investigating';
+        document.retro.code = null;
+        document.retro.endedAt = null;
+        document.retro.costUsd = null;
+      }
+    }, BACKGROUND_CONTEXT);
+  } finally {
+    await store.close();
+  }
+}
+
+const minutes = (count: number) => count * 60_000;
+const completedResult = (work_id: string) => call('concluir_retro', { works: [{ work_id, state: 'investigated' }], candidates: [] });
+/** The Impediments of one Work as `factory list` shows them. */
+async function workImpediments(w: Awaited<ReturnType<typeof retroWorld>>, work_id: string): Promise<{ code: string }[]> {
+  const list = (await w.control().inspect({ kind: 'list' })) as { works: { work_id: string; impediments: { code: string }[] }[] };
+  return list.works.find(work => work.work_id === work_id)?.impediments ?? [];
+}
+
+/** The Retro `retro run` queued, once the queue gave it its turn and it holds the Works it handed over. */
+const startedRetro = (w: Awaited<ReturnType<typeof retroWorld>>, retro_id: string) =>
+  w.waitFor('the queued Retro to start', async () => {
+    const retro = await w.retro(retro_id);
+    return retro && retro.state !== 'queued' ? retro : undefined;
+  });
+
+test('a transient failure gives way to the next attempt with the time left; usage sums the cost of every attempt', async t => {
+  let workId = '';
+  let release!: () => void;
+  const latch = new Promise<void>(resolve => (release = resolve));
+  const w = await retroWorld(t, {
+    works: [difficult],
+    settings: { investigationMinutes: 10, attempts: 2 },
+    script: [
+      async () => {
+        await latch;
+        return 'Não consegui concluir a investigação.';
+      },
+      () => completedResult(workId),
+    ],
+  });
+  workId = w.ids[0]!;
+  const registered = await w.firstRetro();
+  await w.waitFor('the first attempt to ask the model', () => (w.bodies.length === 1 ? true : undefined));
+  assert.match(firstPrompt(w.bodies[0]!), /Remaining investigation time\n\n10 minutes/);
+  w.time.advance(minutes(4));
+  release();
+  await w.waitFor('the second attempt to ask the model', () => (w.bodies.length === 2 ? true : undefined));
+  assert.match(firstPrompt(w.bodies[1]!), /Remaining investigation time\n\n6 minutes/, 'the second attempt gets only the time the first did not spend');
+  const retro = await w.settled(registered.retro_id, 'completed');
+  assert.equal(retro.code, null);
+  assert.deepEqual(
+    retro.works.map(work => [work.ticket, work.state]),
+    [['acme/project#1', 'investigated']],
+  );
+  const usage = await w.waitFor('the cost of both attempts to be measured', async () => {
+    const current = await w.usage();
+    return current.retros?.state === 'measured' ? current : undefined;
+  });
+  await w.stop();
+  const document = await w.retroDocument(registered.retro_id);
+  const attempts = document?.attempts ?? [];
+  assert.deepEqual(
+    attempts.map(attempt => [attempt.ordinal, attempt.end?.code, attempt.end?.spentMs, attempt.end?.cessation.cessationConfirmed]),
+    [
+      [1, 'RETRO_RESULT_NOT_RECORDED', minutes(4), true],
+      [2, 'RETRO_RESULT_RECORDED', 0, true],
+    ],
+    'each attempt records how it ended, the time it took and the confirmed stop',
+  );
+  const attemptUsd = attempts.map(attempt => attempt.usage?.usd ?? 0);
+  assert.ok(
+    attempts.every(attempt => attempt.usage?.state === 'measured'),
+    'the cost of each session was measured',
+  );
+  assert.equal(
+    retro.costUsd,
+    attemptUsd.reduce((total, usd) => total + usd, 0),
+  );
+  assert.ok((attempts[0]?.usage?.usd ?? 0) > 0 && (attempts[1]?.usage?.usd ?? 0) > 0, 'both sessions cost something');
+  assert.equal(usage.retros?.items[0]?.usd, retro.costUsd, '`usage` sums the cost of all attempts of the Retro');
+});
+
+test('an attempt that passes of `retro.investigationMinutes` is stopped and the Retro fails with the time code, without a second attempt', async t => {
+  const w = await retroWorld(t, {
+    works: [difficult],
+    settings: { investigationMinutes: 1, attempts: 2 },
+    script: [() => hang, () => completedResult(w.ids?.[0] ?? '')],
+  });
+  const before = await workImpediments(w, w.ids[0]!);
+  const registered = await w.firstRetro();
+  await w.waitFor('the attempt to ask the model', () => (w.bodies.length === 1 ? true : undefined));
+  w.time.advance(minutes(1));
+  const failed = await w.settled(registered.retro_id, 'failed');
+  assert.deepEqual([failed.code, failed.candidates], ['RETRO_INVESTIGATION_TIME_EXHAUSTED', []]);
+  assert.deepEqual(
+    failed.works.map(work => work.state),
+    [null],
+    'no state is recorded and the Works stay eligible',
+  );
+  const document = await w.retroDocument(registered.retro_id);
+  const attempt = document?.attempts?.[0];
+  assert.deepEqual(
+    [document?.attempts?.length, attempt?.end?.code, attempt?.end?.spentMs, attempt?.end?.cessation.cessationConfirmed],
+    [1, 'RETRO_INVESTIGATION_TIME_EXHAUSTED', minutes(1), true],
+    'the attempt ran out of time and its stop was confirmed',
+  );
+  assert.ok(
+    w.environment.controls.calls().some(call => call.startsWith(`stop ${attempt?.attempt}`)),
+    'the environment of the attempt was stopped',
+  );
+  assert.deepEqual(w.environment.controls.active(), [], 'the agent of the attempt is gone');
+  await w.poll();
+  assert.equal(w.bodies.length, 1, 'attempts are left, time is not: nothing else starts');
+  // The Works of a failed Retro remain eligible and are no Impediment of any Work.
+  const again = await startedRetro(w, (await w.runRetro()).retro_id);
+  assert.deepEqual(
+    again.works.map(work => work.work_id),
+    [w.ids[0]],
+  );
+  assert.deepEqual(await workImpediments(w, w.ids[0]!), before, 'the failed Retro became no Impediment of the Work');
+});
+
+test('an unconfirmed stop keeps the Retro capacity: no attempt of the same or the next Retro starts until the environment confirms it', async t => {
+  let workId = '';
+  const w = await retroWorld(t, {
+    works: [difficult],
+    settings: { attempts: 1 },
+    script: [() => 'Sem resultado.', () => completedResult(workId)],
+  });
+  workId = w.ids[0]!;
+  w.environment.controls.withholdStopConfirmation();
+  const first = await w.firstRetro();
+  const failed = await w.settled(first.retro_id, 'failed');
+  assert.equal(failed.code, 'RETRO_ATTEMPTS_EXHAUSTED');
+  const document = await w.retroDocument(first.retro_id);
+  const attempt = document?.attempts?.[0];
+  assert.deepEqual(attempt?.end?.cessation, { cessationConfirmed: false, code: 'INVESTIGATION_CGROUP_POPULATED' });
+  // The next Retro is registered while the stop of the previous attempt is not confirmed.
+  const second = await w.runRetro();
+  const opens = () => w.environment.controls.calls().filter(call => call.startsWith('open ')).length;
+  const stops = () => w.environment.controls.calls().filter(call => call.startsWith('stop ')).length;
+  const before = stops();
+  await w.poll();
+  await w.poll();
+  assert.equal(opens(), 1, 'no other Retro starts before the stop of the previous attempt is confirmed');
+  assert.equal(w.bodies.length, 1);
+  assert.ok(stops() > before, 'the stop is asked again at every reconciliation');
+  // The environment confirms the stop: the capacity is free and the waiting Retro starts.
+  w.environment.controls.releaseStopConfirmation();
+  await w.poll();
+  const completed = await w.settled(second.retro_id, 'completed');
+  assert.deepEqual(
+    completed.works.map(work => work.work_id),
+    [first.works[0]?.work_id],
+  );
+  assert.equal(w.bodies.length, 2, 'the next Retro started in a session of its own');
+  const released = (await w.retroDocument(first.retro_id))?.attempts?.[0]?.end?.cessation;
+  assert.deepEqual(released, { cessationConfirmed: true, evidence: 'unit-inactive' });
+  assert.equal((await w.retro(first.retro_id))?.code, 'RETRO_ATTEMPTS_EXHAUSTED', 'the failed Retro keeps its code');
+});
+
+test('`retro cancel` stops the attempt in progress and ends the Retro as cancelled; a Retro already ended is refused with the reason', async t => {
+  let workId = '';
+  const w = await retroWorld(t, {
+    works: [difficult],
+    settings: { attempts: 2 },
+    script: [() => hang, () => completedResult(workId)],
+  });
+  workId = w.ids[0]!;
+  const before = await workImpediments(w, w.ids[0]!);
+  const registered = await w.firstRetro();
+  await w.waitFor('the attempt to ask the model', () => (w.bodies.length === 1 ? true : undefined));
+  const cancelled = await w.cancelRetro(registered.retro_id, 'cancel-1');
+  assert.deepEqual(
+    [cancelled.outcome, cancelled.reason, cancelled.state, cancelled.code, typeof cancelled.attempt],
+    ['accepted', null, 'failed', 'CANCELLED_BY_OPERATOR', 'string'],
+  );
+  assert.deepEqual(await w.cancelRetro(registered.retro_id, 'cancel-1'), cancelled, 'the same identity returns the recorded receipt');
+  const shown = await w.retro(registered.retro_id);
+  assert.deepEqual(
+    [shown?.state, shown?.code, shown?.candidates, shown?.passed, shown?.works.map(work => [work.state, work.reference])],
+    ['failed', 'CANCELLED_BY_OPERATOR', [], 0, [[null, null]]],
+    'nothing was published, no report was left and nothing passed',
+  );
+  const ended = await w.waitFor('the attempt of the cancelled Retro to end', async () => {
+    const document = await w.retroDocument(registered.retro_id);
+    return document?.attempts?.[0]?.end ? document : undefined;
+  });
+  const attempt = ended.attempts![0]!;
+  assert.deepEqual(
+    [attempt.end?.code, attempt.end?.cessation.cessationConfirmed],
+    ['CANCELLED_BY_OPERATOR', true],
+    'the attempt was stopped and its cessation confirmed',
+  );
+  assert.ok(w.environment.controls.calls().includes(`stop ${attempt.attempt}`));
+  assert.deepEqual(w.environment.controls.active(), []);
+  await w.poll();
+  assert.equal(w.bodies.length, 1, 'the cancelled Retro starts no other attempt');
+  const refused = await w.cancelRetro(registered.retro_id);
+  assert.deepEqual([refused.outcome, refused.reason, refused.state, refused.code], ['not-applied', 'RETRO_ALREADY_ENDED', 'failed', 'CANCELLED_BY_OPERATOR']);
+  // The Works of the cancelled Retro are still eligible: the next Retro hands over the same ones.
+  const next = await startedRetro(w, (await w.runRetro()).retro_id);
+  assert.deepEqual(
+    next.works.map(work => work.work_id),
+    [w.ids[0]],
+  );
+  assert.deepEqual(await workImpediments(w, w.ids[0]!), before, 'the cancelled Retro became no Impediment of the Work');
+});
+
+test('after a restart of the controller with an attempt open, the attempt is reconciled and the Retro goes on to its next attempt', async t => {
+  const w = await retroWorld(t, {
+    works: [difficult],
+    settings: { investigationMinutes: 10, attempts: 2 },
+    // The first attempt reads one model turn (its cost stays in the session file) and hangs at the next one.
+    script: [() => call('bash', { command: 'true' }), () => hang, () => 'Não consegui concluir a investigação.'],
+  });
+  const registered = await w.firstRetro();
+  await w.waitFor('the attempt to use one model turn and ask again', () => (w.bodies.length === 2 ? true : undefined));
+  await w.stop();
+  await asKilled(w, registered.retro_id);
+  await w.start();
+  const failed = await w.settled(registered.retro_id, 'failed');
+  assert.deepEqual([failed.code, failed.candidates, failed.works.map(work => work.state)], ['RETRO_ATTEMPTS_EXHAUSTED', [], [null]]);
+  assert.equal(w.bodies.length, 3, 'the Retro went on to its next attempt in a new session');
+  assert.match(firstPrompt(w.bodies[2]!), /Remaining investigation time\n\n10 minutes/);
+  const document = await w.retroDocument(registered.retro_id);
+  assert.deepEqual(
+    document?.attempts?.map(attempt => [attempt.ordinal, attempt.end?.code, attempt.end?.cessation.cessationConfirmed]),
+    [
+      [1, 'RETRO_ATTEMPT_INTERRUPTED', true],
+      [2, 'RETRO_RESULT_NOT_RECORDED', true],
+    ],
+    'the open attempt was stopped and spent, and the Retro went on in a new session until its attempts ran out',
+  );
+  const attempts = document?.attempts ?? [];
+  assert.deepEqual(
+    attempts.map(attempt => attempt.usage?.state),
+    ['measured', 'measured'],
+    'the cost of the attempt the restart reconciled is read from the session it left, as the attempt of this process',
+  );
+  assert.ok((attempts[0]?.usage?.usd ?? 0) > 0 && (attempts[1]?.usage?.usd ?? 0) > 0, 'both sessions recorded model cost');
+  const summed = attempts.reduce((total, attempt) => total + (attempt.usage?.usd ?? 0), 0);
+  assert.equal(document?.retro?.costUsd, summed, 'the Retro shows the cost of every attempt');
+  assert.equal(failed.costUsd, summed);
+});
+
+/** Rewrites a recorded Retro in the shape of the release before attempts: one `attempt` without its end, and the cost beside it. */
+async function asOlderRelease(w: Awaited<ReturnType<typeof retroWorld>>, retro_id: string) {
+  const store = await openStore(w.storagePath);
+  try {
+    await store.session.commit(async tx => {
+      const document = (await tx.doc(retros, retro_id, null)) as Record<string, unknown> & { attempts?: Record<string, unknown>[] };
+      const [only] = document.attempts ?? [];
+      if (!only) throw new Error('the Retro has no attempt to rewrite');
+      document.attempt = { attempt: only.attempt, startedAt: only.startedAt, environment: only.environment, skillPack: only.skillPack };
+      document.usage = only.usage;
+      delete document.attempts;
+    }, BACKGROUND_CONTEXT);
+  } finally {
+    await store.close();
+  }
+}
+
+test('the one attempt of an ended Retro of the older shape ends with it: no stop is asked again, its cost stays and the capacity is free', async t => {
+  let workId = '';
+  const w = await retroWorld(t, {
+    works: [difficult],
+    settings: { attempts: 1 },
+    script: [() => 'Sem resultado.', () => completedResult(workId)],
+  });
+  workId = w.ids[0]!;
+  const first = await w.firstRetro();
+  const failed = await w.settled(first.retro_id, 'failed');
+  assert.ok((failed.costUsd ?? 0) > 0, 'the session cost something');
+  await w.stop();
+  await asOlderRelease(w, first.retro_id);
+  const stops = () => w.environment.controls.calls().filter(call => call.startsWith('stop ')).length;
+  const before = stops();
+  await w.start();
+  await w.poll();
+  await w.poll();
+  assert.equal(stops(), before, 'the attempt of an ended Retro is not reconciled as open');
+  const shown = await w.retro(first.retro_id);
+  assert.deepEqual([shown?.state, shown?.code, shown?.costUsd], ['failed', failed.code, failed.costUsd], 'the Retro and its cost stay as recorded');
+  const document = await w.retroDocument(first.retro_id);
+  assert.deepEqual(
+    document?.attempts?.map(attempt => [attempt.end?.code, attempt.end?.cessation.cessationConfirmed, attempt.usage?.usd]),
+    [[failed.code, true, failed.costUsd]],
+    'the older attempt ends with the Retro, its stop confirmed and its cost kept',
+  );
+  // No capacity is held: the next Retro starts and hands over the Work the failed one left eligible.
+  const next = await startedRetro(w, (await w.runRetro()).retro_id);
+  assert.deepEqual(
+    next.works.map(work => work.work_id),
+    [workId],
+  );
+  assert.equal((await w.settled(next.retro_id, 'completed')).code, null);
 });

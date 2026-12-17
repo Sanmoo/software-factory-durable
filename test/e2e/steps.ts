@@ -588,8 +588,10 @@ Then('a CLI mostra a Retro em investigação', async function (this: FactoryWorl
   assert.equal(retro.state, 'investigating', JSON.stringify(retro));
 });
 
-When('o Retrospector termina sem registrar resultado', async function (this: FactoryWorld) {
-  await (await this.factory()).agents.retrospectorEndsWithoutResult(this.until.bind(this));
+When('o Retrospector termina sem registrar resultado nas duas tentativas', async function (this: FactoryWorld) {
+  const { agents } = await this.factory();
+  await agents.retrospectorEndsWithoutResult(this.until.bind(this));
+  await agents.retrospectorEndsWithoutResult(this.until.bind(this));
 });
 
 Then('a CLI mostra a Retro em publicação', async function (this: FactoryWorld) {
@@ -905,6 +907,40 @@ Then('a CLI mostra a Retro concluída com o Work investigado', async function (t
 Then('a CLI mostra a Retro concluída sem Work entregue', async function (this: FactoryWorld) {
   const retro = await this.untilRetro(r => r.state === 'completed' && r.works.length === 0);
   assert.deepEqual([retro.code, retro.works, retro.passed], [null, [], 0]);
+});
+
+When('o Retrospector falha por um motivo passageiro nas duas tentativas', async function (this: FactoryWorld) {
+  const { agents } = await this.factory();
+  await this.rememberImpedimentsBeforeRetroEnds();
+  await agents.retrospectorFails((missing, probe) => this.until(missing, probe));
+  await agents.retrospectorFails((missing, probe) => this.until(missing, probe));
+});
+
+Then('a CLI mostra a Retro como falha com o código {string}', async function (this: FactoryWorld, code: string) {
+  const retro = await this.untilRetro(r => r.state === 'failed' && r.code === code);
+  assert.equal(retro.state, 'failed', JSON.stringify(retro));
+  assert.equal(retro.code, code);
+  assert.deepEqual(retro.candidates, [], 'uma Retro que falhou não deixa relatório');
+  assert.deepEqual(
+    retro.works.map(work => work.state),
+    retro.works.map(() => null),
+    'nenhum resultado foi registrado',
+  );
+});
+
+Then('o Trabalho não ganha Bloqueio pela Retro', async function (this: FactoryWorld) {
+  const { same, before, after } = await this.impedimentsUnchangedSinceRetro();
+  assert.ok(same, `a Retro que falhou não vira Bloqueio do Work (antes: ${before}; depois: ${after})`);
+});
+
+Then('a CLI mostra a Retro em investigação com o Trabalho do Ticket', async function (this: FactoryWorld) {
+  const ticket = this.ticketReference();
+  const retro = await this.untilRetro(r => r.state === 'investigating' && r.works.some(work => work.ticket === ticket));
+  assert.equal(retro.state, 'investigating', JSON.stringify(retro));
+  assert.ok(
+    retro.works.some(work => work.ticket === ticket),
+    'o Work entregue continua elegível para a Retro seguinte',
+  );
 });
 
 When('o desenvolvedor faz o merge do PR', function (this: FactoryWorld) {

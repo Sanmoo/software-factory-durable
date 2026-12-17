@@ -2,6 +2,7 @@
 // fixed ceiling of what one Retro hands to the Retrospector, what a Retro settles when nothing is investigated, and how many attempts and how
 // much investigation time it has left. Every fact arrives by parameter; the clock, the storage and the agent are the callers'.
 import {
+  cancelledByOperator,
   holdsInvestigationCapacity,
   investigationBalance,
   permanentAttemptCodes,
@@ -156,7 +157,7 @@ export const retroTimeExhausted = 'RETRO_INVESTIGATION_TIME_EXHAUSTED';
 /** The last attempt of the Retro ended without a result. */
 export const retroAttemptsExhausted = 'RETRO_ATTEMPTS_EXHAUSTED';
 /** The code an attempt or a Retro cancelled by the operator ends with. */
-export const retroCancelledByOperator = 'CANCELLED_BY_OPERATOR';
+export const retroCancelledByOperator = cancelledByOperator;
 /** An attempt holds the single unit of Retro capacity until the environment CONFIRMED its cessation. */
 export const holdsRetroCapacity = holdsInvestigationCapacity;
 

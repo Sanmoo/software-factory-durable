@@ -131,6 +131,8 @@ const command = z.union([
     repository: z.string().regex(/^[a-zA-Z0-9_.-]+\/[a-zA-Z0-9_.-]+$/),
     origin: z.literal('local-cli'),
   }),
+  // `factory retro cancel <id>`: a Retro not yet finished ends as failed; one already ended is refused.
+  z.strictObject({ request_id: requestId, operation: z.literal('retro-cancel'), retro_id: z.uuid(), origin: z.literal('local-cli') }),
   // Early removal of the details of one Triage request.
   z.strictObject({ request_id: requestId, operation: z.literal('triage-cleanup-plan'), triage_request_id: z.uuid(), origin: z.literal('local-cli') }),
   z.strictObject({

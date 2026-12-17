@@ -307,6 +307,43 @@ test('the hold of the publication appears in factory retro <id> and in the statu
   assert.equal((await w.status()).retro?.repositories[0]?.last?.publishingHold, null, 'status drops the hold once resolved');
 });
 
+test('`retro cancel` refuses a Retro still publishing with the reason, and its publication goes on to the issue', async t => {
+  let workId = '';
+  const w = await retroWorld(t, {
+    works: [difficult],
+    script: [
+      () =>
+        call('concluir_retro', {
+          works: [{ work_id: workId, state: 'investigated' }],
+          candidates: [{ ...candidate('Um check'), evidence: [{ work_id: workId, moment: 'Correção c-1' }] }],
+        }),
+    ],
+  });
+  workId = w.ids[0]!;
+  w.remote.retroIssueOutcomes = ['unknown-not-created'];
+  const registered = await w.firstRetro();
+  await w.settled(registered.retro_id, 'publishing');
+  const refused = await w.cancelRetro(registered.retro_id);
+  assert.deepEqual(
+    [refused.outcome, refused.reason, refused.state, refused.code, refused.attempt],
+    ['not-applied', 'RETRO_PUBLISHING', 'publishing', null, null],
+    'the investigation is over and the result recorded: the Retro is not cancelled',
+  );
+  assert.equal((await w.retro(registered.retro_id))?.state, 'publishing', 'nothing changed');
+  await untilHolds(
+    () => 'the held publication attempt',
+    async () => {
+      if (issued(w) >= 1) return true;
+      await w.poll();
+      return issued(w) >= 1;
+    },
+  );
+  w.advance(retroPublicationBackoffMs(1, 60_000));
+  const retro = await w.settled(registered.retro_id, 'completed');
+  assert.equal(retro.candidates[0]!.publication?.state, 'published', 'the publication went on after the refusal');
+  assert.equal(retroIssues(w).length, 1);
+});
+
 test('when the ceiling of publication attempts is spent the pending Candidates stay not published, the Retro concludes and a new Retro of the repository is registered', async t => {
   let workId = '';
   const w = await retroWorld(t, {

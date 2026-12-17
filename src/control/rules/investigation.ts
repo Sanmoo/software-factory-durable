@@ -1,6 +1,8 @@
 // What every bounded investigation shares: the budget of attempts and investigation time, the capacity of an attempt until its stop is
 // confirmed, and the time charged to an attempt a dead Control left open. Pure: the caller passes the attempt records and the clock facts.
 
+/** The code an investigation or an attempt cancelled by the operator ends with. */
+export const cancelledByOperator = 'CANCELLED_BY_OPERATOR';
 /** The two installation limits of one investigation: the investigation clock and the number of attempts. */
 export type InvestigationBudget = { investigationMs: number; attempts: number };
 

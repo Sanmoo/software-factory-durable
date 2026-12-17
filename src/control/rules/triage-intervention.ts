@@ -5,7 +5,7 @@ import type { PublicationStep } from './triage-publication.js';
 import type { TriageIntendedEffect } from './triage-verdict.js';
 
 /** The code a request cancelled by the operator ends with (`abandoned`), and that its interrupted attempt ends with. */
-export const cancelledByOperator = 'CANCELLED_BY_OPERATOR';
+export { cancelledByOperator } from './investigation.js';
 
 /**
  * What a fresh observation of an attempt whose stop was never confirmed allows `triage release` to do. The Factory never frees a unit

@@ -1,8 +1,7 @@
-import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context';
 import { z } from 'zod';
 import { triageAttemptPattern, triageReferencePattern } from '../../contracts/index.js';
 import type { InvestigationRecord, InvestigationStop } from '../../sandbox/index.js';
-import type { ControlInput, ControlReceipt, TriageAttempt, TriageInterventionReceipt, TriageRequest } from '../types.js';
+import type { ControlInput, TriageAttempt, TriageInterventionReceipt, TriageRequest } from '../types.js';
 import { holdsTriageCapacity, isTerminalTriageState } from '../rules/triage.js';
 import { cancelledByOperator, receiptEffects, releaseObservation } from '../rules/triage-intervention.js';
 import { resolveTriageRequest } from '../rules/triage-operator.js';
@@ -19,7 +18,6 @@ type Tx = Parameters<Parameters<Session['commit']>[0]>[0];
 type Refused = { kind: 'refused'; code: 'REQUEST_ID_CONFLICT' | 'INVALID_COMMAND' };
 type Input = Extract<ControlInput, { operation: 'triage-cancel' | 'triage-release' | 'triage-complete' }>;
 type Receipt = TriageInterventionReceipt;
-const copy = <T>(value: T): T => JSON.parse(JSON.stringify(value)) as T;
 
 const requestId = z.string().regex(/^[a-zA-Z0-9_-]{1,128}$/);
 const reference = z.string().regex(triageReferencePattern);

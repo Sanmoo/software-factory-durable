@@ -87,6 +87,9 @@ async function openControl(
   });
 }
 
+/** The text of a failed CLI answer, for a failure message that shows what the CLI printed. */
+const refusalText = (result: Cli) => `${JSON.stringify(result.json)} ${result.stderr}`;
+
 /** One `factory ...` line through the CLI's `main`, with the operator's `--root` and `--json`. */
 async function invoke(root: string, args: string[]): Promise<Cli> {
   const stdout: string[] = [];
@@ -196,6 +199,100 @@ test('a Retro asked while another one investigates waits in the queue and starts
   assert.equal(shownRetro((await w.cli('retro', running.retro_id)).json as RetroView).passed, 0, 'nothing passes before the result is recorded');
 });
 
+test('`retro cancel` ends a Retro not yet finished with CANCELLED_BY_OPERATOR, and the Works stay eligible for the next one', async t => {
+  const w = await world(t, [delivered, questioned]);
+  const registered = ((await w.cli('retros')).json as RetrosView).retros[0]!;
+  assert.equal(registered.state, 'investigating', 'the due Retro started by itself');
+  // A Retro still waiting in the queue is cancelled the same way.
+  const waiting = (await w.cli('retro', 'run', 'acme/project')).json as Receipt;
+  assert.equal(waiting.state, 'queued');
+  const dequeued = (await w.cli('retro', 'cancel', waiting.retro_id)).json as { outcome: string; state: string; code: string; attempt: string | null };
+  assert.deepEqual(
+    [dequeued.outcome, dequeued.state, dequeued.code, dequeued.attempt],
+    ['accepted', 'failed', 'CANCELLED_BY_OPERATOR', null],
+    'a queued Retro ends before its turn',
+  );
+  const cancelled = await w.cli('retro', 'cancel', registered.retro_id, '--request-id', 'req-cancel-1');
+  assert.equal(cancelled.code, 0, refusalText(cancelled));
+  assert.deepEqual(cancelled.json, {
+    kind: 'durable',
+    request_id: 'req-cancel-1',
+    operation: 'retro-cancel',
+    retro_id: registered.retro_id,
+    outcome: 'accepted',
+    reason: null,
+    state: 'failed',
+    code: 'CANCELLED_BY_OPERATOR',
+    attempt: null,
+    nextStep: 'The Retro is over: nothing was published, no report was written and its Works stay eligible for the next Retro.',
+  });
+  // The same request identity and content returns the recorded receipt; the Retro stays failed with its code.
+  const repeated = await w.cli('retro', 'cancel', registered.retro_id, '--request-id', 'req-cancel-1');
+  assert.equal(repeated.code, 0);
+  assert.deepEqual(repeated.json, cancelled.json);
+  const shown = shownRetro((await w.cli('retro', registered.retro_id)).json as RetroView);
+  assert.deepEqual([shown.state, shown.code], ['failed', 'CANCELLED_BY_OPERATOR']);
+  assert.deepEqual(
+    [shown.candidates, shown.works.map(work => [work.state, work.reference]), shown.passed],
+    [[], registered.works.map(() => [null, null]), 0],
+    'nothing was published or passed',
+  );
+  assert.deepEqual(
+    ((await w.cli('retros')).json as RetrosView).retros.map(retro => [retro.state, retro.code]),
+    [
+      ['failed', 'CANCELLED_BY_OPERATOR'],
+      ['failed', 'CANCELLED_BY_OPERATOR'],
+    ],
+    'the list shows the code of each failure',
+  );
+  // A Retro already ended is refused with the reason, and nothing changes.
+  const refused = await w.cli('retro', 'cancel', registered.retro_id);
+  assert.equal(refused.code, 2);
+  assert.deepEqual(
+    [
+      (refused.json as { outcome: string }).outcome,
+      (refused.json as { reason: string }).reason,
+      (refused.json as { state: string }).state,
+      (refused.json as { code: string }).code,
+    ],
+    ['not-applied', 'RETRO_ALREADY_ENDED', 'failed', 'CANCELLED_BY_OPERATOR'],
+  );
+  // The Works of the cancelled Retro are still eligible: the next Retro hands over the same ones.
+  const queued = (await w.cli('retro', 'run', 'acme/project')).json as Receipt;
+  await w.poll();
+  const next = shownRetro((await w.cli('retro', queued.retro_id)).json as RetroView);
+  assert.notEqual(next.retro_id, registered.retro_id);
+  assert.equal(next.state, 'investigating');
+  assert.deepEqual(
+    next.works.map(work => work.work_id),
+    registered.works.map(work => work.work_id),
+  );
+});
+
+test('`retro cancel` refuses a Retro that completed and a Retro that does not exist, with the reason', async t => {
+  const w = await world(t, [delivered]);
+  const completed = ((await w.cli('retros')).json as RetrosView).retros[0]!;
+  assert.equal(completed.state, 'completed', 'the due Retro without a difficult Work completed by itself');
+  const refused = await w.cli('retro', 'cancel', completed.retro_id);
+  assert.equal(refused.code, 2);
+  assert.deepEqual(
+    [
+      (refused.json as { outcome: string }).outcome,
+      (refused.json as { reason: string }).reason,
+      (refused.json as { state: string }).state,
+      (refused.json as { code: string | null }).code,
+    ],
+    ['not-applied', 'RETRO_ALREADY_ENDED', 'completed', null],
+  );
+  const missing = await w.cli('retro', 'cancel', '0b9c6a52-3d3e-4c8f-9a51-000000000009');
+  assert.equal(missing.code, 2);
+  assert.deepEqual(
+    [(missing.json as { outcome: string }).outcome, (missing.json as { reason: string }).reason, (missing.json as { state: string | null }).state],
+    ['not-applied', 'RETRO_NOT_FOUND', null],
+  );
+  assert.match((missing.json as { nextStep: string }).nextStep, /factory retros/);
+});
+
 test('a repository that is not served is refused with the reason, and nothing is registered', async t => {
   const w = await world(t, []);
   const refused = await w.cli('retro', 'run', 'acme/other');
@@ -237,6 +334,8 @@ test('the command line: `retro run` needs a repository, `retro` needs an identit
     ['retro', 'run'],
     ['retro', 'run', 'not-a-repository'],
     ['retro', 'not-an-identity'],
+    ['retro', 'cancel'],
+    ['retro', 'cancel', 'not-an-identity'],
     ['retros', 'extra'],
     ['retros', '--request-id', 'x'],
   ]) {
