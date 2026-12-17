@@ -1,6 +1,6 @@
 // The commit message rule (docs/guides/coding-standards.md, "Mensagens de commit") over the commits of a branch: those of
 // merge-base(base, HEAD)..HEAD, merge commits left out, since git writes their subject. Node's standard library and git only, so the
-// pull request CI runs it with `node` and no installed dependency; as a program it prints one finding per line and exits non-zero.
+// a CI job can run it with `node` and no installed dependency; as a program it prints one finding per line and exits non-zero.
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -63,8 +63,8 @@ export const describeFinding = (finding: CommitMessageFinding) => `${finding.sha
 /** `node scripts/test-runner/commit-messages.ts [base]`: the base of validation by change when none is given. */
 if (import.meta.url === `file://${process.argv[1]}`) {
   const root = process.cwd();
-  const policyBase = (JSON.parse(readFileSync(join(root, 'scripts/test-runner/policy.json'), 'utf8')) as { base: string }).base;
-  const result = checkCommitMessages(root, process.argv[2] || comparisonBase(policyBase, process.env));
+  const policyBase = () => (JSON.parse(readFileSync(join(root, 'scripts/test-runner/policy.json'), 'utf8')) as { base: string }).base;
+  const result = checkCommitMessages(root, process.argv[2] || comparisonBase(policyBase(), process.env));
   if ('failure' in result) {
     console.log(`commit-message:base: ${result.failure}`);
     process.exitCode = 1;

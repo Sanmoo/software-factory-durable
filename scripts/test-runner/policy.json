@@ -129,7 +129,7 @@
       "costSeconds": 5
     },
     {
-      "$comment": "The commit messages of the branch (merge-base(base, HEAD)..HEAD, merges left out) against the rule of docs/guides/coding-standards.md, read by scripts/test-runner/commit-messages.ts with the base of validation by change. Scope branch: it runs over the whole branch whatever files the change touches, documentation included. Tier full: the pre-commit hook runs the fast Entry Point before the message exists. On the base itself it reads 0 commits. The pull request CI runs the same module (.github/workflows/agent-checks.yml).",
+      "$comment": "The commit messages of the branch (merge-base(base, HEAD)..HEAD, merges left out) against the rule of docs/guides/coding-standards.md, read by scripts/test-runner/commit-messages.ts with the base of validation by change. Scope branch: it runs over the whole branch whatever files the change touches, documentation included. Tier full: the pre-commit hook runs the fast Entry Point before the message exists. On the base itself it reads 0 commits.",
       "id": "commit-messages",
       "gate": "Commit messages",
       "tier": "full",
