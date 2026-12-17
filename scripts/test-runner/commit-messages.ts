@@ -1,10 +1,9 @@
 // The commit message rule (docs/guides/coding-standards.md, "Mensagens de commit") over the commits of a branch: those of
-// merge-base(base, HEAD)..HEAD, merge commits left out, since git writes their subject. Node's standard library and git only, so the
-// a CI job can run it with `node` and no installed dependency; as a program it prints one finding per line and exits non-zero.
-import { execFileSync } from 'node:child_process';
+// merge-base(base, HEAD)..HEAD, merge commits left out, since git writes their subject. Node's standard library and git only, so a CI
+// job can run it with `node` and no installed dependency; as a program it prints one finding per line and exits non-zero.
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { comparisonBase } from './changes.ts';
+import { comparisonBase, gitIn } from './changes.ts';
 
 export const commitTypes = ['feat', 'fix', 'docs', 'refactor', 'perf', 'test', 'style', 'chore', 'build', 'ci', 'revert'] as const;
 export const subjectLimit = 120;
@@ -32,14 +31,6 @@ function judge(sha: string, message: string): CommitMessageFinding[] {
   if (lines.length > 1 && lines[1] !== '') found('blank-line', 'a blank line separates the body from the subject');
   return findings;
 }
-
-const gitIn = (root: string) => (args: readonly string[]) => {
-  try {
-    return execFileSync('git', [...args], { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], maxBuffer: 64 * 1024 * 1024 });
-  } catch {
-    return undefined;
-  }
-};
 
 export function checkCommitMessages(root: string, base: string): CommitMessageResult {
   const git = gitIn(root);
