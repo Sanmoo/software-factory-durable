@@ -224,6 +224,41 @@ test('AC1/AC2/AC3/AC5: an operator CHANGES_REQUESTED (not prose, bots or third p
   assert.equal(work.readiness?.stages.humanReview ?? 'human-stage', 'human-stage', 'the human review/merge stage stays human');
 });
 
+test('the review context quotes a 2500-character request whole and marks a recorded cut with both sizes and the incomplete-verification rule', async t => {
+  const remote: Remote = { pulls: {}, issues: [remoteIssue(3)] };
+  const h = await harness(t, remote, [
+    { kind: 'implement', head: first },
+    { kind: 'publish', publish: publishAt(first), end: 'success' },
+    { kind: 'implement', head: second },
+    { kind: 'publish', publish: publishAt(second), end: 'success' },
+  ]);
+  await h.settle(work => work.publication?.state === 'published', 'publication');
+  observe(remote, first);
+  const whole = 'w'.repeat(2500);
+  const original = 'c'.repeat(4500);
+  const feedback = reviewsOf(remote);
+  feedback.reviews = [review('CHANGES_REQUESTED', operator, first, whole), review('CHANGES_REQUESTED', operator, first, original)];
+  await h.settle(work => (work.corrections ?? []).length === 1, 'correction closed');
+  const work = await h.work();
+  const records = feedback.reviews.map(item => work.feedback!.requests.find(entry => entry.feedbackId === `review-${item.reviewId}`)!);
+  assert.equal(records[0]!.feedback.content, whole);
+  assert.equal('originalContentLength' in records[0]!.feedback, false, 'a whole request records no original length');
+  assert.deepEqual([records[1]!.feedback.content, records[1]!.feedback.originalContentLength], [original.slice(0, 4000), 4500]);
+  const contexts = h.execution.calls.filter(call => call.kind === 'write-context').map(call => (call.detail as { content: string }).content);
+  const context = contexts.at(-1)!;
+  assert.ok(context.includes(`\n${whole}\n`), 'the 2500-character request is quoted whole');
+  assert.ok(context.includes(`HUMAN_CHANGES_REQUESTED review-${feedback.reviews[0]!.reviewId} by operator-one:\n`));
+  assert.ok(
+    context.includes(`HUMAN_CHANGES_REQUESTED review-${feedback.reviews[1]!.reviewId} by operator-one (TRUNCATED: original 4500 characters, 4000 delivered):`),
+  );
+  assert.ok(context.includes('record it under limitations and conclude "incomplete"'));
+  const builder = h.activations()[2]!;
+  assert.ok(
+    builder.prompt.includes(original.slice(0, 4000)) && !builder.prompt.includes('TRUNCATED'),
+    'the Builder text is unchanged: stored content, no cut mark',
+  );
+});
+
 /** The request of the operator that asks for a screenshot and an explanation in the description of the pull request. */
 const evidenceRequest = 'Add a screenshot of the screen and explain the change in the description of the pull request.';
 /** Whether an event `later` follows the last event `earlier` in the history of the Work. */

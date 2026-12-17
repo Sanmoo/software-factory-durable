@@ -14,6 +14,7 @@ import type {
 import { definitionRemovalImpeded } from '../rules/definition-removal.js';
 import { readSpacing } from '../rules/github-quota.js';
 import {
+  boundFeedbackContent,
   commentCommand,
   feedbackLimits,
   refusedOwnRepair,
@@ -235,7 +236,7 @@ export async function acceptRepairRequest(
           version: headOf(work),
           submittedAt: input.origin.kind === 'github-comment' ? input.origin.comment.createdAt : now,
           sha256,
-          content: input.reason,
+          ...boundFeedbackContent(input.reason),
           comments: [],
         };
         const record = feedbackOf(work);

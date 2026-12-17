@@ -1782,6 +1782,8 @@ export type HumanFeedback = {
   submittedAt: string;
   sha256: string;
   content: string;
+  /** Length of the text this request had before it was cut at `feedbackLimits.content`; absent when it was recorded whole or before this was kept. */
+  originalContentLength?: number;
   /** Inline review comments of the review (bounded), as GitHub reported them. */
   comments: { path: string; line: number | null; body: string; url: string | null }[];
 };

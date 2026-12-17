@@ -510,6 +510,7 @@ export function createReviewRound(deps: {
         code: item.code,
         author: item.feedback.author?.login ?? 'local administrator',
         content: item.feedback.content,
+        ...(item.feedback.originalContentLength !== undefined ? { originalContentLength: item.feedback.originalContentLength } : {}),
       }));
   }
   async function incorporatedChangesOf(work_id: string, execution: ExecutionView) {
