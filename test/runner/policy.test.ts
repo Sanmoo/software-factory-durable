@@ -23,6 +23,7 @@ const gateFloor = [
   'Avoided terms',
   'Guide pointers',
   'Validation cost',
+  'Commit messages',
 ];
 
 test('the versioned policy is valid and every finding is attributed to a quality gate of the Gate Floor (the periodic passes over both levels: the regression suite)', () => {
@@ -36,6 +37,21 @@ test('the versioned policy is valid and every finding is attributed to a quality
     ['integration-tests', 'Integration tests', 'integration', 'full'],
   ]);
   assert.deepEqual(policy.core, ['src/control/**', 'src/workers/**'], 'the core contexts approved in the adoption interview');
+});
+
+test('commit-messages runs in validation by change and in integral validation over the whole branch, whatever files the change touches, and never in the fast Entry Point', () => {
+  const check = policy.checks.find(item => item.id === 'commit-messages');
+  assert.equal(check?.gate, 'Commit messages');
+  assert.equal(check.tier, 'full', 'the pre-commit hook runs the fast Entry Point before the message exists');
+  const tests = ['test/runner/runner.test.ts'];
+  const graph = { edges: new Map([['src/control/a.ts', []]]), unresolved: [] };
+  for (const files of [[], ['docs/guides/coding-standards.md'], ['scripts/test-runner/runner.ts'], ['assets/skill-pack-versions.json'], ['src/control/a.ts'], ['package-lock.json']]) {
+    const plan = planValidation('change', policy, { files, deleted: [] }, graph, tests, undefined);
+    const entry = plan.entries.find(item => item.check.id === 'commit-messages');
+    assert.deepEqual(entry?.decision === 'run' ? [entry.scope, entry.files] : entry?.decision, ['whole', []], files.join(' ') || 'no changed file');
+  }
+  const integral = planValidation('integral', policy, { files: [], deleted: [] }, undefined, tests, undefined);
+  assert.equal(integral.entries.find(item => item.check.id === 'commit-messages')?.decision, 'run');
 });
 
 /** `OnCalendar=*-*-* HH:MM:SS` as the cron `M H * * *` it fires on. */
@@ -66,7 +82,7 @@ test('a GLOSSARY.md-only change runs Avoided terms over the whole tree and no te
   assert.equal(plan.widened, undefined);
   assert.deepEqual(
     plan.entries.filter(entry => entry.decision === 'run').map(entry => entry.check.id),
-    ['guide-pointers', 'secrets', 'avoided-terms'],
+    ['guide-pointers', 'secrets', 'avoided-terms', 'commit-messages'],
   );
 });
 
@@ -76,7 +92,7 @@ test('any file under docs/, whatever its extension, is documentation and never w
   assert.equal(plan.widened, undefined);
   assert.deepEqual(
     plan.entries.filter(entry => entry.decision === 'run').map(entry => entry.check.id),
-    ['guide-pointers', 'secrets'],
+    ['guide-pointers', 'secrets', 'commit-messages'],
   );
 });
 
@@ -100,10 +116,11 @@ test('a change to the runner runs the static checks and the runner tests; one to
       'secrets',
       'static-metrics',
       'avoided-terms',
+      'commit-messages',
       'integration-tests test/runner/runner.test.ts',
     ],
   });
-  assert.deepEqual(run('eslint.config.mjs'), { widened: undefined, run: ['lint'] });
+  assert.deepEqual(run('eslint.config.mjs'), { widened: undefined, run: ['lint', 'commit-messages'] });
   for (const file of ['package-lock.json', 'tsconfig.json', '.node-version', 'scripts/test-runner/policy.json'])
     assert.match(run(file).widened ?? '', /shared configuration changed/, file);
 });
@@ -120,6 +137,7 @@ test('a change that only publishes a new version of the skill pack does not wide
       [
         ['format', 'whole', []],
         ['secrets', 'whole', []],
+        ['commit-messages', 'whole', []],
         ['integration-tests', 'affected', versions],
       ],
       file,
@@ -157,6 +175,7 @@ test('a change that appends an id to the version list does not widen and selects
       [
         ['format', 'whole', []],
         ['secrets', 'whole', []],
+        ['commit-messages', 'whole', []],
         ['integration-tests', 'affected', ['test/workers/skill-pack-versions.test.ts']],
       ],
       changed,

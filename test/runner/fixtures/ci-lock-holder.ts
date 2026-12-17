@@ -42,6 +42,9 @@ const outcome = await runTier(
     goTests: async () => {
       throw new Error('unused');
     },
+    commitMessages: async () => {
+      throw new Error('unused');
+    },
     listFeatures: async () => [],
     e2e: async () => {
       throw new Error('unused');

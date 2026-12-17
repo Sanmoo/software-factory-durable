@@ -4,7 +4,8 @@
 import { createHash } from 'node:crypto';
 
 export type Mode = 'change' | 'integral';
-export type Scope = 'whole' | 'affected-tests' | 'changed';
+/** `branch`: the commits of the branch, whatever files they change; validation by change always runs it over its whole input. */
+export type Scope = 'whole' | 'affected-tests' | 'changed' | 'branch';
 export interface Check {
   id: string;
   gate: string;
@@ -183,7 +184,7 @@ export function parsePolicy(value: unknown, text: string): Policy {
       if (typeof raw.gate !== 'string' || !raw.gate) at('needs gate');
       if (raw.tier !== 'fast' && raw.tier !== 'full') at('tier must be fast or full');
       if (!strings(raw.appliesTo) || !(raw.appliesTo as string[]).length) at('needs appliesTo globs');
-      if (!['whole', 'affected-tests', 'changed'].includes(raw.scope as string)) at('scope must be whole, affected-tests or changed');
+      if (!['whole', 'affected-tests', 'changed', 'branch'].includes(raw.scope as string)) at('scope must be whole, affected-tests, changed or branch');
       if (raw.cadence !== 'change' && raw.cadence !== 'periodic') at('cadence must be change or periodic');
       if (typeof raw.costSeconds !== 'number' || raw.costSeconds < 0) at('needs costSeconds');
       if (raw.cadence === 'periodic' && [raw.cron, raw.protectionBetweenRuns, raw.residualRisk].some(item => typeof item !== 'string' || !item))
@@ -653,6 +654,7 @@ export function planValidation(
   const reads = (check: Check, file: string) =>
     matchesAny(file, policy.documentation) ? check.appliesTo.some(glob => glob === '**' || glob === file) : matchesAny(file, check.appliesTo);
   const entries = policy.checks.map((check): Entry => {
+    if (check.scope === 'branch' && check.cadence === 'change') return { check, decision: 'run', scope: 'whole', files: [] };
     if (scopedChecks.has(check.id) && check.cadence === 'change' && check.scope !== 'affected-tests')
       return { check, decision: 'run', scope: 'whole', files: [] };
     if (check.cadence === 'periodic') {
