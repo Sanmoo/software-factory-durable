@@ -82,7 +82,7 @@ export function recordHandoff(
     const rounds = execution.review?.rounds ?? [];
     const firstRound = execution.review?.firstRound ?? input.firstRound ?? 1;
     if (current || input.event.round !== (rounds.at(-1)?.round ?? firstRound - 1) + 1) return 'refused' as const;
-    const exemption = input.classification?.kind === 'exemption' && !input.failure ? input.classification.exemption : null;
+    const { exemption, refusal, unreviewed } = unreviewedClass(input.classification, input.failure);
     const reviewed = exemptionBasis(exemption, rounds, rebaseBasis(work, execution));
     if (exemption && reviewed?.round !== exemption.reviewedRound) return 'refused' as const;
     const at = new Date().toISOString();
@@ -117,13 +117,13 @@ export function recordHandoff(
           invocationId: plan?.invocationId ?? `${role}-${executionId}-r${input.event.round}a1`,
           phaseId: plan?.phaseId ?? `review-r${input.event.round}`,
           promptSha256: plan ? sha256(plan.prompt) : '',
-          state: input.failure ? ('failed' as const) : exemption ? ('not-required' as const) : ('requested' as const),
+          state: input.failure ? ('failed' as const) : unreviewed ? ('not-required' as const) : ('requested' as const),
           requestedAt: at,
           receiptId: null,
-          endedAt: input.failure || exemption ? at : null,
+          endedAt: input.failure || unreviewed ? at : null,
           opinion: null,
           failure: input.failure ? { code: input.failure } : null,
-          cessation: input.failure || exemption ? ('never-started' as const) : null,
+          cessation: input.failure || unreviewed ? ('never-started' as const) : null,
           input: plan ? plannedInput(plan) : { required: [], missing: [] },
         };
         return [role, view];
@@ -132,17 +132,8 @@ export function recordHandoff(
     const record: ReviewRoundView = {
       round: input.event.round,
       attempt: 1,
-      state: exemption ? 'concluded' : 'reviewing',
-      ...(input.classification
-        ? {
-            kind: exemption ? ('exemption' as const) : ('review' as const),
-            closing: input.event.closing === true,
-            exemption,
-            declarations: input.event.declarations
-              ? (JSON.parse(JSON.stringify(input.event.declarations)) as NonNullable<ReviewRoundView['declarations']>)
-              : null,
-          }
-        : {}),
+      state: unreviewed ? 'concluded' : 'reviewing',
+      ...(input.classification ? classFields(input.event, exemption, refusal) : {}),
       handoff: {
         at,
         invocationId: execution.invocationId,
@@ -158,12 +149,12 @@ export function recordHandoff(
         head: summary?.head ?? null,
         profile: reviewProfile(execution.request, input.reviewer),
       },
-      identity: { before: input.before, after: exemption ? input.before : null },
+      identity: { before: input.before, after: unreviewed ? input.before : null },
       reviewers,
       applicability: exemption ? 'current' : null,
       conclusion: exemption ? reviewed!.conclusion : null,
-      reasons: exemption ? [`EXEMPT_${exemption.kind.toUpperCase().replace('-', '_')}`] : [],
-      concludedAt: exemption ? at : null,
+      reasons: unreviewedReasons(exemption, refusal),
+      concludedAt: unreviewed ? at : null,
       delivery: null,
     };
     execution.review = {
@@ -188,9 +179,30 @@ export function recordHandoff(
         );
     }
     if (exemption) history(work, 'review-exempted', executionId, `r${record.round}:${exemption.kind}:r${exemption.reviewedRound}`);
+    if (refusal) history(work, 'review-refused', executionId, `r${record.round}:${refusal.code}:${refusal.head}`);
     return 'recorded' as const;
   });
 }
+type Exemption = NonNullable<ReviewRoundView['exemption']>;
+type Refusal = NonNullable<ReviewRoundView['refusal']>;
+/** The capture no reviewer runs for (a failed one aside): exempted, or turned back to the Builder before any reviewer. */
+function unreviewedClass(classification: CaptureClass | undefined, failure: string | null) {
+  const exemption = classification?.kind === 'exemption' && !failure ? classification.exemption : null;
+  const refusal = classification?.kind === 'refusal' && !failure ? classification.refusal : null;
+  return { exemption, refusal, unreviewed: Boolean(exemption ?? refusal) };
+}
+/** The class of a capture as its round records it (ticket 13), with the Builder's declarations of that capture. */
+function classFields(event: HandoffEvent, exemption: Exemption | null, refusal: Refusal | null) {
+  return {
+    kind: exemption ? ('exemption' as const) : refusal ? ('refusal' as const) : ('review' as const),
+    closing: event.closing === true,
+    exemption,
+    ...(refusal ? { refusal: { ...refusal, merges: [...refusal.merges] } } : {}),
+    declarations: event.declarations ? (JSON.parse(JSON.stringify(event.declarations)) as NonNullable<ReviewRoundView['declarations']>) : null,
+  };
+}
+const unreviewedReasons = (exemption: Exemption | null, refusal: Refusal | null) =>
+  exemption ? [`EXEMPT_${exemption.kind.toUpperCase().replace('-', '_')}`] : refusal ? [refusal.code] : [];
 
 /** Ticket 28: settle the `recoveries` unit a retry attempt reserved (counter of the Work, never a parallel review budget). */
 export function settleReviewerCharge(

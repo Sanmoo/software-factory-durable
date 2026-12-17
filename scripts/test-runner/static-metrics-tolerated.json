@@ -575,8 +575,8 @@
     {
       "file": "src/control/durable/review-round.ts",
       "function": "createReviewRound > reviewRound",
-      "complexity": 66,
-      "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 72. A função saiu de `createDispatcher` em `src/control/durable/dispatch.ts` para `createReviewRound` no módulo `review-round.ts`, sem mudar (#711)."
+      "complexity": 60,
+      "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 72. A função saiu de `createDispatcher` em `src/control/durable/dispatch.ts` para `createReviewRound` no módulo `review-round.ts`, sem mudar (#711). Baixou para 60 com a classe da captura e a entrega de uma captura sem revisor fora da função (#921)."
     },
     {
       "file": "src/control/durable/review-round.ts",
@@ -599,8 +599,8 @@
     {
       "file": "src/control/durable/review.ts",
       "function": "recordHandoff > arrow#1",
-      "complexity": 46,
-      "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 47. Baixou para 46 com a base da isenção de rodada fora do commit da captura."
+      "complexity": 41,
+      "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 47. Baixou para 46 com a base da isenção de rodada fora do commit da captura, e para 41 com a classe da captura registrada fora da função (#921)."
     },
     {
       "file": "src/control/durable/review.ts",

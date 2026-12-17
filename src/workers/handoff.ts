@@ -200,6 +200,9 @@ sha_author_subject = git("log", "-z", "-n", "21", "--reverse", "--format=%H%x00%
 commits = [{"sha": text(sha_author_subject[i]), "author": text(sha_author_subject[i + 1])[:100], "subject": text(sha_author_subject[i + 2])[:100]}
            for i in range(0, len(sha_author_subject) - 2, 3)]
 commit_count = int(git("rev-list", "--count", base + "..HEAD"))
+# The merge commits (more than one parent) of the branch's own range over the base, newest first (at most 20).
+stage = "git-merges"
+merges = text(git("rev-list", "--merges", "-n", "20", base + "..HEAD")).split()
 def latest(kind):
     best = None
     try:
@@ -223,7 +226,8 @@ def latest(kind):
 summary = {"version": 1, "round": int(rnd), "index": view + "/index.json", "head": head, "branch": branch, "base": base, "mergeBase": merge_base,
            "counts": counts, "patches": patches, "spec": latest("spec"), "instructions": latest("instructions"),
            "changed": changed[:20], "changedTruncated": len(changed) > 20, "content": content,
-           "commits": commits[-20:], "commitsTruncated": len(commits) > 20, "commitCount": commit_count, "patchId": patch_id}
+           "commits": commits[-20:], "commitsTruncated": len(commits) > 20, "commitCount": commit_count, "merges": merges,
+           "patchId": patch_id}
 if preserved is not None:
     summary["preserved"] = preserved
 if own_changed is not None:
@@ -297,6 +301,7 @@ export const handoffSummarySchema = z.strictObject({
     .optional(),
   commitsTruncated: z.boolean().optional(),
   commitCount: count.optional(),
+  merges: z.array(z.string().regex(hex40)).max(20).optional(),
   ownChanged: z.array(guestPath('/workspace/checkout/')).max(20).optional(),
   ownChangedTruncated: z.boolean().optional(),
   content: z.strictObject({ sha256, clean: z.boolean(), headMatches: z.boolean() }).optional(),

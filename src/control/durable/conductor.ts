@@ -1945,6 +1945,10 @@ function conductorOf(deps: ConductorDependencies) {
           },
         ownMerges: commit => readOwnMerges(access(), work, execution.request.branch, execution.request.base, commit),
         verifiedHeads: async () => verifiedHeads((await readWork(session, work.work_id))?.publication),
+        handoffRefused: async () => {
+          const shown = (await readWork(session, work.work_id))?.execution;
+          return shown?.executionId === executionId && (shown.review?.rounds ?? []).some(round => round.kind === 'refusal');
+        },
         recordCheck: check => recordGateCheck(session, work.work_id, executionId, { ...check, boot: state.boot!, branch: execution.request.branch }),
         recordCorrection: correction => recordGateCorrection(session, work.work_id, executionId, correction),
         grant: () => state.lifecycle?.current ?? null,

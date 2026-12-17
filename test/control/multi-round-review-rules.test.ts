@@ -6,7 +6,9 @@ import {
   exemptionPrompt,
   inheritedFindings,
   inheritedRounds,
+  mergeCommitCapture,
   planReviews,
+  refusalPrompt,
   verifyExecution,
 } from '../../src/control/rules/review.js';
 import type { HandoffDeclarations } from '../../src/contracts/index.js';
@@ -466,4 +468,64 @@ test('a declared treatment of an inherited finding is known and validated; an un
     'still judged: its divergence is recorded',
   );
   assert.deepEqual(run(own([{ ...authorized, findingId: 'S2' }]), inherited).reasons, ['TREATMENT_UNKNOWN_FINDING:4/spec/S2']);
+});
+
+const merge = '7'.repeat(40);
+const rebase = { state: 'complete' as const, value: ['rebase' as const] };
+/** A capture whose own range holds `merge`, in a repository that accepts only rebase, with nothing that exempts it. */
+const mergeCapture = (input: Partial<Parameters<typeof mergeCommitCapture>[0]> = {}) =>
+  mergeCommitCapture({
+    summary: summary(1, {}, { merges: [merge] }),
+    methods: rebase,
+    human: false,
+    verified: [],
+    rounds: [],
+    last: false,
+    ...input,
+  });
+
+test('a capture whose own range holds a merge commit, in a repository that accepts only rebase, goes back to the Builder before any reviewer', () => {
+  assert.deepEqual(mergeCapture(), { kind: 'refusal', refusal: { code: 'MERGE_COMMIT_REBASE_ONLY', head: 'b'.repeat(40), merges: [merge] } });
+  assert.deepEqual(mergeCapture({ rounds: [round(1)] })?.kind, 'refusal', 'an earlier reviewed round does not use the refusal');
+});
+
+test('the merge commit refusal is never made without a merge commit, with methods that are not only rebase, over a human commit, twice, last, or over a verified head', () => {
+  const kept = {
+    'no merge commit': mergeCapture({ summary: summary(1, {}, { merges: [] }) }),
+    'a capture of an earlier Factory version': mergeCapture({ summary: summary(1) }),
+    'unknown methods': mergeCapture({ methods: { state: 'unknown', code: 'MERGE_METHODS_NOT_READ', nextStep: 'read them' } }),
+    'methods never read': mergeCapture({ methods: undefined }),
+    'merge commit accepted': mergeCapture({ methods: { state: 'complete', value: ['merge', 'rebase'] } }),
+    'squash accepted': mergeCapture({ methods: { state: 'complete', value: ['squash', 'rebase'] } }),
+    'no method': mergeCapture({ methods: { state: 'complete', value: [] } }),
+    'a human commit': mergeCapture({ human: true }),
+    'a reconciliation capture': mergeCapture({ summary: summary(1, {}, { merges: [merge], preserved: { commit: '1'.repeat(40), ancestor: true } }) }),
+    'already refused in this Execution': mergeCapture({ rounds: [round(1), { ...round(2), kind: 'refusal' }] }),
+    'the last capture of the activation': mergeCapture({ last: true }),
+    'a head the Work verified or published': mergeCapture({ verified: ['c'.repeat(40), 'b'.repeat(40)] }),
+  };
+  assert.deepEqual(
+    Object.entries(kept).filter(([, refusal]) => refusal !== null),
+    [],
+  );
+});
+
+test('the refusal prompt names the head, the merge commits and the base, asks for a rebase and a new handoff, and says it is returned once', () => {
+  const prompt = refusalPrompt({
+    round: 3,
+    base: 'main',
+    refusal: { code: 'MERGE_COMMIT_REBASE_ONLY', head: 'b'.repeat(40), merges: [merge, '8'.repeat(40)] },
+  });
+  assert.match(prompt, /^FACTORY REVIEW — capture 3: no reviewer ran and nothing was verified or published: MERGE_COMMIT_REBASE_ONLY: /);
+  assert.ok(prompt.includes(`${'b'.repeat(40)} holds the merge commit(s) ${merge}, ${'8'.repeat(40)} in the Work's own range over main.`), prompt);
+  assert.match(prompt, /accepts only rebase, and a rebase-merge drops a merge commit/);
+  assert.match(prompt, /Redo the update of the Work branch over its base by rebase/);
+  assert.match(prompt, /Then call handoff again\.\nThis refusal is returned once in this Execution: the next capture is reviewed as usual/);
+});
+
+test('a refused capture is neither a reviewed round nor the content verified: the Execution stands on the rounds after it', () => {
+  const refused: ReviewRoundView = { ...round(1, { head: '6' }), kind: 'refusal', conclusion: null, applicability: null };
+  const result = verify([refused, round(2, { declarations: { gates: [gate('test-ci', 'passed')] } }), exempt(3, 'unchanged', 2, { closing: true })]);
+  assert.deepEqual([result.status, result.reasons, result.reviewedRound], ['verified', [], 2]);
+  assert.deepEqual(verify([round(1), { ...refused, round: 2, closing: true }]).reasons, ['REVIEW_NOT_CURRENT'], 'a refusal is never the content verified');
 });

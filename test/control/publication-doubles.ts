@@ -101,6 +101,11 @@ export type Script =
       /** What the Builder declares about the round's findings with its handoff (default: none). */
       treatments?: FindingTreatment[];
       /**
+       * The heads of its handoffs before the closing capture, each with the merge commits its capture reports in its own range (default: one
+       * handoff of `head`, none); the guest holds each head as it is captured, and `head` stays the one it starts from.
+       */
+      handoffs?: { head: string; merges?: string[] }[];
+      /**
        * A `boot-swap` directive is taken, and the Builder yields at its next step once a directive resumes it (never while
        * suspended for review), as its Host does.
        */
@@ -623,20 +628,26 @@ export function executionDoubles(
           ...(preserve ? { ...value, preserved: { commit: preserve, ancestor: script.preserves ?? true } } : value),
           ...(script.patchId ? { patchId: script.patchId } : {}),
         });
+        const handoffs = script.handoffs ?? [{ head: script.head }];
+        const last = handoffs.at(-1)!.head;
+        const closingRound = handoffs.length + 1;
         const queue: HandoffEvent[] = [
-          {
-            round: 1,
-            status: 'captured',
-            summary: withPreserved(summary(1, script.head, branch, committed, base)),
+          ...handoffs.map((handoff, index) => ({
+            round: index + 1,
+            status: 'captured' as const,
+            summary: {
+              ...withPreserved(summary(index + 1, handoff.head, branch, committed, base)),
+              ...(handoff.merges ? { merges: handoff.merges } : {}),
+            },
             declarations: {
               treatments: script.treatments ?? [],
               gates: [gate(script.gate ?? 'passed')],
               ...(script.incorporation ? { incorporation: script.incorporation } : {}),
             },
-          },
+          })),
           script.closingFailure
-            ? { round: 2, status: 'failure', code: script.closingFailure, detail: 'GIT_FAILED:git-head', closing: true }
-            : { round: 2, status: 'captured', summary: withPreserved(summary(2, script.head, branch, committed, base)), closing: true },
+            ? { round: closingRound, status: 'failure', code: script.closingFailure, detail: 'GIT_FAILED:git-head', closing: true }
+            : { round: closingRound, status: 'captured', summary: withPreserved(summary(closingRound, last, branch, committed, base)), closing: true },
         ];
         const first = invocation.handoff && 'rounds' in invocation.handoff && invocation.handoff.rounds ? invocation.handoff.rounds.first : 1;
         for (const event of queue) {
@@ -683,6 +694,7 @@ export function executionDoubles(
                       finish();
                       return null;
                     }
+                    if (event.status === 'captured') guest.head = event.summary.head;
                     waiting = new Promise(resolve => {
                       delivered = resolve;
                     });
@@ -699,7 +711,7 @@ export function executionDoubles(
         return writtenContext(worker, input);
       },
       async deliver(_worker, directive) {
-        calls.push({ kind: `deliver-${directive.kind}` });
+        calls.push({ kind: `deliver-${directive.kind}`, detail: directive });
         if (directive.kind === 'review-results') {
           delivered?.(directive);
           return { status: 'delivered' as const };

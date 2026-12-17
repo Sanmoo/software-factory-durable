@@ -296,6 +296,8 @@ export type ProposalHandoff = {
   commits?: { sha: string; subject: string; author: string }[];
   commitsTruncated?: boolean;
   commitCount?: number;
+  /** The merge commits (more than one parent) of the branch's commits since the base, newest first (at most 20). Absent in earlier captures. */
+  merges?: string[];
   /** Reconciliation captures only (with `patches.own`): the present changed files of the Builder's OWN work — changed since the authorized
    * remote tip, or in the working tree — never the operator-authorized human commits, which stay context (q34-ghadv-v2/v3). */
   ownChanged?: string[];

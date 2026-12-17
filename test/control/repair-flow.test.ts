@@ -371,9 +371,12 @@ test('a repository that accepts only rebase repairs an unreplayable pull request
   );
 });
 
-test('a merge commit in the head a repair already published in its boot is never refused by the gate that ends the Execution', async t => {
+/**
+ * A repair in a repository that accepts only rebase, whose Builder hands off `handoffs` (the first capture holds `merge` in its own range):
+ * the Work after its correction closed, the repair Execution, the branch and what its Builder was delivered.
+ */
+async function mergeCommitRepair(t: { after(fn: () => Promise<void>): void }, handoffs: { head: string; merges?: string[] }[], merge: string) {
   const remote: Remote = { pulls: {}, issues: [remoteIssue(3)] };
-  const merge = '7'.repeat(40);
   const publishRepair = (target: Remote, activation: Activation) => {
     leasedPublish(target, activation);
     observe(target, repaired, { mergeable: null, baseTip: advanced, mergeSettings: rebaseOnly });
@@ -384,14 +387,14 @@ test('a merge commit in the head a repair already published in its boot is never
     [
       { kind: 'implement', head: first },
       { kind: 'publish', publish: leasedPublish, end: 'success' },
-      { kind: 'implement', head: repaired },
+      { kind: 'implement', head: first, handoffs },
       { kind: 'publish', publish: publishRepair, end: 'success' },
     ],
     { correctionLimit: 1 },
   );
   await h.settle(work => work.publication?.state === 'published', 'first publication');
   const branch = (await h.work()).branch!;
-  // The repair updated the branch by merge: its own range over the base holds a merge commit, in a repository that accepts only rebase.
+  // What the gate that ends the Execution would read of the published head: the merge commit still in its own range over the base.
   remote.comparisons = {
     [`${advanced}...${repaired}`]: {
       state: 'complete',
@@ -413,9 +416,47 @@ test('a merge commit in the head a repair already published in its boot is never
   await h.settle(work => work.correction === null && (work.corrections ?? []).length === 1, 'correction closed');
   const work = await h.work();
   const repair = executionsOf(work).find(item => item.request.resume?.reason === 'REPAIR_REQUESTED')!;
-  assert.equal(repair.request.publishInBoot, true, 'the repair publishes in its own boot, before the gate that ends it');
-  const published = work.history.findIndex(item => item.event === 'publication-started' && JSON.stringify(item).includes(repaired));
-  const gated = work.history.findIndex(item => item.event === 'preservation-accepted' && JSON.stringify(item).includes(repaired));
+  const delivered = h.execution.calls.filter(call => call.kind === 'deliver-review-results').map(call => (call.detail as { prompt: string }).prompt);
+  return { h, remote, work, repair, branch, delivered };
+}
+const indexOf = (work: WorkView, event: string, text: string) => work.history.findIndex(item => item.event === event && JSON.stringify(item).includes(text));
+
+test('a repair that updated its branch by merge in a repository that accepts only rebase is turned back at its handoff, before any reviewer and its publication', async t => {
+  const merge = '7'.repeat(40);
+  const merged = '6'.repeat(40);
+  const { work, repair, branch, delivered, remote } = await mergeCommitRepair(t, [{ head: merged, merges: [merge] }, { head: repaired }], merge);
+  assert.equal(repair.request.publishInBoot, true, 'the repair publishes in its own boot');
+  assert.deepEqual(
+    repair.review!.rounds.map(round => [round.kind, round.refusal?.code ?? null, round.versions.head]),
+    [
+      ['refusal', 'MERGE_COMMIT_REBASE_ONLY', merged],
+      ['review', null, repaired],
+      ['exemption', null, repaired],
+    ],
+    'the capture with the merge commit goes back to the Builder; the rebased one is reviewed',
+  );
+  assert.deepEqual(repair.review!.rounds[0]!.reviewers.standards.state, 'not-required', 'no reviewer ran on the refused capture');
+  const refusal = delivered.find(prompt => prompt.includes('MERGE_COMMIT_REBASE_ONLY'))!;
+  assert.match(refusal, new RegExp(`${merged} holds the merge commit\\(s\\) ${merge}`));
+  assert.match(refusal, /Redo the update of the Work branch over its base by rebase/);
+  const refused = indexOf(work, 'review-refused', merged);
+  const published = indexOf(work, 'publication-started', repaired);
+  assert.ok(refused >= 0 && published > refused, 'the refusal comes before the publication');
+  assert.equal(indexOf(work, 'publication-started', merged), -1, 'the head with the merge commit is never published');
+  assert.deepEqual([remote.refs![branch], work.publication?.pullRequest?.headSha], [repaired, repaired], 'the published head is the rebased one');
+});
+
+test('a merge commit the Builder kept after its one refusal is reviewed and published, and the gate that ends the Execution never refuses that head', async t => {
+  const merge = '7'.repeat(40);
+  const kept = { head: repaired, merges: [merge] };
+  const { h, work, repair, branch, remote } = await mergeCommitRepair(t, [kept, kept], merge);
+  assert.deepEqual(
+    repair.review!.rounds.map(round => round.kind),
+    ['refusal', 'review', 'exemption'],
+    'the refusal goes back once: the next capture is reviewed with the merge commit still there',
+  );
+  const published = indexOf(work, 'publication-started', repaired);
+  const gated = indexOf(work, 'preservation-accepted', repaired);
   assert.ok(published >= 0 && gated > published, 'the publication comes before the gate');
   assert.deepEqual(
     repair.preservationGate?.attempts.map(item => [item.outcome, item.code ?? null, item.commit ?? null]),
