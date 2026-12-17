@@ -21,7 +21,8 @@ import type { Session } from './store.js';
 // The publication of the repository Candidates of a Retro result as GitHub issues with a Triage request: in the result order, up to
 // retro.tickets (the ceiling is already recorded in each Candidate's publication). Before creating, the Factory finds the Candidate's
 // marker, so a restart or a lost answer never creates the same issue twice; a transient failure holds and is tried again after a growing
-// spacing, up to a ceiling: once the ceiling is spent the still pending Candidates stay not published and the Retro concludes.
+// spacing, up to a ceiling: once the ceiling is spent the still pending Candidates stay not published and the Retro concludes. A rate
+// limit holds until GitHub's window ends and spends no attempt of the ceiling.
 
 /** The codes a pending Candidate is left with when the configured access cannot publish it. */
 const retroPublicationUnavailable = {
@@ -44,8 +45,10 @@ type Publication = {
   tracker: RetroIssueTracker;
   works: ReadonlyMap<string, WorkRecord>;
 };
-/** The outcome of one Candidate of the pass: the next one, or the code that stopped the pass. */
-type Step = 'next' | { held: string };
+/** What stopped a pass: the code and, for a rate limit, GitHub's wait in seconds. */
+type Held = { held: string; waitSeconds?: number | undefined };
+/** The outcome of one Candidate of the pass: the next one, or what stopped the pass. */
+type Step = 'next' | Held;
 
 export function createRetroPublications(deps: {
   session: Session;
@@ -111,9 +114,10 @@ export function createRetroPublications(deps: {
    * The issue the Candidate already has, found by its marker: the lowest-numbered match when a duplicate exists, `{ held }` when the
    * search did not conclude, `create` when none exists.
    */
-  async function existingIssue(publication: Publication, candidate: RetroCandidateView): Promise<RetroIssueRef | { held: string } | 'create'> {
+  async function existingIssue(publication: Publication, candidate: RetroCandidateView): Promise<RetroIssueRef | Held | 'create'> {
     const found = await publication.tracker.findRetroIssue(publication.scope, publication.target.retroLabel, candidate.candidate_id).catch(() => null);
-    if (!found || found.kind !== 'observed') return { held: found?.code ?? retroPublicationUnavailable.search };
+    if (!found) return { held: retroPublicationUnavailable.search };
+    if (found.kind !== 'observed') return { held: found.code, waitSeconds: found.waitSeconds };
     if (!found.issues.length) return 'create';
     return [...found.issues].sort((a, b) => a.number - b.number)[0]!;
   }
@@ -146,7 +150,8 @@ export function createRetroPublications(deps: {
       });
       return 'next';
     }
-    if (created.kind === 'unknown' || created.waitSeconds !== undefined) return { held: created.code };
+    if (created.kind === 'unknown') return { held: created.code };
+    if (created.waitSeconds !== undefined) return { held: created.code, waitSeconds: created.waitSeconds };
     await recordRetroCandidatePublication(session, retro_id, candidate.candidate_id, {
       state: 'not-published',
       code: created.code,
@@ -162,20 +167,28 @@ export function createRetroPublications(deps: {
     return { attempts, ready: !Number.isFinite(nextAt) || deps.now() >= nextAt };
   }
 
-  /** One attempt over the pending Candidates: the code that held the pass, or null when all were processed or publication is off. */
-  async function attemptPending(retro: RetroSummaryView, pending: readonly RetroCandidateView[]): Promise<string | null> {
+  /** One attempt over the pending Candidates: what held the pass, or null when all were processed or publication is off. */
+  async function attemptPending(retro: RetroSummaryView, pending: readonly RetroCandidateView[]): Promise<Held | null> {
     const publication = await publicationOf(retro, pending);
     if (!publication) return null;
     for (const candidate of pending) {
       if (deps.stopped()) return null;
       const step = await publishCandidate(retro, publication, candidate);
-      if (step !== 'next') return step.held;
+      if (step !== 'next') return step;
     }
     return null;
   }
 
-  /** A held attempt: the next one waits further away, or the ceiling spent leaves the pending Candidates not published. */
-  async function holdAfterAttempt(retro_id: string, held: string, attempts: number) {
+  /**
+   * A held attempt (`attempts` already counts it): a rate limit spends no attempt and waits GitHub's whole window; otherwise the next
+   * attempt waits further away, or the ceiling spent leaves the pending Candidates not published.
+   */
+  async function holdAfterAttempt(retro_id: string, { held, waitSeconds }: Held, attempts: number) {
+    if (waitSeconds !== undefined) {
+      const waitMs = Math.max(waitSeconds * 1000, deps.baseMs);
+      await holdRetroPublication(session, retro_id, held, nowIso(), { attempts: attempts - 1, nextAttemptAt: new Date(deps.now() + waitMs).toISOString() });
+      return;
+    }
     if (attempts >= retroPublicationAttemptLimit) {
       const retro = (await readRetroDocument(session, retro_id))?.retro;
       if (retro) await notPublished(retro_id, pendingOf(retro), retroPublicationExhausted, exhaustedReason);

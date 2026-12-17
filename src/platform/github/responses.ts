@@ -16,6 +16,8 @@ export class AccessFailure extends Error {
     readonly status?: number,
     /** GitHub's own `message` of a 403 (at most 512 characters): the read that knows the endpoint may tell a plan limit from a denial. */
     readonly githubMessage?: string,
+    /** The `errors[].code` of a 422 (Validation Failed): the write that knows the resource may tell `already_exists` from a refusal. */
+    readonly validationCodes?: readonly string[],
   ) {
     super(code);
   }
@@ -29,6 +31,22 @@ function githubMessageOf(body: string): string | undefined {
   } catch {
     return undefined;
   }
+}
+
+/** The `errors[].code` of GitHub's JSON error (at most 16), empty when the body has none. */
+function validationCodesOf(body: string): string[] {
+  try {
+    const parsed = z.object({ errors: z.array(z.object({ code: z.string().max(64) }).passthrough()).max(16) }).safeParse(JSON.parse(body));
+    return parsed.success ? parsed.data.errors.map(error => error.code) : [];
+  } catch {
+    return [];
+  }
+}
+
+/** The failure of a status that is not a rate limit, with GitHub's message of a 403 and the validation codes of a 422. */
+function statusError(failure: string, status: number, body: string): AccessFailure {
+  const message = status === 403 ? githubMessageOf(body) : undefined;
+  return new AccessFailure(failure, undefined, undefined, status, message, status === 422 ? validationCodesOf(body) : undefined);
 }
 
 /** A 403 whose message asks to upgrade to GitHub Pro: the feature the request reads is not offered on the owner's plan for this repository
@@ -100,7 +118,7 @@ export function responseDeferral(response: HttpResponse, failed: boolean, graphq
   // A conditional request (If-None-Match) answered 304: the payload the caller holds is still current (the CLI exits non-zero on it).
   if (conditional && status === 304) return exhaustedWait(headers, now);
   const failure = statusFailure(status, failed, graphql);
-  if (failure) throw new AccessFailure(failure, undefined, undefined, status, status === 403 ? githubMessageOf(response.body) : undefined);
+  if (failure) throw statusError(failure, status, response.body);
   const selected = headers.get('x-github-api-version-selected');
   if (selected !== version && !(graphql && selected === undefined)) throw new AccessFailure('GITHUB_API_VERSION_MISMATCH');
   return exhaustedWait(headers, now);

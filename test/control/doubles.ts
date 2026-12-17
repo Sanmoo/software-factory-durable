@@ -168,6 +168,8 @@ export type Remote = {
   /** Consumed one per createRetroIssue: `unknown-created`/`unknown-not-created` answer an unknown outcome, `failed` a refusal, `rate-limited` a
    * wait; absent = the issue is created and reported. */
   retroIssueOutcomes?: ('unknown-created' | 'unknown-not-created' | 'failed' | 'rate-limited')[];
+  /** GitHub's wait, in seconds, of a `rate-limited` retroIssueOutcome (default 60). */
+  retroIssueRateWaitSeconds?: number;
   /** Consumed one per findRetroIssue: the read answers unavailable with this code; absent = a complete listing of the repository issues. */
   retroIssueSearches?: (Unavailable | undefined)[];
   /** Number of next findQuestion calls that are incomplete (unavailable). */
@@ -578,7 +580,7 @@ export function githubDoubles(remote: Remote) {
             kind: 'failed' as const,
             observedAt: observedAt(),
             code: 'GITHUB_RATE_LIMITED',
-            waitSeconds: 60,
+            waitSeconds: remote.retroIssueRateWaitSeconds ?? 60,
             nextStep: 'synthetic',
             revocation: 'not-issued' as const,
           };

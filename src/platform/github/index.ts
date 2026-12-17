@@ -1096,8 +1096,9 @@ export function createGitHubAccess(options: { root: string; appId: number; priva
       try {
         await gh(scope, directory, grant.token, `/repos/${scope.repository}/labels`, grant.repositoryId, JSON.stringify({ name: label, color: 'ededed' }));
       } catch (error) {
-        // Another write created the same label between the listing and this POST: GitHub answers 422 already_exists.
-        if (!(error instanceof AccessFailure && error.status === 422)) throw error;
+        // Another write created the same label between the listing and this POST: GitHub answers 422 already_exists. Any other 422
+        // (an invalid name, for example) is still a refusal.
+        if (!(error instanceof AccessFailure && error.status === 422 && error.validationCodes?.includes('already_exists'))) throw error;
       }
       present.add(label.toLowerCase());
     }

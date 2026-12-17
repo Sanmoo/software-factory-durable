@@ -228,6 +228,49 @@ test('a persistent failure is not tried again before the growing spacing between
   assert.equal(retro.candidates[0]!.publication?.state, 'published');
 });
 
+test('a rate-limit wait is not an attempt: the next one waits the whole window, and a window longer than the ceiling still publishes', async t => {
+  let workId = '';
+  const w = await retroWorld(t, {
+    works: [difficult],
+    script: [
+      () =>
+        call('concluir_retro', {
+          works: [{ work_id: workId, state: 'investigated' }],
+          candidates: [{ ...candidate('Um check'), evidence: [{ work_id: workId, moment: 'Correção c-1' }] }],
+        }),
+    ],
+  });
+  workId = w.ids[0]!;
+  const windowMs = 3_600_000;
+  const limited = retroPublicationAttemptLimit + 1;
+  w.remote.retroIssueRateWaitSeconds = windowMs / 1000;
+  w.remote.retroIssueOutcomes = Array.from({ length: limited }, () => 'rate-limited' as const);
+  const registered = await w.firstRetro();
+  await w.settled(registered.retro_id, 'publishing');
+  await untilHolds(
+    () => 'the first publication attempt',
+    async () => {
+      if (issued(w) >= 1) return true;
+      await w.poll();
+      return issued(w) >= 1;
+    },
+  );
+  w.advance(retroPublicationBackoffMs(retroPublicationAttemptLimit, 60_000));
+  await w.poll();
+  assert.equal(issued(w), 1, 'no attempt before the rate-limit window ends, even past the longest spacing');
+  w.advance(windowMs - retroPublicationBackoffMs(retroPublicationAttemptLimit, 60_000) - 1);
+  await w.poll();
+  assert.equal(issued(w), 1, 'one millisecond before the window ends no attempt is made');
+  for (let made = 1; made <= limited; made += 1) {
+    w.advance(made === 1 ? 1 : windowMs);
+    await w.poll();
+    assert.equal(issued(w), made + 1, `attempt ${made + 1} runs when the window ends`);
+    if (made < limited) assert.equal((await w.retro(registered.retro_id))?.state, 'publishing', 'the rate limit spends no attempt of the ceiling');
+  }
+  const retro = await w.settled(registered.retro_id, 'completed');
+  assert.equal(retro.candidates[0]!.publication?.state, 'published', 'the Candidate is published after more rate limits than the ceiling');
+});
+
 test('the hold of the publication appears in factory retro <id> and in the status while the Retro is publishing, and is cleared when resolved', async t => {
   let workId = '';
   const w = await retroWorld(t, {
