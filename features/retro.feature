@@ -164,3 +164,22 @@ Funcionalidade: Retro
     Quando o Retrospector registra um Candidato
     Então a CLI mostra a Retro concluída com o Candidato
     Quando o operador cancela os Pedidos de Triagem das issues
+
+  Cenário: O Candidato da fábrica aparece só no Relatório da Retro
+    Dado a Retro está ligada
+    E um Trabalho difícil Entregue
+    Então a CLI mostra a Retro em investigação
+    Quando o Retrospector registra um Candidato da fábrica para o operador
+    Então a CLI mostra a Retro concluída com o Relatório da Retro
+    E o Relatório da Retro traz o Candidato da fábrica sob o audience "operator" com as datas do Work citado
+    E o GitHub não tem issue do Candidato de Retro
+
+  Cenário: A saída de repositório desligada não publica nada
+    Dado a Retro está ligada
+    E uma instalação com a saída de repositório desligada
+    E um Trabalho difícil Entregue
+    Então a CLI mostra a Retro em investigação
+    Quando o Retrospector registra um Candidato
+    Então a CLI mostra a Retro concluída com o Relatório da Retro
+    E o Relatório da Retro não traz o Candidato do repositório
+    E o GitHub não tem issue do Candidato de Retro

@@ -200,6 +200,7 @@ export async function retroWorld(
   const details = createRetrospectorDetails(root);
   const clock = investigationClock();
   const ports: RetroPorts = {
+    release: 'release-under-test',
     environment,
     limits: { memoryGiB: 2, processes: 512, commandSeconds: 120 },
     clock: clock.clock,

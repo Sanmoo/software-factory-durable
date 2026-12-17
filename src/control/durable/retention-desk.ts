@@ -8,6 +8,8 @@ import { questions as questionDocs } from './questions.js';
 import { beginForget, contentRequestIds, finishForget, recordScrub, settleLostForget } from './forget.js';
 import { readForgotten } from './admission.js';
 import { readRequestRecord } from './documents.js';
+import { sweepRetroReports } from './retro.js';
+import type { RetroReports } from './retro-report.js';
 
 type Tx = Parameters<Parameters<Session['commit']>[0]>[0];
 type Removable = { id: string; kind: 'log' | 'session'; executionId: string | null; bytes: number; sha256?: string | null };
@@ -23,6 +25,7 @@ const batch = 50;
 export function createRetentionDesk(deps: {
   session: Session;
   details?: DetailPorts | undefined;
+  retroReports?: RetroReports | undefined;
   /** D-07: the controller storage's scrub (absent: forgotten Works stay `pending`, shown by status). */ storage?: StorageScrub | undefined;
   repositories: ConfiguredRepository[];
   days?: number | undefined;
@@ -39,6 +42,7 @@ export function createRetentionDesk(deps: {
   const days = deps.days ?? defaultRetentionDays;
   const sweepMs = (deps.sweepSeconds ?? 86400) * 1000;
   let lastSweep: number | null = null;
+  let lastReportSweep: number | null = null;
   let sweeps = 0;
   let lastSweepAt: string | null = null;
   const failures: { at: string; work_id: string | null; step: string; code: string }[] = [];
@@ -54,6 +58,16 @@ export function createRetentionDesk(deps: {
   const configured = (repository: string) => deps.repositories.some(scope => scope.repository.toLowerCase() === repository.toLowerCase());
   const inventory = async (work_id: string): Promise<DetailInventory | null> =>
     deps.details ? deps.details.list({ workId: work_id }).catch(() => null) : null;
+  /** The Retro reports follow the daily sweep: past the Work details retention, keeping the last of each repository. */
+  async function sweepReportRetention() {
+    if (!deps.retroReports || (lastReportSweep !== null && now() - lastReportSweep < sweepMs)) return;
+    lastReportSweep = now();
+    try {
+      await sweepRetroReports(deps.session, deps.retroReports, { days, nowMs: now() });
+    } catch (error) {
+      failed(null, 'retro-report-retention', error);
+    }
+  }
 
   /** Facts of a plan or revalidation, read just before the commit that uses them. */
   async function factsOf(work: WorkRecord, withInventory: boolean): Promise<PlanFacts> {
@@ -245,8 +259,11 @@ export function createRetentionDesk(deps: {
     }),
     /** Never throws: the desks and the dispatcher after it run in the same owner cycle. */
     async cycle() {
-      // No detail ports composed (e.g. a development controller without execution): no retention at all, nothing written to any Work.
-      if (deps.stopped() || !deps.settled() || !deps.details) return;
+      if (deps.stopped() || !deps.settled()) return;
+      // The Retro reports follow the Work details retention term, but stay available even where no detail ports are composed.
+      await sweepReportRetention();
+      // No detail ports composed (e.g. a development controller without execution): no detail retention, nothing written to any Work.
+      if (!deps.details) return;
       let works: WorkRecord[];
       try {
         works = await deps.readWorks();

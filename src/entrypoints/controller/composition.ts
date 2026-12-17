@@ -830,6 +830,7 @@ export async function composeProductionRetro(input: {
   return {
     status: 'composed',
     ports: {
+      release: input.release,
       environment: createInvestigationEnvironment({
         occupantKind: retroOccupantKind,
         root: investigationEnvironmentRoot(retroOccupantKind, root),

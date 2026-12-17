@@ -133,6 +133,7 @@
     "test/control/retro-rules.test.ts",
     "test/entrypoints/retro-cli-arguments.test.ts",
     "test/control/retro-publication-rules.test.ts",
+    "test/control/retro-report-rules.test.ts",
     "test/control/retro-schedule-rules.test.ts"
   ]
 }

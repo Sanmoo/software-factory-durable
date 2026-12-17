@@ -129,6 +129,7 @@ const retroKeys = [
   'publishingHold',
   'registeredAt',
   'rejectedCandidates',
+  'report',
   'repository',
   'retro_id',
   'sequence',
@@ -315,6 +316,7 @@ test('without Work difficult the Retro completes without investigation, and the 
   const again = shownRetro((await w.cli('retro', second.retro_id)).json as RetroView);
   assert.deepEqual([again.state, again.works], ['completed', []]);
   assert.equal(again.passed, 0, 'nothing was left to pass');
+  assert.equal(again.report, null, 'a Retro completed without investigation has no report');
 });
 
 test('a Factory definition without the `retro` block registers nothing, and a Retro that does not exist is told so', async t => {

@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { dirname } from 'node:path';
 import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context';
 import { z } from 'zod';
 import type {
@@ -78,6 +79,7 @@ import { readTriageRequests } from './triage-requests.js';
 import { readRetroDocuments, retroDesk, retroUsageView } from './retro.js';
 import { createRetroInvestigations } from './retro-investigation.js';
 import { createRetroPublications } from './retro-publication.js';
+import { createRetroReports } from './retro-report.js';
 import { createQuestionDesk } from './question-desk.js';
 import { createConversation } from './conversation.js';
 import { githubConversation } from './conversation-github.js';
@@ -541,8 +543,16 @@ const retroPublicationBaseMs = (polling: PollingOptions | undefined) => (polling
 /** What `openStore` is told of the durability: the caller's choice, or nothing for the installed factory's own. */
 const storeDurability = (durability: StorageDurability | undefined) => (durability === undefined ? {} : { durability });
 
+/** The report store of one Control: the declared installation data root, or the directory of the storage (`<root>/data`). */
+const retroReportsFor = (input: { storagePath: string; dataRoot?: string | undefined }) => createRetroReports(input.dataRoot ?? dirname(input.storagePath));
+
 export async function openControl(input: {
   storagePath: string;
+  /**
+   * The installation data directory where the Retro reports live (default: the directory of `storagePath`, which is `<root>/data` for
+   * an installed factory). Absent in a composed fixture that keeps its own data root.
+   */
+  dataRoot?: string | undefined;
   /**
    * What a commit of this storage survives (default `power-loss`, the installed factory's). A flow test that proves no power cut opens its
    * storage with `process-loss` and pays no fsync per commit: the flows that drive thousands of commits through a real Control.
@@ -573,6 +583,7 @@ export async function openControl(input: {
   retroInvestigation?: RetroPorts | undefined;
 }): Promise<Control> {
   const options = { ...input, ...ownedComposition(input) };
+  const retroReports = retroReportsFor(input);
   const adapters = adapterNames(options.execution);
   const slotsView = async (): Promise<SlotsView> => {
     const held = await heldSlotsOf(state, adapters);
@@ -809,6 +820,7 @@ export async function openControl(input: {
     session: state,
     options: options.retro,
     ports: options.retroInvestigation,
+    reports: retroReports,
     paused: async () => installationPaused(await readInstallation(state)),
     stopped: () => stopped,
     now: retroNow,
@@ -821,6 +833,7 @@ export async function openControl(input: {
     access: options.access,
     now: () => calendar.now(),
     baseMs: retroPublicationBaseMs(options.polling),
+    reports: retroReports,
     paused: async () => installationPaused(await readInstallation(state)),
     stopped: () => stopped,
   });
@@ -898,6 +911,7 @@ export async function openControl(input: {
           session: state,
           storage: store,
           details: options.execution?.cleanup?.details,
+          retroReports,
           repositories: options.access.repositories,
           days: options.execution?.cleanup?.retentionDays,
           sweepSeconds: options.execution?.cleanup?.sweepSeconds,
@@ -1589,6 +1603,7 @@ export async function openControl(input: {
   const retro = retroDesk({
     session: state,
     options: options.retro,
+    reports: retroReports,
     now: retroNow,
     interrupt: retro_id => retroInvestigations.interrupt(retro_id),
   });

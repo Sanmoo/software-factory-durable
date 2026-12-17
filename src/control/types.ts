@@ -4164,6 +4164,8 @@ export type RetrospectorPorts = {
 };
 /** What the Retro needs from its caller to investigate: the investigation environment, the session of the Retrospector and its inputs. */
 export type RetroPorts = {
+  /** The identity of the running release, recorded on every attempt it starts beside the pack (absent on an older caller). */
+  release?: string;
   /** The Investigation Environment of the Host (never `sandbox.adapter`), of the occupant kind `retro`. */
   environment: InvestigationEnvironmentPort;
   /** `retro.environment` of the configuration. */
@@ -4393,6 +4395,10 @@ export type RetroWorkView = {
   state: RetroWorkState | null;
   /** What treated an addressed Work (a commit of the clone); null otherwise. */
   reference: string | null;
+  /** When the Work was admitted, as the report dates the cited Works; null on records older than this field. */
+  admittedAt?: string | null;
+  /** When the Work ended (merge or cancellation); null when it is not recorded or on older records. */
+  endedAt?: string | null;
 };
 /**
  * One Retro's place in the installation's queue: `queued` waits for its turn, `investigating` is with the Retrospector, `publishing`
@@ -4447,6 +4453,8 @@ export type RetroSummaryView = {
   endedAt: string | null;
   /** What the Retrospector's session cost, as the SDK estimates it: outside the cost of every Work. Null when not measured. */
   costUsd: number | null;
+  /** The Markdown of the Retro report, assembled on read for `retros` and `retro <id>`; null when the Retro leaves none. */
+  report?: string | null;
 };
 export type RetrosView = { kind: 'retros'; scope: 'installation'; retros: RetroSummaryView[]; nextStep: string };
 export type RetroView = { kind: 'retro'; retro: RetroSummaryView } | { kind: 'retro-not-found'; retro_id: string; nextStep: string };
