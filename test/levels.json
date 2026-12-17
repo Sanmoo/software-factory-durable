@@ -13,6 +13,7 @@
     "test/control/boot-rotation-rules.test.ts",
     "test/control/budget-question-rules.test.ts",
     "test/control/budget-rules.test.ts",
+    "test/control/builder-activation-rules.test.ts",
     "test/control/builder-note-rules.test.ts",
     "test/control/card-comment-record-rules.test.ts",
     "test/control/channel-report-rules.test.ts",

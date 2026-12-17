@@ -46,7 +46,7 @@ import {
   withdrawCredentials,
 } from './execution.js';
 import { recordPhaseEvent } from './execution-phases.js';
-import { workingTicket } from './ticket-comments.js';
+import { ticketDocumentOf } from './ticket-comments.js';
 import { timeoutReached } from '../rules/budget.js';
 import {
   advance,
@@ -110,7 +110,7 @@ import { channelLossReason, channelUnrecoverableCode, failureCodeAfter } from '.
 import { recordChannelReport, recordChannelReportUnread } from './channel-report.js';
 import { budgetExhaustedCode } from '../rules/budget-continuation.js';
 import { reconcileExecution } from './recovery.js';
-import type { HandoffEvent, PushPolicy, WorkerCompletion, WorkerQuestion } from '../../workers/index.js';
+import type { ActivationDelivery, HandoffEvent, PushPolicy, WorkerCompletion, WorkerQuestion } from '../../workers/index.js';
 import { ownMergeTarget, readOwnMergeOf } from './own-merge.js';
 import type { Session } from './store.js';
 import { recordBuilderNotes } from './builder-notes.js';
@@ -119,6 +119,14 @@ import { reviewBase } from '../rules/repair.js';
 import { deliveredBaseOf, deliveredBaseUnreadOf, trunkMove, type TrunkMove } from '../rules/base-merge.js';
 import { createActivationPlan, observedSessionPolicies, visualEvidenceOf } from './activation-plan.js';
 import { codeOf } from '../rules/effect-failures.js';
+import {
+  builderActivationPolicies,
+  publicationPush,
+  wipPush,
+  type BuilderActivation,
+  type BuilderActivationPolicies,
+  type PushFamily,
+} from '../rules/builder-activation.js';
 
 /** Publish-only Builder policies (review HIGH 1): the same pack/budget/output policy, without the edit tool (and never the handoff). */
 export const publishOnly = (policies: ExecutionPorts['builder']): ExecutionPorts['builder'] => {
@@ -374,8 +382,24 @@ const leftSessionOf = async (ports: Pick<ExecutionPorts, 'workers' | 'reviews'>,
       .catch(() => null),
     new Promise<null>(resolve => setTimeout(resolve, leftSessionWaitMs, null).unref()),
   ])) ?? null;
-/** The evidence policy of a publication activation: the Work whose evidence ref it may write, only with Visual evidence on. */
-const visualEvidencePolicy = (on: boolean, workId: string) => (on ? { visualEvidenceWork: workId } : {});
+/** The publication whose push an activation makes: the verified head, the Work branch and the remote tip its push leases. */
+type PublicationTarget = { branch: string; head: string; expectedRemote: { state: 'present'; sha: string } | { state: 'absent' } };
+/** What one Builder activation is launched with; the Execution fills in the rest of its policies. */
+type BuilderLaunch = {
+  invocationId: string;
+  environment: EnvironmentRef;
+  boot: BootRef;
+  prompt: string;
+  continuation: SessionRef | null;
+  credential: NonNullable<ActivationDelivery['credential']>;
+} & (
+  | { kind: 'working' | 'swapNotice' }
+  /** The successor hands off from the rounds the swap read. */
+  | { kind: 'swapSuccessor'; rounds: { first: number; findings: ReturnType<typeof inheritedFindings> } }
+  | { kind: 'bootPublication' | 'descriptionCorrection'; publication: PublicationTarget }
+  /** The push the Preservation gate allowed the correction. */
+  | { kind: 'preservationCorrection'; correction: PushPolicy }
+);
 /** The dispatcher's dependencies and the owner-stop seam the conductor of an Execution runs on. */
 export type ConductorDependencies = {
   session: Session;
@@ -1978,14 +2002,6 @@ function conductorOf(deps: ConductorDependencies) {
       observe(work.work_id, 'publication-base-delivered', [execution.request.base]);
       return 'stale' as const;
     };
-    /** The one push a publication activation (and every correction of its description) allows: the exact lease, and the evidence ref. */
-    const publicationPushPolicy = (request: { branch: string; head: string; expectedRemote: { state: 'present'; sha: string } | { state: 'absent' } }) => ({
-      branch: request.branch,
-      head: request.head,
-      remote: publicationRemote(work.repository.repository),
-      expected: request.expectedRemote.state === 'present' ? request.expectedRemote.sha : null,
-      ...visualEvidencePolicy(visualEvidenceOf(configured), work.work_id),
-    });
     /**
      * The discovery read of the live basis, recorded by the Discovery operation of the Publication context: the publication of the boot when
      * it asked for one (nothing is queued for a live basis), null when nothing is published. An undecided read of a live basis is blocked by
@@ -2010,28 +2026,20 @@ function conductorOf(deps: ConductorDependencies) {
       invocationId: string;
       prompt: string;
       grant: NonNullable<NonNullable<typeof state.lifecycle>['current']>;
-      pushPolicy: PushPolicy;
+      publication: PublicationTarget;
     }): Promise<SessionRef | null | undefined> => {
-      const invoke = {
-        context: {
-          workId: work.work_id,
-          executionId,
-          invocationId: input.invocationId,
-          role: 'builder' as const,
-          environmentRef: state.environment!,
-          bootRef: state.boot!,
-          phaseId: 'builder-publication',
-        },
-        prompt: input.prompt,
-        signal: activitySignal,
-        factoryBase: execution.request.base,
-        ...publishOnly(ports.builder),
-        ...(execution.request.policies.builderBudget ? { builderBudget: { ...execution.request.policies.builderBudget } } : {}),
-        pushPolicy: input.pushPolicy,
-      };
       let publisher: Handle;
       try {
-        publisher = await ports.workers.activate(invoke, { credential: input.grant.delivery });
+        publisher = await activateBuilder({
+          kind: 'bootPublication',
+          invocationId: input.invocationId,
+          environment: state.environment!,
+          boot: state.boot!,
+          prompt: input.prompt,
+          continuation: null,
+          credential: input.grant.delivery,
+          publication: input.publication,
+        });
       } catch (error) {
         if (interrupted() || ownerStop.signal.aborted) throw error;
         await settleLivePublication(session, work.work_id, executionId, { status: 'not-started', code: codeOf(error, 'PUBLICATION_ACTIVATION_FAILED') });
@@ -2100,9 +2108,8 @@ function conductorOf(deps: ConductorDependencies) {
       const invocationId = randomUUID();
       const request = await beginLivePublication(session, work.work_id, executionId, invocationId);
       if (request === 'stale') return;
-      const pushPolicy = publicationPushPolicy(request);
-      const published = await runPublication({ invocationId, prompt, grant, pushPolicy });
-      if (published !== undefined) await gateDescription({ checkoutPath, publication: request, pushPolicy, session: published });
+      const published = await runPublication({ invocationId, prompt, grant, publication: request });
+      if (published !== undefined) await gateDescription({ checkoutPath, publication: request, session: published });
     };
     /**
      * The Builder activation a gate refusal is returned to, in THIS Execution and boot (own invocation, no handoff). It goes to the session
@@ -2114,40 +2121,23 @@ function conductorOf(deps: ConductorDependencies) {
       prompt: string;
       session: SessionRef | null;
       grant: NonNullable<NonNullable<typeof state.lifecycle>['current']>;
-      phaseId: 'builder-preservation' | 'builder-publication';
-      /** The Builder policies of the session: the working ones, or the publish-only ones a publication activation has. */
-      policies: ExecutionPorts['builder'];
-      /** The activation carries the whole Ticket (the working session reads it), or nothing of it. */
-      ticket: boolean;
-      pushPolicy: PushPolicy;
+      /** The kind of correction, with what its push is made of: the push its gate allowed, or the publication it corrects. */
+      activation: { kind: 'preservationCorrection'; correction: PushPolicy } | { kind: 'descriptionCorrection'; publication: PublicationTarget };
       /** How the Work sees the correction: the fresh session it opened, when it started, and the code of a failure. */
       freshEvent: string;
       startedEvent: string;
       failureCode: string;
     }): Promise<GateCorrected> => {
       const launch = (session: SessionRef | null) =>
-        ports.workers.activate(
-          {
-            context: {
-              workId: work.work_id,
-              executionId,
-              invocationId: input.invocationId,
-              role: 'builder',
-              environmentRef: state.environment!,
-              bootRef: state.boot!,
-              phaseId: input.phaseId,
-            },
-            prompt: input.prompt,
-            signal: activitySignal,
-            factoryBase: execution.request.base,
-            ...input.policies,
-            ...(execution.request.policies.builderBudget ? { builderBudget: { ...execution.request.policies.builderBudget } } : {}),
-            pushPolicy: input.pushPolicy,
-            ...(input.ticket ? workingTicket(work, execution.request) : {}),
-            ...(session ? { continuation: { session } } : {}),
-          },
-          { credential: input.grant.delivery },
-        );
+        activateBuilder({
+          ...input.activation,
+          invocationId: input.invocationId,
+          environment: state.environment!,
+          boot: state.boot!,
+          prompt: input.prompt,
+          continuation: session,
+          credential: input.grant.delivery,
+        });
       let continuing = input.session;
       const launched = await launch(continuing)
         .catch(error => {
@@ -2175,26 +2165,26 @@ function conductorOf(deps: ConductorDependencies) {
         launched.close();
       }
     };
-    /** A refusal of the preservation gate, returned to the working session with its own push policy; the correction reads the Ticket. */
-    const correctPreservation = (request: GateCorrection<NonNullable<NonNullable<typeof state.lifecycle>['current']>>): Promise<GateCorrected> =>
+    /** A refusal of the preservation gate, returned to the working session with the push its gate allowed. */
+    const correctPreservation = ({
+      pushPolicy,
+      ...request
+    }: GateCorrection<NonNullable<NonNullable<typeof state.lifecycle>['current']>>): Promise<GateCorrected> =>
       gateCorrection({
         ...request,
-        phaseId: 'builder-preservation',
-        policies: ports.builder,
-        ticket: true,
+        activation: { kind: 'preservationCorrection', correction: pushPolicy },
         freshEvent: 'preservation-correction-fresh-session',
         startedEvent: 'preservation-correction-started',
         failureCode: 'PRESERVATION_ACTIVATION_FAILED',
       });
-    /** A refusal of the Description gate: the same tools and the same push policy the publication activation had, never the Ticket. */
+    /** A refusal of the Description gate, returned with the push of the publication it corrects. */
     const correctDescription = (
-      request: DescriptionCorrection<NonNullable<NonNullable<typeof state.lifecycle>['current']>> & { pushPolicy: PushPolicy },
+      request: DescriptionCorrection<NonNullable<NonNullable<typeof state.lifecycle>['current']>>,
+      publication: PublicationTarget,
     ): Promise<DescriptionCorrected> =>
       gateCorrection({
         ...request,
-        phaseId: 'builder-publication',
-        policies: publishOnly(ports.builder),
-        ticket: false,
+        activation: { kind: 'descriptionCorrection', publication },
         freshEvent: 'description-correction-fresh-session',
         startedEvent: 'description-correction-started',
         failureCode: 'DESCRIPTION_CORRECTION_ACTIVATION_FAILED',
@@ -2216,9 +2206,8 @@ function conductorOf(deps: ConductorDependencies) {
      */
     const gateDescription = async (input: {
       checkoutPath: string;
-      /** The publication the gate checks: its marker, its verified commit and the branch and base it targets. */
-      publication: { marker: string; head: string; branch: string; base: string };
-      pushPolicy: PushPolicy;
+      /** The publication the gate checks: its marker, its verified commit, the branch and base it targets and the remote tip its push leases. */
+      publication: PublicationTarget & { marker: string; base: string };
       session: SessionRef | null;
     }) => {
       const facts = {
@@ -2238,7 +2227,7 @@ function conductorOf(deps: ConductorDependencies) {
         recordCorrection: correction => recordDescription(session, work.work_id, executionId, { kind: 'correction', ...correction }),
         recordBlocked: reasons => recordDescription(session, work.work_id, executionId, { kind: 'blocked', reasons }),
         grant: () => state.lifecycle?.current ?? null,
-        correct: request => correctDescription({ ...request, pushPolicy: input.pushPolicy }),
+        correct: request => correctDescription(request, input.publication),
         wait,
         checkStop: ownerStop.check,
         id: randomUUID,
@@ -2248,14 +2237,13 @@ function conductorOf(deps: ConductorDependencies) {
     };
     /**
      * The Description gate of the publication THIS Execution carries out in an Execution of its own: the same loop and the same instruction as
-     * the gate of the boot that verified the content, over the publication the Execution was admitted with, and with the push policy its
-     * activation has. Its count belongs to this publication, so a later publication Execution counts from zero.
+     * the gate of the boot that verified the content, over the publication the Execution was admitted with, and with the push of that
+     * publication. Its count belongs to this publication, so a later publication Execution counts from zero.
      */
     const gatePublishedDescription = (session: SessionRef | null) =>
       gateDescription({
         checkoutPath: state.prepared!.checkout.path,
         publication: execution.request.publication!,
-        pushPolicy: publicationPushPolicy(execution.request.publication!),
         session,
       });
     /** The discovery read of the own publication, reduced to what it decided about the description of the own pull request. */
@@ -2527,54 +2515,11 @@ function conductorOf(deps: ConductorDependencies) {
     // Real run R-CAND v2: a continuation after a Question may treat the findings its predecessor delivered (its session holds them); its handoff
     // must know them (otherwise HANDOFF_TREATMENT_UNKNOWN_FINDING refuses every treatment of the earlier round).
     const delivered = inheritedFindings(inheritedRounds(execution, earlier));
-    // The Host policies of the Builder activation that does the work, and of the one that continues it after a planned swap.
-    // ADR 0011: on a sandbox that starts from the branch the working Builder may publish work in progress
-    // at ANY time, with its one push (HEAD to the Work branch, no force); the head named here is unused by that policy. On
-    // the MVP sandbox a working Builder gets no push policy.
-    const policiesOf = () => {
-      const { checkout } = state.prepared!;
-      const wipPolicy = !execution.request.publication
-        ? {
-            pushPolicy: {
-              branch: execution.request.branch,
-              head: checkout.baseCommit,
-              expected: null,
-              remote: publicationRemote(work.repository.repository),
-              wip: true as const,
-            },
-          }
-        : {};
-      return {
-        ...(execution.request.publication ? publishOnly(ports.builder) : ports.builder),
-        ...wipPolicy,
-        // Ticket 48: the repository's Builder budget adjustment recorded with this Execution's policies.
-        ...(execution.request.policies.builderBudget ? { builderBudget: { ...execution.request.policies.builderBudget } } : {}),
-        // The repository's active MCP Profiles: for the Builder that does the work, never for the activation that publishes.
-        ...workingMcp(execution.request),
-        ...workingTicket(work, execution.request),
-        // Ticket 21 review: the exact leased push Control derived; any other push form is refused by the Builder Host.
-        ...(execution.request.publication
-          ? {
-              pushPolicy: {
-                branch: execution.request.publication.branch,
-                head: execution.request.publication.head,
-                remote: publicationRemote(work.repository.repository),
-                expected: execution.request.publication.expectedRemote.state === 'present' ? execution.request.publication.expectedRemote.sha : null,
-                ...visualEvidencePolicy(visualEvidenceOf(configured), work.work_id),
-              },
-            }
-          : {}),
-      };
-    };
-    // Decided once, at the first launch: the successor of a planned swap gets the same policies.
-    let policies: ReturnType<typeof policiesOf> | undefined;
-    const builderPolicies = () => (policies ??= policiesOf());
-    // Publish-only (review HIGH 1): no handoff for a publication activation; its Builder can never open a review round.
     // The review capture is diffed against the base a repair updates onto, else the base the Work's content was last reviewed on: never
     // the stale prepared base after a repair took the branch onto a newer one.
     const preserve = preservedTip(execution.request);
     const handoffPolicy = (first: number, findings: typeof delivered) =>
-      ports.reviews && !execution.request.publication
+      ports.reviews
         ? {
             handoff: {
               baseCommit: reviewBase({
@@ -2592,38 +2537,83 @@ function conductorOf(deps: ConductorDependencies) {
             },
           }
         : {};
-    const launchBuilder = (text: string, continuation: SessionRef | null) => {
-      const { resume } = state.revalidated!.plan;
-      return ports.workers.activate(
-        {
-          context: {
-            workId: work.work_id,
-            executionId,
-            invocationId: execution.invocationId,
-            role: 'builder',
-            environmentRef: state.environment!,
-            bootRef: state.boot!,
-            phaseId: execution.request.publication
-              ? 'builder-publication'
-              : execution.request.reconciliation && resume?.reason !== 'QUESTION_ANSWERED'
-                ? 'builder-reconciliation'
-                : continuation
-                  ? 'builder-continuation'
-                  : resume || execution.interruption
-                    ? 'builder-recovery'
-                    : 'builder-initial',
-          },
-          prompt: text,
-          signal: activitySignal,
-          factoryBase: execution.request.base,
-          ...builderPolicies(),
-          ...handoffPolicy(state.firstRound, delivered),
-          ...(continuation ? { continuation: { session: continuation } } : {}),
+    /**
+     * The one assembly of every Builder activation of this Execution: the table (`builder-activation.ts`) decides the policies of its kind,
+     * and the Execution fills them in (its tools, Budget, MCP Profiles, Ticket, push target and review rounds). ADR 0011: on a sandbox that
+     * starts from the branch a working Builder may publish work in progress at ANY time, with its one push (HEAD to the Work branch, no
+     * force); the head named there is unused by that push.
+     */
+    const activateBuilder = (launch: BuilderLaunch) => {
+      const policies = builderActivationPolicies(activationOf(launch));
+      const invocation = {
+        context: {
+          workId: work.work_id,
+          executionId,
+          invocationId: launch.invocationId,
+          role: 'builder' as const,
+          environmentRef: launch.environment,
+          bootRef: launch.boot,
+          phaseId: policies.phaseId,
         },
-        { credential: state.grant!.delivery },
-        { question: onQuestion },
-      );
+        prompt: launch.prompt,
+        signal: activitySignal,
+        factoryBase: execution.request.base,
+        ...grantedBy(policies, launch),
+        ...(launch.continuation ? { continuation: { session: launch.continuation } } : {}),
+      };
+      const delivery = { credential: launch.credential };
+      return policies.question ? ports.workers.activate(invocation, delivery, { question: onQuestion }) : ports.workers.activate(invocation, delivery);
     };
+    /** The row of the table a launch reads: its kind, in this Execution. */
+    const activationOf = (launch: BuilderLaunch): BuilderActivation => {
+      const publication = Boolean(execution.request.publication);
+      return launch.kind === 'working' ? { kind: 'working', publication, phase: workingPhaseOf(launch.continuation) } : { kind: launch.kind, publication };
+    };
+    /** The policies the table gives, filled from the Execution. */
+    const grantedBy = (policies: BuilderActivationPolicies, launch: BuilderLaunch) => {
+      const { request } = execution;
+      const rounds = 'rounds' in launch ? launch.rounds : { first: state.firstRound, findings: delivered };
+      return {
+        ...(policies.base === 'edit' ? ports.builder : publishOnly(ports.builder)),
+        // The repository's Builder budget adjustment recorded with this Execution's policies.
+        ...(policies.budget && request.policies.builderBudget ? { builderBudget: { ...request.policies.builderBudget } } : {}),
+        ...(policies.mcp && request.policies.mcp ? { mcp: request.policies.mcp } : {}),
+        ...(policies.ticket ? { ticketDocument: ticketDocumentOf(work.ticket, request) } : {}),
+        pushPolicy: pushOf(policies.push, launch),
+        ...(policies.handoff ? handoffPolicy(rounds.first, rounds.findings) : {}),
+      };
+    };
+    /** The facts the phase of the working activation is read from. */
+    const workingPhaseOf = (continuation: SessionRef | null) => {
+      const { resume } = state.revalidated!.plan;
+      return {
+        reconciliation: Boolean(execution.request.reconciliation),
+        resumeReason: resume?.reason ?? null,
+        recovery: Boolean(resume || execution.interruption),
+        continuation: continuation !== null,
+      };
+    };
+    /** The push of a family, filled from the Execution, the publication it makes or the push the correction's gate allowed. */
+    const pushOf = (family: PushFamily, launch: BuilderLaunch): PushPolicy => {
+      const remote = publicationRemote(work.repository.repository);
+      if (family === 'correction' && 'correction' in launch) return launch.correction;
+      if (family === 'publication')
+        return publicationPush('publication' in launch ? launch.publication : execution.request.publication!, {
+          remote,
+          visualEvidenceWork: visualEvidenceOf(configured) ? work.work_id : null,
+        });
+      return wipPush({ branch: execution.request.branch, head: state.prepared!.checkout.baseCommit, remote });
+    };
+    const launchBuilder = (text: string, continuation: SessionRef | null) =>
+      activateBuilder({
+        kind: 'working',
+        invocationId: execution.invocationId,
+        environment: state.environment!,
+        boot: state.boot!,
+        prompt: text,
+        continuation,
+        credential: state.grant!.delivery,
+      });
     /** What the planned swap of this Execution's boot touches besides the boot clock (`boot-rotation.ts`). */
     const swapEffects: SwapEffects = {
       beginSwap: input => beginSwap(session, work.work_id, executionId, input),
@@ -2642,56 +2632,26 @@ function conductorOf(deps: ConductorDependencies) {
       checkStop: ownerStop.check,
       interrupted,
       activateNotice: ({ environment: own, boot: oldBoot, invocationId, prompt, session: continued, credential }) =>
-        ports.workers.activate(
-          {
-            context: {
-              workId: work.work_id,
-              executionId,
-              invocationId,
-              role: 'builder',
-              environmentRef: own,
-              bootRef: oldBoot,
-              phaseId: 'builder-swap-notice',
-            },
-            prompt,
-            signal: activitySignal,
-            factoryBase: execution.request.base,
-            ...ports.builder,
-            ...(execution.request.policies.builderBudget ? { builderBudget: { ...execution.request.policies.builderBudget } } : {}),
-            pushPolicy: {
-              branch: execution.request.branch,
-              head: state.prepared!.checkout.baseCommit,
-              expected: null,
-              remote: publicationRemote(work.repository.repository),
-              wip: true,
-            },
-            ...workingTicket(work, execution.request),
-            continuation: { session: continued },
-          },
-          { credential: credential.delivery },
-        ),
+        activateBuilder({
+          kind: 'swapNotice',
+          invocationId,
+          environment: own,
+          boot: oldBoot,
+          prompt,
+          continuation: continued,
+          credential: credential.delivery,
+        }),
       activateSuccessor: ({ invocationId, boot: next, prompt, first, findings, session: continued, credential }) =>
-        ports.workers.activate(
-          {
-            context: {
-              workId: work.work_id,
-              executionId,
-              invocationId,
-              role: 'builder',
-              environmentRef: state.environment!,
-              bootRef: next,
-              phaseId: 'builder-continuation',
-            },
-            prompt,
-            signal: activitySignal,
-            factoryBase: execution.request.base,
-            ...builderPolicies(),
-            ...handoffPolicy(first, findings),
-            continuation: { session: continued },
-          },
-          { credential: credential.delivery },
-          { question: onQuestion },
-        ),
+        activateBuilder({
+          kind: 'swapSuccessor',
+          invocationId,
+          environment: state.environment!,
+          boot: next,
+          prompt,
+          continuation: continued,
+          credential: credential.delivery,
+          rounds: { first, findings },
+        }),
       attach: worker => state.lifecycle!.attach(worker),
       wait,
       renewWhile: promise => state.lifecycle!.renewWhile(promise),
