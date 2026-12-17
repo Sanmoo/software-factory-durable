@@ -70,7 +70,7 @@ test(
     assert.ok(resultText(bash!).includes(run.temporary), 'in its temporary directory');
     assert.match(resultText(read!), /1\\texport const total/);
     assert.match(resultText(accepted!), /Recorded the result of this Retro\./);
-    assert.deepEqual(run.conclusions, [validResult]);
+    assert.deepEqual(run.conclusions, [{ result: validResult, withheldSecrets: [] }]);
   },
 );
 
@@ -83,11 +83,50 @@ test('after the accepted result of a Retrospector on Claude Code no other call o
   assert.equal(existsSync(join(run.temporary, 'after-retro')), false);
 });
 
-test('a result refused by the Host ends a Retrospector attempt on Claude Code without a recorded result', { timeout: remainingMs() }, async t => {
-  const run = await retrospectorInProcess(t, [call('concluir_retro', { works: [], candidates: [] })]);
+test(
+  'a result refused by the Host goes back as a resend request in the same session, and the corrected result records',
+  { timeout: remainingMs() },
+  async t => {
+    const invalid = { works: [], candidates: [] };
+    const run = await retrospectorInProcess(t, [call('concluir_retro', invalid), call('concluir_retro', validResult)]);
+    assert.deepEqual([run.completion.status, 'concluded' in run.completion && run.completion.concluded], ['completed', true]);
+    assert.deepEqual(run.conclusions, [
+      { result: invalid, withheldSecrets: [] },
+      { result: validResult, withheldSecrets: [] },
+    ]);
+    const [refused, accepted] = run.harness.calls.map(item => item.result);
+    assert.equal(Boolean(refused!.isError), true);
+    assert.match(resultText(refused!), /RETRO_RESULT_WORKS_INVALID/);
+    assert.match(resultText(refused!), /Send ONLY the whole result again, calling `concluir_retro`/);
+    assert.match(resultText(accepted!), /Recorded the result of this Retro\./);
+    assert.equal(run.harness.requests, 2, 'the resend request was one more model request of the same session');
+  },
+);
+
+test('a terminal refusal of the result on Claude Code ends the attempt without recording', { timeout: remainingMs() }, async t => {
+  const run = await retrospectorInProcess(t, [call('concluir_retro', validResult)], {
+    conclude: async () => ({ status: 'refused', errors: [{ code: 'RETRO_RESULT_WORKS_INVALID', message: 'The result must list the works.' }], terminal: true }),
+  });
   assert.deepEqual([run.completion.status, 'concluded' in run.completion && run.completion.concluded], ['completed', true]);
-  assert.deepEqual(run.conclusions, [{ works: [], candidates: [] }]);
-  assert.deepEqual([Boolean(run.harness.calls[0]!.result.isError), /RETRO_RESULT_INVALID/.test(resultText(run.harness.calls[0]!.result))], [false, true]);
+  assert.deepEqual(run.conclusions, [{ result: validResult, withheldSecrets: [] }]);
+  const [refused] = run.harness.calls.map(item => item.result);
+  assert.equal(Boolean(refused!.isError), false);
+  assert.match(resultText(refused!), /RETRO_RESULT_NOT_RECORDED/);
+  assert.equal(run.harness.requests, 1, 'the terminal refusal ended the session: no further model request');
+});
+
+test('a Candidate carrying a known secret is withheld before the Host on Claude Code', { timeout: remainingMs() }, async t => {
+  const secret = 'sk-ant-api03-' + 'harness-double';
+  const candidate = {
+    destination: 'repository',
+    category: 'automated-check',
+    title: 'Um check para o total',
+    text: `O texto repete a credencial ${secret}.`,
+    evidence: [{ work_id: 'w-1', moment: 'Correção c-1' }],
+  };
+  const run = await retrospectorInProcess(t, [call('concluir_retro', { works: validResult.works, candidates: [candidate] })]);
+  assert.deepEqual([run.completion.status, 'concluded' in run.completion && run.completion.concluded], ['completed', true]);
+  assert.deepEqual(run.conclusions, [{ result: { works: validResult.works, candidates: [null] }, withheldSecrets: [0] }]);
 });
 
 test('a response of another model than the profile one ends a Retrospector attempt on Claude Code without a result', { timeout: remainingMs() }, async t => {
