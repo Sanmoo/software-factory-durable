@@ -993,6 +993,7 @@ export async function sweepRetroReports(session: Session, reports: RetroReports,
 /** One Retro as the views show it: its facts and its Candidates without their text, which only the stored report carries. */
 const summaryOf = (retro: RetroRecord): RetroSummaryView => ({
   ...retro,
+  leavesReport: retroHasReport(retro),
   candidates: retro.candidates.map(({ text: _text, ...candidate }): RetroSummaryCandidate => candidate),
 });
 

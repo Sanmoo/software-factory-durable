@@ -362,6 +362,7 @@ test('the result of the Retrospector comes through the completion tool only: a f
     'no state is recorded from a session without a result',
   );
   assert.equal(failed.report ?? null, null, 'a failed Retro has no report');
+  assert.equal(failed.leavesReport, false, 'a failed Retro leaves no report');
 });
 
 test('the index of a Jira Work carries its key, every reason of its Corrections and the signal of a spent budget', async t => {

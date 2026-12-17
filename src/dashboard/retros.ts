@@ -81,19 +81,20 @@ export const retros: Screen = {
 };
 
 /** What the Retro page places; the report has its own block and everything else goes to "Dados completos". */
-const placed = new Set(['retro_id', 'sequence', 'repository', 'state', 'code', 'registeredAt', 'startedAt', 'endedAt', 'report']);
+const placed = new Set(['retro_id', 'sequence', 'repository', 'state', 'code', 'registeredAt', 'startedAt', 'endedAt', 'leavesReport', 'report']);
 
 /**
- * The report as the Operator reads it: only a Retro that handed Works to its Retrospector and completed leaves one, and a report gone from
- * the Installation's store is shown as not available, never as an error.
+ * The report as the Operator reads it: the Retro's view already says whether it leaves a report (the same rule decides whether the Control
+ * stores one), so a null text of a Retro that leaves one shows as not available, never as an error, and a Retro that leaves none shows no
+ * report at all.
  */
 function reportOf(retro: RetroSummaryView): Html {
   if (retro.report !== null && retro.report !== undefined)
     return html`<h2>Relatório da Retro</h2>
       <pre>${retro.report}</pre>`;
-  if (retro.state === 'completed' && retro.works.length > 0)
+  if (retro.leavesReport)
     return html`<h2>Relatório da Retro</h2>
-      <p class="note warn"><b>Relatório não disponível</b>: o arquivo foi removido pela retenção.</p>`;
+      <p class="note warn">Relatório não disponível.</p>`;
   return html``;
 }
 

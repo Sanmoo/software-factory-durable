@@ -59,6 +59,7 @@ const retro = (retro_id: string, sequence: number, extra: Partial<RetroSummaryVi
   endedAt: '2026-12-10T09:05:00.000Z',
   costUsd: null,
   report: null,
+  leavesReport: false,
   ...extra,
 });
 
@@ -152,6 +153,7 @@ const detail = (extra: Partial<RetroSummaryView> = {}, id = '00000000-0000-4000-
   retro: retro(id, 2, {
     works: [work('w-1')],
     report,
+    leavesReport: true,
     ...extra,
   }),
 });
@@ -174,22 +176,36 @@ test('a report with markup in it is shown as text, never interpreted', async () 
 });
 
 test('a Retro completed without investigation, or one that failed, shows the state and the code without a report', async () => {
-  const completed = await render('/retros/00000000-0000-4000-8000-000000000002', detail({ works: [], report: null }));
+  const completed = await render('/retros/00000000-0000-4000-8000-000000000002', detail({ works: [], report: null, leavesReport: false }));
   for (const part of ['completed', 'Concluída', 'Código</dt>']) assert.ok(completed.text.includes(part), part);
   assert.ok(!completed.text.includes('<pre') && !completed.text.includes('Relatório'), 'no report is shown');
   const failed = await render(
     '/retros/00000000-0000-4000-8000-000000000002',
-    detail({ state: 'failed', code: 'RETRO_RESULT_NOT_RECORDED', works: [work('w-1')], report: null, endedAt: '2026-12-10T09:05:00.000Z' }),
+    detail({
+      state: 'failed',
+      code: 'RETRO_RESULT_NOT_RECORDED',
+      works: [work('w-1')],
+      report: null,
+      leavesReport: false,
+      endedAt: '2026-12-10T09:05:00.000Z',
+    }),
   );
   for (const part of ['failed', 'Falhou', 'RETRO_RESULT_NOT_RECORDED']) assert.ok(failed.text.includes(part), part);
   assert.ok(!failed.text.includes('<pre') && !failed.text.includes('Relatório'), 'no report is shown');
 });
 
-test('a report already removed by the retention shows as not available, with no error', async () => {
+test('a report the Retro leaves whose text is gone, as the retention removes it, shows as not available, with no error', async () => {
   const { text } = await render('/retros/00000000-0000-4000-8000-000000000002', detail({ report: null }));
   assert.ok(text.includes('Relatório não disponível'), text);
-  assert.ok(text.includes('removido pela retenção'), text);
+  assert.ok(!text.includes('retenção'), 'the note names no cause the view cannot establish');
   assert.ok(!text.includes('<pre') && !text.includes('class="note bad"'), 'no report and no error');
+});
+
+test('the page follows the report fact of the controller view, not the state and the Works', async () => {
+  const leaves = await render('/retros/00000000-0000-4000-8000-000000000002', detail({ report: null, leavesReport: false }));
+  assert.ok(!leaves.text.includes('Relatório') && !leaves.text.includes('<pre'), 'a Retro the view says leaves no report shows none');
+  const gone = await render('/retros/00000000-0000-4000-8000-000000000002', detail({ report: null, leavesReport: true }));
+  assert.ok(gone.text.includes('Relatório não disponível'), gone.text);
 });
 
 test('a Retro the controller does not have shows its answer and next step, and a refused query its code', async () => {

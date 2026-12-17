@@ -73,8 +73,10 @@ test('a completed Retro with Retrospector leaves a report in the installation da
   workId = w.ids[0]!;
   const registered = await w.firstRetro();
   assert.equal(registered.report ?? null, null, 'an investigating Retro has no report yet');
+  assert.equal(registered.leavesReport, false, 'an investigating Retro leaves no report');
   await w.settled(registered.retro_id, 'completed');
   const retro = await w.reported(registered.retro_id);
+  assert.equal(retro.leavesReport, true, 'the completed Retro with a Retrospector leaves a report');
   assert.deepEqual(
     retro.candidates.map(candidate => [candidate.destination, candidate.title, candidate.publication?.state ?? null]),
     [
@@ -227,8 +229,12 @@ test('the retention removes old reports and preserves the last of each repositor
   w.advance(31 * 86_400_000);
   await w.poll();
   assert.deepEqual(await readdir(reportsDir(w.root)), [`${second.retro_id}.md`], 'the old report is gone and the last one of the repository stays');
-  assert.equal((await w.retro(first.retro_id))?.report ?? null, null, 'the CLI shows no report after the retention removed it');
-  assert.ok((await w.retro(second.retro_id))?.report, 'the CLI still shows the last report');
+  const removed = await w.retro(first.retro_id);
+  assert.equal(removed?.report ?? null, null, 'the CLI shows no report after the retention removed it');
+  assert.equal(removed?.leavesReport, true, 'the Retro still leaves a report after the retention removed its text');
+  const kept = await w.retro(second.retro_id);
+  assert.ok(kept?.report, 'the CLI still shows the last report');
+  assert.equal(kept?.leavesReport, true, 'the last report of the repository is still there');
 
   w.advance(31 * 86_400_000);
   await w.poll();

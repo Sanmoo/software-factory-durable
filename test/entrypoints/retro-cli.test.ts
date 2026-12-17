@@ -125,6 +125,7 @@ const retroKeys = [
   'code',
   'costUsd',
   'endedAt',
+  'leavesReport',
   'passed',
   'publishingHold',
   'registeredAt',
@@ -147,6 +148,7 @@ test('the schedule queues a due Retro, the queue starts it, and the CLI shows it
   const retro = shownRetro((await w.cli('retro', listed.retros[0]!.retro_id)).json as RetroView);
   assert.deepEqual(Object.keys(retro).sort(), retroKeys, 'no session content, no log: the view is a Retro, not a transcript');
   assert.deepEqual([retro.repository, retro.state, retro.code], ['acme/project', 'investigating', null]);
+  assert.equal(retro.leavesReport, false, 'an investigating Retro leaves no report');
   assert.ok(retro.startedAt, 'the start of the Retro is recorded when it leaves the queue');
   assert.deepEqual(
     [retro.candidates, retro.rejectedCandidates, retro.costUsd, retro.endedAt],
@@ -319,6 +321,7 @@ test('without Work difficult the Retro completes without investigation, and the 
   assert.deepEqual([again.state, again.works], ['completed', []]);
   assert.equal(again.passed, 0, 'nothing was left to pass');
   assert.equal(again.report, null, 'a Retro completed without investigation has no report');
+  assert.equal(again.leavesReport, false, 'a Retro completed without investigation leaves no report');
 });
 
 test('a Factory definition without the `retro` block registers nothing, and a Retro that does not exist is told so', async t => {
