@@ -1115,8 +1115,8 @@
     {
       "file": "src/platform/github/index.ts",
       "function": "createGitHubAccess > issueWrite",
-      "complexity": 12,
-      "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 25 em `comment`; a função passou a se chamar `issueWrite` (a mesma escrita serve também as da Triagem) e baixou para 23. Baixou para 19 com a classificação conhecida/desconhecida da escrita em `responses.ts`. Baixou para 12 ao extrair a resposta de falha (`writeFailure`), com o DELETE de rótulo ausente."
+      "complexity": 11,
+      "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 25 em `comment`; a função passou a se chamar `issueWrite` (a mesma escrita serve também as da Triagem) e baixou para 23. Baixou para 19 com a classificação conhecida/desconhecida da escrita em `responses.ts`. Baixou para 12 ao extrair a resposta de falha (`writeFailure`), com o DELETE de rótulo ausente. Baixou para 11 com o `noteRateLimit` compartilhado com a criação de issue da Retro."
     },
     {
       "file": "src/platform/github/index.ts",
