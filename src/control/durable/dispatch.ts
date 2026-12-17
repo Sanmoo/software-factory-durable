@@ -291,21 +291,39 @@ export function createDispatcher(deps: {
     observe(work.work_id, 'refused', tip.reasons);
     return null;
   }
+  /** The own pull request a repair reads, with its configured repository, or why there is none to read. */
+  function repairPullRequestOf(work: WorkRecord) {
+    const configured = deps.access.repositories.find(scope => scope.repository.toLowerCase() === work.repository.repository.toLowerCase());
+    const target = repairChecksTarget(work, configured);
+    if (!target || !configured) return { reasons: [target ? 'REPOSITORY_NOT_CONFIGURED' : 'OWN_PULL_REQUEST_NOT_PUBLISHED'] };
+    return { configured, target };
+  }
+  /** A fresh complete read of the own pull request (the trunk's rules, its own base's tip), or why it was not read. */
+  async function readRepairPullRequest(own: Exclude<ReturnType<typeof repairPullRequestOf>, { reasons: string[] }>) {
+    let observation;
+    try {
+      observation = await deps.access.repository.readPullRequest({
+        repo: own.configured,
+        number: own.target.number,
+        requirementsBase: own.target.requirementsBase,
+      });
+    } catch {
+      return { reasons: ['PULL_REQUEST_QUERY_FAILED'] };
+    }
+    if (observation.kind !== 'observed') return { reasons: [observation.kind === 'unavailable' ? observation.code : 'PULL_REQUEST_NOT_READ'] };
+    return { observation };
+  }
   /**
    * The current tip of the own pull request's base branch (its Base's branch in a stack), read again when a repair resumes after a Question.
    * A failed read, or a pull request no longer on the Work's base, decides nothing.
    */
   async function currentBaseTip(work: WorkRecord): Promise<{ kind: 'read'; tip: string } | { kind: 'unread'; reasons: string[] }> {
-    const configured = deps.access.repositories.find(scope => scope.repository.toLowerCase() === work.repository.repository.toLowerCase());
-    const target = repairChecksTarget(work, configured);
-    if (!target || !configured) return { kind: 'unread', reasons: [target ? 'REPOSITORY_NOT_CONFIGURED' : 'OWN_PULL_REQUEST_NOT_PUBLISHED'] };
-    let observation;
-    try {
-      observation = await deps.access.repository.readPullRequest({ repo: configured, number: target.number, requirementsBase: target.requirementsBase });
-    } catch {
-      return { kind: 'unread', reasons: ['PULL_REQUEST_QUERY_FAILED'] };
-    }
-    if (observation.kind !== 'observed') return { kind: 'unread', reasons: [observation.kind === 'unavailable' ? observation.code : 'PULL_REQUEST_NOT_READ'] };
+    const own = repairPullRequestOf(work);
+    if ('reasons' in own) return { kind: 'unread', reasons: own.reasons };
+    const { target } = own;
+    const read = await readRepairPullRequest(own);
+    if ('reasons' in read) return { kind: 'unread', reasons: read.reasons };
+    const { observation } = read;
     if (observation.pullRequest.baseRef !== target.expect.own.base) return { kind: 'unread', reasons: ['BASE_NOT_WORK_BASE'] };
     if (observation.baseTip.state !== 'complete') return { kind: 'unread', reasons: ['BASE_TIP_NOT_READ'] };
     return { kind: 'read', tip: observation.baseTip.value };
@@ -322,27 +340,18 @@ export function createDispatcher(deps: {
     | { kind: 'repair'; basisExecutionId: string; request: NonNullable<ExecutionView['request']['repair']> }
     | { kind: 'repair-withdrawn' | 'repair-not-revalidated'; reasons: string[] }
   > {
-    const configured = deps.access.repositories.find(scope => scope.repository.toLowerCase() === work.repository.repository.toLowerCase());
-    const target = repairChecksTarget(work, configured);
-    if (!target || !configured) return { kind: 'repair-not-revalidated', reasons: [target ? 'REPOSITORY_NOT_CONFIGURED' : 'OWN_PULL_REQUEST_NOT_PUBLISHED'] };
+    const own = repairPullRequestOf(work);
+    if ('reasons' in own) return { kind: 'repair-not-revalidated', reasons: own.reasons };
+    const { configured, target } = own;
     // Ticket 23: the human feedback is read again too — a review approved/dismissed just before the start withdraws ITS reason (no charge
     // when nothing remains); an unreadable feedback never confirms a review request that is still relevant.
     const feedback = await observeFeedback({ session, repository: deps.access.repository, repo: () => configured }, work);
     if (feedback !== 'observed' && (work.correction?.reasons ?? []).some(item => item.code === 'HUMAN_CHANGES_REQUESTED')) {
       return { kind: 'repair-not-revalidated', reasons: ['PULL_REQUEST_FEEDBACK_NOT_READ'] };
     }
-    let observation;
-    try {
-      observation = await deps.access.repository.readPullRequest({
-        repo: configured,
-        number: target.number,
-        requirementsBase: target.requirementsBase,
-      });
-    } catch {
-      return { kind: 'repair-not-revalidated', reasons: ['PULL_REQUEST_QUERY_FAILED'] };
-    }
-    if (observation.kind !== 'observed')
-      return { kind: 'repair-not-revalidated', reasons: [observation.kind === 'unavailable' ? observation.code : 'PULL_REQUEST_NOT_READ'] };
+    const read = await readRepairPullRequest(own);
+    if ('reasons' in read) return { kind: 'repair-not-revalidated', reasons: read.reasons };
+    const { observation } = read;
     const evaluation = evaluateChecks({ at: new Date().toISOString(), expect: target.expect, observation });
     if ((await recordChecks(session, work.work_id, target, evaluation)) === 'stale') return { kind: 'repair-not-revalidated', reasons: ['STALE'] };
     // An uncertain/ineligible fresh read decides nothing (never admits on stale reasons, never withdraws).
@@ -630,7 +639,8 @@ export function createDispatcher(deps: {
       };
       // Ticket 21: a reconciliation Execution that asked keeps its reconciliation request (the same authorization, the same preservation check).
       if (previous.request.reconciliation) reconciliation = structuredClone(previous.request.reconciliation);
-      // Ticket 22: a repair Execution that asked keeps its repair request (same correction, same reasons, same charge).
+      // Ticket 22: a repair Execution that asked keeps its repair request (same correction, same reasons, same charge), on the base tip
+      // read again for a conflict or strict update.
       const resumed = await resumedRepair(work, previous.request.repair);
       if (resumed === null) return true;
       repair = resumed;
