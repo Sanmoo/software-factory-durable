@@ -450,6 +450,23 @@ test('AC6: a changed base of the linked own PR blocks until restored; the mere a
     { kind: 'discover', trigger: 'reconciliation', attempted: false },
     'a changed base is re-read every cycle',
   );
+  // Someone else pushed to the branch after the publication (a rebase and a force push included): read outside any attempt.
+  const linked = publication({ state: 'published', pullRequest: { number: 4 } as never });
+  const at = (number: number, headSha: string | null) => ({ latest: { pullRequest: { number, headSha } } });
+  const step = (facts: Partial<Parameters<typeof publicationStep>[0]>) =>
+    publicationStep({ result: 'open', execution: ended, previousExecutions: [], publication: linked, ...facts });
+  assert.deepEqual(step({ checks: at(4, human) }), { kind: 'discover', trigger: 'verified', attempted: false });
+  assert.deepEqual(step({ checks: at(4, factory) }), { kind: 'none' }, 'the head the Factory linked');
+  assert.deepEqual(step({ checks: at(5, human) }), { kind: 'none' }, 'another pull request');
+  assert.deepEqual(step({ checks: at(4, null) }), { kind: 'none' }, 'no head read');
+  assert.deepEqual(step({ checks: null }), { kind: 'none' });
+  assert.deepEqual(step({ checks: at(4, human), publication: { ...linked, pullRequest: null } }), { kind: 'none' }, 'nothing linked yet');
+  assert.deepEqual(step({ checks: at(4, human), publication: { ...linked, linkedHeads: undefined as never } }), { kind: 'discover', trigger: 'verified', attempted: false });
+  assert.deepEqual(
+    step({ checks: at(4, human), publication: { ...linked, state: 'diverged' } }),
+    { kind: 'none' },
+    'a change already read waits for its reconciliation',
+  );
 });
 
 const linkable = (extra: Partial<Extract<DiscoveryObservation, { kind: 'observed' }>>) =>
@@ -735,6 +752,44 @@ test("preservation reads a push by the pinned App (id and login, any case) as re
   assert.deepEqual(by({ login: app.login, id: 77 }), { kind: 'preserved' });
   assert.deepEqual(by({ login: 'operator-one', id: app.id }), { kind: 'preserved' });
   assert.deepEqual(by(null), { kind: 'preserved' });
+});
+
+test("a commit someone else pushed and then replaced on the branch (a rebase and a force push) is that person's rewrite, never a lost commit", () => {
+  const developer = { login: 'operator-one', id: 77 };
+  const rebased = '5'.repeat(40);
+  const check = (entries: ReturnType<typeof entry>[], ancestors: Record<string, DivergenceComparison> = {}) =>
+    preservationCheck(local, known({ required: [{ tip: human }] }), linkable({ activity: { state: 'complete', truncated: false, entries }, ancestry: ancestors }), app, () => false);
+  // Newest first: the developer pushed `human`, then replaced it by a rebase onto the base; the own head sits on the rebased tip.
+  const rewritten = [entry(human, rebased, developer), entry(factory, human, developer)];
+  assert.deepEqual(check(rewritten, { [rebased]: ancestry(rebased, 'ahead') }), { kind: 'preserved' }, 'the old SHA left the branch by that push');
+  assert.deepEqual(
+    check(rewritten, { [rebased]: ancestry(rebased, 'diverged') }),
+    { kind: 'lost', tip: rebased, reason: 'NOT_AN_ANCESTOR:diverged', comparison: ancestry(rebased, 'diverged') },
+    'the rewritten tip is the one the own head must keep',
+  );
+  assert.equal(
+    check([entry(human, local, app), entry(factory, human, developer)], { [human]: ancestry(human, 'diverged') }).kind,
+    'lost',
+    'a tip the Factory App replaced is still required',
+  );
+  assert.equal(
+    check([entry(rebased, human, developer), ...rewritten], { [human]: ancestry(human, 'diverged'), [rebased]: ancestry(rebased, 'ahead') }).kind,
+    'lost',
+    'a tip pushed back after its rewrite is required again',
+  );
+  // The Factory incorporated `human` (its own push over it, then the head it linked), and the developer rebased that head onto the base.
+  const reconciled = '3'.repeat(40);
+  const overLinked = [entry(reconciled, rebased, developer), entry(human, reconciled, app), entry(factory, human, developer)];
+  const after = (heads: string[]) =>
+    preservationCheck(
+      local,
+      known({ heads, required: [{ tip: human }] }),
+      linkable({ activity: { state: 'complete', truncated: false, entries: overLinked }, ancestry: { [human]: ancestry(human, 'diverged'), [rebased]: ancestry(rebased, 'ahead') } }),
+      app,
+      () => false,
+    ).kind;
+  assert.equal(after([factory, reconciled]), 'preserved', 'a push over a head the Factory linked rewrites every commit that head held');
+  assert.equal(after([factory]), 'lost', 'a push over a tip the Factory never linked rewrites only that tip');
 });
 
 test('only the linked PR whose sole difference is its base changed base; any other PR there is unknown', () => {

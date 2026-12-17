@@ -1,5 +1,5 @@
 import { factoryDirectoryPath, factoryDockerfilePath } from '../../contracts/index.js';
-import type { BaseAbsence, Impediment, ImpedimentOwner, StackStop, WorkView } from '../types.js';
+import type { BaseAbsence, ChecksEvaluation, Impediment, ImpedimentOwner, PublicationView, StackStop, WorkView } from '../types.js';
 import { fenced } from './continuation.js';
 import { factoryDirectoryGuidance } from './environment.js';
 import { newCycleRefusalSteps } from './new-cycle.js';
@@ -7,6 +7,8 @@ import { reevaluableReasons, unfetchableCommits } from './publication.js';
 import { ticketWithdrawnRequest } from './cycles.js';
 import { cessationUnconfirmedAct } from './recovery.js';
 import { pileNotMoved } from './stack-stops.js';
+import { leftToHuman } from './repair.js';
+import { humanTips } from './preservation-gate.js';
 
 // Pure rules of the Notice on a Ticket (a GitHub issue or a Jira Card): which Impediments of a Work wait for a native act of the developer or
 // for the operator, the identity that keeps one Notice per Impediment, and its text. No I/O, clock or storage.
@@ -20,14 +22,17 @@ export type NoticeFacts = Pick<WorkView, 'result' | 'repository' | 'impediments'
   baseAbsent?: BaseAbsence | null | undefined;
   stack?: Pick<NonNullable<WorkView['stack']>, 'base' | 'ticket' | 'basePullRequest' | 'trunkConflict'> | null | undefined;
   publication?:
-    | {
+    | ({
         state?: string | undefined;
         reasons?: readonly string[] | undefined;
         marker?: string | undefined;
         baseChange?: { from: string; to: string; pullRequest: number; fromAbsent?: true | undefined } | null | undefined;
-      }
+        branch?: string | undefined;
+      } & Partial<Pick<PublicationView, 'divergences' | 'reconciliation'>>)
     | null
     | undefined;
+  /** The latest evaluation of the own pull request: a conflict only the developer's rebase resolves is told from it. */
+  checks?: { latest: Pick<ChecksEvaluation, 'conflict' | 'acceptedMergeMethods' | 'pullRequest'> } | null | undefined;
   /** Where the failure behind a blocked recovery is: a refused start, the blocking failure returned, or the failure that held the Execution. */
   execution: {
     blockedStart?: { code: string } | undefined;
@@ -350,7 +355,36 @@ export function noticesDue(work: NoticeFacts): DueNotice[] {
       work,
       work.impediments.filter(item => item.code === 'PULL_REQUEST_CLOSED_UNMERGED'),
     );
-  return [...dueOf(work, work.impediments), ...trunkConflictNotice(work)];
+  return [...dueOf(work, work.impediments), ...trunkConflictNotice(work), ...rebaseRequiredNotice(work)];
+}
+
+/**
+ * The Notice of a pull request that conflicts with its base in a repository that accepts only rebase, while its branch holds a commit someone
+ * else pushed: the Factory never rewrites that commit, so no Repair opens and the developer rebases the branch. Not an Impediment; told
+ * once per head of the pull request, on it.
+ */
+function rebaseRequiredNotice(work: NoticeFacts): DueNotice[] {
+  const checks = work.checks?.latest;
+  if (!checks || !leftToHuman(checks, work.publication)) return [];
+  const code = 'HUMAN_COMMIT_REBASE_REQUIRED';
+  const key = `${code}:${checks.pullRequest.headSha ?? 'unknown'}`;
+  if (work.told.includes(key)) return [];
+  const base = quoted(checks.pullRequest.baseRef ?? work.repository.base);
+  const branch = work.publication?.branch;
+  const commits = humanTips(work.publication).map(quoted).join(', ');
+  const body = [
+    '**Software Factory notice**',
+    '',
+    `This pull request conflicts with its base ${base}, and its branch holds a commit someone else pushed (${commits}). The repository ` +
+      'accepts only rebase merges, and the Software Factory never rewrites a commit someone else pushed: it does not repair this conflict, ' +
+      'and the Work waits.',
+    '',
+    'Who resolves it: you, on GitHub.',
+    '',
+    `Rebase ${branch ? `the branch ${quoted(branch)}` : 'the branch of this pull request'} onto ${base} and force-push it. ${reread}, ` +
+      'incorporates the rebased branch and continues the Work.',
+  ].join('\n');
+  return [{ key, code, owner: 'developer', body, onPullRequest: true }];
 }
 
 /**
