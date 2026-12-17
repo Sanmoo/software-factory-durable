@@ -115,7 +115,7 @@ import { ownMergeTarget, readOwnMergeOf } from './own-merge.js';
 import type { Session } from './store.js';
 import { recordBuilderNotes } from './builder-notes.js';
 import { createReviewRound } from './review-round.js';
-import { updateTarget } from '../rules/repair.js';
+import { reviewBase } from '../rules/repair.js';
 import { deliveredBaseOf, deliveredBaseUnreadOf, trunkMove, type TrunkMove } from '../rules/base-merge.js';
 import { createActivationPlan, observedSessionPolicies, visualEvidenceOf } from './activation-plan.js';
 import { codeOf } from '../rules/effect-failures.js';
@@ -2558,15 +2558,20 @@ function conductorOf(deps: ConductorDependencies) {
     let policies: ReturnType<typeof policiesOf> | undefined;
     const builderPolicies = () => (policies ??= policiesOf());
     // Publish-only (review HIGH 1): no handoff for a publication activation; its Builder can never open a review round.
-    // A repair that updates the branch onto the current base is reviewed against THAT base tip (never the stale prepared base).
+    // The review capture is diffed against the base a repair updates onto, else the base the Work's content was last reviewed on: never
+    // the stale prepared base after a repair took the branch onto a newer one.
     const preserve = preservedTip(execution.request);
     const handoffPolicy = (first: number, findings: typeof delivered) =>
       ports.reviews && !execution.request.publication
         ? {
             handoff: {
-              baseCommit:
-                (execution.request.repair && updateTarget(execution.request.repair.reasons, execution.request.repair.baseTip)?.tip) ||
-                state.prepared!.checkout.baseCommit,
+              baseCommit: reviewBase({
+                repair: execution.request.repair ?? null,
+                move: state.prepared!.move,
+                restarted: state.prepared!.continuity.outcome === 'restarted',
+                prepared: state.prepared!.checkout.baseCommit,
+                executions: earlier,
+              }),
               branch: execution.request.branch,
               ...(ports.reviews.rounds ? { rounds: { first, max: ports.reviews.rounds.max, ...(findings.length ? { delivered: findings } : {}) } } : {}),
               // Every capture of a reconciliation Execution checks that the authorized remote tip is still an ancestor of HEAD;

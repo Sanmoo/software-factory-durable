@@ -13,6 +13,7 @@ import {
   repairSection,
   repairTriggers,
   repeatedImpediment,
+  reviewBase,
   unpublishedRepairClosure,
   unpublishedRepairImpediment,
   updateStrategy,
@@ -1076,4 +1077,97 @@ test('a repair records the latest commit someone else pushed as its human tip, a
   });
   assert.deepEqual(repairHumanTip({ divergences: [] } as unknown as PublicationView), {});
   assert.deepEqual(repairHumanTip(null), {});
+});
+
+test('the review base of an Execution is the tip a repair updates onto, else the base the Work last reviewed its content on, else the one it was prepared on', () => {
+  const base = 'c'.repeat(40);
+  const merge = '7'.repeat(40);
+  const later = '6'.repeat(40);
+  const round = (versionsBase: string | null, status: 'captured' | 'failure' = 'captured') => ({
+    handoff: { status, summary: status === 'captured' ? { base: versionsBase ?? '' } : null },
+    versions: { base: versionsBase },
+  });
+  const execution = (baseCommit: string | null, rounds: ReturnType<typeof round>[] = [], restarted = false) => ({
+    request: { baseCommit },
+    ...(restarted ? { bootNotice: { origin: 'restarted' as const } } : {}),
+    review: { rounds },
+  });
+  const conflict = [reason('MERGE_CONFLICT', 'main', head, newer)];
+  const human = [reason('HUMAN_CHANGES_REQUESTED', 'f1', head, null)];
+
+  assert.equal(reviewBase({ prepared: base, executions: [] }), base, 'no round yet: the base the Execution was prepared on');
+  assert.equal(reviewBase({ prepared: base, executions: [execution(tip, [round(tip)])] }), tip, 'the base the last captured round reviewed');
+  assert.equal(
+    reviewBase({ prepared: base, executions: [execution(tip, [round(newer), round(base, 'failure')])] }),
+    newer,
+    'a round that was never captured is no review base',
+  );
+  assert.equal(reviewBase({ prepared: base, executions: [execution(tip, [round(tip, 'failure')])] }), base, 'a failed capture falls back');
+  assert.equal(
+    reviewBase({ repair: { reasons: conflict, baseTip: newer }, prepared: base, executions: [execution(tip, [round(tip)])] }),
+    newer,
+    'an update repair goes onto its tip',
+  );
+  assert.equal(
+    reviewBase({ repair: { reasons: human, baseTip: null }, prepared: base, executions: [execution(tip, [round(tip)])] }),
+    tip,
+    'a repair with no update reviews against the last review base',
+  );
+  assert.equal(
+    reviewBase({ repair: { reasons: human, baseTip: later }, prepared: base, executions: [execution(tip, [round(tip)])] }),
+    tip,
+    'a base tip recorded without an update reason updates nothing',
+  );
+  {
+    const older = 'e'.repeat(40);
+    const restart = 'f'.repeat(40);
+    assert.equal(
+      reviewBase({ prepared: restart, restarted: true, executions: [execution(older, [round(older)]), execution(tip, [round(tip)])] }),
+      restart,
+      'a restart from the base inherits no round from before it',
+    );
+    assert.equal(
+      reviewBase({ prepared: restart, executions: [execution(older, [round(older)]), execution(restart, [], true)] }),
+      restart,
+      'the Executions after a restart count no round from before it',
+    );
+    assert.equal(
+      reviewBase({ prepared: restart, executions: [execution(restart, [], true), execution(restart, [round(newer)])] }),
+      newer,
+      'a round of the restarted Work counts',
+    );
+  }
+  {
+    const stacked = 'a'.repeat(40);
+    assert.equal(
+      reviewBase({ move: { onto: merge }, prepared: merge, executions: [execution(stacked, [round(stacked)])] }),
+      merge,
+      "a move onto the trunk is reviewed against the Base's merge commit, not the Base's branch the content was reviewed on",
+    );
+    assert.equal(
+      reviewBase({ move: { onto: merge }, prepared: merge, executions: [execution(stacked, [round(stacked)]), execution(merge, [])] }),
+      merge,
+      'the merge commit still decides while the moved Work has no captured round',
+    );
+    assert.equal(
+      reviewBase({
+        move: { onto: merge },
+        prepared: merge,
+        executions: [execution(stacked, [round(stacked)]), execution(merge, [round(merge)]), execution(merge, [round(later)])],
+      }),
+      later,
+      'a round captured after the move, onto a newer tip, is the last review base',
+    );
+  }
+  const merged = [{ ...reason('BASE_MERGED', 'main', head, merge), upstream: '8'.repeat(40) }];
+  assert.equal(
+    reviewBase({
+      repair: { reasons: merged, baseTip: later },
+      move: { onto: merge },
+      prepared: merge,
+      executions: [execution('a'.repeat(40), [round(later)])],
+    }),
+    merge,
+    'a repair onto the trunk goes onto exactly the merge commit it pins',
+  );
 });

@@ -5,15 +5,15 @@ import type { PullRequestObservation } from '../../src/code-repository/index.js'
 import type { ExecutionView, PublicationView, VerificationView } from '../../src/control/types.js';
 import type { ReadinessFacts } from '../../src/control/rules/readiness.js';
 
-export const summary = (round: number, head: string, branch: string, committed: boolean): ProposalHandoff => ({
+export const summary = (round: number, head: string, branch: string, committed: boolean, base = 'a'.repeat(40)): ProposalHandoff => ({
   version: 1,
   round,
   index: `/artifacts/review/r${round}/index.json`,
   indexSha256: `${round}${head}`.slice(0, 64).padEnd(64, '0'),
   head,
   branch,
-  base: 'a'.repeat(40),
-  mergeBase: 'a'.repeat(40),
+  base,
+  mergeBase: base,
   counts: { entries: 1, committed: 1, staged: 0, unstaged: 0, untracked: 0, removed: 0 },
   patches: {
     committed: { path: `/artifacts/review/r${round}/committed.patch`, bytes: 4, sha256: 'c'.repeat(64) },
