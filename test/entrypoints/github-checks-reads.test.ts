@@ -318,3 +318,33 @@ test('spec §9.2 step 6: requirements are read at the start and again at the end
   );
   assert.deepEqual(observed.final.baseTip, { state: 'complete', value: tip });
 });
+
+test("a stacked pull request reads the trunk's rules and its Base branch's tip, compared with its head", async t => {
+  const baseBranch = 'factory/960-34c88f9e',
+    baseTip = '9'.repeat(40);
+  const world = checksWorld({
+    details: { 7: { head_sha: head, base_ref: baseBranch, mergeable: false, mergeable_state: 'dirty', merge_commit_sha: null } },
+    compare: { [`${baseTip}...${head}`]: { status: 'diverged', ahead_by: 2, behind_by: 3 } },
+  });
+  world.branches = { ...world.branches, [baseBranch]: { sha: baseTip, protected: false } };
+  const composed = await compose(t, { checks: world });
+  const observed = await composed.repository.readPullRequest({ repo: worldScope, number: 7, requirementsBase: 'main' });
+  assert.ok(observed.kind === 'observed');
+  assert.equal(observed.pullRequest.baseRef, baseBranch);
+  assert.deepEqual(
+    [observed.baseTip, observed.final.baseTip],
+    [
+      { state: 'complete', value: baseTip },
+      { state: 'complete', value: baseTip },
+    ],
+    "the Base branch's tip, not the trunk's",
+  );
+  assert.deepEqual(observed.comparison, { state: 'complete', value: { status: 'diverged', aheadBy: 2, behindBy: 3 } }, 'compared with the Base tip');
+  assert.equal(observed.classic.state === 'complete' && observed.classic.value.kind, 'required', "the trunk's classic protection");
+  assert.equal(observed.rules.state === 'complete' && observed.rules.value.length, 3, "the trunk's rules");
+  const endpoints = (await composed.trace()).map(entry => entry.endpoint);
+  assert.ok(
+    !endpoints.some(endpoint => endpoint.includes(`rules/branches/${baseBranch}`) || endpoint.includes(`${baseBranch}/protection`)),
+    'no rule of the Base branch is read',
+  );
+});

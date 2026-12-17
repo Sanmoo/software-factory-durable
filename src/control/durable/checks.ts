@@ -11,7 +11,10 @@ import type { Session } from './store.js';
 // existing owner loop: safe reads outside any commit, one commit per explanation, never a Slot, a queue entry, an impediment, a repair or a
 // readiness decision. Nothing new: no broker, scheduler or registry.
 
-/** `requirementsBase`: the trunk, whose rules GitHub applies to the pull request, also when it targets its Base's branch in a stack. */
+/**
+ * `requirementsBase`: the trunk, whose rules GitHub applies to the pull request, also when it targets its Base's branch in a stack. Only the
+ * rules: the base tip read with them stays the pull request's own base's (its Base's branch in a stack), the one a Repair goes onto.
+ */
 export type ChecksTarget = { number: number; nodeId: string; expect: ChecksExpectation; requirementsBase: string };
 
 /** The Operator's `requireBaseProtection: false` waives the base rules as a source of required checks; absent or true, they are required. */
