@@ -5,7 +5,8 @@ import { availableParallelism, homedir, loadavg, tmpdir } from 'node:os';
 import { delimiter, dirname, isAbsolute, join, relative } from 'node:path';
 import ts from 'typescript';
 import { cruiseUnreadable, impureUnits, readCruise } from './architecture.ts';
-import { changedSet, gitIn } from './changes.ts';
+import { changedSet, comparisonBase, gitIn } from './changes.ts';
+import { checkCommitMessages, describeFinding } from './commit-messages.ts';
 import { avoidedTerms, findAvoided } from './avoided-terms.ts';
 import { parseFileCostTolerance } from './cost-sentinel.ts';
 import { directivesOf, matchSuppressions, parseTolerance as parseLintTolerance } from './lint-suppressions.ts';
@@ -848,6 +849,28 @@ export async function scanSuppressions(root: string, cached = false): Promise<{ 
     cached ? { name: 'lint-suppressions', module: 'lint-suppressions.ts', decides: [] } : undefined,
   );
   return matchSuppressions(directives, entries);
+}
+
+/**
+ * The Commit messages quality gate over the commits of merge-base(base, HEAD)..HEAD, whatever files they change; `base` is the
+ * policy's, resolved as validation by change resolves it. A base that cannot be established is a finding, never 0 commits.
+ */
+export async function scanCommitMessages(root: string, base: string, env: NodeJS.ProcessEnv): Promise<StepResult> {
+  const started = Date.now();
+  const result = checkCommitMessages(root, comparisonBase(base, env));
+  const findings =
+    'failure' in result
+      ? [{ rule: 'commit-message:base', location: result.failure }]
+      : result.findings.map(finding => ({ rule: `commit-message:${finding.rule}`, location: describeFinding(finding) }));
+  const summary = 'failure' in result ? 'commit messages not read' : `commit messages: ${result.commits} commits since the merge base with ${result.base}`;
+  return {
+    name: 'commit-messages',
+    ms: Date.now() - started,
+    ok: !findings.length,
+    check: 'commit-messages',
+    findings,
+    output: [summary, ...findings.map(f => `${f.rule}: ${f.location}`)].join('\n'),
+  };
 }
 
 /** The tracked and untracked files under test/ against scripts/test-runner/test-naming-tolerated.json. */

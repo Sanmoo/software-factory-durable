@@ -23,7 +23,7 @@ export function gitIn(root: string): Git {
 const names = (output: string) => output.split('\0').filter(Boolean);
 
 /** The comparison base of a change: `VALIDATION_BASE`, else `origin/$FACTORY_BASE` when the Execution delivers it, else the policy's base. */
-function comparisonBase(base: string, env: NodeJS.ProcessEnv): string {
+export function comparisonBase(base: string, env: NodeJS.ProcessEnv): string {
   return env.VALIDATION_BASE || (env.FACTORY_BASE ? `origin/${env.FACTORY_BASE}` : base);
 }
 /** `lists`: the test lists whose text at the base a changed-entries scope compares (comparedLists); one it cannot read there widens. */
