@@ -9,7 +9,9 @@ import {
   checkpointUnkept,
   gateCorrectionPush,
   gateRefusalLimit,
+  publicationPreservationLines,
   unpublishedRefusal,
+  type PublicationPreservation,
   type GateDecision,
   type GateLease,
   type GateRefusal,
@@ -195,7 +197,8 @@ const checkpointPublished = (observation: Observed, origin: OriginObservation | 
 
 /**
  * What the Builder Host allows in a correction activation (`pushPolicy`): HEAD to the Work branch, leased on the tip Control read; over a
- * human tip, also the ancestor the push checks first. `head` is the HEAD the refusal saw.
+ * human tip, also the ancestor the push checks first. `head` is the HEAD the refusal saw. In a Publication Execution the activation gets
+ * the Publication push instead (`builder-activation.ts`), the one its instruction names.
  */
 const correctionPushPolicy = (input: { branch: string; head: string; remote: string; lease: GateLease | null }) => ({
   branch: input.branch,
@@ -233,7 +236,8 @@ const occasionText: Record<PreservationOccasion, string> = {
 /**
  * The refusal returned to the Builder, in the same return of control, for correction. It names the reason, the ONE push the Builder
  * Host allows in this activation, and says that publishing work in progress needs no pull request and never authorizes versioning
- * secrets or improper data.
+ * secrets or improper data. In a Publication Execution (`publication`) nothing is committed: it asks for the verified head on origin,
+ * with the Publication push.
  */
 function gateCorrectionPrompt(input: {
   occasion: PreservationOccasion;
@@ -244,6 +248,7 @@ function gateCorrectionPrompt(input: {
   push: string;
   /** The origin tip the push is leased on, when Control read one. */ lease?: GateLease | null;
   pullRequest: boolean;
+  publication?: PublicationPreservation | null;
 }): string {
   return [
     `Factory preservation gate: ${occasionText[input.occasion]}. This environment keeps NO disk: whatever is not on the Work branch ${input.branch} on origin is lost.`,
@@ -253,15 +258,20 @@ function gateCorrectionPrompt(input: {
     ...(input.refusal.code === 'BRANCH_MISMATCH'
       ? [`- Put the checkout on the Work branch '${input.branch}' (for example: git -C /workspace/checkout checkout ${input.branch}).`]
       : []),
-    '- Commit what belongs to the work as work in progress (a WIP commit is fine), delete or ignore what is disposable, and apply or drop every stash.',
-    `- Then publish with exactly this command, ALONE as its own bash call (any other push is refused): ${input.push}`,
-    ...leaseLines(input),
-    input.pullRequest ? '- Do not open, close or edit pull requests here.' : '- No pull request is needed to publish work in progress; do not open one here.',
-    'This procedure does not authorize committing secrets, credentials or data that must not be versioned. If the work cannot be published safely, do not commit it: ' +
-      'report the impediment instead of forcing the commit (say what blocks it as your final message) and end your turn.',
+    ...(input.publication ? publicationPreservationLines(input.publication) : wipCorrectionLines(input)),
     'Do not continue the implementation, do not ask questions and do not hand off for review in this activation.',
   ].join('\n');
 }
+
+/** The steps of a correction of the work in progress: commit it, then the one push of the Work branch, leased as the gate read it. */
+const wipCorrectionLines = (input: { branch: string; remote: string; push: string; lease?: GateLease | null; pullRequest: boolean }) => [
+  '- Commit what belongs to the work as work in progress (a WIP commit is fine), delete or ignore what is disposable, and apply or drop every stash.',
+  `- Then publish with exactly this command, ALONE as its own bash call (any other push is refused): ${input.push}`,
+  ...leaseLines(input),
+  input.pullRequest ? '- Do not open, close or edit pull requests here.' : '- No pull request is needed to publish work in progress; do not open one here.',
+  'This procedure does not authorize committing secrets, credentials or data that must not be versioned. If the work cannot be published safely, do not commit it: ' +
+    'report the impediment instead of forcing the commit (say what blocks it as your final message) and end your turn.',
+];
 
 /** The commits the gate confirmed on `origin` for a Work: the Factory's own history on the Work branch. */
 export const preservedHeads = (work: { preservation?: PreservationView | undefined }): string[] => [...(work.preservation?.heads ?? [])];
@@ -343,7 +353,20 @@ const checkEvent = (decision: GateDecision): [string, string[]] =>
  * The preservation gate of one Execution, on its Work branch `branch`; `base` is the branch it started over and `remote` the token of the
  * correction push.
  */
-export function preservationGate<Grant>({ branch, base, remote, effects }: { branch: string; base: string; remote: string; effects: GateEffects<Grant> }) {
+export function preservationGate<Grant>({
+  branch,
+  base,
+  remote,
+  publication = null,
+  effects,
+}: {
+  branch: string;
+  base: string;
+  remote: string;
+  /** In a Publication Execution, the Publication a correction asks for instead of the work in progress. */
+  publication?: PublicationPreservation | null;
+  effects: GateEffects<Grant>;
+}) {
   /**
    * ONE check. The guest's state is observed first; when it claims a clean, published workspace or its HEAD is unpublished, Control
    * confirms the Work branch tip with its OWN read of `origin`, which over a human lease also compares the human tip with the branch tip.
@@ -395,7 +418,17 @@ export function preservationGate<Grant>({ branch, base, remote, effects }: { bra
     }
     const push = gateCorrectionPush(branch, remote, lease);
     const pullRequest = await effects.pullRequest();
-    const prompt = gateCorrectionPrompt({ occasion: input.occasion, refusal: input.refusal, attempt: input.attempt, branch, remote, push, lease, pullRequest });
+    const prompt = gateCorrectionPrompt({
+      occasion: input.occasion,
+      refusal: input.refusal,
+      attempt: input.attempt,
+      branch,
+      remote,
+      push,
+      lease,
+      pullRequest,
+      publication,
+    });
     if ((await effects.recordCorrection({ invocationId })) === 'stale') return false;
     const pushPolicy = correctionPushPolicy({ branch, head: input.head, remote, lease });
     const corrected = await effects.correct({ invocationId, prompt, pushPolicy, session: returned.session, grant });

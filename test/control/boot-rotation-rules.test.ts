@@ -197,6 +197,42 @@ test('the swap notice is exactly this text', () => {
     );
 });
 
+test('the swap notice of a Publication Execution asks for the verified head with the Publication push and its lease, never a commit', () => {
+  const publication = { head: b, expected: c, command: 'PUBLICATION PUSH' };
+  const prompt = (interrupted: boolean) =>
+    swapNoticePrompt({ branch: 'factory/3-note', push: 'WIP PUSH', secondsLeft: 12.9, interrupted, pullRequest: false, publication });
+  assert.equal(
+    prompt(false),
+    [
+      'Factory notice (planned boot swap): this environment reached its rotation margin and will be REPLACED by a new one. You continue afterwards, in this same session, ' +
+        'in the new environment. This environment keeps NO disk: whatever is not on the Work branch factory/3-note on origin when it ends is lost.',
+      'You have about 12 seconds. Put the verified commit on origin NOW, in /workspace/checkout, and end your turn; the Factory checks by itself. ' +
+        'It accepts only: no uncommitted change, no untracked file that is not ignored, no stash, and HEAD equal to the tip of the Work branch on origin.',
+      `- This Execution only publishes the verified commit ${b}: do not commit, amend, rebase or reset anything, and keep HEAD at ${b}. ` +
+        'Restore every modified file, remove every untracked file that is not ignored and drop every stash.',
+      `- If the Work branch on origin is not at ${b} yet, publish it with exactly this command, ALONE as its own bash call (any other push is refused): PUBLICATION PUSH`,
+      `- That push replaces the Work branch only while origin is still at ${c}, the tip the Factory recorded for this publication. ` +
+        'If it is rejected, never fetch to retry with another lease: end your turn; the Factory decides.',
+      '- Do not open, close or edit pull requests here.',
+      '- If nothing is pending and HEAD is already the tip on origin, just end your turn.',
+      'Do not continue the implementation, do not start long commands, do not ask questions and do not hand off for review in this activation. ' +
+        'Ignored files, installed packages, caches and Docker data will not exist in the new environment.',
+    ].join('\n'),
+  );
+  assert.match(prompt(true), /Inspect the state before publishing; do not repeat it here\./);
+  assert.match(
+    swapNoticePrompt({
+      branch: 'factory/3-note',
+      push: 'WIP PUSH',
+      secondsLeft: 12,
+      interrupted: false,
+      pullRequest: false,
+      publication: { ...publication, expected: null },
+    }),
+    /replaces the Work branch only while the Work branch does not exist on origin,/,
+  );
+});
+
 test('the continuation after a swap is exactly this text, and names an interrupted call', () => {
   const base = [
     'continue',

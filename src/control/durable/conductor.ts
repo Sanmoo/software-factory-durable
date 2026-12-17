@@ -87,7 +87,14 @@ import { bootRotation, bootSchedule, continuedBy, deferredRoundPrompt, type Swap
 import { inheritedFindings as findingsOf, inheritedRounds as roundsInherited } from '../rules/review.js';
 import { recordLossFrom } from './loss.js';
 import { readOriginOf } from './origin-read.js';
-import { channelWorkspaceNote, gateLossReason, gateRefusedCode, unpublishedLossReason, type GateRefusal } from '../rules/preservation.js';
+import {
+  channelWorkspaceNote,
+  gateLossReason,
+  gateRefusedCode,
+  unpublishedLossReason,
+  type GateRefusal,
+  type PublicationPreservation,
+} from '../rules/preservation.js';
 import { humanTips, preservationGate, preservedHeads, type GateCorrected, type GateCorrection, type GateOriginRead } from '../rules/preservation-gate.js';
 import { credentialLifecycle as credentialRules } from '../rules/credential-lifecycle.js';
 import { followRewrittenHistory, settleBranchAbsent } from './origin-divergence.js';
@@ -122,6 +129,7 @@ import { codeOf } from '../rules/effect-failures.js';
 import {
   builderActivationPolicies,
   publicationPush,
+  publicationPushCommand,
   wipPush,
   type BuilderActivation,
   type BuilderActivationPolicies,
@@ -1874,6 +1882,13 @@ function conductorOf(deps: ConductorDependencies) {
     };
     // v2 ticket 13 (V2-05 item 3, V2-19): this Execution starts the SUBSTITUTE session of a loss: the gate precedes the end of its activation.
     const substitute = Boolean(execution.interruption && (work.losses ?? []).some(loss => loss.executionId === execution.interruption!.previousExecutionId));
+    /** In a Publication Execution, the Publication its swap notice and its Preservation gate corrections ask for: the push `pushOf` gives them. */
+    const publicationPreservation = (): PublicationPreservation | null => {
+      const { publication } = execution.request;
+      if (!publication) return null;
+      const push = publicationPush(publication, { remote: publicationRemote(work.repository.repository), visualEvidenceWork: null });
+      return { head: push.head, expected: push.expected, command: publicationPushCommand(push) };
+    };
     /**
      * The preservation gate of this Execution (`preservation-gate.ts`), over the guest's workspace as the sandbox's fixed program observes
      * it and Control's own reads of `origin`. Its waits are this Execution's: an interruption ends them.
@@ -1882,6 +1897,7 @@ function conductorOf(deps: ConductorDependencies) {
       branch: execution.request.branch,
       base: execution.request.base,
       remote: publicationRemote(work.repository.repository),
+      publication: publicationPreservation(),
       effects: {
         observe: () =>
           observePreservation(deps.ports, deps.access.repositories, work, {
@@ -2342,6 +2358,7 @@ function conductorOf(deps: ConductorDependencies) {
       executionId,
       branch: execution.request.branch,
       remote: publicationRemote(work.repository.repository),
+      publication: publicationPreservation(),
       checkoutPath: guestCheckoutPath,
       scope: activitySignal,
       effects: {
@@ -2594,6 +2611,9 @@ function conductorOf(deps: ConductorDependencies) {
     };
     /** The push of a family, filled from the Execution, the publication it makes or the push the correction's gate allowed. */
     // A family the launch carries no data for is a mismatch between the table and the launch: it is refused, never replaced by another push.
+    // The `publication` family always leases the remote tip recorded with the Publication, even for a correction of the Preservation gate:
+    // the push sends the verified head, never HEAD, so neither the lease the gate read nor the human ancestor it checks applies to it, and a
+    // tip the gate read later (someone else's push) is never replaced by a Publication that was verified over another one.
     const pushOf = (family: PushFamily, launch: BuilderLaunch): PushPolicy => {
       const remote = publicationRemote(work.repository.repository);
       if (family === 'wip') return wipPush({ branch: execution.request.branch, head: state.prepared!.checkout.baseCommit, remote });
