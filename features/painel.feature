@@ -55,3 +55,16 @@ Funcionalidade: Painel
     Quando o operador para a fábrica
     Então o Painel mostra "Controlador indisponível"
     E o Painel continua listando o Trabalho em "Sua vez", como última observação
+
+  Cenário: O Painel mostra o Relatório da Retro
+    Dado a Retro está ligada
+    E um Trabalho difícil Entregue
+    Então a CLI mostra a Retro em investigação
+    Quando o Retrospector registra um Candidato
+    Então a CLI mostra a Retro concluída com o Candidato e o link da issue
+    Quando o operador abre o Painel
+    E o operador abre as Retros no Painel
+    Então o Painel lista a Retro concluída de "acme/project", com publicados 1 e não publicados 0
+    Quando o operador abre a Retro no Painel
+    Então o Painel mostra o Relatório da Retro como texto
+    Quando o operador cancela os Pedidos de Triagem das issues

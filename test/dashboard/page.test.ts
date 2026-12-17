@@ -41,6 +41,7 @@ test('the global strip shows dispatch, the Slots of the installation and of each
     'Cleanup pendente <b>7</b>',
     '2026-11-29 12:34:56',
     'href="/usage"',
+    'href="/retros"',
     'href="/style.css"',
   ])
     assert.ok(text.includes(shown), shown);

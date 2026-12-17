@@ -97,6 +97,7 @@
     "test/dashboard/home.test.ts",
     "test/dashboard/observation.test.ts",
     "test/dashboard/page.test.ts",
+    "test/dashboard/retros.test.ts",
     "test/dashboard/usage.test.ts",
     "test/dashboard/work.test.ts",
     "test/platform/github/responses.test.ts",
