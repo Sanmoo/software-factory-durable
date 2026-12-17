@@ -325,7 +325,7 @@ type StampInput = { classic: Known<unknown>; rules: Known<unknown>; mergeSetting
 const requirementStamps = ['classic', 'rules', 'mergeSettings'] as const;
 const stampPairs = (observed: StampInput, final: StampInput, names: readonly (keyof StampInput)[]) =>
   names.map(name => [observed[name], final[name]] as [Known<unknown>, Known<unknown>]);
-const sameStamps = (
+const anyStampDiffers = (
   observed: StampInput,
   final: StampInput,
   names: readonly (keyof StampInput)[],
@@ -716,10 +716,10 @@ export function evaluateChecks(input: { at: string; expect: ChecksExpectation; o
   // Requirements and the base tip recorded at the start are re-read at the end: a change invalidates this evaluation (never a trigger).
   const final = observation.final;
   // A read already unknown at the start is reported once (REQUIREMENTS_UNKNOWN); only a start-complete read lost at the end is RECHECK_UNAVAILABLE.
-  const lostAtEnd = sameStamps(observation, final, [...requirementStamps, 'baseTip'], lost);
+  const lostAtEnd = anyStampDiffers(observation, final, [...requirementStamps, 'baseTip'], lost);
   if (lostAtEnd) reason('indeterminate', 'RECHECK_UNAVAILABLE', 'requirements');
   else {
-    if (sameStamps(observation, final, requirementStamps, changed)) reason('indeterminate', 'REQUIREMENTS_CHANGED_DURING_COLLECTION');
+    if (anyStampDiffers(observation, final, requirementStamps, changed)) reason('indeterminate', 'REQUIREMENTS_CHANGED_DURING_COLLECTION');
     if (observation.baseTip.state === 'complete' && final.baseTip.state === 'complete' && observation.baseTip.value !== final.baseTip.value) {
       // Only strict depends on the base tip; base advancing alone is never a trigger (spec §9.3).
       if (strictSources.length) reason('indeterminate', 'BASE_TIP_CHANGED_DURING_COLLECTION');

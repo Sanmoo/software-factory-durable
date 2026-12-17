@@ -660,7 +660,7 @@
       "file": "src/control/rules/checks.ts",
       "function": "evaluateChecks",
       "complexity": 91,
-      "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 93; reduzida a 92 com as notas do conjunto obrigatório extraídas, e a 91 ao levar a comparação das leituras de requisitos para sameStamps, que compara as quatro leituras de uma vez."
+      "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 93; reduzida a 92 com as notas do conjunto obrigatório extraídas, e a 91 ao levar a comparação das leituras de requisitos para anyStampDiffers, que compara as quatro leituras de uma vez."
     },
     {
       "file": "src/control/rules/checks.ts",
