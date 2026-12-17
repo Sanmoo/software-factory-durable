@@ -3206,6 +3206,7 @@ const stackedPull = (remote: Remote, sha: string, mergeable: boolean | null, bas
   observed.pullRequest = {
     ...observed.pullRequest,
     mergeable,
+    rebaseable: mergeable,
     url: own.url,
     pullRequestId: own.pullRequestId,
     nodeId: own.nodeId,
@@ -3213,7 +3214,7 @@ const stackedPull = (remote: Remote, sha: string, mergeable: boolean | null, bas
   };
   observed.baseTip = { state: 'complete', value: baseTip };
   if (observed.recheck.state === 'complete') observed.recheck = { ...observed.recheck, value: { ...observed.recheck.value, headSha: sha } };
-  observed.final = { baseTip: observed.baseTip, classic: observed.classic, rules: observed.rules };
+  observed.final = { ...observed.final, baseTip: observed.baseTip };
   remote.pullRequests![11] = observed;
 };
 /** The Repair's publication of #2: the leased push of its new head to its branch, which its pull request follows (GitHub still computes it). */
