@@ -560,6 +560,12 @@ const sameIncomplete = (previous: PublicationDiscovery | undefined, decision: Di
   JSON.stringify(previous.reasons) === JSON.stringify(decision.reasons) &&
   JSON.stringify(previous.branch) === JSON.stringify(branch);
 
+/**
+ * Whether a discovery may record over the publication: it awaits one, its base changed, a block or a lost commit is read again (`rereading`),
+ * or someone else pushed to its branch after it was published.
+ */
+const discoverable = (work: WorkRecord, publication: Publication, rereading: boolean) =>
+  publication.state === 'awaiting-discovery' || publication.state === 'base-changed' || rereading || headMovedByOthers(work, publication);
 /** The Visual evidence fact a discovery records, when Control read it. */
 const visualEvidenceFact = (input: { visualEvidence?: PublicationDiscovery['visualEvidence'] }) =>
   input.visualEvidence ? { visualEvidence: copy(input.visualEvidence) } : {};
@@ -609,10 +615,9 @@ export async function recordDiscovery(
       // A block corrected on GitHub is read again on every pass, with no request; so is a commit the own head lost, until it is pushed back.
       const correcting = !reevaluation && correctableOnGitHub(publication);
       const lost = lostCommitBlock(publication);
-      const moved = headMovedByOthers(work, publication);
       if (
         !publication ||
-        (publication.state !== 'awaiting-discovery' && publication.state !== 'base-changed' && !reevaluation && !reread && !correcting && !lost && !moved) ||
+        !discoverable(work, publication, Boolean(reevaluation || reread || correcting || lost)) ||
         publication.basisExecutionId !== input.basisExecutionId ||
         (work.execution?.executionId ?? null) !== input.executionId ||
         (!input.live && publicationStep(work).kind !== 'discover')
