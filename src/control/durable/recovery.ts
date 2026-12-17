@@ -375,8 +375,9 @@ export async function settleInterruption(
       let decision: RecoveryRecord['decision'];
       let code: string | null;
       // Acceptance finding A9, part B: an end the Execution itself returned (recorded before this reconciliation) keeps its automatic recovery.
-      const returned = execution.state === 'ended' && Boolean(execution.end);
-      if (execution.state === 'ended' && execution.end) {
+      // The record the end of the Recovery no longer takes is the one that already ended: the table, not a state compared here, says which.
+      const returned = Boolean(execution.end) && !accepts(execution, { kind: 'recovery-ended' });
+      if (returned && execution.end) {
         // The end was recorded earlier (with ticket 11's scope handling) but its cessation was not confirmed then.
         code = execution.end.outcome === 'failure' ? (execution.end.code ?? 'CONTROLLER_CRASH') : execution.end.outcome;
         decision = endDecision(execution.end.outcome);
