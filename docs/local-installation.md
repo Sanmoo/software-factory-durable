@@ -746,9 +746,15 @@ retro:
   repositório atendido, a última Retro com o resultado dela (inclusive o código de uma falha) e quando vence a próxima, também
   em `--json`.
 - Uma Retro que lançou o Retrospector e concluiu deixa um **Relatório da Retro** em Markdown, um arquivo por Retro em
-  `data/retro-reports/<id>.md` nos dados da Instalação, que `factory retro <id>` mostra no campo `report`. Uma Retro
-  concluída sem investigação e uma que falhou não têm relatório. O relatório traz a Retro, o repositório, a data e a Release
-  em uso; o estado de cada Work entregue, com a referência dos já tratados; os Candidatos publicados, com o link da issue; os
+  `data/retro-reports/<id>.md` nos dados da Instalação, que `factory retro <id>` mostra no campo `report` (`factory retros` não
+  o traz). O arquivo é gravado logo depois da conclusão, fora da transação que a registra; se a gravação falhar, a Retro
+  continua `completed`, o código da falha (`RETRO_REPORT_WRITE_FAILED`, por exemplo) aparece em `reportCode` no
+  `factory retro <id>` e na última Retro do repositório em `status`, e a passada seguinte tenta de novo. Um relatório que não
+  cabe numa resposta vem em páginas: `reportPage` diz onde a página começa, o tamanho do relatório e onde começa a próxima, e
+  `nextStep` dá o comando `factory retro <id> --offset <n>` que a lê; o texto de cada Candidato registrado fica só no relatório, e
+  quando os Candidatos de uma Retro não cabem na resposta, `omitted` conta os que ficaram de fora dela (o relatório traz
+  todos). Uma Retro concluída sem investigação e uma que falhou não têm relatório. O relatório traz a Retro, o repositório, a data e a Release
+  em uso; o estado de cada Work da Retro, com a referência dos já tratados; os Candidatos publicados, com o link da issue; os
   não publicados, com o motivo (o teto de Tickets, um item inválido); e os Candidatos da fábrica, separados por `audience`
   (`operator` ou `maintainer`), cada um com as datas dos Works que cita. Nunca leva caminho do host. A fábrica nunca envia o
   relatório — não há webhook nem alerta: o Operador o lê na Instalação e, se quiser, encaminha à mão ao mantenedor do produto

@@ -17,7 +17,7 @@ import {
   type RetroWorkFacts,
 } from '../rules/retro.js';
 import { retroNextDueAt } from '../rules/retro-schedule.js';
-import { retroHasReport, retroReportsToRemove } from '../rules/retro-report.js';
+import { retroHasReport, retroReportSlice, retroReportsToRemove } from '../rules/retro-report.js';
 import { retroPublicationPlan } from '../rules/retro-publication.js';
 import {
   retroResultNotRecorded,
@@ -37,8 +37,10 @@ import type {
   RetroCandidateView,
   RetroCancelReceipt,
   RetroOptions,
+  RetroRecord,
   RetroRepositoryOutput,
   RetroStatusView,
+  RetroSummaryCandidate,
   RetroSummaryView,
   RetroView,
   RetroWorkView,
@@ -46,6 +48,7 @@ import type {
 } from '../types.js';
 import type { InvestigationIntent, InvestigationStop } from '../../sandbox/index.js';
 import { acceptOnce, requestIn } from './documents.js';
+import { viewBudgetBytes } from './inspection.js';
 import { retroReportTextOf, type RetroReports } from './retro-report.js';
 import { readWorks, type WorkRecord } from './work-record.js';
 import type { Session } from './store.js';
@@ -89,11 +92,27 @@ export type RetroPublishing = {
   /** The instant (ISO) the next attempt may run; absent: the next pass. */
   nextAttemptAt?: string | null;
 };
-/** One Retro as it is recorded: what the Operator reads, the attempts of its Retrospector and, while it publishes, its publication. */
-export type RetroDocument = { retro: RetroSummaryView | null; attempts?: RetroAttempt[]; publishing?: RetroPublishing | null };
-export type RetroRecord = RetroSummaryView;
+/**
+ * Where the report of a completed Retro stands: `pending` when the completion commit left it to be stored after that commit, `failed`
+ * with the code the Operator reads and the instant of the last refusal (a later pass tries again), and `written` once stored.
+ */
+export type RetroReportState = { state: 'pending' | 'failed' | 'written'; code: string | null; at: string | null };
+/** One Retro as it is recorded: what the Operator reads, the attempts of its Retrospector, its publication and its report. */
+export type RetroDocument = {
+  retro: RetroRecord | null;
+  attempts?: RetroAttempt[];
+  publishing?: RetroPublishing | null;
+  reportState?: RetroReportState | null;
+};
 /** What an older document (one attempt only) recorded, read as the same document with its attempt list. */
-type LegacyRetroDocument = Omit<RetroDocument, 'retro'> & { retro?: RetroSummaryView | null; attempt?: RetroAttempt | null; usage?: RetroUsageRecord | null };
+type LegacyRetroDocument = Omit<RetroDocument, 'retro'> & {
+  retro?: RetroRecord | null;
+  attempt?: RetroAttempt | null;
+  usage?: RetroUsageRecord | null;
+};
+
+/** The code the Operator reads when the report of a completed Retro could not be stored. */
+export const retroReportWriteFailed = 'RETRO_REPORT_WRITE_FAILED';
 
 /** The installation-wide index of the Retros: their arrival order and, per Work, the completed Retro that passed it. */
 export type RetroIndexRecord = { sequence: number; order: string[]; passed: Record<string, string> };
@@ -117,9 +136,10 @@ export const retroIndex = defineDoc<RetroIndexRecord>({
   checkpointWhen: () => true,
 });
 
-/** One recorded Candidate as this release reads it: its identity and publication default when an older record lacked them. */
+/** One recorded Candidate as this release reads it: its identity, text and publication default when an older record lacked them. */
 const normalizedCandidate = (candidate: RetroCandidateView): RetroCandidateView => ({
   ...candidate,
+  text: candidate.text ?? '',
   candidate_id: candidate.candidate_id ?? '',
   publication: candidate.publication ?? null,
 });
@@ -143,7 +163,7 @@ export const retroResultRecorded = 'RETRO_RESULT_RECORDED';
  * ends it. A Retro the older release already ended had its attempt stopped before it settled, so the attempt ends with the Retro, its
  * stop confirmed: it holds no capacity and is never reconciled again, and the cost it recorded stays as it is.
  */
-function legacyEnd(retro: RetroSummaryView | null | undefined, attempt: RetroAttempt): RetroAttemptEnd | null {
+function legacyEnd(retro: RetroRecord | null | undefined, attempt: RetroAttempt): RetroAttemptEnd | null {
   if (!retro || retro.state === 'investigating' || retro.state === 'queued') return null;
   const at = retro.endedAt ?? attempt.startedAt;
   return {
@@ -184,6 +204,12 @@ function attemptsOfDocument(document: LegacyRetroDocument): RetroAttempt[] {
   return document.attempts;
 }
 
+/** The report state as this release reads it: none when the document never recorded one. */
+const normalizedReport = (report: RetroReportState | null | undefined): RetroReportState | null =>
+  report ? { state: report.state, code: report.code ?? null, at: report.at ?? null } : null;
+/** The code of the last refused store of a report, while it is not stored yet; null otherwise. */
+const reportCodeOf = (report: RetroReportState | null | undefined): string | null => (report?.state === 'failed' ? (report.code ?? null) : null);
+
 /** A Retro document as this release reads it: a field an older document did not record is its default, never a guess. */
 const normalized = (document: Readonly<LegacyRetroDocument> | null | undefined): RetroDocument | null =>
   document?.retro
@@ -195,11 +221,13 @@ const normalized = (document: Readonly<LegacyRetroDocument> | null | undefined):
           startedAt: startedAtOf(document.retro),
           endedAt: document.retro.endedAt ?? null,
           costUsd: document.retro.costUsd ?? null,
+          reportCode: reportCodeOf(document.reportState),
           candidates: (document.retro.candidates ?? []).map(normalizedCandidate),
           works: document.retro.works.map(normalizedWork),
         },
         attempts: (document.attempts ?? legacyAttempts(document)).map(attempt => ({ ...attempt, release: attempt.release ?? null })),
         publishing: document.publishing ?? null,
+        reportState: normalizedReport(document.reportState),
       }
     : null;
 
@@ -328,8 +356,8 @@ type RetroEnqueueDependencies = { options: RetroOptions | undefined; now: () => 
 type RetroStartDependencies = { now: () => string; cost: (work: WorkRecord) => Promise<number> };
 
 /** Appends one queued Retro of the repository to the index and returns the record it created. */
-function appendQueuedRetro(index: RetroIndexRecord, repository: string, registeredAt: string): RetroSummaryView {
-  const record: RetroSummaryView = {
+function appendQueuedRetro(index: RetroIndexRecord, repository: string, registeredAt: string): RetroRecord {
+  const record: RetroRecord = {
     retro_id: randomUUID(),
     repository,
     registeredAt,
@@ -567,7 +595,6 @@ export async function recordRetroResult(
   },
   end: RetroAttemptEnd,
   tickets: number,
-  reports?: RetroReports,
 ): Promise<'recorded' | 'not-investigating'> {
   // Read before the one commit: the repository's eligible Works that are not difficult, under the Works already passed.
   const open = await readRetroDocument(session, retro_id);
@@ -624,7 +651,7 @@ export async function recordRetroResult(
       index.passed[work_id] = retro_id;
       document.retro.passed += 1;
     }
-    await writeDocumentReport(document, reports).catch(() => {});
+    leaveReportPending(document);
     return 'recorded' as const;
   }, BACKGROUND_CONTEXT);
 }
@@ -638,7 +665,6 @@ export async function recordRetroCandidatePublication(
   retro_id: string,
   candidate_id: string,
   publication: RetroCandidatePublication,
-  reports?: RetroReports,
 ): Promise<void> {
   await session.commit(async tx => {
     const document = await tx.doc(retros, retro_id, null);
@@ -649,7 +675,7 @@ export async function recordRetroCandidatePublication(
     document.publishing = { ...(document.publishing ?? {}), hold: null, nextAttemptAt: null };
     if (document.retro.candidates.some(item => item.publication?.state === 'pending')) return;
     document.retro.state = 'completed';
-    await writeDocumentReport(document, reports).catch(() => {});
+    leaveReportPending(document);
   }, BACKGROUND_CONTEXT);
 }
 
@@ -669,14 +695,14 @@ export async function holdRetroPublication(
 }
 
 /** Concludes a Retro whose publication has nothing pending left (a record that got there without the last Candidate commit). */
-export async function completeRetroPublication(session: Session, retro_id: string, reports?: RetroReports): Promise<void> {
+export async function completeRetroPublication(session: Session, retro_id: string): Promise<void> {
   await session.commit(async tx => {
     const document = await tx.doc(retros, retro_id, null);
     if (!document.retro || document.retro.state !== 'publishing') return;
     if (document.retro.candidates.some(item => item.publication?.state === 'pending')) return;
     document.retro.state = 'completed';
     document.publishing = { ...(document.publishing ?? {}), hold: null, nextAttemptAt: null };
-    await writeDocumentReport(document, reports).catch(() => {});
+    leaveReportPending(document);
   }, BACKGROUND_CONTEXT);
 }
 
@@ -786,11 +812,44 @@ function cancelReceipt(
  * that records the receipt, so the intent is durable before the attempt is interrupted; a Retro that already ended is refused with its
  * reason. Nothing is published and every Work of it stays eligible.
  */
-export function retroDesk(deps: {
-  session: Session;
-  reports?: RetroReports | undefined;
-  interrupt?: ((retro_id: string) => Promise<void>) | undefined;
-} & RetroEnqueueDependencies) {
+export async function acceptRetroCancel(
+  session: Session,
+  input: { request_id: string; operation: 'retro-cancel'; retro_id: string; origin: 'local-cli' },
+  deps: { now: () => string; interrupt?: ((retro_id: string) => Promise<void>) | undefined },
+): Promise<RetroCancelReceipt | { kind: 'refused'; code: 'REQUEST_ID_CONFLICT' }> {
+  const result = await acceptOnce(session, input, async tx => {
+    const document = await tx.doc(retros, input.retro_id, null);
+    const retro = document.retro;
+    if (!retro) return cancelReceipt(input, null, 'not-applied', 'RETRO_NOT_FOUND');
+    if (retro.state === 'publishing') return cancelReceipt(input, { state: retro.state, code: retro.code, attempt: null }, 'not-applied', 'RETRO_PUBLISHING');
+    if (retro.state !== 'investigating' && retro.state !== 'queued')
+      return cancelReceipt(input, { state: retro.state, code: retro.code, attempt: null }, 'not-applied', 'RETRO_ALREADY_ENDED');
+    const attempt = attemptsOfDocument(document).find(item => !item.end)?.attempt ?? null;
+    retro.state = 'failed';
+    retro.code = retroCancelledByOperator;
+    retro.endedAt = deps.now();
+    return cancelReceipt(input, { state: retro.state, code: retro.code, attempt }, 'accepted', null);
+  });
+  // After the receipt: the answer never waits for the stop, which the environment may take long to confirm.
+  if (result.kind === 'durable' && result.outcome === 'accepted' && result.attempt)
+    void deps.interrupt?.(input.retro_id).catch(() => {
+      // The cancellation is already recorded and acknowledged; a stop that fails is settled from the observation of the attempt.
+    });
+  return result;
+}
+
+/**
+ * The Retro's own commands, wrapped around the installation's: `retro run <owner/repo>` and `retro cancel <id>` are accepted here,
+ * `retros`/`retro <id>` and the Retro section of `status` are read here; every other operation and query belongs to the installation's own
+ * tables.
+ */
+export function retroDesk(
+  deps: {
+    session: Session;
+    reports?: RetroReports | undefined;
+    interrupt?: ((retro_id: string) => Promise<void>) | undefined;
+  } & RetroEnqueueDependencies,
+) {
   const { session } = deps;
   async function withStatus(view: Awaited<ReturnType<Control['inspect']>>): Promise<Awaited<ReturnType<Control['inspect']>>> {
     if (!deps.options || !deps.options.repositories.some(repository => retroActiveFor(deps.options, repository))) return view;
@@ -798,8 +857,8 @@ export function retroDesk(deps: {
   }
   return {
     async inspect(query: ControlQuery, inner: Control['inspect']): ReturnType<Control['inspect']> {
-      if (query.kind === 'retros') return retroListView(await readRetros(session), deps.reports);
-      if (query.kind === 'retro') return retroDetailView(await readRetros(session), query.retro_id, deps.reports);
+      if (query.kind === 'retros') return retroListView(await readRetros(session));
+      if (query.kind === 'retro') return retroDetailView(await readRetros(session), query.retro_id, deps.reports, query.reportOffset);
       const view = await inner(query);
       return query.kind === 'status' ? withStatus(view) : view;
     },
@@ -832,6 +891,7 @@ export function retroStatusView(records: readonly RetroRecord[], options: RetroO
                 state: last.state,
                 code: last.code,
                 publishingHold: last.publishingHold,
+                reportCode: last.reportCode ?? null,
                 registeredAt: last.registeredAt,
                 startedAt: last.startedAt,
                 endedAt: last.endedAt,
@@ -871,19 +931,54 @@ export function retroUsageView(documents: readonly RetroDocument[]) {
 const releaseOf = (document: Readonly<RetroDocument>): string | null =>
   document.attempts?.at(-1)?.release ?? (document as Readonly<RetroDocument & { attempt?: RetroAttempt | null }>).attempt?.release ?? null;
 
-/** Writes the report a document describes when it leaves one and the stored text is not the current one. */
-async function writeDocumentReport(document: Readonly<RetroDocument> | null | undefined, reports: RetroReports | undefined): Promise<void> {
-  if (!reports || !document?.retro || !retroHasReport(document.retro)) return;
+/** In a completion commit: a Retro that leaves a report has it stored after the commit, never inside the transaction. */
+function leaveReportPending(document: RetroDocument): void {
+  if (document.retro && retroHasReport(document.retro)) document.reportState = { state: 'pending', code: null, at: null };
+}
+
+/** The code of a store refusal the Operator reads: the store's own stable code, or the generic one. */
+const reportFailureCode = (error: unknown): string =>
+  error instanceof Error && /^RETRO_REPORT_[A-Z_]{1,48}$/.test(error.message) ? error.message : retroReportWriteFailed;
+
+/**
+ * Stores the report of one completed Retro whose report is pending or failed, OUTSIDE any transaction, then records in one commit that
+ * it is `written`, or `failed` with the code and instant the Operator reads; a failed one is tried again by a later pass.
+ */
+export async function storeRetroReport(session: Session, reports: RetroReports, retro_id: string, at: string): Promise<void> {
+  const document = await readRetroDocument(session, retro_id);
+  const state = document?.reportState?.state;
+  if (!document?.retro || !retroHasReport(document.retro) || (state !== 'pending' && state !== 'failed')) return;
   const text = retroReportTextOf(document.retro, releaseOf(document));
-  if ((await reports.read(document.retro.retro_id)) === text) return;
-  await reports.write(document.retro.retro_id, text);
+  const outcome: RetroReportState = await reports.write(retro_id, text).then(
+    () => ({ state: 'written' as const, code: null, at }),
+    (error: unknown) => ({ state: 'failed' as const, code: reportFailureCode(error), at }),
+  );
+  await session.commit(async tx => {
+    const current = await tx.doc(retros, retro_id, null);
+    if (!current.retro || (current.reportState?.state !== 'pending' && current.reportState?.state !== 'failed')) return;
+    current.reportState = outcome;
+  }, BACKGROUND_CONTEXT);
+}
+
+/** One pass over the completed Retros whose report is still pending or failed: each is stored, in arrival order. */
+export async function storePendingRetroReports(session: Session, reports: RetroReports, at: string): Promise<void> {
+  for (const document of await readRetroDocuments(session)) {
+    const state = document.reportState?.state;
+    if (state === 'pending' || state === 'failed')
+      await storeRetroReport(session, reports, document.retro!.retro_id, at).catch(() => {
+        // The refusal is recorded as `failed` with its code in the document; a later pass tries the report again.
+      });
+  }
 }
 
 /** Removes the reports past the Work details retention, keeping the last report of each repository; returns the identities removed. */
 export async function sweepRetroReports(session: Session, reports: RetroReports, input: { days: number; nowMs: number }): Promise<string[]> {
+  // The durable record first: an installation with no Retro that leaves a report never touches the report directory.
+  const reported = (await readRetros(session)).filter(retro => retroHasReport(retro));
+  if (!reported.length) return [];
   const existing = new Set(await reports.list());
-  const records = (await readRetros(session))
-    .filter(retro => existing.has(retro.retro_id) && retroHasReport(retro))
+  const records = reported
+    .filter(retro => existing.has(retro.retro_id))
     .map(retro => ({
       retro_id: retro.retro_id,
       repository: retro.repository,
@@ -895,33 +990,84 @@ export async function sweepRetroReports(session: Session, reports: RetroReports,
   return remove;
 }
 
-/** One Retro's report text when it has one, or null. */
-export async function readRetroReport(retro: RetroRecord, reports: RetroReports | undefined): Promise<string | null> {
-  return reports && retroHasReport(retro) ? reports.read(retro.retro_id) : null;
-}
-
-const withReport = async (retro: RetroRecord, reports: RetroReports | undefined): Promise<RetroSummaryView> => ({
+/** One Retro as the views show it: its facts and its Candidates without their text, which only the stored report carries. */
+const summaryOf = (retro: RetroRecord): RetroSummaryView => ({
   ...retro,
-  report: await readRetroReport(retro, reports),
+  candidates: retro.candidates.map(({ text: _text, ...candidate }): RetroSummaryCandidate => candidate),
 });
 
-/** The Retros as `factory retros` lists them, in arrival order. */
-export async function retroListView(records: readonly RetroRecord[], reports?: RetroReports | undefined): Promise<RetrosView> {
+/** The Retros as `factory retros` lists them, in arrival order: never the report, which only `factory retro <id>` reads. */
+export function retroListView(records: readonly RetroRecord[]): RetrosView {
   const sorted = [...records].sort((a, b) => a.sequence - b.sequence);
   return {
     kind: 'retros',
     scope: 'installation',
-    retros: await Promise.all(sorted.map(retro => withReport(retro, reports))),
+    retros: sorted.map(summaryOf),
     nextStep: records.length
       ? 'Inspect one with `factory retro <id>`.'
       : 'No Retro was registered yet: with the `retro` block in the Factory definition, the schedule registers one when a repository is due, and `factory retro run <owner/repo>` queues one now.',
   };
 }
 
-/** One Retro by identity, or the absence of one with that identity. */
-export async function retroDetailView(records: readonly RetroRecord[], retro_id: string, reports?: RetroReports | undefined): Promise<RetroView> {
+const sizeOf = (value: unknown) => Buffer.byteLength(JSON.stringify(value));
+/** The share of one frame the facts of a Retro may take before its Candidates are left to the report. */
+const retroFactsBudgetBytes = Math.floor(viewBudgetBytes / 2);
+/** What the view keeps free beside the measured frame, for the page fields that change after measuring. */
+const retroPageMarginBytes = 1024;
+
+/**
+ * The facts of one Retro bounded to its share of the frame: the Candidates are kept in order while they fit, then the rejected
+ * Candidates; the ones left out are counted, since the stored report still carries every one of them. Each item is measured once.
+ */
+function boundedFacts(retro: RetroSummaryView): { facts: RetroSummaryView; omitted: { candidates: number; rejectedCandidates: number } | null } {
+  let used = sizeOf({ ...retro, candidates: [], rejectedCandidates: [] });
+  const fitting = <T>(items: readonly T[]): T[] => {
+    const kept: T[] = [];
+    for (const item of items) {
+      const size = sizeOf(item) + 1;
+      if (used + size > retroFactsBudgetBytes) break;
+      used += size;
+      kept.push(item);
+    }
+    return kept;
+  };
+  const candidates = fitting(retro.candidates);
+  const rejectedCandidates = candidates.length === retro.candidates.length ? fitting(retro.rejectedCandidates) : [];
+  const omitted = {
+    candidates: retro.candidates.length - candidates.length,
+    rejectedCandidates: retro.rejectedCandidates.length - rejectedCandidates.length,
+  };
+  return { facts: { ...retro, candidates, rejectedCandidates }, omitted: omitted.candidates || omitted.rejectedCandidates ? omitted : null };
+}
+
+/**
+ * One Retro by identity as `factory retro <id>` shows it, bounded to one frame: its facts, and the page of its stored report that starts
+ * at `reportOffset`; when the report goes on, `nextStep` names the command that reads the next page. Or the absence of one with that
+ * identity.
+ */
+export async function retroDetailView(
+  records: readonly RetroRecord[],
+  retro_id: string,
+  reports?: RetroReports | undefined,
+  reportOffset = 0,
+): Promise<RetroView> {
   const retro = records.find(record => record.retro_id === retro_id);
-  return retro
-    ? { kind: 'retro', retro: await withReport(retro, reports) }
-    : { kind: 'retro-not-found', retro_id, nextStep: 'No Retro with this identity; list them with `factory retros`.' };
+  if (!retro) return { kind: 'retro-not-found', retro_id, nextStep: 'No Retro with this identity; list them with `factory retros`.' };
+  const { facts, omitted } = boundedFacts(summaryOf(retro));
+  const stored = reports && retroHasReport(retro) ? await reports.read(retro_id) : null;
+  if (stored === null) return { kind: 'retro', retro: { ...facts, report: null, reportPage: null }, nextStep: null, omitted };
+  const nextStepOf = (offset: number) => `Read the rest of the report with \`factory retro ${retro_id} --offset ${offset}\`.`;
+  const frame: RetroView = {
+    kind: 'retro',
+    retro: { ...facts, report: '', reportPage: { offset: stored.length, length: stored.length, nextOffset: stored.length } },
+    nextStep: nextStepOf(stored.length),
+    omitted,
+  };
+  const page = retroReportSlice(stored, reportOffset, viewBudgetBytes - sizeOf(frame) - retroPageMarginBytes);
+  return {
+    kind: 'retro',
+    retro: { ...facts, report: page.text, reportPage: { offset: page.offset, length: page.length, nextOffset: page.nextOffset } },
+    nextStep: page.nextOffset === null ? null : nextStepOf(page.nextOffset),
+    omitted,
+  };
 }

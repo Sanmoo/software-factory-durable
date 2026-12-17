@@ -135,8 +135,8 @@ const optional = (value: string | null | undefined) => (value === null || value 
 const section = (title: string, items: readonly string[]) => [`## ${title}`, '', ...(items.length ? items.map(item => `- ${item}`) : ['- none']), ''];
 /** One session of the index: the path came from the environment's mount (never a text a person wrote) and is listed as the commands see it. */
 const sessionLine = (session: RetroIndexSession) =>
-  `${line(session.role)} · Execution ${line(session.executionId)} · ${line(session.format ?? 'unknown')} · ${
-    session.path ?? `unavailable: ${line(session.code ?? 'SESSION_UNAVAILABLE')}`
+  `${oneLine(session.role)} · Execution ${oneLine(session.executionId)} · ${oneLine(session.format ?? 'unknown')} · ${
+    session.path ?? `unavailable: ${oneLine(session.code ?? 'SESSION_UNAVAILABLE')}`
   }`;
 
 /**

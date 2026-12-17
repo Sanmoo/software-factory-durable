@@ -119,7 +119,7 @@ function shownRetro(view: RetroView): RetroSummaryView {
   return view.retro;
 }
 
-/** The keys a Retro view carries: the repository, its state, the failure's code, the chosen Works, the Candidates and the cost. Never a session. */
+/** The keys a Retro view carries: the repository, its state, the failure's code, the chosen Works, the Candidates, the cost and the report page. Never a session. */
 const retroKeys = [
   'candidates',
   'code',
@@ -130,6 +130,8 @@ const retroKeys = [
   'registeredAt',
   'rejectedCandidates',
   'report',
+  'reportCode',
+  'reportPage',
   'repository',
   'retro_id',
   'sequence',

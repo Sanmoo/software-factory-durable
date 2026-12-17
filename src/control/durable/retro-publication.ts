@@ -1,5 +1,5 @@
 import type { RetroIssueRef } from '../../issue-tracker/index.js';
-import type { AccessDependencies, ConfiguredRepository, RetroCandidateView, RetroOptions, RetroRepositoryOutput, RetroSummaryView } from '../types.js';
+import type { AccessDependencies, ConfiguredRepository, RetroCandidateView, RetroOptions, RetroRepositoryOutput, RetroRecord } from '../types.js';
 import {
   retroCandidateIssueBody,
   retroCandidateTitle,
@@ -16,7 +16,6 @@ import {
   retroRepositoryTarget,
 } from './retro.js';
 import { codeOf } from '../rules/effect-failures.js';
-import type { RetroReports } from './retro-report.js';
 import { readWorks, type WorkRecord } from './work-record.js';
 import type { Session } from './store.js';
 
@@ -62,25 +61,24 @@ export function createRetroPublications(deps: {
   now(): number;
   /** One polling period in ms: the base of the growing spacing between publication attempts. */
   baseMs: number;
-  reports?: RetroReports | undefined;
   stopped(): boolean;
   paused(): Promise<boolean>;
 }) {
   const { session } = deps;
   const nowIso = () => new Date(deps.now()).toISOString();
   const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
-  const pendingOf = (retro: RetroSummaryView) => retro.candidates.filter(candidate => candidate.publication?.state === 'pending');
+  const pendingOf = (retro: RetroRecord) => retro.candidates.filter(candidate => candidate.publication?.state === 'pending');
 
   /** Records every pending Candidate of the Retro with the same reason, one commit each; the last one concludes the Retro. */
   async function notPublished(retro_id: string, pending: readonly RetroCandidateView[], code: string, reason: string) {
     for (const candidate of pending) {
       if (deps.stopped()) return;
-      await recordRetroCandidatePublication(session, retro_id, candidate.candidate_id, { state: 'not-published', code, reason }, deps.reports);
+      await recordRetroCandidatePublication(session, retro_id, candidate.candidate_id, { state: 'not-published', code, reason });
     }
   }
 
   /** The issue body of one Candidate: its marker, the header with the Retro, its text and the links of the Works it cites. */
-  function issueBody(retro: RetroSummaryView, candidate: RetroCandidateView, works: Publication['works']): string {
+  function issueBody(retro: RetroRecord, candidate: RetroCandidateView, works: Publication['works']): string {
     const evidence: RetroIssueEvidence[] = candidate.works.map(cited => {
       const work = works.get(cited.work_id);
       return {
@@ -99,7 +97,7 @@ export function createRetroPublications(deps: {
   }
 
   /** Where the publication can write, or null after recording why its pending Candidates stay not published. */
-  async function publicationOf(retro: RetroSummaryView, pending: readonly RetroCandidateView[]): Promise<Publication | null> {
+  async function publicationOf(retro: RetroRecord, pending: readonly RetroCandidateView[]): Promise<Publication | null> {
     const target = retroRepositoryTarget(deps.options, retro.repository);
     if (!target) {
       await notPublished(retro.retro_id, pending, retroPublicationUnavailable.output, outputUnavailableReason);
@@ -131,18 +129,15 @@ export function createRetroPublications(deps: {
    * One pending Candidate: the issue it already has (published), or its creation (published, not published when the tracker refuses it,
    * or held when the outcome is unknown or rate-limited).
    */
-  async function publishCandidate(retro: RetroSummaryView, publication: Publication, candidate: RetroCandidateView): Promise<Step> {
+  async function publishCandidate(retro: RetroRecord, publication: Publication, candidate: RetroCandidateView): Promise<Step> {
     const retro_id = retro.retro_id;
     const existing = await existingIssue(publication, candidate);
     if (typeof existing === 'object' && 'held' in existing) return existing;
     if (existing !== 'create') {
-      await recordRetroCandidatePublication(
-        session,
-        retro_id,
-        candidate.candidate_id,
-        { state: 'published', issue: { repository: existing.repository, number: existing.number, url: existing.url } },
-        deps.reports,
-      );
+      await recordRetroCandidatePublication(session, retro_id, candidate.candidate_id, {
+        state: 'published',
+        issue: { repository: existing.repository, number: existing.number, url: existing.url },
+      });
       return 'next';
     }
     const created = await publication.tracker.createRetroIssue(publication.scope, {
@@ -152,28 +147,19 @@ export function createRetroPublications(deps: {
       labels: [publication.target.retroLabel, publication.target.triageRequestLabel],
     });
     if (created.kind === 'created') {
-      await recordRetroCandidatePublication(
-        session,
-        retro_id,
-        candidate.candidate_id,
-        { state: 'published', issue: { repository: created.issue.repository, number: created.issue.number, url: created.issue.url } },
-        deps.reports,
-      );
+      await recordRetroCandidatePublication(session, retro_id, candidate.candidate_id, {
+        state: 'published',
+        issue: { repository: created.issue.repository, number: created.issue.number, url: created.issue.url },
+      });
       return 'next';
     }
     if (created.kind === 'unknown') return { held: created.code };
     if (created.waitSeconds !== undefined) return { held: created.code, waitSeconds: created.waitSeconds };
-    await recordRetroCandidatePublication(
-      session,
-      retro_id,
-      candidate.candidate_id,
-      {
-        state: 'not-published',
-        code: created.code,
-        reason: created.nextStep,
-      },
-      deps.reports,
-    );
+    await recordRetroCandidatePublication(session, retro_id, candidate.candidate_id, {
+      state: 'not-published',
+      code: created.code,
+      reason: created.nextStep,
+    });
     return 'next';
   }
 
@@ -185,7 +171,7 @@ export function createRetroPublications(deps: {
   }
 
   /** One attempt over the pending Candidates: what held the pass, or null when all were processed or publication is off. */
-  async function attemptPending(retro: RetroSummaryView, pending: readonly RetroCandidateView[]): Promise<Held | null> {
+  async function attemptPending(retro: RetroRecord, pending: readonly RetroCandidateView[]): Promise<Held | null> {
     const publication = await publicationOf(retro, pending);
     if (!publication) return null;
     for (const candidate of pending) {
@@ -227,7 +213,7 @@ export function createRetroPublications(deps: {
     if (!retro || retro.state !== 'publishing') return;
     const pending = pendingOf(retro);
     if (!pending.length) {
-      await completeRetroPublication(session, retro_id, deps.reports);
+      await completeRetroPublication(session, retro_id);
       return;
     }
     const { attempts, ready } = attemptState(document?.publishing);

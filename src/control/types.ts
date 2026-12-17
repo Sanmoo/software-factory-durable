@@ -418,9 +418,12 @@ export type ControlQuery =
   | { kind: 'triage-requests' }
   /** The operator views of the Triage requests, metadata only. `request`: a request id or a Ticket reference. */
   | { kind: 'triages'; cursor?: number | undefined; limit?: number | undefined }
-  /** The Retros the factory registered, in arrival order, and one of them by its identity. Never session content. */
+  /**
+   * The Retros the factory registered, in arrival order, and one of them by its identity. Never session content. `retro` reads its
+   * stored report only for this view; `reportOffset` starts a later page of it when the first did not fit one frame.
+   */
   | { kind: 'retros' }
-  | { kind: 'retro'; retro_id: string }
+  | { kind: 'retro'; retro_id: string; reportOffset?: number | undefined }
   | { kind: 'triage'; request: string }
   /** The ONLY query that returns content of a Triage: one page of an attempt's session transcript, or the Verdict text. */
   | { kind: 'triage-transcript'; triage_request_id: string; attempt?: string | undefined; offset?: number | undefined; verdict?: boolean | undefined }
@@ -4414,7 +4417,7 @@ export type RetroCandidatePublication =
   | { state: 'pending' }
   | { state: 'published'; issue: { repository: string; number: number; url: string } }
   | { state: 'not-published'; code: string; reason: string };
-/** One Candidate as `factory retro <id>` shows it: the validated Candidate, its identity and where its publication stands. */
+/** One Candidate as the durable record keeps it: the validated Candidate, its identity and where its publication stands. */
 export type RetroCandidateView = RetroResultCandidate & {
   /** Stable identity of the Candidate in its Retro: the first line of the issue body carries it as the marker. */
   candidate_id: string;
@@ -4422,11 +4425,12 @@ export type RetroCandidateView = RetroResultCandidate & {
   publication: RetroCandidatePublication | null;
 };
 /**
- * One Retro as `factory retros` and `factory retro <id>` show it: the repository, the state it is in, the code of its failure, the Works it
- * chose with their signals and, once recorded, the Candidates of the Retrospector's result in severity order with their publication.
- * Never session content.
+ * One Candidate as `factory retros` and `factory retro <id>` show it: its identity, destination, category, title, cited Works and
+ * publication. Its text is never repeated here: the stored report carries it.
  */
-export type RetroSummaryView = {
+export type RetroSummaryCandidate = Omit<RetroCandidateView, 'text'>;
+/** What one Retro record and its two views share: identity, repository, state, code, Works, rejected Candidates, pass count and cost. */
+type RetroSharedView = {
   retro_id: string;
   repository: string;
   registeredAt: string;
@@ -4438,8 +4442,6 @@ export type RetroSummaryView = {
   /** While `publishing`, the latest hold of the publication: why a pass could not go on, and since when; null otherwise. */
   publishingHold: { code: string; at: string } | null;
   works: RetroWorkView[];
-  /** The Candidates of the recorded result, in the severity order the Retrospector gave them; empty before a result is recorded. */
-  candidates: RetroCandidateView[];
   /**
    * The Candidates the Factory rejected one by one, in the order of the result, with the reason the Operator reads. A secret is never
    * shown. Empty before a result is recorded.
@@ -4453,20 +4455,61 @@ export type RetroSummaryView = {
   endedAt: string | null;
   /** What the Retrospector's session cost, as the SDK estimates it: outside the cost of every Work. Null when not measured. */
   costUsd: number | null;
-  /** The Markdown of the Retro report, assembled on read for `retros` and `retro <id>`; null when the Retro leaves none. */
+  /**
+   * The code the Operator reads when a completed Retro should have left a report and the file could not be stored; null otherwise.
+   * The Retro stays `completed`: its result is recorded, and a later pass retries the report.
+   */
+  reportCode?: string | null;
+};
+/** One Retro as the durable record keeps it: the shared facts and the full text of each Candidate (report and publication read it). */
+export type RetroRecord = RetroSharedView & {
+  /** The Candidates of the recorded result, in the severity order the Retrospector gave them; empty before a result is recorded. */
+  candidates: RetroCandidateView[];
+};
+/** One page of a stored report, in characters: where this page starts, how long the whole report is and where the next page starts. */
+export type RetroReportPage = {
+  offset: number;
+  length: number;
+  /** Where the next page starts (`factory retro <id> --offset <n>`); null on the last page. */
+  nextOffset: number | null;
+};
+/**
+ * One Retro as `factory retros` and `factory retro <id>` show it: the repository, the state it is in, the code of its failure, the Works it
+ * chose with their signals and, once recorded, the Candidates of the Retrospector's result in severity order with their publication.
+ * Never session content.
+ */
+export type RetroSummaryView = RetroSharedView & {
+  /** The Candidates of the recorded result, without their text (the report carries it); empty before a result is recorded. */
+  candidates: RetroSummaryCandidate[];
+  /**
+   * The Markdown of the Retro report, stored in the installation data when the Retro concluded and read only for `factory retro <id>`;
+   * absent from `factory retros`, and null when the Retro leaves none or the retention already removed it.
+   */
   report?: string | null;
+  /** Where `report` starts inside the stored report and how much remains; null when there is no report. */
+  reportPage?: RetroReportPage | null;
 };
 export type RetrosView = { kind: 'retros'; scope: 'installation'; retros: RetroSummaryView[]; nextStep: string };
-export type RetroView = { kind: 'retro'; retro: RetroSummaryView } | { kind: 'retro-not-found'; retro_id: string; nextStep: string };
+export type RetroView =
+  | {
+      kind: 'retro';
+      retro: RetroSummaryView;
+      /** When the detail was bounded to fit one frame: the command that reads the rest of the report. */
+      nextStep?: string | null;
+      /** Facts left out of this page to fit one frame; the stored report still carries every Candidate. */
+      omitted?: { candidates: number; rejectedCandidates: number } | null;
+    }
+  | { kind: 'retro-not-found'; retro_id: string; nextStep: string };
 /** One repository's Retro schedule, as `status` shows it: its last Retro with the result and when the next one is due. */
 export type RetroRepositoryView = {
   repository: string;
-  /** The latest Retro registered for the repository, with its state and, when failed, the code; null when it has none. */
+  /** The latest Retro registered for the repository, with its state, the code of its failure and the code of a report failure. */
   last: {
     retro_id: string;
     state: RetroState;
     code: string | null;
     publishingHold: { code: string; at: string } | null;
+    reportCode: string | null;
     registeredAt: string;
     startedAt: string | null;
     endedAt: string | null;

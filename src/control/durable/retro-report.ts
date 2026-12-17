@@ -6,7 +6,7 @@ import { randomUUID } from 'node:crypto';
 import { constants } from 'node:fs';
 import { lstat, mkdir, open, readdir, rename, unlink } from 'node:fs/promises';
 import { join } from 'node:path';
-import type { RetroSummaryView } from '../types.js';
+import type { RetroRecord } from '../types.js';
 import { retroReportText } from '../rules/retro-report.js';
 
 /** The directory under the installation data that keeps the reports. */
@@ -52,7 +52,9 @@ async function readReport(directory: string, retro_id: string): Promise<string |
     try {
       return (await handle.readFile()).toString('utf8');
     } finally {
-      await handle.close().catch(() => {});
+      await handle.close().catch(() => {
+        // The read result is already taken; a close that fails adds nothing to it.
+      });
     }
   } catch {
     return null;
@@ -79,7 +81,9 @@ export function createRetroReports(dataRoot: string): RetroReports {
         await rename(temporary, reportPath(directory, retro_id));
         await syncDirectory(directory);
       } catch (error) {
-        await unlink(temporary).catch(() => {});
+        await unlink(temporary).catch(() => {
+          // The original failure is what reaches the caller; the leftover temporary is never read as a report.
+        });
         throw error;
       }
     },
@@ -108,7 +112,9 @@ export function createRetroReports(dataRoot: string): RetroReports {
         const info = await lstat(path);
         if (!info.isFile() || info.isSymbolicLink() || info.uid !== process.getuid?.()) return 'failed';
         await unlink(path);
-        await syncDirectory(directory).catch(() => {});
+        await syncDirectory(directory).catch(() => {
+          // The report is already unlinked; a sync that fails does not bring it back.
+        });
         return 'removed';
       } catch (error) {
         return missing(error) ? 'absent' : 'failed';
@@ -118,7 +124,7 @@ export function createRetroReports(dataRoot: string): RetroReports {
 }
 
 /** The Markdown of one Retro as its record and the release it ran on render it. */
-export function retroReportTextOf(retro: RetroSummaryView, release: string | null): string {
+export function retroReportTextOf(retro: RetroRecord, release: string | null): string {
   return retroReportText({
     retro_id: retro.retro_id,
     repository: retro.repository,

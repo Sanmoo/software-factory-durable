@@ -9,8 +9,9 @@ type Payload = Envelope['payload'];
 /** What one command line asks of the controller: a read-only view, or the registration of one Retro with its own identity. */
 export type RetroCommand = { mode: 'inspect'; payload: Payload } | { mode: 'accept'; payload(requestId: string): Payload };
 
-export const retroUsage = 'retros|retro <id>|retro run <owner/repo>|retro cancel <id>';
-const commonFlags: FlagKind = { '--root': 'value', '--json': 'flag', '--request-id': 'value' };
+export const retroUsage = 'retros|retro <id> [--offset <n>]|retro run <owner/repo>|retro cancel <id>';
+const commonFlags: FlagKind = { '--root': 'value', '--json': 'flag', '--request-id': 'value', '--offset': 'value' };
+const offset = /^(0|[1-9][0-9]{0,14})$/;
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const identity = /^[a-zA-Z0-9_-]{1,128}$/;
 const repository = /^[a-zA-Z0-9_.-]+\/[a-zA-Z0-9_.-]+$/;
@@ -39,20 +40,21 @@ function cancelCommand({ positional, values }: Given): Decided | null {
     : null;
 }
 
-/** `retros` (no operand) and `retro <id>` (one Retro identity). */
+/** `retros` (no operand) and `retro <id> [--offset <n>]` (one Retro identity, and where the page of its report starts). */
 function showCommand(name: string, { positional, values }: Given): Decided | null {
-  if (name === 'retros') return positional.length === 0 ? { request: { mode: 'inspect', payload: { kind: 'retros' } }, values } : null;
+  const from = values.get('--offset');
+  if (name === 'retros') return positional.length === 0 && from === undefined ? { request: { mode: 'inspect', payload: { kind: 'retros' } }, values } : null;
   const id = positional[0];
-  return positional.length === 1 && id !== undefined && uuid.test(id)
-    ? { request: { mode: 'inspect', payload: { kind: 'retro', retro_id: id } }, values }
-    : null;
+  if (positional.length !== 1 || id === undefined || !uuid.test(id) || (from !== undefined && !offset.test(from))) return null;
+  const payload = from === undefined ? { kind: 'retro', retro_id: id } : { kind: 'retro', retro_id: id, reportOffset: Number(from) };
+  return { request: { mode: 'inspect', payload }, values };
 }
 
 /** The command a line asks for, with the flags it was given: `retros`, `retro <id>`, `retro run <owner/repo>` or `retro cancel <id>`. */
 function commandOf(name: string, args: string[]): Decided | null {
   const subcommand = name === 'retro' && (args[0] === 'run' || args[0] === 'cancel') ? args[0] : undefined;
   const parsed = flagsOf(subcommand ? args.slice(1) : args, commonFlags);
-  if (!parsed) return null;
+  if (!parsed || (subcommand && parsed.values.has('--offset'))) return null;
   if (subcommand === 'run') return runCommand(parsed);
   if (subcommand === 'cancel') return cancelCommand(parsed);
   return showCommand(name, parsed);
