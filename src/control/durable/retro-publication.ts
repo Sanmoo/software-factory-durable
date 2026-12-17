@@ -15,6 +15,7 @@ import {
   recordRetroCandidatePublication,
   retroRepositoryTarget,
 } from './retro.js';
+import { codeOf } from '../rules/effect-failures.js';
 import { readWorks, type WorkRecord } from './work-record.js';
 import type { Session } from './store.js';
 
@@ -30,6 +31,8 @@ const retroPublicationUnavailable = {
   access: 'RETRO_PUBLICATION_UNAVAILABLE',
   search: 'RETRO_MARKER_SEARCH_FAILED',
 } as const;
+/** The code of an attempt that threw without a code of its own. */
+const retroPublicationFailed = 'RETRO_PUBLICATION_FAILED';
 /** The code the still pending Candidates receive when the Retro spent its ceiling of publication attempts. */
 const retroPublicationExhausted = 'RETRO_PUBLICATION_ATTEMPTS_EXHAUSTED';
 const exhaustedReason = `The Retro spent its ceiling of ${retroPublicationAttemptLimit} publication attempts; this Candidate is not published.`;
@@ -223,6 +226,16 @@ export function createRetroPublications(deps: {
     if (held !== null) await holdAfterAttempt(retro_id, held, attempts + 1);
   }
 
+  /**
+   * An attempt that threw (the tracker or the storage failing instead of answering) is held like any other, with the code of the failure:
+   * the Retro shows why it is still publishing, and the attempt counts toward the spacing and the ceiling.
+   */
+  async function failedAttempt(retro_id: string, error: unknown) {
+    const document = await readRetroDocument(session, retro_id);
+    if (document?.retro?.state !== 'publishing') return;
+    await holdAfterAttempt(retro_id, { held: codeOf(error, retroPublicationFailed) }, attemptState(document.publishing).attempts + 1);
+  }
+
   return {
     /** One pass: every Retro in `publishing`, in arrival order; a paused installation publishes none. */
     async pass() {
@@ -230,7 +243,7 @@ export function createRetroPublications(deps: {
       for (const retro of await readRetros(session)) {
         if (retro.state !== 'publishing') continue;
         if (deps.stopped() || (await deps.paused())) return;
-        await drive(retro.retro_id).catch(() => {});
+        await drive(retro.retro_id).catch(error => failedAttempt(retro.retro_id, error));
       }
     },
   };

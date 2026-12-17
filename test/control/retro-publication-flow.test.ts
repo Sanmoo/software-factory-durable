@@ -228,6 +228,46 @@ test('a persistent failure is not tried again before the growing spacing between
   assert.equal(retro.candidates[0]!.publication?.state, 'published');
 });
 
+test('a creation that throws holds the publication with its code as one attempt, spaced like any other', async t => {
+  let workId = '';
+  const w = await retroWorld(t, {
+    works: [difficult],
+    script: [
+      () =>
+        call('concluir_retro', {
+          works: [{ work_id: workId, state: 'investigated' }],
+          candidates: [{ ...candidate('Um check'), evidence: [{ work_id: workId, moment: 'Correção c-1' }] }],
+        }),
+    ],
+  });
+  workId = w.ids[0]!;
+  const create = w.github.tracker.createRetroIssue!.bind(w.github.tracker);
+  let thrown = 0;
+  w.github.tracker.createRetroIssue = async (...args) => {
+    if (thrown === 0) {
+      thrown += 1;
+      throw new Error('RETRO_TRACKER_BROKEN');
+    }
+    return create(...args);
+  };
+  const registered = await w.firstRetro();
+  await w.settled(registered.retro_id, 'publishing');
+  await untilHolds(
+    () => 'the attempt that throws',
+    async () => {
+      if (thrown >= 1) return true;
+      await w.poll();
+      return thrown >= 1;
+    },
+  );
+  assert.equal((await w.retro(registered.retro_id))?.publishingHold?.code, 'RETRO_TRACKER_BROKEN', 'the hold says why');
+  for (let cycle = 0; cycle < 3; cycle += 1) await w.poll();
+  assert.equal(issued(w), 0, 'no attempt before the spacing elapses');
+  w.advance(retroPublicationBackoffMs(1, 60_000));
+  const retro = await w.settled(registered.retro_id, 'completed');
+  assert.equal(retro.candidates[0]!.publication?.state, 'published');
+});
+
 test('a rate-limit wait is not an attempt: the next one waits the whole window, and a window longer than the ceiling still publishes', async t => {
   let workId = '';
   const w = await retroWorld(t, {
