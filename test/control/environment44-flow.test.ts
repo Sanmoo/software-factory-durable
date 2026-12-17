@@ -256,12 +256,14 @@ async function onBranch(t: { after(fn: () => Promise<void>): void }, remote: Rem
     assert.equal('outcome' in receipt && receipt.outcome, 'accepted', JSON.stringify(receipt));
   };
   const prepared = () => execution.calls.filter(call => call.kind === 'prepare').map(call => call.detail as { commit: string; sha256: string });
+  const activated = () =>
+    execution.calls.filter(call => call.kind === 'activate').map(call => call.detail as { phaseId: string; handoff?: { baseCommit?: string } | null });
   const started = () => execution.calls.filter(call => call.kind === 'start').map(call => (call.detail as { commit: string }).commit);
   const changes = async () =>
     (await show()).history.flatMap(item =>
       item.event === 'environment-evaluated' && 'detail' in item && item.detail?.startsWith('environment-changed:') ? [item.detail] : [],
     );
-  return { guest: execution.guest, work, settle, show, answer, prepared, started, changes, time };
+  return { guest: execution.guest, work, settle, show, answer, prepared, started, activated, changes, time };
 }
 
 const declaredAt = (commit: string, sha256: string, declaration: typeof old) => ({ kind: 'declared' as const, commit, sha256, declaration });
@@ -338,6 +340,11 @@ test('a Work restarted from the base after its branch disappeared prepares the d
   assert.deepEqual(h.prepared().at(-1), { commit: moved, sha256: freshSha256 });
   assert.deepEqual(h.started(), [admitted, moved]);
   assert.equal((await h.work())!.execution!.request.baseCommit, moved);
+  assert.equal(
+    h.activated().findLast(item => item.handoff)?.handoff?.baseCommit,
+    moved,
+    'the review of the restarted Work is captured against the base it restarted from',
+  );
   assert.deepEqual(await h.changes(), [`environment-changed:${admitted}:${oldSha256}->${moved}:${freshSha256}`]);
 });
 

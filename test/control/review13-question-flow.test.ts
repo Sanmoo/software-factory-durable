@@ -22,8 +22,8 @@ const summary = (round: number, content: string): ProposalHandoff => ({
   indexSha256: `${round}${content}`.padEnd(64, '0'),
   head: 'b'.repeat(40),
   branch: 'factory/3-x',
-  base: 'a'.repeat(40),
-  mergeBase: 'a'.repeat(40),
+  base: 'b'.repeat(40),
+  mergeBase: 'b'.repeat(40),
   counts: { entries: 1, committed: 0, staged: 0, unstaged: 1, untracked: 0, removed: 0 },
   patches: {
     committed: { path: `/artifacts/review/r${round}/committed.patch`, bytes: 0, sha256: 'c'.repeat(64) },

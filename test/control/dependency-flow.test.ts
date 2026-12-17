@@ -1060,6 +1060,8 @@ test("a Stacked Work whose work stands only on its branch when its Base is deliv
     );
     const prompts = calls.flatMap(call => (call.kind === 'activate' ? [(call.detail as { prompt: string }).prompt] : []));
     assert.equal(prompts.length, 1, label);
+    const activation = calls.find(call => call.kind === 'activate')!.detail as Activation;
+    assert.equal((activation.handoff as { baseCommit?: string } | undefined)?.baseCommit, merged, `${label}: reviewed against the merge commit`);
     assert.ok(prompts[0]!.includes(`git -C /workspace/checkout rebase --onto ${merged} ${reviewedOn}`), `${label}: only its own commits are replayed`);
     assert.ok(prompts[0]!.includes(`merge-base --is-ancestor ${merged} HEAD`), `${label}: a branch already moved is left as it is`);
     assert.deepEqual(

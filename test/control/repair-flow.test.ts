@@ -876,3 +876,73 @@ test('a Work whose own pull request publication was refused before the block exi
   assert.deepEqual([remote.pulls[3]!.length, remote.pulls[3]![0]!.headSha, remote.refs![published.branch!]], [1, resolved, resolved]);
   assert.equal(published.publication!.pullRequest!.number, 4, 'the same own pull request');
 });
+
+test('a repair with no base update after one that took the branch onto a newer base is reviewed against the base the Work was last reviewed on, and so is its recovery', async t => {
+  const remote: Remote = { pulls: {}, issues: [remoteIssue(3)] };
+  const second = 'f'.repeat(40);
+  const recovered = 'c'.repeat(40);
+  const publishRepair = (target: Remote, activation: Activation) => {
+    leasedPublish(target, activation);
+    observe(target, repaired, { mergeable: true, baseTip: advanced });
+  };
+  const publishRecovery = (target: Remote, activation: Activation) => {
+    leasedPublish(target, activation);
+    observe(target, recovered, { baseTip: advanced });
+  };
+  const h = await harness(t, remote, [
+    { kind: 'implement', head: first },
+    { kind: 'publish', publish: leasedPublish, end: 'success' },
+    { kind: 'implement', head: repaired },
+    { kind: 'publish', publish: publishRepair, end: 'success' },
+    { kind: 'implement', head: second, failure: 'WORKER_INTERRUPTED' },
+    { kind: 'implement', head: recovered },
+    { kind: 'publish', publish: publishRecovery, end: 'success' },
+  ]);
+  await h.settle(work => work.publication?.state === 'published', 'first publication');
+  remote.main = advanced;
+  observe(remote, first, { mergeable: false, baseTip: advanced });
+  await h.settle(work => work.correction === null && (work.corrections ?? []).length === 1, 'the conflict repair closed');
+  const conflict = await h.work();
+  const repair1 = executionsOf(conflict).find(item => item.request.resume?.reason === 'REPAIR_REQUESTED')!;
+  const build1 = h.activations().find(item => item.executionId === repair1.executionId && item.prompt.includes('Factory repair'))!;
+  assert.equal((build1.handoff as { baseCommit: string }).baseCommit, advanced, 'the update repair goes onto the base tip it takes the branch');
+  assert.equal(repair1.review!.rounds[0]!.versions.base, advanced, 'the round records the base it was captured against');
+  // The developer asks for a change: a second Repair, with no base update, whose Builder is interrupted and whose Recovery continues it.
+  observe(remote, repaired, { mergeable: true, baseTip: advanced });
+  const review = 501;
+  const reviewsOf = () => ((remote.feedback ??= {})[4] ??= {}) as { reviews?: AssociationOptional<ReviewFact>[] };
+  reviewsOf().reviews = [
+    {
+      reviewId: review,
+      author: { login: 'operator-one', id: 7, type: 'User' },
+      state: 'CHANGES_REQUESTED',
+      commitId: repaired,
+      submittedAt: new Date(Date.now() + review).toISOString(),
+      body: 'Rename the `--dry` flag to `--dry-run` in docs/a.md.',
+      url: `https://github.com/acme/project/pull/4#pullrequestreview-${review}`,
+    },
+  ];
+  await h.settle(work => work.pendingRecovery !== null && work.correction?.consumed === true, 'the human repair interrupted, recovery pending');
+  const interrupted = await h.work();
+  assert.deepEqual(
+    interrupted.execution!.request.repair!.reasons.map(item => item.code),
+    ['HUMAN_CHANGES_REQUESTED'],
+  );
+  const build2 = h.activations().find(item => item.executionId === interrupted.execution!.executionId && item.prompt.includes('Factory repair'))!;
+  assert.equal(
+    (build2.handoff as { baseCommit: string }).baseCommit,
+    advanced,
+    'the Repair with no base update is reviewed against the base the Work was last reviewed on, never the prepared one',
+  );
+  h.shift(60000);
+  await h.settle(work => (work.corrections ?? []).length === 2, 'the human repair published by its recovery');
+  const work = await h.work();
+  const recovery = executionsOf(work).find(item => item.interruption?.reason === 'OPERATIONAL_RECOVERY')!;
+  const build3 = h.activations().find(item => item.executionId === recovery.executionId && item.prompt.includes('Factory repair'))!;
+  assert.equal((build3.handoff as { baseCommit: string }).baseCommit, advanced, 'the Recovery continuing it captures against the same base');
+  assert.equal(recovery.review!.rounds[0]!.versions.base, advanced, 'the round of the recovery records the advanced base');
+  assert.deepEqual(
+    work.corrections!.map(item => item.outcome),
+    ['published', 'published'],
+  );
+});

@@ -614,6 +614,8 @@ export function executionDoubles(
         }
         // Ticket 21: the Host capture checks the authorized remote tip as an ancestor of HEAD when the invocation asks for it.
         const preserve = invocation.handoff && 'preserve' in invocation.handoff ? invocation.handoff.preserve : undefined;
+        // The capture is against the base the handoff policy names, as the real capture program records it.
+        const base = invocation.handoff?.baseCommit;
         const withPreserved = (value: ProposalHandoff): ProposalHandoff => ({
           ...(preserve ? { ...value, preserved: { commit: preserve, ancestor: script.preserves ?? true } } : value),
           ...(script.patchId ? { patchId: script.patchId } : {}),
@@ -622,7 +624,7 @@ export function executionDoubles(
           {
             round: 1,
             status: 'captured',
-            summary: withPreserved(summary(1, script.head, branch, committed)),
+            summary: withPreserved(summary(1, script.head, branch, committed, base)),
             declarations: {
               treatments: script.treatments ?? [],
               gates: [gate(script.gate ?? 'passed')],
@@ -631,7 +633,7 @@ export function executionDoubles(
           },
           script.closingFailure
             ? { round: 2, status: 'failure', code: script.closingFailure, detail: 'GIT_FAILED:git-head', closing: true }
-            : { round: 2, status: 'captured', summary: withPreserved(summary(2, script.head, branch, committed)), closing: true },
+            : { round: 2, status: 'captured', summary: withPreserved(summary(2, script.head, branch, committed, base)), closing: true },
         ];
         const first = invocation.handoff && 'rounds' in invocation.handoff && invocation.handoff.rounds ? invocation.handoff.rounds.first : 1;
         for (const event of queue) {
