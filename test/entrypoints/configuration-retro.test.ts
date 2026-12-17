@@ -268,25 +268,56 @@ retentionDays: 30
   assert.deepEqual(await compose(definition(29)), { status: 'composed', composed: { composed: true } }, 'a period below the retention composes');
 });
 
-test('the repository output needs a GitHub source with Triage on: the first such source gives its Retro label and Triage request label', () => {
-  const definition = definitionOf({
-    retroModel: true,
-    retro: '{}',
-    sources:
-      '  - {tracker: github, repository: owner/project, discover: true, triage: {}, retro: {label: "factory:propostas"}}\n' +
-      '  - {tracker: github, repository: owner/other, discover: true, retro: {label: "outra"}}\n' +
-      '  - {tracker: github, repository: owner/third, discover: true, triage: {needsTriage: triagem}}\n',
-    repositories:
-      '  - {repository: owner/project, base: main, installationId: 456, workflows: false}\n' +
-      '  - {repository: owner/other, base: main, installationId: 456, workflows: false}\n' +
-      '  - {repository: owner/third, base: main, installationId: 456, workflows: false}\n',
-  });
+test('the repository output needs a Ticket source with Triage on: GitHub gives its labels and Jira its Card type and route component', () => {
+  const sources = [
+    '  - {tracker: github, repository: owner/project, discover: true, triage: {}, retro: {label: "factory:propostas"}}\n',
+    '  - {tracker: github, repository: owner/other, discover: true, retro: {label: "outra"}}\n',
+    '  - {tracker: github, repository: owner/third, discover: true, triage: {needsTriage: triagem}}\n',
+    '  - tracker: jira\n    discover: false\n    siteId: site-A\n    url: https://equipe.atlassian.net\n    email: fabrica@example.org\n    tokenFile: credentials/jira-token\n    projectId: "10010"\n    label: factory-ready\n    routes: [{componentId: "10021", repository: owner/jira}, {componentId: "10022", repository: owner/jira-second}]\n    triage: {needsTriage: triagem-jira}\n    retro: {label: "factory:propostas-jira", issueTypeId: "10101"}\n',
+    '  - tracker: jira\n    discover: false\n    siteId: site-A\n    url: https://equipe.atlassian.net\n    email: fabrica@example.org\n    tokenFile: credentials/jira-token\n    projectId: "10011"\n    label: factory-ready\n    routes: [{componentId: "10031", repository: owner/shared}]\n    triage: {needsTriage: outro}\n    retro: {issueTypeId: "10102"}\n',
+    '  - tracker: jira\n    discover: false\n    siteId: site-A\n    url: https://equipe.atlassian.net\n    email: fabrica@example.org\n    tokenFile: credentials/jira-token\n    projectId: "10012"\n    label: factory-ready\n    routes: [{componentId: "10041", repository: owner/shared}]\n    triage: {needsTriage: ultimo}\n    retro: {issueTypeId: "10103"}\n',
+    '  - tracker: jira\n    discover: false\n    siteId: site-A\n    url: https://equipe.atlassian.net\n    email: fabrica@example.org\n    tokenFile: credentials/jira-token\n    projectId: "10013"\n    label: factory-ready\n    routes: [{componentId: "10051", repository: owner/notype}]\n    triage: {}\n',
+    '  - tracker: jira\n    discover: false\n    siteId: site-A\n    url: https://equipe.atlassian.net\n    email: fabrica@example.org\n    tokenFile: credentials/jira-token\n    projectId: "10014"\n    label: factory-ready\n    routes: [{componentId: "10061", repository: owner/notriage}]\n    retro: {issueTypeId: "10105"}\n',
+  ].join('');
+  const repositories = ['owner/project', 'owner/other', 'owner/third', 'owner/jira', 'owner/jira-second', 'owner/shared', 'owner/notype', 'owner/notriage']
+    .map(repository => `  - {repository: ${repository}, base: main, installationId: 456, workflows: false}\n`)
+    .join('');
+  const definition = definitionOf({ retroModel: true, retro: '{}', sources, repositories });
   assert.equal(definition.valid, true, JSON.stringify(definition));
   if (!definition.valid) return;
+  const jira = (projectId: string, componentId: string, repository: string, patch: Record<string, string>) => ({
+    tracker: 'jira',
+    repository,
+    siteId: 'site-A',
+    url: 'https://equipe.atlassian.net',
+    projectId,
+    retroLabel: 'factory:retro',
+    triageRequestLabel: 'needs-triage',
+    issueTypeId: '',
+    componentId,
+    ...patch,
+  });
   assert.deepEqual(retroRepositoryOutputs({ triage: { status: 'on' }, ticketSources: definition.effective.ticketSources }), [
-    { repository: 'owner/project', retroLabel: 'factory:propostas', triageRequestLabel: 'needs-triage' },
-    { repository: 'owner/third', retroLabel: 'factory:retro', triageRequestLabel: 'triagem' },
+    { tracker: 'github', repository: 'owner/project', retroLabel: 'factory:propostas', triageRequestLabel: 'needs-triage' },
+    { tracker: 'github', repository: 'owner/third', retroLabel: 'factory:retro', triageRequestLabel: 'triagem' },
+    { ...jira('10010', '10021', 'owner/jira', { retroLabel: 'factory:propostas-jira', triageRequestLabel: 'triagem-jira', issueTypeId: '10101' }) },
+    { ...jira('10010', '10022', 'owner/jira-second', { retroLabel: 'factory:propostas-jira', triageRequestLabel: 'triagem-jira', issueTypeId: '10101' }) },
+    { ...jira('10011', '10031', 'owner/shared', { triageRequestLabel: 'outro', issueTypeId: '10102' }) },
   ]);
+  const shared = retroRepositoryOutputs({ triage: { status: 'on' }, ticketSources: definition.effective.ticketSources }).find(
+    output => output.repository === 'owner/shared',
+  );
+  assert.deepEqual(
+    shared,
+    jira('10011', '10031', 'owner/shared', { triageRequestLabel: 'outro', issueTypeId: '10102' }),
+    'two sources available for the same repository: the first in `ticketSources` order wins',
+  );
+  const onOutputs = retroRepositoryOutputs({ triage: { status: 'on' }, ticketSources: definition.effective.ticketSources });
+  assert.equal(
+    onOutputs.some(output => output.repository === 'owner/notype' || output.repository === 'owner/notriage'),
+    false,
+    'a Jira source without `issueTypeId` or without Triage leaves the repository output unavailable',
+  );
   assert.deepEqual(
     retroRepositoryOutputs({ triage: { status: 'off' }, ticketSources: definition.effective.ticketSources }),
     [],
@@ -299,7 +330,7 @@ test('the repository output needs a GitHub source with Triage on: the first such
   );
 });
 
-test('the memory reads the GitHub Ticket source of each repository with its Retro label, whatever the output is on', () => {
+test('the memory reads the Ticket source of each repository with its Retro label, whatever the output is on', () => {
   const definition = definitionOf({
     retroModel: true,
     retro: '{}',
@@ -307,7 +338,10 @@ test('the memory reads the GitHub Ticket source of each repository with its Retr
       '  - {tracker: github, repository: owner/project, discover: true, retro: {label: "factory:propostas"}}\n' +
       '  - {tracker: github, repository: owner/other, discover: true}\n' +
       '  - tracker: jira\n    discover: false\n    siteId: site-A\n    url: https://equipe.atlassian.net\n    email: fabrica@example.org\n' +
-      '    tokenFile: credentials/jira-token\n    projectId: "10010"\n    label: factory-ready\n    routes: [{componentId: "10021", repository: owner/jira}]\n',
+      '    tokenFile: credentials/jira-token\n    projectId: "10010"\n    label: factory-ready\n    routes: [{componentId: "10021", repository: owner/jira}]\n' +
+      '    retro: {label: "factory:propostas-jira", issueTypeId: "10101"}\n' +
+      '  - tracker: jira\n    discover: false\n    siteId: site-A\n    url: https://equipe.atlassian.net\n    email: fabrica@example.org\n' +
+      '    tokenFile: credentials/jira-token\n    projectId: "10011"\n    label: factory-ready\n    routes: [{componentId: "10031", repository: owner/jira}]\n',
     repositories:
       '  - {repository: owner/project, base: main, installationId: 456, workflows: false}\n' +
       '  - {repository: owner/other, base: main, installationId: 456, workflows: false}\n' +
@@ -316,8 +350,16 @@ test('the memory reads the GitHub Ticket source of each repository with its Retr
   assert.equal(definition.valid, true, JSON.stringify(definition));
   if (!definition.valid) return;
   assert.deepEqual(retroIssueSources({ ticketSources: definition.effective.ticketSources }), [
-    { repository: 'owner/project', retroLabel: 'factory:propostas' },
-    { repository: 'owner/other', retroLabel: 'factory:retro' },
+    { tracker: 'github', repository: 'owner/project', retroLabel: 'factory:propostas' },
+    { tracker: 'github', repository: 'owner/other', retroLabel: 'factory:retro' },
+    {
+      tracker: 'jira',
+      repository: 'owner/jira',
+      siteId: 'site-A',
+      url: 'https://equipe.atlassian.net',
+      projectId: '10010',
+      retroLabel: 'factory:propostas-jira',
+    },
   ]);
 });
 

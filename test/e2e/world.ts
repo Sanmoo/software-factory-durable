@@ -137,6 +137,7 @@ const jiraSource = {
   routes: [{ componentId: '10022', repository: 'acme/project' }],
   linkTypes: [],
   triage: triageLabels,
+  retro: { label: 'factory:retro', issueTypeId: '10101' },
 };
 /** The `models` entry of a role on the Claude Code Harness: every such entry names the file `factory login` writes. */
 const claudeCodeBuilder = {
@@ -1342,6 +1343,26 @@ export class FactoryWorld {
     if (result.code === 2 && (result.json as { kind?: string } | undefined)?.kind === 'triage-not-found') return undefined;
     if (result.code !== 0) throw new Error(`factory triage saiu com ${result.code}: ${result.stderr}`);
     return (result.json as TriageDetailView).request;
+  }
+
+  /** The Cards the Factory created from Retro Candidates, as the Jira world holds them now (Retro label and the marker in the description). */
+  async jiraRetroCards(): Promise<HttpCard[]> {
+    const { jira } = await this.factory();
+    return jira.cards.filter(
+      card => card.labels.includes('factory:retro') && JSON.stringify(card.descriptionDocument ?? '').includes('software-factory:retro-candidate:'),
+    );
+  }
+
+  /** The Card of the Retro Candidate the scenario published on Jira (the only one). */
+  async jiraRetroCard(): Promise<HttpCard | undefined> {
+    const [found] = await this.jiraRetroCards();
+    return found;
+  }
+
+  /** Jira refuses the next Retro Card creations with `status` (a 400 is the required-field refusal: nothing is created). */
+  async jiraRefusesCardCreation(status = 400) {
+    const { jira } = await this.factory();
+    jira.issueFaults.push({ status });
   }
 
   /** The issues the Factory created from Retro Candidates, as GitHub holds them now (their marker is the first line of the body). */

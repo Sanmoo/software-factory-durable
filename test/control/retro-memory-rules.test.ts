@@ -17,7 +17,7 @@ import {
 // state, close reason and the Verdict text when kept, the last report and its leftovers. Pure: the caller passes the facts.
 
 const issue = (number: number, patch: Partial<RetroMemoryIssue> = {}): RetroMemoryIssue => ({
-  number,
+  reference: `#${number}`,
   url: `https://github.com/acme/project/issues/${number}`,
   title: `Proposta ${number}`,
   state: 'open',
@@ -37,12 +37,12 @@ const facts = (patch: Partial<RetroMemoryFacts> = {}): RetroMemoryFacts => ({
 test('the memory carries the 50 most recent Retro issues, the newest first, whatever the order the tracker sent', () => {
   assert.equal(retroMemoryIssueLimit, 50);
   const many = Array.from({ length: 51 }, (_, index) => issue(index + 1));
-  const recent = recentRetroIssues([...many].reverse(), item => item.number);
+  const recent = recentRetroIssues([...many].reverse(), item => item.reference.length);
   assert.equal(recent.length, 50, 'never more than the ceiling');
-  assert.deepEqual([recent[0]?.number, recent.at(-1)?.number], [51, 2], 'the newest 50 stay and the oldest falls');
+  assert.deepEqual([recent[0]?.reference, recent.at(-1)?.reference], ['#51', '#2'], 'the newest 50 stay and the oldest falls');
   assert.deepEqual(
-    recentRetroIssues(many.slice(0, 3), item => item.number).map(item => item.number),
-    [3, 2, 1],
+    recentRetroIssues(many.slice(0, 3), item => Number(item.reference.slice(1))).map(item => item.reference),
+    ['#3', '#2', '#1'],
   );
 });
 
@@ -60,6 +60,10 @@ test('each issue of the memory shows its title, state and close reason, with the
   assert.match(text, /- #10 — open — "Proposta aberta"/);
   const paths = retroMemoryIssuesText('acme/project', [issue(9, { title: 'Veja /home/builder/checkout/x' })]);
   assert.ok(!paths.includes('/home/builder'), 'no path of the Host reaches the memory');
+  const card = retroMemoryIssuesText('acme/project', [
+    issue(1, { reference: 'PAG-42', url: 'https://equipe.atlassian.net/browse/PAG-42', title: 'Proposta no Jira', state: 'closed', stateReason: 'Done' }),
+  ]);
+  assert.match(card, /- PAG-42 — closed \(Done\) — "Proposta no Jira"/, 'a Jira Card shows its key and the resolution of the closing');
 });
 
 test('without a Retro issue the memory says it is empty', () => {
@@ -164,7 +168,7 @@ test('the memory names the Works the leftovers cited and the issues it carries, 
     { work_id: 'w-3', ticket: 'acme/project#5' },
   ]);
   assert.deepEqual(retroMemoryIssues(memory), [
-    { number: 12, url: 'https://github.com/acme/project/issues/12' },
-    { number: 11, url: 'https://github.com/acme/project/issues/11' },
+    { reference: '#12', url: 'https://github.com/acme/project/issues/12' },
+    { reference: '#11', url: 'https://github.com/acme/project/issues/11' },
   ]);
 });

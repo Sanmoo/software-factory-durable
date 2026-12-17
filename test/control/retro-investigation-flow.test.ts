@@ -14,7 +14,8 @@ import type { WorkRecord } from '../../src/control/durable/work-record.js';
 import { call, firstPrompt, hang, toolNames, toolResults } from './triage-investigation-fixture.js';
 import { remoteIssue } from './doubles.js';
 import { retroWorld } from './retro-investigation-fixture.js';
-import { seedRetroWorks, seedRetroVerdict, type SeededWork } from './retro-fixture.js';
+import { seedJiraRetroVerdict, seedRetroWorks, seedRetroVerdict, type SeededWork } from './retro-fixture.js';
+import { card, jiraDoubles } from './jira-doubles.js';
 
 // A Retro with a difficult Work launches the Retrospector in the Investigation Environment (in process) and its result is recorded by the
 // real session of the `retro` role. The repository output is available in this world: the Candidate becomes a GitHub issue through the
@@ -1346,6 +1347,75 @@ test('the memory of the next Retro carries the Retro issues, the Verdict text th
   assert.match(seenMemory, /Sobra do teto — `RETRO_TICKETS_CEILING`/, 'the last report reaches the memory');
   assert.match(seenMemory, /## Sobra do teto/);
   assert.match(seenMemory, new RegExp(`work_id \`${firstId}\` · Correção c-1`), 'the leftover carries the Work it already cited');
+});
+
+test('the memory of a repository with a Jira source carries the Retro Cards of the project with state and closing reason', async t => {
+  let workId = '';
+  let seen = '';
+  const jira = jiraDoubles({
+    cards: [
+      card('81042', 'PAG-42', { labels: ['factory-ready'], components: ['10022'] }),
+      card('81050', 'PAG-50', {
+        labels: ['factory:retro'],
+        components: ['10022'],
+        summary: 'Proposta concluída',
+        statusCategory: 'done',
+        resolution: 'Done',
+        created: '2026-12-13T12:00:00.000Z',
+      }),
+      card('81049', 'PAG-49', {
+        labels: ['factory:retro'],
+        components: ['10022'],
+        summary: 'Proposta recusada',
+        statusCategory: 'done',
+        resolution: "Won't Do",
+        created: '2026-12-13T11:00:00.000Z',
+      }),
+      card('81048', 'PAG-48', { labels: ['factory:retro'], components: ['10022'], summary: 'Proposta aberta', created: '2026-12-13T10:00:00.000Z' }),
+      card('81047', 'PAG-47', { labels: ['factory-ready'], components: ['10022'], summary: 'Outro Ticket' }),
+    ],
+  });
+  const issueSources = [
+    {
+      tracker: 'jira' as const,
+      repository: 'acme/project',
+      siteId: 'site-A',
+      url: 'https://equipe.atlassian.net',
+      projectId: '10010',
+      retroLabel: 'factory:retro',
+    },
+  ];
+  const w = await retroWorld(t, {
+    works: [{ number: 1, jira: { key: 'PAG-42', issueId: '81042' }, patch: { result: 'delivered', corrections: [{ correctionId: 'c-1' } as never] } }],
+    issueSources,
+    jira: jira.tracker,
+    seed: root => seedJiraRetroVerdict(root, 'PAG-50', 'Brief: já implementado em outro lugar.'),
+    script: [
+      body => {
+        const prompt = firstPrompt(body);
+        const memory = /The read-only memory of the earlier Retros of \S+ is under (\S+):/.exec(prompt)?.[1];
+        assert.ok(memory, 'the activation names the memory directory');
+        return call('bash', { command: `cat ${memory}/issues.md` });
+      },
+      body => {
+        seen = toolResults(body).join('\n');
+        return call('concluir_retro', { works: [{ work_id: workId, state: 'investigated' }], candidates: [] });
+      },
+    ],
+  });
+  workId = w.ids[0]!;
+  const registered = await w.firstRetro();
+  assert.equal(registered.works[0]?.ticket, 'PAG-42', 'the Work handed over is the Jira Card of the source');
+  const retro = await w.settled(registered.retro_id, 'completed');
+  assert.equal(retro.code, null, JSON.stringify(retro));
+  assert.match(firstPrompt(w.bodies[0]!), /\(3 issues\)/, 'the three Cards carrying the Retro label reach the memory');
+  assert.match(seen, /- PAG-50 — closed \(Done\) — "Proposta concluída"/, 'a closed Card with its resolution');
+  assert.match(seen, /Verdict: Brief: já implementado em outro lugar\./, 'the Verdict text the Factory still keeps reaches the memory');
+  assert.match(seen, /- PAG-49 — closed \(Won't Do\) — "Proposta recusada"/);
+  assert.match(seen, /- PAG-48 — open — "Proposta aberta"/);
+  assert.ok(!seen.includes('PAG-47'), 'a Card without the Retro label is no Retro issue');
+  assert.ok(!seen.includes('PAG-42'), 'the Work Ticket carries no Retro label and is no Retro issue');
+  assert.equal(jira.calls.filter(call => call.method === 'listRetroCards').length, 1, 'one read-only listing of the project');
 });
 
 test('a leftover of the last report is accepted again with its original evidence and becomes an issue, and without a difficult Work no Retrospector starts', async t => {

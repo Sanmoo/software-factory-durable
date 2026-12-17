@@ -88,7 +88,7 @@ export type RetroResultContext = {
    * The memory of the earlier Retros: the Works the leftovers of the last report cited (a Candidate may cite them too, even when none was
    * handed to this Retro) and the Retro issues the memory carries (an addressed Work may name one of them besides a commit of the clone).
    */
-  memory?: { works: readonly { work_id: string; ticket: string }[]; issues: readonly { number: number; url: string }[] };
+  memory?: { works: readonly { work_id: string; ticket: string }[]; issues: readonly { reference: string; url: string }[] };
 };
 
 export type RetroResultCheck =
@@ -121,10 +121,10 @@ function commitReference(reference: string, commits: readonly string[]): boolean
   return commits.filter(commit => commit.toLowerCase().startsWith(prefix)).length === 1;
 }
 
-/** Whether a reference names one issue the memory carries: its number as `#12` or its URL. */
-function memoryIssueReference(reference: string, issues: readonly { number: number; url: string }[]): boolean {
+/** Whether a reference names one issue the memory carries: its reference (`#12` on GitHub, `PAG-42` on Jira) or its URL. */
+function memoryIssueReference(reference: string, issues: readonly { reference: string; url: string }[]): boolean {
   const trimmed = reference.trim();
-  return issues.some(issue => trimmed === `#${issue.number}` || trimmed.toLowerCase() === issue.url.toLowerCase());
+  return issues.some(issue => trimmed === issue.reference || trimmed.toLowerCase() === issue.url.toLowerCase());
 }
 
 /** The identity and the state an entry of `works` names, when they are its own. */
@@ -146,7 +146,7 @@ function workReference(
   work_id: string,
   state: RetroWorkState,
   commits: readonly string[],
-  memoryIssues: readonly { number: number; url: string }[],
+  memoryIssues: readonly { reference: string; url: string }[],
 ): Parsed<string | null> {
   const reference = item.reference === undefined || item.reference === null ? null : bounded(item.reference, retroResultLimits.reference);
   if (state === 'addressed' && reference === null)
@@ -171,7 +171,7 @@ function workEntryOf(
   stated: ReadonlySet<string>,
   index: number,
   commits: readonly string[],
-  memoryIssues: readonly { number: number; url: string }[],
+  memoryIssues: readonly { reference: string; url: string }[],
 ): Parsed<RetroWorkResult> {
   const identity = workIdentity(entry, index);
   if (!identity.ok) return identity;

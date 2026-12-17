@@ -32,6 +32,12 @@ export type JiraCard = {
   statusCategory: JiraStatusCategory;
   summary: string | null;
   description?: string | null;
+  /** The closing resolution's name (`Done`, `Won't Do`, ...): the reason of a closed Card. */
+  resolution?: string | null;
+  /** When Jira created the Card, ISO: the order of the Retro memory. */
+  created?: string;
+  /** The Card type the Factory created it with (`retro.issueTypeId`). */
+  issueTypeId?: string | null;
   /** The Card's label changes as its changelog reports them (`relabel` keeps it with `labels`). */
   labelEvents?: JiraLabelEvent[];
   /** The Card's component changes as its changelog reports them. */
@@ -85,6 +91,11 @@ export type JiraRemote = {
   claimOutcomes?: ('unknown-created' | 'unknown-not-created' | 'failed' | 'rate-limited')[];
   /** Comment listings that fail, one per listing, before anything else answers. */
   listingFailures?: { code: string; waitSeconds?: number }[];
+  /**
+   * Outcomes of the next Retro Card creations, one per creation (default created). `unknown-created`: created, answer lost;
+   * `unknown-not-created`: nothing created, answer lost; `failed`: Jira refused the Card; `rate-limited`: refused with Jira's wait.
+   */
+  retroCardOutcomes?: ('created' | 'unknown-created' | 'unknown-not-created' | 'failed' | 'rate-limited')[];
 };
 export const jiraSource = (overrides: Partial<Extract<TicketSource, { tracker: 'jira' }>> = {}): Extract<TicketSource, { tracker: 'jira' }> => ({
   tracker: 'jira',
@@ -192,6 +203,10 @@ export function jiraDoubles(remote: JiraRemote) {
   const links: Record<string, Record<string, { url: string; title: string; id: string }>> = {};
   let linkSequence = 20000;
   const find = (issueId: string) => remote.cards.find(item => item.issueId === issueId);
+  const retroMarker = (candidateId: string) => `<!-- software-factory:retro-candidate:${candidateId} -->`;
+  const retroCards = (scope: { projectId: string; label: string }) =>
+    remote.cards.filter(item => item.projectId === scope.projectId && item.labels.includes(scope.label));
+  let retroCardSequence = 90000;
   const modelled: Partial<JiraOriginTracker> = {
     listCandidates: async scope => {
       calls.push({ method: 'listCandidates', args: scope });
@@ -405,6 +420,76 @@ export function jiraDoubles(remote: JiraRemote) {
       return outcome === 'lost'
         ? { kind: 'unknown', observedAt: observedAt(), code: 'JIRA_TIMEOUT', nextStep: 'synthetic' }
         : { kind: 'applied', observedAt: observedAt(), linkId: id };
+    },
+    findRetroCard: async (scope, candidateId) => {
+      calls.push({ method: 'findRetroCard', args: { scope, candidateId } });
+      const marker = retroMarker(candidateId);
+      return {
+        kind: 'observed',
+        source: 'jira-rest',
+        observedAt: observedAt(),
+        completeness: 'complete',
+        cards: retroCards(scope)
+          .filter(item => (item.description ?? '').split('\n')[0] === marker)
+          .map(item => refOf(item)),
+        limitations: ['synthetic'],
+      };
+    },
+    listRetroCards: async scope => {
+      calls.push({ method: 'listRetroCards', args: scope });
+      const cards = [...retroCards(scope)]
+        .sort((a, b) => Number(b.created ? Date.parse(b.created) : b.issueId) - Number(a.created ? Date.parse(a.created) : a.issueId))
+        .map(item => ({
+          ticket: refOf(item),
+          title: item.summary,
+          state: item.statusCategory === 'done' ? ('closed' as const) : ('open' as const),
+          stateReason: item.statusCategory === 'done' ? (item.resolution ?? null) : null,
+          order: item.created ? Date.parse(item.created) : Number(item.issueId),
+        }));
+      return { kind: 'observed', source: 'jira-rest', observedAt: observedAt(), completeness: 'complete', cards, limitations: ['synthetic'] };
+    },
+    createRetroCard: async (scope, write) => {
+      calls.push({
+        method: 'createRetroCard',
+        args: {
+          scope,
+          candidateId: write.candidateId,
+          title: write.title,
+          body: write.body,
+          ...(write.markdown ? { markdown: true } : {}),
+          labels: write.labels,
+          issueTypeId: write.issueTypeId,
+          componentId: write.componentId,
+        },
+      });
+      const outcome = remote.retroCardOutcomes?.shift() ?? 'created';
+      if (outcome === 'failed')
+        return {
+          kind: 'failed' as const,
+          observedAt: observedAt(),
+          code: 'JIRA_REQUEST_REJECTED',
+          nextStep: 'Jira refused the Card creation; nothing was created.',
+        };
+      if (outcome === 'rate-limited')
+        return { kind: 'failed' as const, observedAt: observedAt(), code: 'JIRA_RATE_LIMITED', waitSeconds: 60, nextStep: 'synthetic' };
+      retroCardSequence += 1;
+      const created: JiraCard = {
+        issueId: String(retroCardSequence),
+        key: `${scope.projectId === '10010' ? 'PAG' : 'OTHER'}-${retroCardSequence - 80000}`,
+        projectId: scope.projectId,
+        labels: [...write.labels],
+        components: [write.componentId],
+        links: [],
+        statusCategory: 'new',
+        summary: write.title,
+        description: write.body,
+        issueTypeId: write.issueTypeId,
+        created: new Date(Date.UTC(2026, 0, 2, 0, 0, retroCardSequence - 90000)).toISOString(),
+      };
+      if (outcome !== 'unknown-not-created') remote.cards.push(created);
+      if (outcome === 'unknown-created' || outcome === 'unknown-not-created')
+        return { kind: 'unknown' as const, observedAt: observedAt(), code: 'JIRA_TIMEOUT', nextStep: 'synthetic lost answer' };
+      return { kind: 'created' as const, observedAt: observedAt(), card: refOf(created) };
     },
     readLinkTypes: async siteId => {
       calls.push({ method: 'readLinkTypes', args: siteId });

@@ -284,3 +284,46 @@ export interface JiraComments {
   listComments(ticket: JiraTicketRef): Promise<JiraCommentListing>;
   readAccount(siteId: string): Promise<JiraAccountObservation>;
 }
+
+/** One Card the Factory creates from a Retro Candidate: its description, labels, Card type and route component. */
+export type JiraRetroCardWrite = {
+  candidateId: string;
+  title: string;
+  /** The description as lines: the first is the Candidate's marker; with `markdown`, the rest is converted as Markdown. */
+  body: string;
+  markdown?: true;
+  labels: readonly string[];
+  issueTypeId: string;
+  componentId: string;
+};
+/** The Cards carrying the Retro label whose description's first line is the Candidate's marker: complete or unavailable. */
+export type JiraRetroCardSearch =
+  { kind: 'observed'; source: 'jira-rest'; observedAt: string; completeness: 'complete'; cards: JiraTicketRef[]; limitations: string[] } | JiraUnavailable;
+/** One Retro Card as the memory of a Retro reads it: its identity, title, state, closing reason and recency order. */
+export type JiraRetroCardMemoryFact = {
+  ticket: JiraTicketRef;
+  title: string | null;
+  state: 'open' | 'closed';
+  /** The resolution Jira names for the closing (`Done`, `Won't Do`, ...): null when open or when Jira sent none. */
+  stateReason: string | null;
+  /** Recency order of the listing: the Card's creation instant in ms (higher is more recent). */
+  order: number;
+};
+/** The Cards carrying the Retro label, the most recent first, one bounded listing: the memory of a Retrospector. */
+export type JiraRetroCardListing =
+  | { kind: 'observed'; source: 'jira-rest'; observedAt: string; completeness: 'complete'; cards: JiraRetroCardMemoryFact[]; limitations: string[] }
+  | JiraUnavailable;
+/** Outcome of one Card creation: created (with the Card's identity), a known refusal (nothing created) or an unknown outcome. */
+export type JiraRetroCardResult =
+  | { kind: 'created'; observedAt: string; card: JiraTicketRef }
+  | { kind: 'failed'; observedAt: string; code: string; waitSeconds?: number; nextStep: string }
+  | { kind: 'unknown'; observedAt: string; code: string; nextStep: string };
+/** Jira-only Retro operations: the Card of one Candidate, its marker search and the memory of the Retro Cards of a project. */
+export interface JiraRetro {
+  /** The Cards carrying the Retro label whose description starts with the Candidate's marker; complete or unavailable. */
+  findRetroCard(scope: JiraTrackerScope, candidateId: string): Promise<JiraRetroCardSearch>;
+  /** The Cards carrying the Retro label, the most recent first, one bounded listing: the memory of a Retrospector. */
+  listRetroCards(scope: JiraTrackerScope): Promise<JiraRetroCardListing>;
+  /** The Card of one Retro Candidate: one POST of project, type, summary, description, labels and component; never retried. */
+  createRetroCard(scope: JiraTrackerScope, card: JiraRetroCardWrite): Promise<JiraRetroCardResult>;
+}

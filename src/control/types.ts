@@ -92,6 +92,7 @@ import type {
   JiraContentReads,
   JiraComments,
   JiraRemoteLinks,
+  JiraRetro,
   JiraTicketRef,
   TicketRef,
 } from '../issue-tracker/index.js';
@@ -154,7 +155,13 @@ export type AccessDependencies = {
   github?: GitHubConsumption;
 };
 /** The Jira adapter as the Control uses it: the common contract, the Dependency port, remote links and the reads behind visible blockers. */
-export type JiraOriginTracker = IssueTracker<'jira'> & DependencyReads<'jira'> & JiraRemoteLinks & JiraBlockerReads & JiraContentReads & JiraComments;
+export type JiraOriginTracker = IssueTracker<'jira'> &
+  DependencyReads<'jira'> &
+  JiraRemoteLinks &
+  JiraBlockerReads &
+  JiraContentReads &
+  JiraComments &
+  JiraRetro;
 /**
  * Jira ticket 01: one Ticket source. `discover` gates NEW admissions only: Works already admitted keep their origin, destination and
  * conversation. A Jira source routes components (by ID) to executable repositories; no credential is carried here.
@@ -4414,10 +4421,10 @@ export type RetroState = 'queued' | 'investigating' | 'publishing' | 'completed'
  * Where the publication of one Candidate of the repository stands: `pending` while its issue is being created, `published` with the issue
  * the Factory found or created, or `not-published` with the code and the reason it was left out (the ceiling of Tickets, a refusal).
  */
+export type RetroPublishedIssue =
+  { repository: string; number: number; url: string } | { tracker: 'jira'; siteId: string; issueId: string; key: string; url: string };
 export type RetroCandidatePublication =
-  | { state: 'pending' }
-  | { state: 'published'; issue: { repository: string; number: number; url: string } }
-  | { state: 'not-published'; code: string; reason: string };
+  { state: 'pending' } | { state: 'published'; issue: RetroPublishedIssue } | { state: 'not-published'; code: string; reason: string };
 /** One Candidate as the durable record keeps it: the validated Candidate, its identity and where its publication stands. */
 export type RetroCandidateView = RetroResultCandidate & {
   /** Stable identity of the Candidate in its Retro: the first line of the issue body carries it as the marker. */
@@ -4561,26 +4568,45 @@ export type RetroSettings = {
   investigationMinutes: number;
   attempts: number;
 };
-/** The repository output's target of one repository: the GitHub Ticket source with Triage on that serves it (the first one wins). */
-export type RetroRepositoryOutput = {
-  repository: string;
-  /** `retro.label` of the source: the Retro label the issue carries (default `factory:retro`). */
-  retroLabel: string;
-  /** `triage.needsTriage` of the source: the Triage request label the issue carries. */
-  triageRequestLabel: string;
-};
+/** The repository output's target of one repository: the first Ticket source with Triage on that serves it (the first one wins). */
+export type RetroRepositoryOutput =
+  | {
+      tracker: 'github';
+      repository: string;
+      /** `retro.label` of the source: the Retro label the issue carries (default `factory:retro`). */
+      retroLabel: string;
+      /** `triage.needsTriage` of the source: the Triage request label the issue carries. */
+      triageRequestLabel: string;
+    }
+  | {
+      tracker: 'jira';
+      repository: string;
+      siteId: string;
+      url: string;
+      projectId: string;
+      /** `retro.label` of the source: the Retro label the Card carries (default `factory:retro`). */
+      retroLabel: string;
+      /** `triage.needsTriage` of the source: the Triage request label the Card carries. */
+      triageRequestLabel: string;
+      /** `retro.issueTypeId` of the source: the Card type the Factory creates, with no default on Jira. */
+      issueTypeId: string;
+      /** The component of the source's route to the repository: where Triage routes the Card, with no manual edit. */
+      componentId: string;
+    };
 /**
- * The GitHub Ticket source of one repository, as the memory of a Retro reads its issues: the repository and the label of the Retro issues.
- * A repository with no GitHub source has no Retro issue in its memory.
+ * The Ticket source of one repository, as the memory of a Retro reads its Retro issues: the repository, the tracker that names them and
+ * the label of the Retro issues. A repository with no source has no Retro issue in its memory.
  */
-export type RetroIssueSource = { repository: string; retroLabel: string };
+export type RetroIssueSource =
+  | { tracker: 'github'; repository: string; retroLabel: string }
+  | { tracker: 'jira'; repository: string; siteId: string; url: string; projectId: string; retroLabel: string };
 /** What Control needs to register a Retro: the block, the executable repositories it serves, its available repository outputs and the memory sources. */
 export type RetroOptions = {
   settings: RetroSettings;
   repositories: readonly string[];
   /** The repositories whose repository output is available; a repository without one behaves as if `retro.repository` were off. */
   repositoryOutputs?: readonly RetroRepositoryOutput[];
-  /** The GitHub Ticket source of each repository with a Retro label: where the memory reads the issues of earlier Retros. */
+  /** The Ticket source of each repository with a Retro label: where the memory reads the Retro issues or Cards of earlier Retros. */
   issueSources?: readonly RetroIssueSource[];
 };
 export type TriageClock = { now(): number; sleep(ms: number, signal: AbortSignal): Promise<void> };

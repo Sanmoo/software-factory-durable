@@ -291,13 +291,15 @@ export type RetroIssueSearch =
       limitations: string[];
     }
   | TrackerUnavailable;
-/** One Retro issue as the memory of a Retro reads it: its Ticket identity, title, state and the reason of a closing. */
+/** One Retro issue as the memory of a Retro reads it: its Ticket identity, title, state, closing reason and recency order. */
 export type RetroIssueMemoryFact = {
   ticket: GitHubTicketRef;
   title: string | null;
   state: 'open' | 'closed';
   /** GitHub's reason for the closing (`completed`, `not_planned`, ...): null when open or when GitHub sent none. */
   stateReason: string | null;
+  /** Recency order of the listing: the issue number (higher is more recent). */
+  order: number;
 };
 /**
  * The issues of the repository carrying its Retro label, the most recent first, one bounded page: the memory of a Retrospector. A complete

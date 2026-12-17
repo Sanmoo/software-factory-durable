@@ -885,6 +885,101 @@ Then('a CLI mostra a Retro concluída com o Candidato e o link da issue', async 
   assert.equal(publication?.state === 'published' && publication.issue.url, `https://github.com/acme/project/issues/${issue.number}`);
 });
 
+Then('o Jira tem o Card do Candidato de Retro com o tipo configurado, o componente da rota e as labels', async function (this: FactoryWorld) {
+  const card = await this.until(
+    () => 'o Jira não tem o Card do Candidato de Retro',
+    async () => await this.jiraRetroCard(),
+  );
+  const retro = await this.untilRetro(r => r.candidates.length > 0);
+  assert.equal(card.projectId, '10010', 'o Card nasce no projeto da fonte');
+  assert.equal(card.issueTypeId, '10101', 'o tipo é o `issueTypeId` configurado');
+  assert.deepEqual(card.components, [this.routedComponent], 'o componente é o da rota do repositório');
+  assert.deepEqual([...card.labels].sort(), ['factory:retro', 'needs-triage'], 'as duas labels: a de retro e a de pedido de Triagem');
+  assert.equal(card.summary, 'Dizer no AGENTS.md onde estão as decisões de banco', 'o resumo é o título do Candidato');
+  const description = JSON.stringify(card.descriptionDocument ?? '');
+  assert.ok(description.includes('software-factory:retro-candidate:'), 'o marcador do Candidato');
+  assert.ok(description.includes('Candidato de Retro, gerado por IA'), 'o cabeçalho fixo da fábrica');
+  assert.ok(description.includes(retro.retro_id), 'o cabeçalho nomeia a Retro');
+  assert.ok(description.includes('O Builder parou para perguntar o banco: o repositório não diz onde a decisão está registrada.'));
+  assert.ok(description.includes('https://equipe.atlassian.net/browse/PAG-42'), 'a evidência liga o Card do Work citado');
+  assert.ok(description.includes('https://github.com/acme/project/pull/'), 'a evidência liga o PR do Work citado');
+  const { world } = await this.factory();
+  for (const path of [world.root, '/workspace/checkout', '/artifacts', '/home/'])
+    assert.ok(!description.includes(path), `a descrição não leva caminho do host (${path})`);
+});
+
+Then('a CLI mostra a Retro concluída com o Candidato e o link do Card', async function (this: FactoryWorld) {
+  const retro = await this.untilRetro(r => r.state === 'completed');
+  assert.equal(retro.state, 'completed', JSON.stringify(retro));
+  assert.equal(retro.code, null);
+  assert.deepEqual(
+    retro.works.map(work => work.state),
+    retro.works.map(() => 'investigated'),
+    'o resultado diz o estado de cada Work entregue',
+  );
+  assert.deepEqual(
+    retro.candidates.map(candidate => [candidate.destination, candidate.category, candidate.title]),
+    [['repository', 'information-access', 'Dizer no AGENTS.md onde estão as decisões de banco']],
+  );
+  const card = await this.until(
+    () => 'o Jira não tem o Card do Candidato',
+    async () => await this.jiraRetroCard(),
+  );
+  const publication = retro.candidates[0]!.publication;
+  assert.equal(publication?.state, 'published', JSON.stringify(publication));
+  assert.equal(publication?.state === 'published' && publication.issue.url, `https://equipe.atlassian.net/browse/${card.key}`);
+});
+
+Then('a CLI mostra o Pedido de Triagem do Card do Candidato em investigação', async function (this: FactoryWorld) {
+  const card = await this.until(
+    () => 'o Jira não tem o Card do Candidato',
+    async () => await this.jiraRetroCard(),
+  );
+  let last: unknown;
+  return this.until(
+    () => `a CLI não mostra o Pedido de Triagem do Card do Candidato em investigação: ${JSON.stringify(last)}`,
+    async () => {
+      const request = await this.triageRequestFor(card.key);
+      last = request && { state: request.state, endCode: request.endCode };
+      return request && terms['em investigação'](request) ? true : undefined;
+    },
+  );
+});
+
+Then('a CLI mostra um Trabalho em execução para o Card do Candidato', async function (this: FactoryWorld) {
+  const card = await this.until(
+    () => 'o Jira não tem o Card do Candidato',
+    async () => await this.jiraRetroCard(),
+  );
+  return this.until(
+    () => 'a CLI não mostra um Trabalho em execução para o Card do Candidato',
+    async () => {
+      const works = await this.works();
+      return works.some(work => work.ticket.tracker === 'jira' && work.ticket.key === card.key && terms['em execução'](work)) ? true : undefined;
+    },
+  );
+});
+
+Then('o Relatório da Retro traz o Candidato não publicado com o código {string}', async function (this: FactoryWorld, code: string) {
+  const shown = await this.retroShown();
+  assert.ok(shown?.report, 'a CLI não mostra o Relatório da Retro');
+  const report = shown.report;
+  const section = report.slice(report.indexOf('## Candidatos não publicados'), report.indexOf('## Candidatos da fábrica'));
+  assert.ok(
+    section.includes('Dizer no AGENTS.md onde estão as decisões de banco') && section.includes(`\`${code}\``),
+    `o Relatório da Retro não traz o Candidato não publicado com o código ${code}: ${section}`,
+  );
+});
+
+Then('o Jira não tem o Card do Candidato de Retro', async function (this: FactoryWorld) {
+  await this.fullCycle();
+  assert.deepEqual(await this.jiraRetroCards(), [], 'o Jira não deveria ter o Card do Candidato de Retro');
+});
+
+Given('que o Jira recusa a criação do Card do Candidato com um campo obrigatório', function (this: FactoryWorld) {
+  return this.jiraRefusesCardCreation(400);
+});
+
 Then('o GitHub tem a issue do Candidato de Retro', async function (this: FactoryWorld) {
   const issues = await this.until(
     () => 'o GitHub não tem a issue do Candidato de Retro',
