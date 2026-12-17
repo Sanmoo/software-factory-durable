@@ -2099,8 +2099,8 @@ export type ChecksEvaluation = {
     state: 'open' | 'closed' | null;
     merged: boolean | null;
     draft: boolean | null;
-    /** Names of the labels on the pull request, from the PR read; null when the PR was not read. */
-    labels: string[] | null;
+    /** Names of the labels on the pull request, from the PR read; null when the PR was not read and absent on evaluations recorded before it. */
+    labels?: string[] | null;
   };
   /**
    * Whether some merge method the repository accepts can integrate the pull request, decided by that method's own mergeability fact:
