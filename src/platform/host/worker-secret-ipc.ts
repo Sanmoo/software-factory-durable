@@ -60,8 +60,9 @@ export const interruptionCauseSchema = z.discriminatedUnion('kind', [
     inFlight,
   }),
 ]) as z.ZodType<InterruptionCause>;
-/** Why a Builder or Reviewer session failed in its Harness, a failure repeating cannot fix (the quota waits for its reset). */
-export const harnessFailures = ['credential-refused', 'model-not-found', 'quota-limit', 'provider-refused'] as const;
+/** Why a Builder or Reviewer session failed in its Harness, a failure repeating at once cannot fix (the quota waits for its reset, the
+ * provider's rate limit for its own wait). */
+export const harnessFailures = ['credential-refused', 'model-not-found', 'quota-limit', 'rate-limit', 'provider-refused'] as const;
 /** The cause a result may carry, dropped when it does not validate: a malformed cause never fails the result that carries it. */
 export const interruptionCauseField = interruptionCauseSchema.optional().catch(undefined);
 /** Calls per MCP server a Builder with active MCP Profiles made (names and counts only), on every hop to Control. */
@@ -113,8 +114,8 @@ const ownerLifecycleSchema = z.union([
     // without a Host abort.
     budgetExhausted: z.enum(['requests', 'tools']).optional(),
     providerUnavailable: z.literal(true).optional(),
-    // One whose credential was refused, whose model does not exist, whose quota ran out (with its reset, if given), or whose provider
-    // refused its request for good.
+    // One whose credential was refused, whose model does not exist, whose quota ran out (with its reset, if given), whose provider limited
+    // its rate, or whose provider refused its request for good.
     harnessFailure: z.enum(harnessFailures).optional(),
     quotaResetsAt: z.iso.datetime().optional(),
     // #109: one closed by a byte limit of its qualification (tool result, context, provider stream).

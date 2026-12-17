@@ -26,7 +26,7 @@ import { builderBash } from './bash.js';
 import { builderEdit } from './edit.js';
 import { bootSwapRefusal, verifyContinuedCopy, type ReviewerProfile, type Invocation } from './worker-start.js';
 import type { ApiKeyProfile } from './harness/types.js';
-import { opencodeGoQuotaReset, providerFailureOf, readOpencodeGoCredential } from './opencode-go.js';
+import { opencodeGoUsage, providerFailureOf, readOpencodeGoCredential } from './opencode-go.js';
 import { recordedAskUser, type AskedQuestion, type QuestionChannel } from './ask-user.js';
 import { recordedTicketNote } from './builder-note.js';
 import { builderHandoff, dueRound, reviewRound, suspendable, type BuilderDirective, type HandoffEvent } from './builder-handoff.js';
@@ -159,9 +159,15 @@ const qualifiedModel = (profile: ReviewerProfile) => ({
 
 /**
  * What a provider failure of an API-key session says to Control: a refused key or subscription, a used-up quota (with the latest reset the
- * usage endpoint gives) or another permanent refusal, each a Harness failure with the API message as its cause; else a transient failure.
+ * usage endpoint gives), a rate limit of the provider with the quota left, or another permanent refusal, each a Harness failure with the API
+ * message as its cause; else a transient failure. A 429 is a used-up quota when its body says so or the usage endpoint reports a meter
+ * `rate-limited`; a usage request that failed never changes what the body said.
  */
-type ProviderRefusalEnd = { harnessFailure: 'credential-refused' | 'quota-limit' | 'provider-refused'; cause: InterruptionCause; quotaResetsAt?: string };
+type ProviderRefusalEnd = {
+  harnessFailure: 'credential-refused' | 'quota-limit' | 'rate-limit' | 'provider-refused';
+  cause: InterruptionCause;
+  quotaResetsAt?: string;
+};
 type ApiKeyFailure = { providerUnavailable: true } | ProviderRefusalEnd;
 async function apiKeyFailure(error: string | undefined, key: string, records: Options['records'], signal: AbortSignal): Promise<ApiKeyFailure> {
   const failure = providerFailureOf(error);
@@ -173,9 +179,10 @@ async function apiKeyFailure(error: string | undefined, key: string, records: Op
     /* withheld, never the raw text */
   }
   const cause: InterruptionCause = { kind: 'provider-refusal', status: failure.status, message };
-  if (failure.kind !== 'quota-limit') return { harnessFailure: failure.kind, cause };
-  const quotaResetsAt = await opencodeGoQuotaReset(key, signal);
-  return { harnessFailure: failure.kind, cause, ...(quotaResetsAt ? { quotaResetsAt } : {}) };
+  if (failure.kind !== 'quota-limit' && failure.kind !== 'rate-limit') return { harnessFailure: failure.kind, cause };
+  const usage = await opencodeGoUsage(key, signal);
+  if (usage.kind !== 'exhausted') return { harnessFailure: failure.kind, cause };
+  return { harnessFailure: 'quota-limit', cause, ...(usage.resetsAt ? { quotaResetsAt: usage.resetsAt } : {}) };
 }
 
 /** The profile's catalog model; an OAuth session gets the Factory's context window instead of the catalog's. */
@@ -232,7 +239,7 @@ function builderClosure(
 const harnessEnd = (harness: ProviderRefusalEnd | undefined) =>
   harness ? { harnessFailure: harness.harnessFailure, ...(harness.quotaResetsAt ? { quotaResetsAt: harness.quotaResetsAt } : {}) } : {};
 /** Why a Reviewer's session closed when its provider refused it. */
-const reviewerClosures = { 'credential-refused': 'credential', 'quota-limit': 'quota', 'provider-refused': 'refused' } as const;
+const reviewerClosures = { 'credential-refused': 'credential', 'quota-limit': 'quota', 'rate-limit': 'rate', 'provider-refused': 'refused' } as const;
 
 const reviewerToolNames = (invocation: Invocation) => (reviewerBashOffered(invocation) ? ['read', 'bash'] : ['read']);
 
