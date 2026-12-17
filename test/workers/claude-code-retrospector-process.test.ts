@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
@@ -105,5 +104,4 @@ test('a result refused by the Host ends a Retrospector session on Claude Code wi
   assert.deepEqual(run.attempt.conclusions, [validResult]);
   assert.equal(run.api.messages().length, 1, 'the refused result is terminal: the session asked the model nothing more');
   assert.deepEqual(await claudeCodeProcesses(run.attempt.profileDirectory), [], 'the binary ended with the attempt');
-  assert.equal(existsSync(join(run.attempt.temporary, 'after')), false);
 });

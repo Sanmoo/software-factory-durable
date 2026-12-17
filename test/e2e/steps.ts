@@ -304,6 +304,13 @@ const ticketGetsFactoryQuestion = (reason: StopReason) => (world: FactoryWorld) 
     () => `o Ticket não recebeu um comentário com a Pergunta da fábrica sobre ${reason}`,
     async () => ((await world.ticketComments()).some(comment => terms['Pergunta da fábrica sobre'](comment, stopReasons[reason])) ? true : undefined),
   );
+/** The Builder receives the developer's answer on the Ticket and hands its proposal to review. */
+const builderReceivesAndProposes =
+  (answer: string): Step =>
+  async world => {
+    await (await world.factory()).agents.builderReceives(world.until.bind(world), answer);
+    return builderProposes(world);
+  };
 
 // The scenario that narrates the way from a Ticket to a Work Pronto para revisão humana, step by step: a "Dado" that summarizes a state
 // on that way replays exactly its steps up to that state.
@@ -314,10 +321,7 @@ const deliveredDifficultWork = [
   developerMarksReady,
   builderAsks('Qual banco de dados usar?'),
   (world: FactoryWorld) => world.answersOnTicket('PostgreSQL', 'developer'),
-  async (world: FactoryWorld) => {
-    await (await world.factory()).agents.builderReceives(world.until.bind(world), 'PostgreSQL');
-    await builderProposes(world);
-  },
+  builderReceivesAndProposes('PostgreSQL'),
   reviewersFindNothing,
   builderPublishes,
   (world: FactoryWorld) => world.developerMerges(),
@@ -795,9 +799,8 @@ When('outra pessoa responde {string} no Ticket', function (this: FactoryWorld, a
 When('o operador responde {string} pela CLI', function (this: FactoryWorld, answer: string) {
   return this.operatorAnswers(answer);
 });
-When('o Builder recebe a resposta {string} e entrega uma proposta', async function (this: FactoryWorld, answer: string) {
-  await (await this.factory()).agents.builderReceives(this.until.bind(this), answer);
-  return builderProposes(this);
+When('o Builder recebe a resposta {string} e entrega uma proposta', function (this: FactoryWorld, answer: string) {
+  return builderReceivesAndProposes(answer)(this);
 });
 When('o Builder do Ticket {string} entrega uma proposta', function (this: FactoryWorld, name: string) {
   return builderProposes(this, name);
