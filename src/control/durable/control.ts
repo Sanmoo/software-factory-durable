@@ -618,7 +618,7 @@ export async function openControl(input: {
       });
     }
   };
-  // Boot facts of THIS run (ticket 26): a repository whose host Git cache was being prepared stays blocked (a fetch/clone may still run).
+  // Boot facts of THIS run: a repository whose host Git cache was being prepared stays blocked (a fetch/clone may still run).
   // The Harness wait (quota or rate) of a credential the Execution uses (its Builder's or a Reviewer's), which holds every Work's start until it ends.
   const credentials = executionCredentials(options.execution);
   const quotaHold = (works: readonly WorkRecord[]) => harnessQuotaHold(works, credentials, new Date(calendar.now()).toISOString());
