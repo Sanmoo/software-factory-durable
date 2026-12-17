@@ -125,6 +125,7 @@ import {
   wipPush,
   type BuilderActivation,
   type BuilderActivationPolicies,
+  type PublicationTarget,
   type PushFamily,
 } from '../rules/builder-activation.js';
 
@@ -382,8 +383,6 @@ const leftSessionOf = async (ports: Pick<ExecutionPorts, 'workers' | 'reviews'>,
       .catch(() => null),
     new Promise<null>(resolve => setTimeout(resolve, leftSessionWaitMs, null).unref()),
   ])) ?? null;
-/** The publication whose push an activation makes: the verified head, the Work branch and the remote tip its push leases. */
-type PublicationTarget = { branch: string; head: string; expectedRemote: { state: 'present'; sha: string } | { state: 'absent' } };
 /** What one Builder activation is launched with; the Execution fills in the rest of its policies. */
 type BuilderLaunch = {
   invocationId: string;
@@ -2543,7 +2542,7 @@ function conductorOf(deps: ConductorDependencies) {
      * starts from the branch a working Builder may publish work in progress at ANY time, with its one push (HEAD to the Work branch, no
      * force); the head named there is unused by that push.
      */
-    const activateBuilder = (launch: BuilderLaunch) => {
+    const activateBuilder = async (launch: BuilderLaunch) => {
       const policies = builderActivationPolicies(activationOf(launch));
       const invocation = {
         context: {
@@ -2594,15 +2593,17 @@ function conductorOf(deps: ConductorDependencies) {
       };
     };
     /** The push of a family, filled from the Execution, the publication it makes or the push the correction's gate allowed. */
+    // A family the launch carries no data for is a mismatch between the table and the launch: it is refused, never replaced by another push.
     const pushOf = (family: PushFamily, launch: BuilderLaunch): PushPolicy => {
       const remote = publicationRemote(work.repository.repository);
-      if (family === 'correction' && 'correction' in launch) return launch.correction;
-      if (family === 'publication')
-        return publicationPush('publication' in launch ? launch.publication : execution.request.publication!, {
-          remote,
-          visualEvidenceWork: visualEvidenceOf(configured) ? work.work_id : null,
-        });
-      return wipPush({ branch: execution.request.branch, head: state.prepared!.checkout.baseCommit, remote });
+      if (family === 'wip') return wipPush({ branch: execution.request.branch, head: state.prepared!.checkout.baseCommit, remote });
+      if (family === 'correction') {
+        if (!('correction' in launch)) throw new Error('BUILDER_ACTIVATION_PUSH_MISSING');
+        return launch.correction;
+      }
+      const publication = 'publication' in launch ? launch.publication : execution.request.publication;
+      if (!publication) throw new Error('BUILDER_ACTIVATION_PUSH_MISSING');
+      return publicationPush(publication, { remote, visualEvidenceWork: visualEvidenceOf(configured) ? work.work_id : null });
     };
     const launchBuilder = (text: string, continuation: SessionRef | null) =>
       activateBuilder({
