@@ -371,6 +371,61 @@ test('a repository that accepts only rebase repairs an unreplayable pull request
   );
 });
 
+test('a merge commit in the head a repair already published in its boot is never refused by the gate that ends the Execution', async t => {
+  const remote: Remote = { pulls: {}, issues: [remoteIssue(3)] };
+  const merge = '7'.repeat(40);
+  const publishRepair = (target: Remote, activation: Activation) => {
+    leasedPublish(target, activation);
+    observe(target, repaired, { mergeable: null, baseTip: advanced, mergeSettings: rebaseOnly });
+  };
+  const h = await harness(
+    t,
+    remote,
+    [
+      { kind: 'implement', head: first },
+      { kind: 'publish', publish: leasedPublish, end: 'success' },
+      { kind: 'implement', head: repaired },
+      { kind: 'publish', publish: publishRepair, end: 'success' },
+    ],
+    { correctionLimit: 1 },
+  );
+  await h.settle(work => work.publication?.state === 'published', 'first publication');
+  const branch = (await h.work()).branch!;
+  // The repair updated the branch by merge: its own range over the base holds a merge commit, in a repository that accepts only rebase.
+  remote.comparisons = {
+    [`${advanced}...${repaired}`]: {
+      state: 'complete',
+      from: advanced,
+      to: repaired,
+      status: 'ahead',
+      aheadBy: 2,
+      behindBy: 0,
+      files: ['docs/a.md'],
+      truncated: false,
+      commits: [
+        { sha: merge, author: app, authorName: 'Software Factory Builder', subject: 'Merge main', merge: true },
+        { sha: repaired, author: app, authorName: 'Software Factory Builder', subject: 'Fix' },
+      ],
+    },
+  };
+  remote.main = advanced;
+  observe(remote, first, { mergeable: true, rebaseable: false, baseTip: advanced, mergeSettings: rebaseOnly });
+  await h.settle(work => work.correction === null && (work.corrections ?? []).length === 1, 'correction closed');
+  const work = await h.work();
+  const repair = executionsOf(work).find(item => item.request.resume?.reason === 'REPAIR_REQUESTED')!;
+  assert.equal(repair.request.publishInBoot, true, 'the repair publishes in its own boot, before the gate that ends it');
+  const published = work.history.findIndex(item => item.event === 'publication-started' && JSON.stringify(item).includes(repaired));
+  const gated = work.history.findIndex(item => item.event === 'preservation-accepted' && JSON.stringify(item).includes(repaired));
+  assert.ok(published >= 0 && gated > published, 'the publication comes before the gate');
+  assert.deepEqual(
+    repair.preservationGate?.attempts.map(item => [item.outcome, item.code ?? null, item.commit ?? null]),
+    [['accepted', null, repaired]],
+    'the published head is accepted at once, never returned to the Builder for a rebase',
+  );
+  assert.equal(h.activations().filter(item => item.executionId === repair.executionId).length, 2, 'no correction activation over the published head');
+  assert.deepEqual([remote.refs![branch], work.publication?.pullRequest?.headSha], [repaired, repaired]);
+});
+
 test('a mergeability fact still being computed opens no repair', async t => {
   const remote: Remote = { pulls: {}, issues: [remoteIssue(3)] };
   const h = await harness(

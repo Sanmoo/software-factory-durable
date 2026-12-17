@@ -65,6 +65,8 @@ export type GateWorld = {
   methods?: AcceptedMergeMethods;
   /** The merge commits of the Work's own range over its base; none when absent. */
   merges?: OwnMerges;
+  /** The heads the Work verified or published; none when absent. */
+  verified?: string[];
   grant?: string | null;
   pullRequest?: boolean;
   /** How a correction ends; it completes with the session unchanged when absent. */
@@ -126,6 +128,7 @@ export function gateOver(world: GateWorld) {
       log.methods += 1;
       return world.methods ?? { state: 'unknown', code: 'MERGE_METHODS_NOT_READ', nextStep: 'read the pull request again' };
     },
+    verifiedHeads: async () => world.verified ?? [],
     ownMerges: async commit => {
       log.merges.push(commit);
       return world.merges ?? { state: 'complete', merges: [] };

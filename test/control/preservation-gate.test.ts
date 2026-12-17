@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { PreservationObservation } from '../../src/contracts/index.js';
 import type { PreservationOccasion } from '../../src/control/types.js';
-import { ownMergesOf } from '../../src/control/rules/preservation-gate.js';
+import { ownMergesOf, verifiedHeads } from '../../src/control/rules/preservation-gate.js';
 import { activityOf, app, base, branch, compared, decide, gateOver, guest, head, other, pushed, remote, tip } from './preservation-gate-doubles.js';
 
 // The preservation gate through its interface, over doubles of every effect: what one check decides, and the loop that returns a
@@ -997,6 +997,33 @@ test('a Publication Execution, which only publishes the verified head, never ref
   const { log, gate } = mergedWorld({ publication: { head, expected: head, command: 'PUBLICATION PUSH' } });
   assert.deepEqual(await gate.gate('ci-wait', returned()), { outcome: 'accepted' });
   assert.deepEqual([codes(log), log.launched.length, log.methods, log.merges], [[head], 0, 0, []]);
+});
+
+test('a head the Work already verified or published is never refused for a merge commit: its pull request keeps the reviewed content', async () => {
+  const published = mergedWorld({ verified: [other, head] });
+  assert.deepEqual(await published.gate.gate('ci-wait', returned()), { outcome: 'accepted' });
+  assert.deepEqual([codes(published.log), published.log.launched.length, published.log.merges], [[head], 0, []]);
+  // Another verified or published head leaves the refusal of this one in place.
+  const elsewhere = mergedWorld({ verified: [other] });
+  await elsewhere.gate.gate('ci-wait', returned());
+  assert.deepEqual(codes(elsewhere.log), ['MERGE_COMMIT_REBASE_ONLY', head]);
+});
+
+test('the verified or published heads of a Work: the verified head and the one it named before the Base merge, every attempted and every linked head', () => {
+  const [a, b, c, d] = ['1', '2', '3', '4'].map(digit => digit.repeat(40)) as [string, string, string, string];
+  const verified = { executionId: 'e', head: a, contentSha256: 'x', verifiedAt: null, reviewedRound: 1, gates: [], requiredChecks: [] };
+  assert.deepEqual(verifiedHeads(null), []);
+  assert.deepEqual(verifiedHeads(undefined), []);
+  assert.deepEqual(verifiedHeads({ verified: null }), []);
+  assert.deepEqual(verifiedHeads({ verified }), [a]);
+  assert.deepEqual(verifiedHeads({ verified: { ...verified, basisHead: b } }), [a, b]);
+  assert.deepEqual(
+    verifiedHeads({ verified, attempts: [{ executionId: 'e', head: c, at: 't' }], linkedHeads: [d, a] }),
+    [a, c, d],
+    'each head once, in that order',
+  );
+  assert.deepEqual(verifiedHeads({ verified: null, attempts: [{ executionId: 'e', head: c, at: 't' }] }), [c]);
+  assert.deepEqual(verifiedHeads({ verified: null, linkedHeads: [d] }), [d]);
 });
 
 test('the merge commits of the own range come from the comparison of exactly the base tip with the Work branch tip; a cut one without them is unknown', () => {

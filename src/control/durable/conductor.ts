@@ -104,6 +104,7 @@ import {
   type GateCorrection,
   type GateOriginRead,
   type OwnMerges,
+  verifiedHeads,
 } from '../rules/preservation-gate.js';
 import { credentialLifecycle as credentialRules } from '../rules/credential-lifecycle.js';
 import { followRewrittenHistory, settleBranchAbsent } from './origin-divergence.js';
@@ -1943,6 +1944,7 @@ function conductorOf(deps: ConductorDependencies) {
             nextStep: 'the methods are read with the checks of the Work pull request',
           },
         ownMerges: commit => readOwnMerges(access(), work, execution.request.branch, execution.request.base, commit),
+        verifiedHeads: async () => verifiedHeads((await readWork(session, work.work_id))?.publication),
         recordCheck: check => recordGateCheck(session, work.work_id, executionId, { ...check, boot: state.boot!, branch: execution.request.branch }),
         recordCorrection: correction => recordGateCorrection(session, work.work_id, executionId, correction),
         grant: () => state.lifecycle?.current ?? null,
