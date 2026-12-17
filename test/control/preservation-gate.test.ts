@@ -880,7 +880,7 @@ test('a commit the checkpoint published that the check after it does not find on
   assert.equal(log.checks[1]!.checkpoint, false);
 });
 
-// Spec #862, "Gate de preservação": in a repository that accepts only rebase, a Work branch whose own range over its base holds a merge
+// In a repository that accepts only rebase, a Work branch whose own range over its base holds a merge
 // commit goes back to the Builder ONCE, to redo the update by rebase; the refusal never counts toward the loss.
 const merged = '5'.repeat(40);
 const rebaseOnlyMethods = { state: 'complete' as const, value: ['rebase' as const] };
