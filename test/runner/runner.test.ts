@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test, mock } from 'node:test';
 import { spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
-import { mkdir, mkdtemp, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { parseManifest, parseTapCounts, type FileResult } from '../../scripts/test-runner/lib.ts';
@@ -15,6 +15,7 @@ import {
   execute,
   fileEnvironment,
   goTestFindings,
+  hostLacks,
   pointerFindings,
   tscFindings,
 } from '../../scripts/test-runner/steps.ts';
@@ -1225,6 +1226,33 @@ test('a test file run by root runs without the capabilities that bypass file per
     assert.match(spawnSync(command, args, { encoding: 'utf8' }).stderr, /EACCES/);
   } finally {
     await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('the host lacks each capability whose probe fails, and the probes are systemctl --user and unshare -Ur true, never bubblewrap', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'host-lacks-'));
+  try {
+    const bin = join(directory, 'bin');
+    await mkdir(bin, { recursive: true });
+    const calls = join(directory, 'calls');
+    const standIn = (name: string, code: number) => writeFile(join(bin, name), `#!/bin/sh\necho "${name} $*" >> '${calls}'\nexit ${code}\n`, { mode: 0o755 });
+    // Only the doubles are on the PATH: a probe that ran anything else, like bubblewrap, would fail to find it.
+    const env = { PATH: bin };
+    await standIn('systemctl', 0);
+    await standIn('unshare', 0);
+    assert.deepEqual([...hostLacks(env)].sort(), []);
+    await standIn('systemctl', 1);
+    assert.deepEqual([...hostLacks(env)].sort(), ['systemd-user']);
+    await standIn('systemctl', 0);
+    await standIn('unshare', 1);
+    assert.deepEqual([...hostLacks(env)].sort(), ['unprivileged-namespaces']);
+    await standIn('systemctl', 1);
+    assert.deepEqual([...hostLacks(env)].sort(), ['systemd-user', 'unprivileged-namespaces']);
+    const lines = (await readFile(calls, 'utf8')).trim().split('\n');
+    assert.equal(lines.length, 8);
+    assert.deepEqual([...lines.slice(-2)].sort(), ['systemctl --user show-environment', 'unshare -Ur true']);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
   }
 });
 

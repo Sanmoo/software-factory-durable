@@ -121,7 +121,11 @@
     },
     "test/sandbox/lizard-chroot.test.ts": {
       "slow": true,
-      "reason": "Runs the command line the adapter generates for the agent's boot in this host's real /bin/sh, three times, and each of them waits the 2 s window in which the step watches that the agent it detached stayed up; it also runs the stop-vm-daemons command in bubblewrap, over a fake /proc and two stand-in daemons: 6.3 s alone (2026-12-14). Nothing cheaper proves it: a shell dublê would prove only that the argv has the shape the test already asserts, which is how the payload word quoted whole passed every gate."
+      "reason": "Runs the command line the adapter generates for the agent's boot in this host's real /bin/sh, three times, and each of them waits the 2 s window in which the step watches that the agent it detached stayed up: 6.3 s alone (2026-12-17). The stop-vm-daemons command in bubblewrap is lizard-stop-vm-daemons. Nothing cheaper proves the boot: a shell dublê would prove only that the argv has the shape the test already asserts, which is how the payload word quoted whole passed every gate."
+    },
+    "test/sandbox/lizard-stop-vm-daemons.test.ts": {
+      "requires": ["unprivileged-namespaces"],
+      "reason": "Runs the stop-vm-daemons command in bubblewrap, over a fake /proc and two stand-in daemons, in five cases: under 1 s alone (2026-12-17). Requires the unprivileged-namespaces capability to start bubblewrap: a host without it, like the Factory's guest under the lizard adapter's chroot, runs it in no tier and the report lists it. Fails, never skips, without bwrap. Nothing cheaper proves the command: a shell dublê would prove only that the argv has the shape the other file asserts, which is how the payload word quoted whole passed every gate."
     },
     "test/sandbox/investigation-environment.test.ts": {
       "slow": true,

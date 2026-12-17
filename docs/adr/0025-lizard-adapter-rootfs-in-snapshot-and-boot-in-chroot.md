@@ -42,6 +42,7 @@ Status: aceita (spec #813, ticket #880, 2026-12-12). Emenda a [ADR 0015](0015-re
 - A limpeza apaga os snapshots da Installation que nenhum Trabalho usa, reconhecidos pelo prefixo do nome, e nunca um que ainda está sendo tirado.
 - O fake da conta Lizard, que modela projeto, região, Sandboxes com estados, metadata e prazo, `list` sem metadata e snapshots com nomes, não comprova a fronteira: o canal, o `chroot`, o prazo e a busca reais são provados só pelo aceite real no Pro (#887).
 - Uma falha de `docker build` para o Trabalho diz a causa lida do log do build. Um snapshot que não atende o Contrato de ambiente é apagado, e os Trabalhos daquela identidade são recusados com `ENVIRONMENT_CONTRACT_UNMET`, listando todos os itens de uma vez.
+- Dentro do `chroot`, o kernel recusa user namespaces a um usuário sem privilégio (o `EPERM` de `CLONE_NEWUSER` em unshare(2), porque a raiz do `chroot` não é a do seu mount namespace): nenhum comando do `builder` sobe bubblewrap ou outra confinação sem privilégio, e o `bind-rootfs` não muda isso. O guest da fábrica, que roda `npm run test:ci`, não cobre os testes que precisam dessa capacidade; eles declaram `requires: ["unprivileged-namespaces"]` em `test/tiers.json` ([estratégia de testes](../guides/testing-strategy.md#manifesto-testtiersjson)), e o relatório os lista como não cobertura.
 
 **Riscos abertos.**
 

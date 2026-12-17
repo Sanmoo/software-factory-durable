@@ -104,12 +104,15 @@ Lista **apenas exceções** de tempo e paralelismo. Arquivo sem entrada é paral
   edição, `not coverage, a full file the change edits cannot run here (…): <arquivo>`, e nunca como "full only". O
   `fast` não muda: continua sem rodar arquivo `full`. Para arquivo caro demais para o gate de integração; a regra
   que ele prova precisa de um teste barato em `fast`/`ci`.
-- `requires`: capacidades do host sem as quais o arquivo não roda. Hoje só `systemd-user`, o gerenciador de
-  usuário do systemd (o guest da fábrica não tem systemd). O runner detecta a capacidade
-  (`systemctl --user`), nunca pelo nome ou tipo da máquina; num host sem ela, o arquivo não roda em camada
-  nenhuma e o relatório o lista como **não cobertura** (`excluded, this host lacks …`). Nenhum teste de `ci`
-  precisa de KVM. Uma falha por outra falta do host se corrige (instalando a peça no `.factory/Dockerfile`
-  ou tornando o teste portável), não se exclui.
+- `requires`: capacidades do host sem as quais o arquivo não roda. Hoje são duas: `systemd-user`, o gerenciador de
+  usuário do systemd (o guest da fábrica não tem systemd), cuja sonda é `systemctl --user show-environment`; e
+  `unprivileged-namespaces`, a de um usuário sem privilégio criar user namespaces (o guest da fábrica não a tem sob o
+  adapter `lizard`, porque o kernel a recusa dentro do `chroot` do boot), cuja sonda é `unshare -Ur true`. O runner
+  detecta cada capacidade pela sonda real do host, nunca pelo nome ou tipo da máquina; num host sem ela, o arquivo
+  não roda em camada nenhuma e o relatório o lista como **não cobertura** (`excluded, this host lacks …`). Nenhum
+  teste de `ci` precisa de KVM. Uma falta do host se corrige no `.factory/Dockerfile` ou tornando o teste portável;
+  só quando nenhuma das duas é possível (como a recusa de user namespaces que o kernel impõe sob o `chroot` da
+  Lizard) ela vira uma capacidade em `requires`.
 - `quarantine`: o arquivo não roda em camada nenhuma e o relatório o lista como **não cobertura**;
   exige ticket. Não há retry automático.
 - Toda entrada exige `reason`; chave desconhecida, flag `false`, caminho fora de `test/**/*.test.ts`
