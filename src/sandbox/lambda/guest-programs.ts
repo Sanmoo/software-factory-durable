@@ -1,4 +1,5 @@
 import type { GuestExecRequest } from './transport.js';
+import { branchNamePattern } from '../../contracts/index.js';
 
 /**
  * v2 ticket 04: the FIXED programs the host runs in the guest over the channel during a boot's life. Their text is the host's; only
@@ -12,7 +13,7 @@ export const quote = (value: string) => `'${value.replace(/'/g, `'\\''`)}'`;
 export const guestRepositoryDirectory = '/workspace/checkout';
 const commitPattern = /^[0-9a-f]{40,64}$/;
 /** A Work branch the host places in a program; anything else is not one. */
-export const branchPattern = /^(?!-)(?!.*\.\.)(?!.*\/\/)(?!.*@\{)[A-Za-z0-9._/-]{1,200}(?<![./])$/;
+export const branchPattern = branchNamePattern;
 /** The in-memory Git credential helper of the fixed programs that talk to `origin`: it answers `get` with `FACTORY_GIT_TOKEN` and keeps the token in no file. */
 export const gitCredentialHelper = '!f() { test "$1" = get && printf "username=x-access-token\\npassword=%s\\n" "$FACTORY_GIT_TOKEN"; }; f';
 

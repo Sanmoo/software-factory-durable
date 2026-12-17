@@ -67,7 +67,7 @@ async function owner(t: { after(fn: () => Promise<void>): void }) {
   const vm = {
     exec(argv: string[]) {
       seen.push(argv);
-      const mapped = argv.map(arg => arg.replaceAll('/workspace', root));
+      const mapped = argv.map(arg => arg.replaceAll('/workspace', root).replaceAll('/home/reviewer', `${root}/home/reviewer`));
       const output = execFileSync(mapped[0]!, mapped.slice(1), { cwd: root, input: '', env: {} });
       return {
         async *output() {

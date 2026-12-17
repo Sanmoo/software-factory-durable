@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import {
+  branchNamePattern,
   factoryDirectoryLimits,
   factoryDirectoryPath,
   type EnvironmentDeclarationRead,
@@ -103,7 +104,7 @@ export function environmentOperations(options: { github: GitHubAccess }) {
      */
     async readEnvironmentDeclaration(input: { repo: GitHubScope; base: string; commit?: string }): Promise<EnvironmentDeclarationRead> {
       const observedAt = new Date().toISOString();
-      if (!/^(?!-)(?!.*\.\.)(?!.*\/\/)(?!.*@\{)[A-Za-z0-9._/-]{1,200}(?<![./])$/.test(input.base)) {
+      if (!branchNamePattern.test(input.base)) {
         return { kind: 'unavailable', observedAt, code: 'INVALID_BRANCH', nextStep: 'The configured base branch name was rejected locally; nothing was read.' };
       }
       if (input.commit !== undefined && !/^[0-9a-f]{40}$/.test(input.commit))

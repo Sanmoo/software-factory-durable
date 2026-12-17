@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import {
+  branchNamePattern,
   builderBudgetMaximumFactor,
   builderBudgetV1,
   opencodeGoModel,
@@ -15,8 +16,8 @@ import { sessionRefSchema } from './worker-session-ref.js';
 
 const identifier = z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$/);
 const text = z.string().min(1).max(4096);
-/** The branch-name rule shared by the Execution base and the Work branch of a handoff. */
-const branchName = z.string().regex(/^(?!-)(?!.*\.\.)(?!.*\/\/)(?!.*@\{)[A-Za-z0-9._/-]{1,200}(?<![./])$/);
+/** The Execution base and the Work branch of a handoff share the Factory's branch-name rule. */
+const branchName = z.string().regex(branchNamePattern);
 const cost = z.number().finite().nonnegative();
 const deliveredFindingId = z.string().regex(/^[A-Za-z0-9_.-]{1,32}$/);
 // The profile is discriminated by its Harness (absent: the Pi, the only one this release runs); the worker runs that Harness's session.

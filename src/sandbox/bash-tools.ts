@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { commandLifetime, profileQualified, referenceSchema, type ReadBinding, type GuestOwner, type ToolContext, type ReadResult } from './tool-binding.js';
 import { boundStreamCopyTools } from './write-tools.js';
-import { bashCommandMaxLength, bashCommandTooLong, factoryCommitIdentity } from '../contracts/index.js';
+import { bashCommandMaxLength, bashCommandTooLong, branchNamePattern, factoryCommitIdentity } from '../contracts/index.js';
 
 // Match the native local backend's timer range; no invented global deadline.
 export const bashTimeout = z.number().finite().positive().max(2147483.647);
@@ -43,7 +43,7 @@ export const credentialPrelude =
  * the Lambda adapter). Guest-only, never run on the host. The reduced token is the command's explicit PROCESS ENVIRONMENT (`GH_TOKEN`,
  * delivered by the channel for this one program): it is in no argument, no stdin and no guest file. The prelude merges stderr into
  * stdout in the guest (the channel streams one ordered output), drops every inherited variable except the credential (the session's
- * ambient environment is not part of the contract), exports the given `NAME=value` arguments (commit identity, PATH, HOME) and, when there is
+ * ambient environment is not part of the contract), exports the given `NAME=value` arguments (commit identity, PATH, HOME, and FACTORY_BASE when delivered) and, when there is
  * a credential, the Git credential helper that answers from that variable in memory. The helper is the shell function the clone uses;
  * `gh` (in the guest image since Operator decision 4) reads the same `GH_TOKEN`. NOT PROVEN in a real guest.
  */
@@ -85,12 +85,10 @@ export const reviewerEnvironment = Object.freeze([
  * HOME stays its own). */
 const homePrelude = 'umask 022; mkdir -p -m 700 "$HOME"; exec /bin/bash -c "$1"';
 const identityPart = /^[A-Za-z0-9 ._@+-]{1,128}$/;
-/** The branch-name rule of the Execution base the Host delivers: a branch outside it never reaches a Builder command. */
-const factoryBaseName = /^(?!-)(?!.*\.\.)(?!.*\/\/)(?!.*@\{)[A-Za-z0-9._/-]{1,200}(?<![./])$/;
 /** The fixed `FACTORY_BASE` entry of a Builder command's environment, or none when the Execution delivered no base. */
 function factoryBaseEnv(base: string | undefined): string[] {
   if (base === undefined) return [];
-  if (!factoryBaseName.test(base)) throw new Error('FACTORY_BASE_INVALID');
+  if (!branchNamePattern.test(base)) throw new Error('FACTORY_BASE_INVALID');
   return [`FACTORY_BASE=${base}`];
 }
 export function commitIdentityEnv(identity: Readonly<{ name: string; email: string }> = factoryCommitIdentity): string[] {

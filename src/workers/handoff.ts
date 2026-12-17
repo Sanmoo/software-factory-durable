@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { branchStateLabel, type ProposalHandoff } from '../contracts/index.js';
+import { branchNamePattern, branchStateLabel, type ProposalHandoff } from '../contracts/index.js';
 
 /**
  * GUEST-ONLY constant program (never model-supplied, never run by the Factory on a host tree). The Builder worker HOST runs it through the
@@ -238,10 +238,9 @@ sys.stdout.write(json.dumps(summary, sort_keys=True))
 `;
 
 const hex40 = /^[0-9a-f]{40}$/;
-const branchName = /^(?!-)(?!.*\.\.)(?!.*\/\/)(?!.*@\{)[A-Za-z0-9._/-]{1,200}(?<![./])$/;
 /** The capture mode and its options of the fixed program, or the empty text when neither option was asked. */
 function handoffOptions(preserve?: string, branch?: string): string {
-  if ((preserve !== undefined && !hex40.test(preserve)) || (branch !== undefined && !branchName.test(branch))) throw new Error('HANDOFF_INPUT_INVALID');
+  if ((preserve !== undefined && !hex40.test(preserve)) || (branch !== undefined && !branchNamePattern.test(branch))) throw new Error('HANDOFF_INPUT_INVALID');
   if (preserve === undefined && branch === undefined) return '';
   return ` capture ${preserve ?? '-'}${branch === undefined ? '' : ` ${branch}`}`;
 }

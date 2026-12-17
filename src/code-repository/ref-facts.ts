@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { lostMarkerPattern, type GitHubScope } from '../contracts/index.js';
+import { branchNamePattern, lostMarkerPattern, type GitHubScope } from '../contracts/index.js';
 
 // The pure decisions over the own refs: whether a delivered branch may be deleted, and which refs are the loss markers of a Work. No request.
 
@@ -17,8 +17,6 @@ export type BranchCleanupSelection = {
 };
 export type LostMarker = { ref: string; boot: string; sha: string };
 
-const branchName = /^(?!-)(?!.*\.\.)(?!.*\/\/)(?!.*@\{)[A-Za-z0-9._/-]{1,200}(?<![./])$/;
-
 /** What the cleanup has read so far, in its order; a fact not read yet is absent and not judged. `merged` null: GitHub contradicted itself. */
 export type CleanupFacts = {
   defaultBranch?: string;
@@ -30,7 +28,7 @@ export type CleanupFacts = {
 
 /** The refusal decided before any read: an invalid selection, or the base. */
 function selectionRefusal(selection: BranchCleanupSelection): string | undefined {
-  if (!branchName.test(selection.branch) || !branchName.test(selection.base) || !/^[0-9a-f]{40}$/.test(selection.expectedTip))
+  if (!branchNamePattern.test(selection.branch) || !branchNamePattern.test(selection.base) || !/^[0-9a-f]{40}$/.test(selection.expectedTip))
     return 'CLEANUP_SELECTION_INVALID';
   return selection.branch === selection.base ? 'BASE_BRANCH_PROTECTED' : undefined;
 }

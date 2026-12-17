@@ -15,7 +15,7 @@ import type {
   RepositoryFetchCredentials,
   RevocationResult,
 } from '../../contracts/index.js';
-import { githubScratchPrefix, lostMarkerPattern } from '../../contracts/index.js';
+import { branchNamePattern, githubScratchPrefix, lostMarkerPattern } from '../../contracts/index.js';
 import {
   AccessFailure,
   grantOf,
@@ -1224,7 +1224,7 @@ export function createGitHubAccess(options: { root: string; appId: number; priva
                 ? lostMarkerPattern.test(input.lostMarker)
                   ? input.lostMarker
                   : null
-                : /^(?!-)(?!.*\.\.)(?!.*\/\/)(?!.*@\{)[A-Za-z0-9._/-]{1,200}(?<![./])$/.test(input.branch)
+                : branchNamePattern.test(input.branch)
                   ? `refs/heads/${input.branch}`
                   : null;
             if (sent || name === null || !/^[0-9a-f]{40}$/.test(beforeOid) || !/^[A-Za-z0-9_=-]{1,128}$/.test(repositoryNodeId))
