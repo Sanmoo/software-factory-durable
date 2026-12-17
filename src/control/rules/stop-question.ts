@@ -1,4 +1,4 @@
-import type { BudgetCounter } from '../types.js';
+import type { BlockedRequestView, BudgetCounter } from '../types.js';
 import { availableOf } from './budget.js';
 import { budgetAnswerKeywords, continueAmount } from './budget-question.js';
 import { catalogedFailure, failurePhases } from './impediment-owner.js';
@@ -44,7 +44,7 @@ const askableBlock = (request: BlockedRequest) =>
  */
 export function stopsOf(input: {
   impediments: readonly { code: string }[];
-  blockedRequest: { code: string; cause?: 'returned-failure' | 'unexpected-failure' | undefined; override: unknown } | null | undefined;
+  blockedRequest: { code: string; cause?: BlockedRequestView['cause']; override: unknown } | null | undefined;
   /**
    * The blocked publication behind a publication Impediment: `reevaluable` when only an unexpected branch or pull request blocks it (the
    * developer corrects that on GitHub; there is nothing to answer), `rereading` while the Factory already reads the remote again for it.

@@ -2742,9 +2742,9 @@ export type BlockedRequestView = {
   questionId: string | null;
   records: string[];
   at: string;
-  /** Acceptance finding A9: absent = a lost Builder request (ticket 27). `returned-failure` = the Execution itself returned a failure that is
-   * not transient; `unexpected-failure` = an unexpected failure of the Factory stopped it before any worker started, and its hold released
-   * it. No request was lost in either (`records` is empty): the same block, reference and explicit operator override. */
+  /** Absent = a lost Builder request. `returned-failure` = the Execution itself returned a failure that is not transient;
+   * `unexpected-failure` = an unexpected failure of the Factory stopped it before any worker started, and its hold released it. No request
+   * was lost in either (`records` is empty): the same block, reference and explicit operator override. */
   cause?: 'returned-failure' | 'unexpected-failure';
   /** `factory`: the Factory continued by itself without the lost request (one operational recovery). */
   override: {
