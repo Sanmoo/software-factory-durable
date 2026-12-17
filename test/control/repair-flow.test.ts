@@ -456,7 +456,11 @@ test('a conflict only a rebase could fix waits for the person who pushed to the 
   await h.settle(work => work.checks?.latest.conflict === 'conflict' && noticesOnPull(remote).length === 1, 'conflict read and told');
   await h.cycles(5);
   const waiting = await h.work();
-  assert.deepEqual([waiting.correction, waiting.corrections ?? [], waiting.budget!.corrections.consumed], [null, closedBefore, charged], 'no repair, no budget spent');
+  assert.deepEqual(
+    [waiting.correction, waiting.corrections ?? [], waiting.budget!.corrections.consumed],
+    [null, closedBefore, charged],
+    'no repair, no budget spent',
+  );
   assert.equal(h.activations().length, 6, 'nothing launched');
   assert.notEqual(waiting.readiness?.internal, 'ready', 'the Work waits for a person');
   const [notice, ...more] = noticesOnPull(remote);
@@ -469,7 +473,9 @@ test('a conflict only a rebase could fix waits for the person who pushed to the 
   await h.settle(work => work.publication?.state === 'published' && work.publication.verified?.head === incorporated, 'rebase incorporated and published');
   await h.cycles(3);
   const work = await h.work();
-  const reconciliation = executionsOf(work).filter(item => item.request.resume?.reason === 'HUMAN_CHANGE_INCORPORATION').at(-1)!;
+  const reconciliation = executionsOf(work)
+    .filter(item => item.request.resume?.reason === 'HUMAN_CHANGE_INCORPORATION')
+    .at(-1)!;
   assert.equal(reconciliation.request.reconciliation!.authorizedRemote, rebased, 'the rebased tip is incorporated as a human change');
   const report = remote.feedback?.[4];
   const reports = report && report !== 'unavailable' ? (report.comments ?? []).filter(item => item.body.includes('**Incorporation report**')) : [];

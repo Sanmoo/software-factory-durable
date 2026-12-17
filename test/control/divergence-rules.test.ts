@@ -461,7 +461,11 @@ test('AC6: a changed base of the linked own PR blocks until restored; the mere a
   assert.deepEqual(step({ checks: at(4, null) }), { kind: 'none' }, 'no head read');
   assert.deepEqual(step({ checks: null }), { kind: 'none' });
   assert.deepEqual(step({ checks: at(4, human), publication: { ...linked, pullRequest: null } }), { kind: 'none' }, 'nothing linked yet');
-  assert.deepEqual(step({ checks: at(4, human), publication: { ...linked, linkedHeads: undefined as never } }), { kind: 'discover', trigger: 'verified', attempted: false });
+  assert.deepEqual(step({ checks: at(4, human), publication: { ...linked, linkedHeads: undefined as never } }), {
+    kind: 'discover',
+    trigger: 'verified',
+    attempted: false,
+  });
   assert.deepEqual(
     step({ checks: at(4, human), publication: { ...linked, state: 'diverged' } }),
     { kind: 'none' },
@@ -758,7 +762,13 @@ test("a commit someone else pushed and then replaced on the branch (a rebase and
   const developer = { login: 'operator-one', id: 77 };
   const rebased = '5'.repeat(40);
   const check = (entries: ReturnType<typeof entry>[], ancestors: Record<string, DivergenceComparison> = {}) =>
-    preservationCheck(local, known({ required: [{ tip: human }] }), linkable({ activity: { state: 'complete', truncated: false, entries }, ancestry: ancestors }), app, () => false);
+    preservationCheck(
+      local,
+      known({ required: [{ tip: human }] }),
+      linkable({ activity: { state: 'complete', truncated: false, entries }, ancestry: ancestors }),
+      app,
+      () => false,
+    );
   // Newest first: the developer pushed `human`, then replaced it by a rebase onto the base; the own head sits on the rebased tip.
   const rewritten = [entry(human, rebased, developer), entry(factory, human, developer)];
   assert.deepEqual(check(rewritten, { [rebased]: ancestry(rebased, 'ahead') }), { kind: 'preserved' }, 'the old SHA left the branch by that push');
@@ -784,7 +794,10 @@ test("a commit someone else pushed and then replaced on the branch (a rebase and
     preservationCheck(
       local,
       known({ heads, required: [{ tip: human }] }),
-      linkable({ activity: { state: 'complete', truncated: false, entries: overLinked }, ancestry: { [human]: ancestry(human, 'diverged'), [rebased]: ancestry(rebased, 'ahead') } }),
+      linkable({
+        activity: { state: 'complete', truncated: false, entries: overLinked },
+        ancestry: { [human]: ancestry(human, 'diverged'), [rebased]: ancestry(rebased, 'ahead') },
+      }),
       app,
       () => false,
     ).kind;

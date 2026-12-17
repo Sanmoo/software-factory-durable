@@ -240,7 +240,7 @@ export function preservationCheck(
   if (activity.truncated) return { kind: 'incomplete', code: 'ACTIVITY_TRUNCATED' };
   const bySelf = (actor: { login: string; id: number } | null) =>
     Boolean(actor && actor.id === app.id && actor.login.toLowerCase() === app.login.toLowerCase());
-  const waived = new Set([...(known.waived ?? []), ...rewrittenBySomeoneElse(activity.entries, bySelf, known.heads)]);
+  const waived = rewrittenBySomeoneElse(activity.entries, bySelf, known);
   const required = new Set<string>();
   const add = (tip: string) => {
     if (!zero.test(tip) && tip !== head && !attributable(tip) && !waived.has(tip)) required.add(tip);
@@ -255,15 +255,15 @@ export function preservationCheck(
   return { kind: 'preserved' };
 }
 /**
- * The tips someone else rewrote by a later push of their own (a rebase and a force push, or a discard), never pushed back since: the
- * Factory never requires them again. That push rewrites the tip it replaced and, when that tip is a head the Factory linked or pushed (which
+ * The tips never required again: the ones an answer of an older record waived, and the ones someone else rewrote by a later push of their
+ * own (a rebase and a force push, or a discard), never pushed back since. That push rewrites the tip it replaced and, when that tip is a head the Factory linked or pushed (which
  * held every commit required before it), every tip pushed before it. A fast-forward keeps them as ancestors of its own tip, which stays
  * required, so waiving them loses nothing; a tip only the Factory App replaced is never waived here.
  */
 function rewrittenBySomeoneElse(
   entries: readonly { before: string; after: string; actor: { login: string; id: number } | null }[],
   bySelf: (actor: { login: string; id: number } | null) => boolean,
-  heads: readonly string[],
+  { heads, waived = [] }: Pick<KnownRemote, 'heads' | 'waived'>,
 ): Set<string> {
   const pushed = new Set<string>();
   const rewritten = new Set<string>();
@@ -278,7 +278,7 @@ function rewrittenBySomeoneElse(
     rewritten.delete(entry.after);
     pushed.add(entry.after);
   }
-  return rewritten;
+  return new Set([...waived, ...rewritten]);
 }
 /** What the comparison of one required tip with the new own head proves: nothing to report (an ancestor), or why it is not linked. */
 function tipPreservation(tip: string, compared: DivergenceComparison | undefined) {
@@ -1697,13 +1697,16 @@ export function publicationStep(work: WorkFacts): PublicationStep {
     return { kind: 'discover', trigger: 'reconciliation', attempted: publicationAttempted(work) };
   if (publication?.state === 'diverged') return { kind: 'none' };
   if (newBasis) return { kind: 'evaluate', basisExecutionId: last.executionId };
+  return discoveryStep(work, publication);
+}
+
+/** The discovery a Work at rest owes: the one its awaiting publication waits for, or the read of a head someone else pushed after it. */
+function discoveryStep(work: WorkFacts, publication: PublicationView | null): PublicationStep {
   // A head someone else pushed after the publication is read outside any attempt: the guest's window is long closed.
   if (headMovedByOthers(work, publication)) return { kind: 'discover', trigger: 'verified', attempted: false };
-  if (publication?.state === 'awaiting-discovery') {
-    const attempted = publicationAttempted(work);
-    return { kind: 'discover', trigger: attempted ? 'after-publication' : 'verified', attempted };
-  }
-  return { kind: 'none' };
+  if (publication?.state !== 'awaiting-discovery') return { kind: 'none' };
+  const attempted = publicationAttempted(work);
+  return { kind: 'discover', trigger: attempted ? 'after-publication' : 'verified', attempted };
 }
 
 /**
