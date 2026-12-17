@@ -122,7 +122,7 @@ const opencodeGo = {
 };
 const roles = ['builder', 'standards', 'spec'] as const;
 /** The worker's bootstrap of a launch of `profile` by `role`, in its worker's profile directory. */
-const bootstrapped = (profile: object, role: string) =>
+const bootstrapped = (profile: object, role: string, extra: object = {}) =>
   workerBootstrapSchema.safeParse({
     version: 1,
     context: { ...context, role },
@@ -131,6 +131,7 @@ const bootstrapped = (profile: object, role: string) =>
     knownSecrets: [],
     prompt: 'Read.',
     profile: { ...profile, directory: '/runtime/w-aaaaaa/profile' },
+    ...extra,
   }).success;
 
 test('every profile a launch request accepts is accepted by the bootstrap of its worker, for the Builder and both Reviewers', () => {
@@ -165,4 +166,19 @@ test('an opencode-go profile with another model, API, provider or a relative cre
   assert.equal(bootstrapped(withoutCredential, 'builder'), false);
   const withoutDirectory = { version: 1, context, endpoint: '/o', recordsRoot: '/r', knownSecrets: [], prompt: 'Read.', profile: opencodeGo };
   assert.equal(workerBootstrapSchema.safeParse(withoutDirectory).success, false, 'the bootstrap names the worker profile directory');
+});
+
+test('the Execution base a Builder launch and bootstrap deliver is a branch name, builder-only', () => {
+  const builder = { context: { ...context, role: 'builder' } };
+  for (const factoryBase of ['factory/3-abcdef12', 'main', 'factory/jira-81042-0b9c6a52'])
+    assert.equal(launch(legacy, { ...builder, factoryBase }), true, factoryBase);
+  for (const factoryBase of ['', '-main', 'a..b', 'a//b', 'a@{b', 'x/', 'x.', 'bad name', 'a'.repeat(201)])
+    assert.equal(launch(legacy, { ...builder, factoryBase }), false, JSON.stringify(factoryBase));
+  for (const role of ['standards', 'spec'])
+    assert.equal(launch(oauth, { context: { ...context, role }, factoryBase: 'factory/3-abcdef12' }), false, `reviewer ${role} launch`);
+  assert.equal(bootstrapped(legacy, 'builder', { factoryBase: 'factory/3-abcdef12' }), true);
+  for (const factoryBase of ['', '-main', 'a..b', 'a//b', 'a@{b', 'x/', 'x.', 'bad name', 'a'.repeat(201)])
+    assert.equal(bootstrapped(legacy, 'builder', { factoryBase }), false, JSON.stringify(factoryBase));
+  for (const role of ['standards', 'spec'])
+    assert.equal(bootstrapped(legacy, role, { factoryBase: 'factory/3-abcdef12' }), false, `reviewer ${role} bootstrap`);
 });

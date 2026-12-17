@@ -240,3 +240,62 @@ test('the change set carries each changed test list as it is at the base and in 
   assert.match(changedSet(repo.dir, 'main', undefined, lists).widened ?? '', /^the base test\/other\.json cannot be read at [0-9a-f]{12}$/);
   assert.equal(changedSet(repo.dir, 'main').widened, undefined, 'without lists to compare, nothing is read');
 });
+
+/** A branch over `factory/lower` with its own commit and a trunk commit it does not contain; `origin/factory/lower` resolves. */
+function stackedRepository() {
+  const repo = repository();
+  repo.write('a.ts');
+  repo.commit('main base');
+  repo.git('switch', '-q', '-c', 'factory/lower');
+  repo.write('stack.ts');
+  repo.commit('the stack change');
+  const stackTip = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: repo.dir, encoding: 'utf8' }).trim();
+  repo.git('switch', '-q', 'main');
+  repo.write('trunk.ts');
+  repo.commit('the trunk change');
+  repo.git('update-ref', 'refs/remotes/origin/factory/lower', stackTip);
+  repo.git('switch', '-q', '-c', 'work', stackTip);
+  repo.write('mine.ts');
+  repo.commit('my change');
+  return repo;
+}
+
+test('FACTORY_BASE compares against origin/<base>, reports that base, and without it the policy base stands', t => {
+  const repo = stackedRepository();
+  t.after(repo.cleanup);
+  const stacked = changedSet(repo.dir, 'main', undefined, [], { FACTORY_BASE: 'factory/lower' });
+  assert.deepEqual(stacked.files, ['mine.ts'], 'only what changed since the Base branch');
+  assert.equal(stacked.base, 'origin/factory/lower');
+  const fromTrunk = changedSet(repo.dir, 'main');
+  assert.equal(fromTrunk.base, 'main', 'no variable: the policy base');
+  assert.deepEqual(fromTrunk.files, ['mine.ts', 'stack.ts'], 'the stack is part of the change against the trunk');
+});
+
+test('VALIDATION_BASE wins over FACTORY_BASE when both are set', t => {
+  const repo = stackedRepository();
+  t.after(repo.cleanup);
+  const change = changedSet(repo.dir, 'main', undefined, [], { VALIDATION_BASE: 'main', FACTORY_BASE: 'factory/lower' });
+  assert.equal(change.base, 'main');
+  assert.deepEqual(change.files, ['mine.ts', 'stack.ts']);
+});
+
+test('an origin/<FACTORY_BASE> that does not resolve widens and names the base in the reason', t => {
+  const repo = stackedRepository();
+  t.after(repo.cleanup);
+  const change = changedSet(repo.dir, 'main', undefined, [], { FACTORY_BASE: 'factory/missing' });
+  assert.equal(change.base, 'origin/factory/missing');
+  assert.match(change.widened ?? '', /the comparison base origin\/factory\/missing does not resolve/);
+});
+
+test('a trunk Work compares against origin/<trunk> and keeps measuring the tip commit it measured against the local branch', t => {
+  const repo = repository();
+  t.after(repo.cleanup);
+  repo.write('a.ts');
+  repo.commit('one');
+  repo.write('b.ts');
+  repo.commit('two');
+  repo.git('update-ref', 'refs/remotes/origin/main', 'HEAD');
+  const change = changedSet(repo.dir, 'main', undefined, [], { FACTORY_BASE: 'main' });
+  assert.equal(change.base, 'origin/main');
+  assert.deepEqual(change.files, ['b.ts'], 'on the trunk tip, the change is still the tip commit');
+});

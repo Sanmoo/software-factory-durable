@@ -64,6 +64,8 @@ export const gate = (outcome: DeclaredGate['outcome']): DeclaredGate => ({
 });
 export type Activation = {
   prompt: string;
+  /** The Execution base the real Workers facade receives as `factoryBase`. */
+  factoryBase: string | undefined;
   phaseId: string;
   executionId: string;
   continuation: unknown;
@@ -437,6 +439,7 @@ export function executionDoubles(
         const script = scripts.shift() ?? { kind: 'implement', head: 'd'.repeat(40) };
         const activation: Activation = {
           prompt: invocation.prompt,
+          factoryBase: invocation.factoryBase,
           phaseId: invocation.context.phaseId,
           executionId: invocation.context.executionId,
           continuation: invocation.continuation ?? null,

@@ -236,7 +236,7 @@ test('AC1/AC5/AC6: revalidated, durably reserved Execution/Slot/intent precede p
   assert.deepEqual(prepare.checkout, { repository: 'acme/project', repositoryId: 3, installationId: 2, base: 'main', branch: execution.request.branch });
   assert.match(execution.request.branch, /^factory\/3-[0-9a-f]{8}$/);
   const activation = h.execution.calls.find(call => call.kind === 'activate')!.detail as {
-    invocation: { prompt: string; context: Record<string, string>; skillPack: string; modelBudget: string };
+    invocation: { prompt: string; context: Record<string, string>; skillPack: string; modelBudget: string; factoryBase: string };
     delivery: { credential: { token: string } };
   };
   assert.match(
@@ -248,6 +248,7 @@ test('AC1/AC5/AC6: revalidated, durably reserved Execution/Slot/intent precede p
     [execution.executionId, execution.invocationId, 'builder'],
   );
   assert.deepEqual([activation.invocation.skillPack, activation.invocation.modelBudget], ['factory-skills-v1', 'builder-v1']);
+  assert.equal(activation.invocation.factoryBase, 'main', 'the Execution base reaches the Builder activation: the trunk here');
   assert.equal(activation.delivery.credential.token, token, 'credential travels only in the transient delivery argument');
   assert.doesNotMatch(JSON.stringify(activation.invocation), /ghs_synthetic/);
   assert.equal(execution.request.skillPack!.name, 'factory/skill-pack/factory-skills-v1');

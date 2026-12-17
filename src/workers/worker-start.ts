@@ -22,6 +22,8 @@ export type Invocation = {
   imageSourceMaxBytes?: number;
   editSourceMaxBytes?: number;
   copyOutput?: boolean;
+  /** Builder only: the Execution's base branch (the same as `base=` in its context), set in its Bash commands as `FACTORY_BASE`. */
+  factoryBase?: string;
   selectedOutputCopies?: readonly string[];
   /** Builder only: the Factory's own versioned skill pack (resource loader skills + /implement, /pr templates). */
   skillPack?: SkillPackId;
@@ -93,6 +95,17 @@ export async function verifyContinuedCopy(sessionsDirectory: string, expected: {
     throw new Error('WORKER_SESSION_INVALID');
 }
 
+/** The policies only a Builder invocation carries: a Reviewer with any of them is refused. */
+function builderPolicy(invocation: Invocation) {
+  return (
+    invocation.skillPack !== undefined ||
+    invocation.handoff !== undefined ||
+    invocation.factoryBase !== undefined ||
+    invocation.modelBudget === 'builder-v1' ||
+    invocation.builderBudget !== undefined ||
+    invocation.continuedSession !== undefined
+  );
+}
 /**
  * Critical protected evidence, never admission or proof of group/FD isolation. `harness`: the Harness module, given by the caller because
  * the sessions it runs start their worker here.
@@ -112,15 +125,7 @@ export async function startWorker(
   if (!['standards', 'spec', 'builder'].includes(invocation.context.role)) throw new Error('WORKER_ROLE_UNSUPPORTED');
   if ('apiKey' in profile) records.registerSecret(profile.apiKey);
   const reviewer = invocation.context.role !== 'builder';
-  if (
-    ((invocation.skillPack !== undefined ||
-      invocation.handoff !== undefined ||
-      invocation.modelBudget === 'builder-v1' ||
-      invocation.builderBudget !== undefined ||
-      invocation.continuedSession !== undefined) &&
-      reviewer) ||
-    ((invocation.review !== undefined || invocation.modelBudget === 'reviewer-v1') && !reviewer)
-  )
+  if ((builderPolicy(invocation) && reviewer) || ((invocation.review !== undefined || invocation.modelBudget === 'reviewer-v1') && !reviewer))
     throw new Error('WORKER_POLICY_ROLE_DENIED');
   // The exact verified pack identity enters the start receipt; drift refuses the start before any model/tool.
   const pack = invocation.skillPack ? await loadSkillPack(skillPacks[invocation.skillPack].directory, invocation.skillPack) : undefined;

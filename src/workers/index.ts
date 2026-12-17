@@ -627,6 +627,7 @@ export function createWorkers(configuration?: Configuration) {
         prompt: invocation.prompt,
         ...(invocation.copyOutput === undefined ? {} : { copyOutput: invocation.copyOutput }),
         ...(invocation.selectedOutputCopies === undefined ? {} : { selectedOutputCopies: invocation.selectedOutputCopies }),
+        ...present('factoryBase', invocation.factoryBase),
         ...(invocation.skillPack === undefined ? {} : { skillPack: invocation.skillPack }),
         // The Host (not the worker or model) derives the exact readable pack paths from the verified manifest of THIS version.
         ...(invocation.skillPack === undefined || invocation.context.role !== 'builder'
@@ -670,6 +671,7 @@ export function createWorkers(configuration?: Configuration) {
         editSourceMaxBytes,
         copyOutput,
         selectedOutputCopies,
+        factoryBase,
         skillPack,
         skillPackFiles,
         modelBudget,
@@ -726,6 +728,7 @@ export function createWorkers(configuration?: Configuration) {
         ...(secretAckTimeoutMs === undefined ? {} : { secretAckTimeoutMs }),
         ...(selectedOutputCopies === undefined ? {} : { selectedOutputCopies: [...selectedOutputCopies] }),
         ...(copyOutput === undefined ? {} : { copyOutput }),
+        ...present('factoryBase', factoryBase),
         ...(imageSourceMaxBytes === undefined ? {} : { imageSourceMaxBytes }),
         ...(editSourceMaxBytes === undefined ? {} : { editSourceMaxBytes }),
         ...(continueSession === undefined ? {} : { continueSession: { ...continueSession } }),

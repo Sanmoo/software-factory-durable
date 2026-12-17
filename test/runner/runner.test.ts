@@ -520,6 +520,15 @@ test('validation by change runs the affected tests only and says the result cove
   assert.match(outcome.report, /RESULT: PASS \(validation by change: the 1 affected files only, not the whole application\)/);
 });
 
+test('the report names the comparison base the change set used', async () => {
+  const { steps } = fakeSteps({
+    changedSet: async () => ({ files: ['docs/x.md'], deleted: [], base: 'origin/factory/3-abcdef12', compared: 'a'.repeat(40) }),
+  });
+  const outcome = await runTier({ tier: 'ci', filters: [] }, steps);
+  assert.equal(outcome.exitCode, 0, outcome.report);
+  assert.match(outcome.report, /mode: validation by change, policy 1\+sha256:[0-9a-f]{12}, base origin\/factory\/3-abcdef12 \(compared aaaaaaaaaaaa\)/);
+});
+
 test('the report says which configuration scope a change selected, and why a change to shared configuration widened', async () => {
   const policy = fixturePolicy({
     sharedConfiguration: ['package.json', 'scripts/**'],

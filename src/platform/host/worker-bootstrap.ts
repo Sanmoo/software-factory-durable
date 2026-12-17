@@ -15,6 +15,8 @@ import { sessionRefSchema } from './worker-session-ref.js';
 
 const identifier = z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$/);
 const text = z.string().min(1).max(4096);
+/** The branch-name rule shared by the Execution base and the Work branch of a handoff. */
+const branchName = z.string().regex(/^(?!-)(?!.*\.\.)(?!.*\/\/)(?!.*@\{)[A-Za-z0-9._/-]{1,200}(?<![./])$/);
 const cost = z.number().finite().nonnegative();
 const deliveredFindingId = z.string().regex(/^[A-Za-z0-9_.-]{1,32}$/);
 // The profile is discriminated by its Harness (absent: the Pi, the only one this release runs); the worker runs that Harness's session.
@@ -116,6 +118,8 @@ const budgetOverride = (release: { requests: number; toolCalls: number; requestT
 const bootstrap = z.strictObject({
   version: z.literal(1),
   copyOutput: z.boolean().optional(),
+  // Builder only: the Execution's base branch, delivered to its fixed Bash environment as `FACTORY_BASE`.
+  factoryBase: branchName.optional(),
   // Host-selected Builder start policies (ticket 09): the Factory skill pack and the bounded Builder model budget.
   skillPack: z.enum(factorySkillPackIds).optional(),
   modelBudget: z.enum(['builder-v1', 'reviewer-v1']).optional(),
@@ -151,7 +155,7 @@ const bootstrap = z.strictObject({
     .strictObject({
       baseCommit: z.string().regex(/^[0-9a-f]{40}$/),
       // The Work branch the checkout must be on when a capture is delivered for review.
-      branch: z.string().regex(/^(?!-)(?!.*\.\.)(?!.*\/\/)(?!.*@\{)[A-Za-z0-9._/-]{1,200}(?<![./])$/),
+      branch: branchName,
       // Ticket 13: repeated capture rounds of this invocation (first round number, at most `max` captures including the closing one).
       rounds: z
         .strictObject({
@@ -309,11 +313,15 @@ const ticketPolicy = (input: {
   pushPolicy?: { wip?: true | undefined } | undefined;
 }) =>
   input.ticket === undefined || (input.ticket.reference.workId === input.context.workId && (input.pushPolicy === undefined || input.pushPolicy.wip === true));
+/** The Execution base is a Builder policy: a Reviewer launch or bootstrap never carries it. */
+const factoryBasePolicy = (input: { context: { role: string }; factoryBase?: string | undefined }) =>
+  input.factoryBase === undefined || input.context.role === 'builder';
 /** The Reviewers' budget adjustment is a Standards/Spec policy of `reviewer-v1` only. */
 const reviewerBudgetPolicy = (input: { context: { role: string }; modelBudget?: string | undefined; reviewerBudget?: unknown }) =>
   input.reviewerBudget === undefined || (['standards', 'spec'].includes(input.context.role) && input.modelBudget === 'reviewer-v1');
 export const workerBootstrapSchema = bootstrap
   .refine(rolePolicies, 'WORKER_POLICY_ROLE_DENIED')
+  .refine(factoryBasePolicy, 'WORKER_POLICY_ROLE_DENIED')
   .refine(reviewerBudgetPolicy, 'WORKER_POLICY_ROLE_DENIED')
   .refine(mcpPolicy, 'WORKER_POLICY_ROLE_DENIED')
   .refine(ticketPolicy, 'WORKER_POLICY_ROLE_DENIED');
@@ -326,6 +334,7 @@ export const workerLaunchSchema = bootstrap
     editSourceMaxBytes: true,
     copyOutput: true,
     selectedOutputCopies: true,
+    factoryBase: true,
     skillPack: true,
     skillPackFiles: true,
     modelBudget: true,
@@ -343,6 +352,7 @@ export const workerLaunchSchema = bootstrap
   .extend({ profile: launchProfile })
   .strict()
   .refine(rolePolicies, 'WORKER_POLICY_ROLE_DENIED')
+  .refine(factoryBasePolicy, 'WORKER_POLICY_ROLE_DENIED')
   .refine(mcpPolicy, 'WORKER_POLICY_ROLE_DENIED')
   .refine(ticketPolicy, 'WORKER_POLICY_ROLE_DENIED')
   // The continued session is resolved by the owner launcher from `continueFrom`, never supplied by the launch request.
