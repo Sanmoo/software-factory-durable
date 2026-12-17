@@ -133,7 +133,7 @@ const prOnlyRecovery = (publication: PublicationView) => {
  * The Discovery of a Work's own publication: the correlation of the remote read, the Visual evidence read, the facts the pure rule decides
  * over and the recording of that decision, in one operation. Its callers only say WHEN a discovery happens: the dispatcher after the
  * cessation of an Execution (and for the reevaluations it schedules) and the conductor for a basis still live in its boot. A discovery never
- * throws for a failure of its read, decision or recording: it ends incomplete, as a read of GitHub that failed (#1080).
+ * throws for a failure of its read, decision or recording: it ends incomplete, as a read of GitHub that failed.
  */
 export function createDiscovery(deps: {
   session: Session;

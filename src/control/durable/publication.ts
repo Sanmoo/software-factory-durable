@@ -773,7 +773,7 @@ export async function recordDiscovery(
           'or unlink it from Development); the discovery re-reads it on later cycles.';
         if (!repeated) history(work, 'publication-discovery-incomplete', input.executionId, decision.reasons.join(','));
       } else {
-        // #1080: a discovery that threw ends here too, with the code of its failure in the next step.
+        // A discovery that threw ends here too, with the code of its failure in the next step.
         publication.nextStep = incompleteDiscoveryStep(decision.reasons);
         if (!repeated) history(work, 'publication-discovery-incomplete', input.executionId, decision.reasons.join(','));
       }
