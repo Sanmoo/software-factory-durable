@@ -27,14 +27,15 @@ const baseBranch = 'factory/3-base';
 /** One comparison of the own commits, as the Base merge read reports it: the patch identity and where the head sits. */
 const patch = (from: string, to: string, mergeBase: string) => ({ state: 'complete' as const, from, to, mergeBase, behindBy: 0, patch: 'p'.repeat(64) });
 /** The Base Work as Control holds it: Delivered with the commit that merged its branch into the trunk. */
-const deliveredBase = (mergeCommit: string) => ({
-  work_id: baseWork,
-  result: 'delivered',
-  repository: { repository: 'acme/project', repositoryId: 3, base: 'main' },
-  ticket: ticket(1),
-  publication: { state: 'published', branch: baseBranch, pullRequest: { number: 1 } },
-  delivery: { merge: { headSha: 'a'.repeat(40), mergeCommitSha: mergeCommit } },
-}) as unknown as WorkRecord;
+const deliveredBase = (mergeCommit: string) =>
+  ({
+    work_id: baseWork,
+    result: 'delivered',
+    repository: { repository: 'acme/project', repositoryId: 3, base: 'main' },
+    ticket: ticket(1),
+    publication: { state: 'published', branch: baseBranch, pullRequest: { number: 1 } },
+    delivery: { merge: { headSha: 'a'.repeat(40), mergeCommitSha: mergeCommit } },
+  }) as unknown as WorkRecord;
 const evaluation = (attemptId: string): DependencyEvaluation => ({
   evaluationId: `ev-${attemptId}`,
   attemptId,
