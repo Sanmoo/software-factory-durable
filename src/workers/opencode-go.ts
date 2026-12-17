@@ -74,11 +74,12 @@ export function providerFailureOf(errorMessage: string | undefined): ProviderFai
 /** A 429 whose body says a limit of the plan (5-hour, weekly or monthly) ran out is a used-up quota; any other is a rate limit. */
 const tooManyRequests = (body: string) => (errorType(body) === 'GoUsageLimitError' ? ('quota-limit' as const) : ('rate-limit' as const));
 
-/** The `type` of an error body (`{ type }` as the Pi reports the parsed error, `{ error: { type } }`), if any. */
+/** The `type` of an error body: the enveloped error's (`{ type: 'error', error: { type } }`, `{ error: { type } }`), else its own (`{ type }`, as
+ * the Pi reports the parsed error), if any. */
 function errorType(body: string): unknown {
   try {
     const value = JSON.parse(body) as { type?: unknown; error?: { type?: unknown } };
-    return value.type ?? value.error?.type;
+    return value.error?.type ?? value.type;
   } catch {
     return undefined;
   }

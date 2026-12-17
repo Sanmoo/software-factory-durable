@@ -36,6 +36,7 @@ const builder = (n: number): ToolContext => ({
 });
 /** The bodies of the provider's 429: the plan's limit ran out, or the provider refused the call for its rate or capacity. */
 const goUsageLimit = '{"error":{"type":"GoUsageLimitError","message":"Usage limit reached","metadata":{"limitName":"rolling"}}}';
+const goUsageLimitEnveloped = '{"type":"error","error":{"type":"GoUsageLimitError","message":"Usage limit reached"}}';
 const rateLimitExceeded = '{"error":{"type":"rate_limit_exceeded","message":"[rate_limit_exceeded] Rate limit exceeded. Please retry after a brief wait."}}';
 const files: Record<string, string> = { '/artifacts/review/r1/index.json': '{"entries":[]}', '/artifacts/review/r2/index.json': '{"entries":[]}' };
 const verdict = JSON.stringify({
@@ -341,6 +342,7 @@ test(
     const cases: [string, string, object | undefined, string, string | undefined][] = [
       ['GoUsageLimitError, meter rate-limited', goUsageLimit, exhausted, 'quota-limit', '2026-12-21T00:00:00.000Z'],
       ['GoUsageLimitError, usage endpoint failed', goUsageLimit, undefined, 'quota-limit', undefined],
+      ['enveloped GoUsageLimitError, usage endpoint failed', goUsageLimitEnveloped, undefined, 'quota-limit', undefined],
       ['no GoUsageLimitError, meter rate-limited', rateLimitExceeded, exhausted, 'quota-limit', '2026-12-21T00:00:00.000Z'],
       ['no GoUsageLimitError, no meter rate-limited', rateLimitExceeded, left, 'rate-limit', undefined],
       ['no GoUsageLimitError, usage endpoint failed (404)', rateLimitExceeded, undefined, 'rate-limit', undefined],
