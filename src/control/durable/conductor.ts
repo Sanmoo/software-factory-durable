@@ -150,19 +150,43 @@ const summedCalls = (sum: Record<string, number> | undefined, more: Record<strin
 /** The Workers' refusal of a session it was asked to continue (missing, damaged or incompatible copy): the caller may fall back to a fresh one. */
 const sessionRefusal = (code: string) => /^(WORKER_)?SESSION_/.test(code);
 /**
- * What a dropped tool channel left on a boot, as its adapter reports it. A boot whose adapter is not recorded cannot be asked: what its
- * channel left is unknown, never an empty report.
+ * What a dropped tool channel left on a boot, as its adapter reports it. A boot whose adapter is not recorded, or no longer configured,
+ * cannot be asked: what its channel left is unknown, never an empty report.
  */
 async function channelReportOf(
-  sandbox: ExecutionPorts['sandbox'] | null,
+  recorded: ReturnType<typeof recordedSandbox>,
   environment: EnvironmentRef,
   boot: BootRef,
 ): Promise<{ report: ChannelReport | null; unread: string | null }> {
-  if (!sandbox) return { report: null, unread: 'SANDBOX_ADAPTER_NOT_RECORDED' };
-  return sandbox.channelReport({ environment, boot }).then(
+  if (!recorded.sandbox) return { report: null, unread: recorded.unreachable };
+  return recorded.sandbox.channelReport({ environment, boot }).then(
     report => ({ report, unread: null }),
     () => ({ report: null, unread: 'CHANNEL_REPORT_UNREADABLE' }),
   );
+}
+/**
+ * The guest's workspace as the sandbox's fixed program observes it for the preservation gate, through the adapter the Execution names; it
+ * never throws. Without a Sandbox to ask (no adapter recorded, or one no longer configured) the observation is unavailable.
+ */
+export async function observePreservation(
+  ports: AdapterExecutionPorts,
+  repositories: AccessDependencies['repositories'],
+  work: Pick<WorkRecord, 'repository'>,
+  at: { environment: EnvironmentRef; boot: BootRef; branch: string; adapter: string | undefined },
+): Promise<PreservationObservation> {
+  const configured = repositories.find(scope => scope.repository.toLowerCase() === work.repository.repository.toLowerCase());
+  const { sandbox, unreachable } = recordedSandbox(ports, at);
+  if (!configured) return { status: 'unavailable', code: 'REPOSITORY_NOT_CONFIGURED' };
+  if (!sandbox) return { status: 'unavailable', code: unreachable };
+  return sandbox
+    .preservationGate({
+      environment: at.environment,
+      boot: at.boot,
+      repository: work.repository.repository,
+      installationId: configured.installationId,
+      branch: at.branch,
+    })
+    .catch(() => ({ status: 'unavailable' as const, code: 'PRESERVATION_OBSERVATION_FAILED' }));
 }
 /** A Builder activation as the Workers launched it. */
 type Handle = Awaited<ReturnType<ExecutionPorts['workers']['activate']>>;
@@ -1443,25 +1467,6 @@ const endsExecution = (action: PhaseAction): action is EndingAction => action in
 /** The conductor's effects over the dispatcher's dependencies, and how it opens each Execution. */
 function conductorOf(deps: ConductorDependencies) {
   const { session, ports, clock, ownerStop, observe, appIdentity, discover, observeDiscovery, configuredScope } = deps;
-  /** The guest's workspace as the sandbox's fixed program observes it for the preservation gate; it never throws. */
-  async function observePreservation(
-    work: WorkRecord,
-    at: { environment: EnvironmentRef; boot: BootRef; branch: string; adapter: string | undefined },
-  ): Promise<PreservationObservation> {
-    const configured = deps.access.repositories.find(scope => scope.repository.toLowerCase() === work.repository.repository.toLowerCase());
-    const sandbox = recordedSandbox(ports, at);
-    if (!configured) return { status: 'unavailable', code: 'REPOSITORY_NOT_CONFIGURED' };
-    if (!sandbox) return { status: 'unavailable', code: 'SANDBOX_ADAPTER_NOT_RECORDED' };
-    return sandbox
-      .preservationGate({
-        environment: at.environment,
-        boot: at.boot,
-        repository: work.repository.repository,
-        installationId: configured.installationId,
-        branch: at.branch,
-      })
-      .catch(() => ({ status: 'unavailable' as const, code: 'PRESERVATION_OBSERVATION_FAILED' }));
-  }
   /** The gate's own read of `origin`: a read that did not conclude is the Work branch tip `unknown`, with GitHub's cause and window. */
   async function readGateOrigin(
     access: AccessDependencies,
@@ -1856,7 +1861,12 @@ function conductorOf(deps: ConductorDependencies) {
       remote: publicationRemote(work.repository.repository),
       effects: {
         observe: () =>
-          observePreservation(work, { environment: state.environment!, boot: state.boot!, branch: execution.request.branch, adapter: execution.adapter }),
+          observePreservation(deps.ports, deps.access.repositories, work, {
+            environment: state.environment!,
+            boot: state.boot!,
+            branch: execution.request.branch,
+            adapter: execution.adapter,
+          }),
         readOrigin: read => readGateOrigin(access(), work, execution.request.branch, read),
         compare: (from, base) =>
           readOrigin(access())(work, execution.request.branch, from, base).then(

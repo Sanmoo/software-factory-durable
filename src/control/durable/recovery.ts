@@ -80,10 +80,11 @@ export type RecoveryDeps = {
 /**
  * The boot of an interrupted Execution (ADR 0011: every boot starts from the branch), when a Builder may have worked in it and no
  * preservation gate confirmed that boot. The reconciliation ends such a boot without being able to inspect it, so whatever it held beyond
- * `origin` is a loss. Null otherwise (the Execution names no adapter; no activation was requested; the gate accepted there).
+ * `origin` is a loss. Null otherwise (the Execution names no adapter, or one no longer configured; no activation was requested; the gate
+ * accepted there).
  */
 export function unconfirmedBoot(
-  /** Whether the Execution names its adapter; when it names none, what its boot held is never claimed lost. */
+  /** Whether the Sandbox of the Execution's adapter can be asked; when it cannot, what its boot held is never claimed lost. */
   recorded: boolean,
   work: Pick<WorkRecord, 'preservation' | 'losses'>,
   execution: ExecutionView,
@@ -151,11 +152,15 @@ export async function ceaseOwn(
   return boot ? stopBoot(ports, environment, boot, reason) : observeCurrent(ports, environment, reason, '');
 }
 
-/** Cessation through the adapter the Execution names; one that names none is never stopped through a guessed one: unconfirmed. */
+/**
+ * Cessation through the adapter the Execution names; one that names none, or one the configuration no longer lists, is never stopped
+ * through a guessed one: unconfirmed.
+ */
 async function ceaseOnRecorded(deps: Omit<RecoveryDeps, 'live'>, execution: ExecutionView, work: WorkRecord, reason: string): Promise<Cessation> {
-  const sandbox = recordedSandbox(deps.ports, execution);
+  const { sandbox, unreachable } = recordedSandbox(deps.ports, execution);
   if (sandbox) return ceaseOwn(sandbox, execution, deps.inventory, work, reason);
-  return { result: 'unconfirmed', basis: 'adapter-not-recorded', environment: execution.dispatch.environment, boot: execution.dispatch.boot };
+  const basis = unreachable === 'SANDBOX_ADAPTER_NOT_CONFIGURED' ? 'adapter-not-configured' : 'adapter-not-recorded';
+  return { result: 'unconfirmed', basis, environment: execution.dispatch.environment, boot: execution.dispatch.boot };
 }
 /** The adapter whose storage holds an inventoried environment: an entry that names none is the first adapter's. */
 const inventoriedAdapter = (ports: AdapterExecutionPorts, entry: { adapter?: string }) => entry.adapter ?? ports.sandboxes[0]!.adapter;
@@ -650,7 +655,7 @@ export async function reconcileBoot(deps: RecoveryDeps): Promise<RecoveryView> {
     if (!work) continue;
     known.set(id, work);
     if (!unsettled(work.execution) || deps.live(work.execution.executionId)) continue;
-    const lost = unconfirmedBoot(recordedSandbox(deps.ports, work.execution) !== null, work, work.execution);
+    const lost = unconfirmedBoot(recordedSandbox(deps.ports, work.execution).sandbox !== null, work, work.execution);
     const { cessation, decision } = await reconcileExecution(deps, work, 'boot', undefined, lost ? 'loss' : undefined);
     if (lost && cessation.result === 'confirmed' && decision !== 'stale') await recordUninspectedLoss(deps, work, work.execution, lost).catch(() => {});
     reconciled++;

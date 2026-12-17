@@ -4,7 +4,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { openControl } from './flow-storage.js';
-import type { ControlReceipt, ExecutionView, ListView, WorkView } from '../../src/control/types.js';
+import type { Control, ControlReceipt, ExecutionView, ListView, WorkView } from '../../src/control/types.js';
 import type { ChannelReport } from '../../src/contracts/index.js';
 import { githubDoubles, manualClock, remoteIssue, scope, type Remote } from './doubles.js';
 import {
@@ -51,100 +51,119 @@ async function harness(
   let calendar = 0;
   const boots: string[] = [];
   const start = execution.sandbox.start;
-  const control = await openControl({
-    storagePath: join(dir, 'control.sqlite'),
-    runtimeInventory: 'empty',
-    execution: {
-      ...execution.ports,
-      calendar: { now: () => Date.now() + calendar },
-      sandboxes: [
-        {
-          ...execution.ports.sandboxes[0]!,
-          sandbox: {
-            ...execution.sandbox,
-            start: async input => {
-              const started = await start(input);
-              if (started.status === 'success') boots.push(started.boot);
-              return started;
-            },
-            awaitEnvironmentEnd: input =>
-              new Promise(resolve => {
-                watched.push({ boot: input.boot, end: reason => resolve({ reason, terminatedAt: '2026-11-21T10:00:00.000Z' }) });
-                input.signal.addEventListener('abort', () => resolve(null), { once: true });
-              }),
-            // The call in flight when the first environment died: recorded by the sandbox, reported per boot.
-            channelReport: async (input): Promise<ChannelReport> => {
-              reports.push(input);
-              if (options.reportUnreadable) throw new Error('unreadable line');
-              return {
-                unrecoverable: options.unrecoverableOn === boots.indexOf(input.boot) ? { at: '2026-11-21T10:01:00.000Z', attempts: 5 } : null,
-                indeterminateEffects:
-                  input.boot !== boots[0]
-                    ? []
-                    : [
-                        {
-                          at: '2026-11-21T09:59:00.000Z',
-                          executionId: 'as-the-sandbox-wrote-it',
-                          invocationId: 'invocation-1',
-                          role: 'builder',
-                          tool: 'bash',
-                          callId: 'call-7',
-                          description: 'mvn deploy -DskipTests',
-                          outcome: 'environment-ended',
+  const usageAsked: string[] = [];
+  /** A Control over the same storage whose only Sandbox adapter is `adapter`. */
+  const open = (adapter: string) =>
+    openControl({
+      storagePath: join(dir, 'control.sqlite'),
+      runtimeInventory: 'empty',
+      execution: {
+        ...execution.ports,
+        calendar: { now: () => Date.now() + calendar },
+        sandboxes: [
+          {
+            ...execution.ports.sandboxes[0]!,
+            adapter,
+            sandbox: {
+              ...execution.sandbox,
+              start: async input => {
+                const started = await start(input);
+                if (started.status === 'success') boots.push(started.boot);
+                return started;
+              },
+              awaitEnvironmentEnd: input =>
+                new Promise(resolve => {
+                  watched.push({ boot: input.boot, end: reason => resolve({ reason, terminatedAt: '2026-11-21T10:00:00.000Z' }) });
+                  input.signal.addEventListener('abort', () => resolve(null), { once: true });
+                }),
+              // The call in flight when the first environment died: recorded by the sandbox, reported per boot.
+              channelReport: async (input): Promise<ChannelReport> => {
+                reports.push(input);
+                if (options.reportUnreadable) throw new Error('unreadable line');
+                return {
+                  unrecoverable: options.unrecoverableOn === boots.indexOf(input.boot) ? { at: '2026-11-21T10:01:00.000Z', attempts: 5 } : null,
+                  indeterminateEffects:
+                    input.boot !== boots[0]
+                      ? []
+                      : [
+                          {
+                            at: '2026-11-21T09:59:00.000Z',
+                            executionId: 'as-the-sandbox-wrote-it',
+                            invocationId: 'invocation-1',
+                            role: 'builder',
+                            tool: 'bash',
+                            callId: 'call-7',
+                            description: 'mvn deploy -DskipTests',
+                            outcome: 'environment-ended',
+                          },
+                        ],
+                };
+              },
+              usage: async input => {
+                usageAsked.push(`${adapter}:${input.environment}`);
+                return {
+                  status: 'reported',
+                  name: 'Some sandbox',
+                  unit: 'MicroVM-seconds',
+                  boots: boots.map((boot, index) =>
+                    index === boots.length - 1
+                      ? { boot, begin: 'start', end: null, size: 's', startedAt: null, endedAt: null, seconds: null, state: 'running' as const }
+                      : {
+                          boot,
+                          begin: 'start',
+                          end: index === 0 ? 'loss' : 'end',
+                          size: 's',
+                          startedAt: null,
+                          endedAt: null,
+                          seconds: 120,
+                          state: 'measured' as const,
                         },
-                      ],
-              };
+                  ),
+                };
+              },
             },
-            usage: async () => ({
-              status: 'reported',
-              name: 'Some sandbox',
-              unit: 'MicroVM-seconds',
-              boots: boots.map((boot, index) =>
-                index === boots.length - 1
-                  ? { boot, begin: 'start', end: null, size: 's', startedAt: null, endedAt: null, seconds: null, state: 'running' as const }
-                  : {
-                      boot,
-                      begin: 'start',
-                      end: index === 0 ? 'loss' : 'end',
-                      size: 's',
-                      startedAt: null,
-                      endedAt: null,
-                      seconds: 120,
-                      state: 'measured' as const,
-                    },
-              ),
-            }),
           },
-        },
-      ],
-    },
-    access: {
-      tracker: github.tracker,
-      repository: {
-        ...github.repository,
-        readLostMarkers: async selection => ({
-          state: 'complete',
-          observedAt: '2026-11-21T10:00:01.000Z',
-          markers: [{ ref: `refs/factory/lost/${selection.workId}/${boots[0]}`, boot: boots[0]!, sha: lost }],
-        }),
+        ],
       },
-      repositories: [{ ...scope, ...(options.recoveryLimit === undefined ? {} : { recoveryLimit: options.recoveryLimit }) }],
-      sources: [{ tracker: 'github', repository: scope.repository, discover: true }],
-      factoryApp: async () => app,
-    },
-    polling: { intervalSeconds: 60, clock: time.clock },
-  });
-  const stop = new AbortController();
-  const running = control.run(stop.signal);
+      access: {
+        tracker: github.tracker,
+        repository: {
+          ...github.repository,
+          readLostMarkers: async selection => ({
+            state: 'complete',
+            observedAt: '2026-11-21T10:00:01.000Z',
+            markers: [{ ref: `refs/factory/lost/${selection.workId}/${boots[0]}`, boot: boots[0]!, sha: lost }],
+          }),
+        },
+        repositories: [{ ...scope, ...(options.recoveryLimit === undefined ? {} : { recoveryLimit: options.recoveryLimit }) }],
+        sources: [{ tracker: 'github', repository: scope.repository, discover: true }],
+        factoryApp: async () => app,
+      },
+      polling: { intervalSeconds: 60, clock: time.clock },
+    });
+  let current: { control: Control; stop: AbortController; running: Promise<unknown> };
+  const run = async (adapter: string) => {
+    const control = await open(adapter);
+    const stop = new AbortController();
+    current = { control, stop, running: control.run(stop.signal) };
+  };
+  const halt = async () => {
+    if (current.stop.signal.aborted) return;
+    current.stop.abort();
+    await current.running;
+  };
+  await run(execution.ports.sandboxes[0]!.adapter);
   // `after` hooks run in the order they were added: the directory goes only once the controller writing in it has stopped.
   t.after(async () => {
-    if (!stop.signal.aborted) {
-      stop.abort();
-      await running;
-    }
+    await halt();
     await rm(dir, { recursive: true, force: true });
   });
-  const work = async () => ((await control.inspect({ kind: 'list' })) as ListView).works[0] as WorkView | undefined;
+  /** The installation restarts with `adapter` as its only Sandbox adapter: the one the Work ran on so far is retired. */
+  const restartOn = async (adapter: string) => {
+    await halt();
+    await run(adapter);
+  };
+  const work = async () => ((await current.control.inspect({ kind: 'list' })) as ListView).works[0] as WorkView | undefined;
   const settle = (label: string, predicate: (value: WorkView | undefined) => boolean | undefined) =>
     untilHolds(
       label,
@@ -163,11 +182,11 @@ async function harness(
   const activations = () => execution.calls.filter(call => call.kind === 'activate').map(call => call.detail as Activation);
   const recoveries = async () => {
     const value = await work();
-    const shown = await control.inspect({ kind: 'show', work_id: value!.work_id });
+    const shown = await current.control.inspect({ kind: 'show', work_id: value!.work_id });
     return 'work' in shown ? shown.work.budget?.recoveries : undefined;
   };
   const answer = async (text: string) => {
-    const receipt = (await control.accept({
+    const receipt = (await current.control.accept({
       request_id: 'answer-13',
       operation: 'answer',
       question_id: questionId,
@@ -177,7 +196,23 @@ async function harness(
     assert.equal('outcome' in receipt && receipt.outcome, 'accepted', JSON.stringify(receipt));
   };
   const kinds = () => execution.calls.map(call => call.kind).filter(kind => ['prepare', 'start', 'activate', 'gate', 'stop'].includes(kind));
-  return { remote, work, settle, watched, reports, executions, activations, recoveries, answer, kinds, boots, guest: execution.guest, calls: execution.calls };
+  return {
+    remote,
+    work,
+    settle,
+    restartOn,
+    usageAsked,
+    watched,
+    reports,
+    executions,
+    activations,
+    recoveries,
+    answer,
+    kinds,
+    boots,
+    guest: execution.guest,
+    calls: execution.calls,
+  };
 }
 /** The first environment dies under a Builder with a call in flight and an unpushed commit. */
 async function lose(h: Awaited<ReturnType<typeof harness>>) {
@@ -330,6 +365,36 @@ test('final review, standards 4: a channel record that cannot be read never beco
   assert.ok(prompt.includes('1. NEVER repeat an effect of uncertain result'));
   // Visible to the Operator too, on the Work's history.
   assert.ok((await h.work())!.history.some(item => item.event === 'channel-report-unread' && item.executionId === first.executionId));
+});
+
+test('a loss on an adapter retired before its substitute starts: the substitute starts on the configured adapter, and what the retired one recorded of the lost boot, its channel report and its consumption, is unavailable', async t => {
+  const h = await harness(t, () => [
+    { kind: 'hang', head: lost },
+    { kind: 'hang', head: lost },
+  ]);
+  const first = await lose(h);
+  assert.equal(first.adapter, 'sandbox');
+  const asked = h.reports.length;
+  await h.restartOn('kept');
+  await h.settle('substitute started', value => value?.execution?.executionId !== first.executionId && value?.execution?.state === 'started');
+  const work = (await h.work())!;
+  assert.equal(work.execution!.adapter, 'kept', 'the substitute runs on the adapter the configuration lists');
+  assert.equal(h.reports.length, asked, 'the lost boot is never read through another adapter');
+  assert.deepEqual(
+    h.usageAsked.filter(item => !item.startsWith('kept:')),
+    [],
+    'the consumption of the retired adapter is never read through another one',
+  );
+  const prompt = h.activations().at(-1)!.prompt;
+  assert.ok(
+    prompt.includes('The Factory could NOT read its record of tool calls of uncertain result for the lost environment (SANDBOX_ADAPTER_NOT_CONFIGURED)'),
+    prompt,
+  );
+  assert.ok(prompt.includes('at least 120 MicroVM-seconds over the boots'), 'what the retired adapter consumed is unknown: the sum is a lower bound');
+  assert.ok(
+    work.history.some(item => item.event === 'channel-report-unread' && item.executionId === first.executionId),
+    'the unread report is on the Work history',
+  );
 });
 
 test('a substitute session interrupted with its environment alive and files left uncommitted has them saved by a checkpoint: the first environment stays the only loss, and the next session starts from it', async t => {

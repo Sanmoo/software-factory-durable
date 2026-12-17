@@ -18,7 +18,7 @@ import { readWork, type WorkRecord } from './work-record.js';
 import { ticketBriefOf } from './ticket-comments.js';
 import { readQuestion, readQuestions } from './questions.js';
 import { publicationRemote } from './publication.js';
-import { recordedSandbox, unrecordedUsage } from './adapters.js';
+import { recordedSandbox, unreachableUsage } from './adapters.js';
 import type { Session } from './store.js';
 
 /** The divergence a reconciliation incorporates, as the Work records it. */
@@ -448,19 +448,17 @@ export function createActivationPlan(deps: {
   }
   /**
    * What the boots of each environment consumed, each read from the adapter its Execution ran on (the same Work's environment may exist
-   * on two adapters), unavailable for an Execution that names no adapter; null when no adapter of the list reports usage.
+   * on two adapters), unavailable for an Execution that names no adapter or one the configuration no longer lists; null when no adapter
+   * of the list reports usage.
    */
   async function environmentsUsage(owners: readonly { environment: string | null; adapter: string | undefined }[]) {
-    const environments = new Map<string, { environment: EnvironmentRef; sandbox: ExecutionPorts['sandbox'] | null }>();
+    const environments = new Map<string, { environment: EnvironmentRef } & ReturnType<typeof recordedSandbox>>();
     for (const owner of owners)
       if (owner.environment)
-        environments.set(`${owner.adapter}:${owner.environment}`, {
-          environment: owner.environment as EnvironmentRef,
-          sandbox: recordedSandbox(ports, owner),
-        });
+        environments.set(`${owner.adapter}:${owner.environment}`, { environment: owner.environment as EnvironmentRef, ...recordedSandbox(ports, owner) });
     const reading = [...environments.values()].filter(item => !item.sandbox || item.sandbox.usage);
     const reports = await Promise.all(
-      reading.map(item => (item.sandbox ? item.sandbox.usage!({ environment: item.environment }).catch(() => null) : unrecordedUsage)),
+      reading.map(item => (item.sandbox ? item.sandbox.usage!({ environment: item.environment }).catch(() => null) : unreachableUsage(item.unreachable))),
     );
     return ports.sandboxes.some(item => item.sandbox.usage) ? bootConsumption(reports, 1000) : null;
   }

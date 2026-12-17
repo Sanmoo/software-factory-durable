@@ -23,11 +23,22 @@ export function onAdapter(ports: AdapterExecutionPorts, adapter: string | undefi
   return { ...ports, sandbox: found.sandbox, configuration: found.configuration, capacity: found.capacity };
 }
 
+/** Why the Sandbox of an Execution cannot be asked: it names no adapter, or the configuration no longer lists the one it names. */
+export type SandboxUnreachable = 'SANDBOX_ADAPTER_NOT_RECORDED' | 'SANDBOX_ADAPTER_NOT_CONFIGURED';
 /**
- * The Sandbox of the adapter an Execution ran on. An Execution recorded before storage format 5 names no adapter, and its adapter is never
- * inferred: null, so what a Sandbox would report of it is unknown.
+ * The Sandbox of the adapter an Execution ran on, or why it cannot be asked. An Execution recorded before storage format 5 names no
+ * adapter, and its adapter is never inferred; an adapter retired from the configuration is never replaced by another one. Either way
+ * what a Sandbox would report of that Execution is unknown, never read elsewhere.
  */
-export const recordedSandbox = (ports: AdapterExecutionPorts, execution: { adapter?: string | undefined } | undefined): SandboxPort | null =>
-  execution?.adapter === undefined ? null : onAdapter(ports, execution.adapter).sandbox;
+export function recordedSandbox(
+  ports: AdapterExecutionPorts,
+  execution: { adapter?: string | undefined } | undefined,
+): { sandbox: SandboxPort; unreachable: null } | { sandbox: null; unreachable: SandboxUnreachable } {
+  if (execution?.adapter === undefined) return { sandbox: null, unreachable: 'SANDBOX_ADAPTER_NOT_RECORDED' };
+  const found = ports.sandboxes.find(item => item.adapter === execution.adapter);
+  return found ? { sandbox: found.sandbox, unreachable: null } : { sandbox: null, unreachable: 'SANDBOX_ADAPTER_NOT_CONFIGURED' };
+}
+/** The consumption of an environment whose Sandbox cannot be asked: unavailable, with the reason. */
+export const unreachableUsage = (code: SandboxUnreachable): BootUsageReport => ({ status: 'unavailable', code });
 /** The consumption of an environment whose Execution names no adapter: unavailable, never read from another adapter. */
-export const unrecordedUsage: BootUsageReport = { status: 'unavailable', code: 'SANDBOX_ADAPTER_NOT_RECORDED' };
+export const unrecordedUsage: BootUsageReport = unreachableUsage('SANDBOX_ADAPTER_NOT_RECORDED');
