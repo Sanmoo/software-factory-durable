@@ -1,7 +1,7 @@
 import { execFile, spawn } from 'node:child_process';
 import { lstat, mkdir, mkdtemp, open, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import type { RepositoryFetchCredentials } from '../contracts/index.js';
+import { branchNamePattern, type RepositoryFetchCredentials } from '../contracts/index.js';
 
 /** Work-owned checkout request: one repository, its configured base and the Work's own branch. */
 export type CheckoutRequest = { repository: string; repositoryId: number; installationId: number; base: string; branch: string };
@@ -18,14 +18,13 @@ export type CheckoutView = {
 };
 
 const repositoryName = /^[a-zA-Z0-9_.-]+\/[a-zA-Z0-9_.-]+$/;
-const branchName = /^(?!-)(?!.*\.\.)(?!.*\/\/)(?!.*@\{)[A-Za-z0-9._/-]{1,200}(?<![./])$/;
 const cloneName = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/;
 const validCacheRequest = (request: CacheRequest) =>
   repositoryName.test(request.repository) &&
   !request.repository.split('/').some(part => part === '.' || part === '..') &&
   Number.isSafeInteger(request.repositoryId) &&
   request.repositoryId > 0 &&
-  branchName.test(request.base);
+  branchNamePattern.test(request.base);
 /** What a mutation of the bare cache needs to know of a repository: its identity, its fetch grant and the branch fetched. */
 type CacheRequest = Pick<CheckoutRequest, 'repository' | 'repositoryId' | 'installationId' | 'base'>;
 type FetchedBase = { cache: string; home: string; gitLock: string; baseCommit: string; fetchCredentialRevocation: string };

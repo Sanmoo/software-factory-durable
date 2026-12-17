@@ -88,6 +88,8 @@ export const reportMarkerPrefix = 'software-factory:report:';
  * comment on the Work's Ticket when the Execution ends. Its marker, its text bound and the header of its comment.
  */
 export { builderNoteHeader, builderNoteMarkerPrefix, builderNoteMaxChars, builderNoteTextCode, builderNotesPerExecution } from './builder-note.js';
+/** The branch-name rule every Factory boundary shares: a checkout base, a handoff branch and the Execution base of a Builder command. */
+export const branchNamePattern = /^(?!-)(?!.*\.\.)(?!.*\/\/)(?!.*@\{)[A-Za-z0-9._/-]{1,200}(?<![./])$/;
 /** Stable correlation marker of a published Verdict: first line `<!-- software-factory:triage:<triage-request-id> -->`. */
 export const triageMarkerPrefix = 'software-factory:triage:';
 /**

@@ -1,5 +1,12 @@
 import { z } from 'zod';
-import { explainsRef, type AccessDiagnostic, type EnvironmentDeclarationRead, type ExplainedRef, type GitHubScope } from '../contracts/index.js';
+import {
+  branchNamePattern,
+  explainsRef,
+  type AccessDiagnostic,
+  type EnvironmentDeclarationRead,
+  type ExplainedRef,
+  type GitHubScope,
+} from '../contracts/index.js';
 import { environmentOperations } from './environment.js';
 import {
   stackOperations,
@@ -445,8 +452,7 @@ export function createCodeRepository(options: { github: GitHubAccess }): CodeRep
   }
   /** Remote tip of one own branch: a complete matching-refs listing filtered to the exact ref (absence only from a complete listing). */
   async function branchRef(repo: GitHubScope, branch: string, repositoryId: number): Promise<BranchRef> {
-    if (!/^(?!-)(?!.*\.\.)(?!.*\/\/)(?!.*@\{)[A-Za-z0-9._/-]{1,200}(?<![./])$/.test(branch))
-      return { state: 'unknown', code: 'INVALID_BRANCH', nextStep: 'Branch name rejected locally; nothing was read.' };
+    if (!branchNamePattern.test(branch)) return { state: 'unknown', code: 'INVALID_BRANCH', nextStep: 'Branch name rejected locally; nothing was read.' };
     const read = await options.github.read(repo, 'publication-read', async session => {
       if (session.repositoryId !== repositoryId) throw new InvalidGitHubObservation();
       const parsed = z
