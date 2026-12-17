@@ -2,13 +2,13 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
   retroHasReport,
-  retroReportAudiences,
   retroReportText,
   retroReportsToRemove,
   type RetroReportCandidate,
   type RetroReportFacts,
   type RetroReportWork,
 } from '../../src/control/rules/retro-report.js';
+import { retroAudiences } from '../../src/control/rules/retro-result.js';
 
 // The Retro report as the Operator reads it: the Markdown with the header, the handed Works, the published and unpublished Candidates, the
 // rejected ones and the Factory Candidates by audience, each citing the Works with their dates; and the retention rule that keeps the
@@ -100,7 +100,7 @@ test('the report has the five parts: header with the release, Works, published, 
     'Longo demais — `RETRO_CANDIDATE_TOO_LONG`',
     'Candidato 5 — `RETRO_CANDIDATE_CONTAINS_SECRET`',
     '## Candidatos da fábrica',
-    ...retroReportAudiences.flatMap(audience => [`### ${audience}`]),
+    ...retroAudiences.flatMap(audience => [`### ${audience}`]),
     '**A ferramenta certa** — `tool-economy`',
     '**O índice não traz o histórico** — `information-access`',
     'acme/project#1 (admitido em 2026-01-02T00:00:00.000Z; encerrado em 2026-01-05T00:00:00.000Z) — Correção c-1',

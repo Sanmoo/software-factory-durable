@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import { readdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { builderNoteMaxChars } from '../../src/contracts/index.js';
+import { retroReportsDirectoryName } from '../../src/control/durable/retro-report.js';
 import { call } from './triage-investigation-fixture.js';
 import { retroWorld } from './retro-investigation-fixture.js';
 import type { SeededWork } from './retro-fixture.js';
@@ -16,7 +17,7 @@ const difficult = (number: number, patch: Record<string, unknown> = {}): SeededW
   patch: { result: 'delivered', corrections: [{ correctionId: `c-${number}` } as never], ...patch } as never,
 });
 const reported = (workId: string, moment = 'Correção c-1') => [{ work_id: workId, moment }];
-const reportsDir = (root: string) => join(root, 'data', 'retro-reports');
+const reportsDir = (root: string) => join(root, 'data', retroReportsDirectoryName);
 const retroIssues = (w: Awaited<ReturnType<typeof retroWorld>>) =>
   w.remote.issues.filter(item => (item.body ?? '').includes('<!-- software-factory:retro-candidate:'));
 

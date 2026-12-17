@@ -3,7 +3,7 @@
 // the caller passes the Candidates and the facts of the Works they cite.
 
 import { retroCandidateMarker } from '../../contracts/index.js';
-import { withoutHostPaths } from './retro-index.js';
+import { oneLine, withoutHostPaths } from './retro-index.js';
 import type { RetroDestination } from './retro-result.js';
 
 /** The fixed header of every issue the Factory creates from a Candidate of a Retro. */
@@ -49,10 +49,6 @@ export type RetroIssueBody = {
   evidence: readonly RetroIssueEvidence[];
 };
 
-const oneLine = (text: string) =>
-  withoutHostPaths(text)
-    .replace(/[\r\n]+/g, ' ')
-    .trim();
 const link = (label: string, url: string | null) => (url ? `[${label}](${url})` : label);
 /** One citation: the Ticket link, the pull request link when the Work has one, and the moment that sustains the Candidate. */
 function evidenceLine(item: RetroIssueEvidence): string {
