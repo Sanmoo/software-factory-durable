@@ -92,6 +92,8 @@ export interface Steps {
   runFile(file: string, run: FileRun, signal: AbortSignal): Promise<FileResult>;
   /** The Dependency vulnerabilities check (npm audit over the lockfile), run when the plan selects it. */
   audit(signal: AbortSignal): Promise<StepResult>;
+  /** The Commit messages check over the commits of the branch since its merge base with the policy's base, run when the plan selects it. */
+  commitMessages(base: string): Promise<StepResult>;
   /** The Mutation check (Stryker over the compiled rules, killed by the unit level), run when integral validation selects it. */
   mutation(signal: AbortSignal): Promise<StepResult>;
   /** The Go tests of the Factory's static binary (agent/, with the toolchain pinned in mise.toml), run when the plan selects them. */
@@ -309,6 +311,11 @@ export async function runTier(options: RunOptions, steps: Steps): Promise<Outcom
           summary.validation.overBudget =
             `required validation is estimated at ${Math.round(summary.validation.estimatedSeconds)} s, over the ${policy.budgetSeconds} s budget;` +
             ` the tests still run, and a run still going at ${policy.budgetSeconds} s is aborted as BUDGET_EXCEEDED.`;
+        // Commit messages reads the branch, not the files: it runs before the tests, and its failure stops validation by change like a static one.
+        if (selects('commit-messages')) {
+          progress.stage = 'commit-messages';
+          record(await steps.commitMessages(policy.base));
+        }
         // Dependency vulnerabilities runs before the tests when the plan selects it; its failure stops validation by change like a static one.
         if (selects('vulnerabilities')) {
           progress.stage = 'vulnerabilities';

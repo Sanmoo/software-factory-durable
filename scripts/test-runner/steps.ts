@@ -457,6 +457,7 @@ export function realSteps(root: string, env: NodeJS.ProcessEnv, log: (line: stri
       };
     },
     goTests: signal => runGoTests(root, childEnv, signal),
+    commitMessages: base => scanCommitMessages(root, base, env),
     loadLevels: async () => {
       const unit = new Set((await readLevels(root)).unit);
       return file => (unit.has(file) ? 'unit' : 'integration');

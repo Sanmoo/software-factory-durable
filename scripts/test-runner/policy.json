@@ -1,6 +1,6 @@
 {
   "$comment": "Selection policy of the full Entry Point (scripts/test-runner/run ci = validation by change, full = integral validation). Validation by change has a 720 s budget (budgetSeconds): a plan estimated over it warns with the estimate and the budget and starts the tests anyway, and a run still going at 720 s is aborted as BUDGET_EXCEEDED. Read by scripts/test-runner/selection.ts. Changing this file widens validation by change to every check. A file that matches documentation is never shared configuration (a .md under scripts/ is documentation). Shared configuration widens validation by change to every check over its whole input, except a file of a declared configuration scope (scopedConfiguration): that scope wins and runs only its declared checks over their whole input and its declared tests; the file is input to no other check. The skill pack scope declares the pack source, the published versions and the version list (src/contracts/skill-pack.ts): publishing a new version of the pack runs Secrets, Format and the versions test alone, and selects nothing through the import graph, not even the registry that reads the list, so a change of pack data no longer pays almost a full validation. Accepted: on a pack-only change the other static checks that apply to src/ (Types, Lint, Context boundaries, Static metrics, Avoided terms) do not run over the version list, because a file of a declared scope is input to no other check, and the text rules of the source and the registry's own loading run only in integral validation; the versions test, which compares every published version with its git tree and the source with main, is the only protection of never editing a published version, which is why it stays in the scope. The rest of the pack stays with integral validation. Only what affects everything widens: the lockfile, the compiler configuration, the Node version and equivalents, and any shared file without a declared scope, so forgetting a scope validates more, never less. A test list (test/tiers.json, test/levels.json) has a scope whose tests are changed-entries: a change to it selects the test files whose entries differ from the list at the comparison base (added, removed, or any key or value changed, reason included; a path the change no longer has selects nothing), run under the tests check of their level with the full, quarantine and requires of the changed list; a list the change set cannot read at the base, or whose base or changed text is not a list, widens. Approved in docs/engineering-harness-adoption/plan.md. A composition test (one that runs a src/entrypoints/* root as a process, found by scanning its source) is selected only by its roots: a changed file under src/entrypoints/ in the import closure of the roots it runs, or its own test code (the test and the test/ modules it imports or runs); a change elsewhere in that closure, or in its own import closure and its fixtures', leaves it to integral validation, whose failure still blocks the change that reaches it (docs/adr/0013-composition-tests-selected-by-the-root.md). A change to its own test code points out, as a warning that never fails, its cases that run no root. A test that runs an entrypoint the scan cannot resolve is selected by any change under src/. See Composition test in docs/guides/testing-strategy.md.",
-  "version": 16,
+  "version": 17,
   "budgetSeconds": 720,
   "base": "main",
   "core": ["src/control/**", "src/workers/**"],
@@ -127,6 +127,16 @@
       "scope": "whole",
       "cadence": "change",
       "costSeconds": 5
+    },
+    {
+      "$comment": "The commit messages of the branch (merge-base(base, HEAD)..HEAD, merges left out) against the rule of docs/guides/coding-standards.md, read by scripts/test-runner/commit-messages.ts with the base of validation by change. Scope branch: it runs over the whole branch whatever files the change touches, documentation included. Tier full: the pre-commit hook runs the fast Entry Point before the message exists. On the base itself it reads 0 commits. The pull request CI runs the same module (.github/workflows/agent-checks.yml).",
+      "id": "commit-messages",
+      "gate": "Commit messages",
+      "tier": "full",
+      "appliesTo": ["**"],
+      "scope": "branch",
+      "cadence": "change",
+      "costSeconds": 1
     },
     {
       "$comment": "npm audit with the npm pinned in package.json engines; needs the registry. Integral validation runs it every night, so a new advisory against an unchanged lockfile is caught by the next night.",

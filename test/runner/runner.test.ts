@@ -80,6 +80,10 @@ function fakeSteps(overrides: Partial<Steps> = {}) {
       events.push('go-tests');
       return { name: 'go test', ms: 1, ok: true, check: 'go-tests', findings: [] };
     },
+    commitMessages: async base => {
+      events.push(`commit-messages ${base}`);
+      return { name: 'commit-messages', ms: 1, ok: true, check: 'commit-messages', findings: [] };
+    },
     e2e: async () => {
       events.push('e2e');
       return { name: 'cucumber', ms: 1, ok: true, check: 'e2e-tests', findings: [] };
@@ -1321,4 +1325,38 @@ test('the Go tests report each failed test, and a package that failed without a 
     { rule: 'go-test:failed', location: 'softwarefactory/agent TestA' },
     { rule: 'go-test:failed', location: 'softwarefactory/agent/doctor' },
   ]);
+});
+
+const commitCheck = {
+  id: 'commit-messages',
+  gate: 'Commit messages',
+  tier: 'full',
+  appliesTo: ['**'],
+  scope: 'branch',
+  cadence: 'change',
+  costSeconds: 1,
+};
+
+test('commit-messages runs in ci, even on a documentation-only change, and in full, never in fast; its finding fails under its quality gate', async () => {
+  const finding = { rule: 'commit-message:prefix', location: 'abc1234 "atualiza o guia": the subject starts with type(optional scope): ...' };
+  const run = async (tier: 'fast' | 'ci' | 'full') => {
+    const { steps, events } = fakeSteps({
+      loadPolicy: async () => fixturePolicy({ checks: [...fixturePolicy().checks, commitCheck] }),
+      changedSet: async base => ({ files: ['docs/guide.md'], deleted: [], base }),
+      commitMessages: async base => {
+        events.push(`commit-messages ${base}`);
+        return { name: 'commit-messages', ms: 1, ok: false, check: 'commit-messages', findings: [finding] };
+      },
+    });
+    return { outcome: await runTier({ tier, filters: [] }, steps), events };
+  };
+  const ci = await run('ci');
+  assert.equal(ci.outcome.exitCode, 1);
+  assert.ok(ci.events.includes('commit-messages main'), 'over the policy base');
+  assert.match(ci.outcome.report, /FAILURE: quality gate Commit messages \(commit-messages\): commit-message:prefix at abc1234 "atualiza o guia"/);
+  const full = await run('full');
+  assert.ok(full.events.includes('commit-messages main'));
+  assert.equal(full.outcome.exitCode, 1);
+  const fast = await run('fast');
+  assert.ok(!fast.events.some(event => event.startsWith('commit-messages')));
 });
