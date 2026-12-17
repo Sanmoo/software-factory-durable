@@ -582,13 +582,15 @@ export async function serveReadTools(options: ReadBinding & { vm: GuestOwner }) 
     {
       async message(request, channel) {
         const task = (async () => {
-          const parsed = z.strictObject({ context: contextSchema, call: callSchema }).safeParse(request.payload);
-          const result =
-            request.kind !== 'execute-tool' || !parsed.success || request.message_id !== parsed.data.call.callId
-              ? failure('INVALID_TOOL_CALL')
-              : await executeTool(parsed.data.context, parsed.data.call, async frame => {
-                  await channel.send(envelope(request.message_id, 'tool-progress', frame, request.message_id));
-                });
+          const payload = z.strictObject({ context: contextSchema, call: z.unknown() }).safeParse(request.payload);
+          const call = payload.success ? callSchema.safeParse(payload.data.call) : undefined;
+          let result: ReadResult;
+          if (request.kind !== 'execute-tool' || !payload.success) result = failure('INVALID_TOOL_CALL');
+          else if (!call?.success || request.message_id !== call.data.callId) result = failure(invalidCallCode(payload.data.call));
+          else
+            result = await executeTool(payload.data.context, call.data, async frame => {
+              await channel.send(envelope(request.message_id, 'tool-progress', frame, request.message_id));
+            });
           await channel.send(envelope(request.message_id, 'tool-result', result, request.message_id));
         })();
         active.add(task);
