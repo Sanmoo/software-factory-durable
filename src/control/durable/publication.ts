@@ -800,7 +800,6 @@ function supersedeReconciliation(work: WorkRecord, publication: NonNullable<Work
   history(work, 'reconciliation-superseded', executionId, `${inForce.authorizedRemote}->${current}`);
 }
 
-/** Binds the reconciliation in force to the reconciliation Execution admitted for it (same commit as the admission). */
 /**
  * A publication pass over the Work that failed before its discovery ended (the supervision of its stack, for one) leaves its code on the
  * Work's history, where the Operator sees why the Work stopped moving. A failure that repeats with nothing else of the publication recorded
@@ -815,6 +814,7 @@ export async function recordPublicationPassFailure(session: Session, work_id: st
   });
 }
 
+/** Binds the reconciliation in force to the reconciliation Execution admitted for it (same commit as the admission). */
 export function markReconciliationExecution(work: WorkRecord, execution: ExecutionView) {
   const inForce = work.publication ? reconciliationInForce(work.publication) : null;
   if (!inForce || execution.request.reconciliation?.divergenceId !== inForce.divergenceId) return;
