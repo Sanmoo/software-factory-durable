@@ -76,6 +76,31 @@ identify the wrong behaviour (a vague symptom: no example, no expected and obtai
 merely compatible with that symptom, you have not tied any of them to the report: the outcome is `needs-info`, not `ready-for-agent`
 for the defect that looks most likely. Correcting a defect that is not the reported one closes the Ticket and leaves the complaint.
 
+**A motivating case.** A Ticket of category `bug` may cite as the origin of its report a **motivating case**: a real, concrete case
+that the defect left in the wrong state; in the Factory, a Work, a pull request or a Question; in another product, an order, a request
+or a record. Resolving the motivating case is part of the work: correcting the defect for new cases alone leaves that case where it
+is. When a bug Ticket cites a motivating case, the Verdict names it, and the acceptance criteria of the brief include:
+
+- the path that resolves the case once the correction is installed: automatic (a re-evaluation, a migration) or an act of the
+  Operator or of the Developer, new or already existing (answering the Question, `factory resume`), and who performs that act;
+- a test that starts from the recorded state of the case, without sensitive data, and shows that with the correction the case leaves
+  the wrong state by that path;
+- when the path is not automatic, that the pull request states the act to perform after the installation.
+
+The Builder never operates the real Installation: the brief asks for the path and its proof, not for the resolution in production.
+The rule holds for a Ticket of any repository the Factory serves. It does not apply to an enhancement, nor to a vague symptom without
+a concrete case: the rule above for a vague symptom stays as it is.
+
+You never read the state of an Installation and never invent it. When the recorded state of the motivating case is neither in the
+Ticket nor in a source the Builder reaches, the outcome is `needs-info`: ask for that state, without sensitive data, put on the Ticket
+(in the Factory, for example, an excerpt of `factory history`), or for the explicit decision not to resolve the case. The rules of
+reach, visibility and transcription of section 5 still hold.
+
+You may put the resolution of the case in "Out of scope" yourself only on a verifiable fact (the case was already resolved, the Work
+was cancelled, its state was lost), and the brief cites the evidence. Leaving it out for cost or convenience is a decision for a
+person: conclude `needs-info`. A `ready-for-agent` Verdict admits the Ticket with no person in between. Even with the resolution out
+of scope, the test from the recorded state stays required whenever that state is in the Builder's reach.
+
 ### `ready-for-agent`, an enhancement
 
 It requires a technical specification that is sufficient **and validated by a person**: the Verdict references the approved content
@@ -95,7 +120,9 @@ report to one of them: a concrete occurrence (an example record, request or run)
 ### `ready-for-human`
 
 The work is understood and its implementation needs a person. Name the indispensable human action (a judgement call, access the
-Builder lacks, a design decision, a manual verification) and the evidence of that restriction.
+Builder lacks, a design decision, a manual verification) and the evidence of that restriction. For a bug with a motivating case,
+its brief keeps the criteria of the motivating case (section `ready-for-agent`, a defect), with the same rules for a state out of
+reach and for leaving the case out.
 
 ### `wontfix`
 

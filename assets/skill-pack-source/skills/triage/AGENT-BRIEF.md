@@ -31,7 +31,12 @@ Describe **what** the system should do, not **how** to implement it. The Builder
 ### Complete acceptance criteria
 
 The Builder needs to know when it is done. Every brief has concrete, testable acceptance criteria, each one verifiable on its own.
-For a defect, they include how the correction is verified.
+For a defect, they include how the correction is verified. For a bug with a motivating case (the real, concrete case the Ticket cites
+as the origin of its report), they also include the path that resolves the case once the correction is installed and who performs its
+act, a test that starts from the recorded state of the case, without sensitive data, and shows the case leaving the wrong state by
+that path, and, when the path is not automatic, that the pull request states the act to perform after the installation. When a fact
+already dispenses with resolving the case, "Out of scope" cites the verifiable fact that dispenses with it, and the test from the
+recorded state stays whenever that state is in the Builder's reach.
 
 - **Good:** "A description over 1024 characters is cut at the last word boundary before 1024 and ends with `...`."
 - **Bad:** "Truncation should work correctly."
@@ -101,7 +106,7 @@ What should happen once the work is complete, including edge cases and error con
 ```
 
 For `ready-for-human`, keep the same structure and replace the acceptance criteria by the indispensable human action and the
-evidence of the restriction. For `needs-info`, replace the brief by what is established so far and the specific questions. For
+evidence of the restriction; for a bug with a motivating case, the criteria of the motivating case stay. For `needs-info`, replace the brief by what is established so far and the specific questions. For
 `wontfix`, replace it by the proof: where the existing behaviour lives, or the explicit decision that applies.
 
 ## A bad brief
@@ -114,3 +119,33 @@ The triage thing is broken. The function around line 150 of the main handler has
 
 It has no category, no current and desired behaviour, no acceptance criteria and no scope boundary, and it leans on a line number
 that will go stale.
+
+## A good brief of a bug with a motivating case
+
+A short, fictitious brief of another product, from the summary to the scope boundary:
+
+```markdown
+**Summary:** A payment confirmation that arrives on a retry moves its order to `paid`.
+
+**Current behavior:**
+An order stays in `awaiting-payment` when the provider delivers its payment confirmation on a retry, against the order lifecycle
+the project documents. The motivating case is order 4821, which the Ticket cites, still in `awaiting-payment` after its payment.
+
+**Desired behavior:**
+A confirmation is accepted whether it arrives first or on a retry. An order the defect already left in `awaiting-payment` moves to
+`paid` when the Operator replays its confirmation with the existing `payments replay <order>` command.
+
+**Acceptance criteria:**
+
+- [ ] A confirmation delivered on a retry moves its order from `awaiting-payment` to `paid`.
+- [ ] A test starts from the recorded state of order 4821 that the Ticket carries, without customer data, and shows that with the
+      correction replaying its confirmation moves it to `paid`.
+- [ ] The pull request states the act to perform after the installation: the Operator runs `payments replay` for order 4821.
+
+**Out of scope:**
+
+- Changing the `payments replay` command.
+```
+
+It names the motivating case, the path that resolves it (an act of the Operator that already exists) and who performs it, a test
+that starts from the recorded state of the case, and the act the pull request states.
