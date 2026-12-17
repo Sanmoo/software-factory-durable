@@ -67,6 +67,9 @@ Checagem que a fábrica faz da descrição do PR do Work logo depois de o Builde
 **Loss** (Perda):
 Fim de um Sandbox sem que a fábrica tenha confirmado no repositório todo o trabalho do Builder; o que não estava confirmado é dado como perdido e fica registrado no Work. Não é um Impediment.
 
+**Cessation** (Cessação):
+Confirmação de que o Builder de uma Execution parou e não escreve mais; só ela libera o Slot de uma Execution que começou.
+
 **Hold** (Execução segurada):
 Execution parada à espera de uma decisão ou de uma prova de cessação; nunca é retomada sozinha e mantém o Slot enquanto a cessação não é confirmada. Não é um Impediment.
 

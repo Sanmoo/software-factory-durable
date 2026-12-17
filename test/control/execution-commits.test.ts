@@ -27,7 +27,7 @@ import {
 } from '../../src/control/durable/execution.js';
 import { settleInterruption } from '../../src/control/durable/recovery.js';
 import { recordPhaseEvent } from '../../src/control/durable/execution-phases.js';
-import { applyDurableOnlyWrite, applyDurableWrite, applyPhaseTransition } from '../../src/control/durable/execution-pair.js';
+import { accepts, write } from '../../src/control/durable/execution-record.js';
 import { followRewrittenHistory, settleBranchAbsent } from '../../src/control/durable/origin-divergence.js';
 import type { DependencyEvaluation } from '../../src/control/types.js';
 import { ticket } from './doubles.js';
@@ -436,13 +436,17 @@ test('the transition applies to the record inside a commit the caller already ho
   await reserve(session, work_id);
   const applied = await session.commit(async tx => {
     const record = (await tx.doc(works, work_id, null)).work!;
-    const prepared = applyPhaseTransition(record.execution!, { phase: 'prepare', event: { kind: 'prepared' } }, 'at-1');
-    const booted = applyPhaseTransition(record.execution!, { phase: 'start', event: { kind: 'booted' } }, 'at-2');
+    const prepare = { phase: 'prepare' as const, event: { kind: 'prepared' as const } };
+    const acceptedBefore = accepts(record.execution!, prepare);
+    const prepared = write(record.execution!, prepare, 'at-1');
+    const boot = { phase: 'start' as const, event: { kind: 'booted' as const } };
+    const booted = write(record.execution!, boot, 'at-2');
     // The same pair again: the record is no longer in the reservation the boot expects.
-    const again = applyPhaseTransition(record.execution!, { phase: 'start', event: { kind: 'booted' } }, 'at-3');
-    return [prepared, booted, again];
+    const acceptedAfter = accepts(record.execution!, boot);
+    const again = write(record.execution!, boot, 'at-3');
+    return [acceptedBefore, prepared, booted, acceptedAfter, again];
   }, BACKGROUND_CONTEXT);
-  assert.deepEqual(applied, ['applied', 'applied', 'stale']);
+  assert.deepEqual(applied, [true, 'applied', 'applied', false, 'stale']);
   const work = (await readWork(session, work_id))!;
   assert.deepEqual([work.execution!.state, work.execution!.dispatch.phase, work.execution!.dispatch.updatedAt], ['reserved', 'booted', 'at-2']);
   assert.deepEqual(
@@ -786,13 +790,14 @@ test('the writes without a step in memory apply to the pair the table declares, 
   await startedExecution(session, started_work);
   const end = await session.commit(async tx => {
     const record = (await tx.doc(works, started_work, null)).work!;
-    const applied = applyDurableWrite(record.execution!, { kind: 'end' }, 'at-1');
+    const accepted = accepts(record.execution!, { kind: 'end' });
+    const applied = write(record.execution!, { kind: 'end' }, 'at-1');
     const afterEnd = [record.execution!.state, record.execution!.dispatch.phase];
     // An Execution that already ended keeps its end, in the phase the record carries.
-    const held = applyDurableWrite(record.execution!, { kind: 'hold' }, 'at-2');
-    return [applied, afterEnd, held, [record.execution!.state, record.execution!.dispatch.phase, record.execution!.dispatch.updatedAt]];
+    const held = write(record.execution!, { kind: 'hold' }, 'at-2');
+    return [accepted, applied, afterEnd, held, [record.execution!.state, record.execution!.dispatch.phase, record.execution!.dispatch.updatedAt]];
   }, BACKGROUND_CONTEXT);
-  assert.deepEqual(end, ['applied', ['ended', 'completed'], 'applied', ['ended', 'completed', 'at-2']]);
+  assert.deepEqual(end, [true, 'applied', ['ended', 'completed'], 'applied', ['ended', 'completed', 'at-2']]);
 });
 
 test('the release before the start applies to the reservation alone, keeping its recorded phase', async t => {
@@ -801,14 +806,15 @@ test('the release before the start applies to the reservation alone, keeping its
   await reserve(session, work_id);
   const release = await session.commit(async tx => {
     const record = (await tx.doc(works, work_id, null)).work!;
-    const applied = applyDurableWrite(record.execution!, { kind: 'release-before-start' }, 'at-3');
+    const applied = write(record.execution!, { kind: 'release-before-start' }, 'at-3');
     const pair = [record.execution!.state, record.execution!.dispatch.phase];
     // A released record is in neither the pair the end accepts nor one the hold accepts: nothing is written.
-    const ended = applyDurableWrite(record.execution!, { kind: 'end' }, 'at-4');
-    const held = applyDurableWrite(record.execution!, { kind: 'hold' }, 'at-5');
-    return [applied, pair, ended, held];
+    const acceptedEnd = accepts(record.execution!, { kind: 'end' });
+    const ended = write(record.execution!, { kind: 'end' }, 'at-4');
+    const held = write(record.execution!, { kind: 'hold' }, 'at-5');
+    return [applied, pair, acceptedEnd, ended, held];
   }, BACKGROUND_CONTEXT);
-  assert.deepEqual(release, ['applied', ['released', 'reserved'], 'stale', 'stale']);
+  assert.deepEqual(release, ['applied', ['released', 'reserved'], false, 'stale', 'stale']);
 });
 
 test('the release a rewritten history asks for goes by the table: released in the phase the record carries, with the write stamp', async t => {
@@ -862,17 +868,20 @@ test('a write without a step in memory keeps the recorded phase, and a record ou
   assert.deepEqual([execution.state, execution.dispatch.phase], ['reserved', 'reserved']);
   const held = await session.commit(async tx => {
     const record = (await tx.doc(works, work_id, null)).work!;
-    applyDurableOnlyWrite(record.execution!, { kind: 'recovery-held' });
-    return [record.execution!.state, record.execution!.dispatch.phase];
+    const stamp = record.execution!.dispatch.updatedAt;
+    const accepted = accepts(record.execution!, { kind: 'recovery-held' });
+    const applied = write(record.execution!, { kind: 'recovery-held' }, 'at-1');
+    return [accepted, applied, record.execution!.state, record.execution!.dispatch.phase, record.execution!.dispatch.updatedAt === stamp];
   }, BACKGROUND_CONTEXT);
-  assert.deepEqual(held, ['held', 'reserved'], 'the Recovery holds the Execution in the phase it was in');
+  assert.deepEqual(held, [true, 'applied', 'held', 'reserved', true], 'the Recovery holds the Execution in the phase it was in, without stamping the record');
   assert.deepEqual([(await readWork(session, work_id))!.execution!.state], ['held']);
   // The same row again: a held Execution is one the Recovery never holds, and the refusal writes nothing of the commit it was part of.
   const before = JSON.stringify(await readWork(session, work_id));
   await assert.rejects(
     session.commit(async tx => {
       const record = (await tx.doc(works, work_id, null)).work!;
-      applyDurableOnlyWrite(record.execution!, { kind: 'recovery-held' });
+      assert.equal(accepts(record.execution!, { kind: 'recovery-held' }), false);
+      write(record.execution!, { kind: 'recovery-held' }, 'at-2');
       record.queue = { ...record.queue, pending: true };
     }, BACKGROUND_CONTEXT),
     { message: 'DURABLE_PAIR_UNEXPECTED' },

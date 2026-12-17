@@ -54,7 +54,7 @@ import {
   spendRefusedAttempt,
 } from './execution.js';
 import { onAdapter, recordedSandbox } from './adapters.js';
-import { acceptsDurableWrite, applyDurableOnlyWrite } from './execution-pair.js';
+import { accepts, write } from './execution-record.js';
 import { intactRequest, questions, recordQuestionDocument } from './questions.js';
 import { pendingReviewerReservations, settleReviewerReservations } from './review-recovery.js';
 import { recoverInternalLosses } from './self-recovery.js';
@@ -285,8 +285,8 @@ export async function settleInterruption(
         // Local uncertainty: this Work keeps its Slot and is blocked; independents with proven capacity may proceed.
         addImpediment(work, recoveryImpediment('RECOVERY_CESSATION_UNCONFIRMED', input.cessation.basis, now));
         if (settlement.releaseReservation) releaseReservation(work, execution, now);
-        if (acceptsDurableWrite(execution, { kind: 'recovery-held' })) {
-          applyDurableOnlyWrite(execution, { kind: 'recovery-held' });
+        if (accepts(execution, { kind: 'recovery-held' })) {
+          write(execution, { kind: 'recovery-held' }, now);
           execution.held = {
             code: 'RECOVERY_CESSATION_UNCONFIRMED',
             phase: execution.dispatch.phase,
@@ -323,7 +323,7 @@ export async function settleInterruption(
         const automatic = automaticStartOf(work, settlement.decision === 'blocked' ? settlement.code : null);
         settleRefusedCharge(work, execution, automatic, now);
         const code = execution.held?.code ?? null;
-        applyDurableOnlyWrite(execution, { kind: 'recovery-released' });
+        write(execution, { kind: 'recovery-released' }, now);
         execution.held ??= {
           code: 'INTERRUPTED_BEFORE_START',
           phase: execution.dispatch.phase,
@@ -345,12 +345,12 @@ export async function settleInterruption(
       if (start.kind === 'uncertain') {
         // The reservation stays (never consumed or released by guess); the capacity is free (cessation confirmed); blocked for a decision.
         if (!execution.end) {
-          applyDurableOnlyWrite(execution, { kind: 'recovery-ended' });
+          write(execution, { kind: 'recovery-ended' }, now);
           execution.end = { at: now, outcome: 'failure', code: start.code, cessation: 'confirmed' };
           reofferUnlessCompleted(work, execution.executionId, 'failure', now);
         }
         execution.end.cessation = 'confirmed';
-        applyDurableOnlyWrite(execution, { kind: 'recovery-stopped' });
+        write(execution, { kind: 'recovery-stopped' }, now);
         delete occupancy.held[execution.executionId];
         execution.slot = { ...execution.slot, held: false, releasedAt: now };
         work.history.push({ at: now, event: 'slot-released', origin: 'controller-dispatch', executionId: execution.executionId });
@@ -454,7 +454,7 @@ export async function settleInterruption(
         }
         const outcome = ended.outcome;
         code = outcome === 'question' ? 'question' : (ended.code ?? 'CONTROLLER_CRASH');
-        applyDurableOnlyWrite(execution, { kind: 'recovery-ended' });
+        write(execution, { kind: 'recovery-ended' }, now);
         execution.end = {
           at: now,
           outcome,

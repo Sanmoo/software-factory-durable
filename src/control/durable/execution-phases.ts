@@ -2,7 +2,7 @@ import { harnessOf, type BuilderGrantMetadata, type Harness, type StartProfile }
 import { installationPaused } from '../rules/admission.js';
 import { dispatchBlockers, startable } from '../rules/dependencies.js';
 import { advance, type ExecutionPhase, type PhaseStep, type RecordingEvent } from '../rules/execution-phases.js';
-import { applyPhaseTransition, pairChangeOf } from './execution-pair.js';
+import { accepts, write } from './execution-record.js';
 import type { ExecutionView } from '../types.js';
 import { installationIn } from './documents.js';
 import { consumeReservation, purposeOf } from './execution.js';
@@ -87,28 +87,28 @@ const note = (work: WorkRecord, event: DispatchEvent, executionId: string, at: s
  * record must be in the pair the table expects. The pair, the facts of the event, the Work facts and the history entry are one commit; a
  * record another process changed leaves `stale` and nothing written.
  */
-export async function recordPhaseEvent(session: Session, work_id: string, executionId: string, write: PhaseEventWrite): Promise<PhaseEventRecord> {
+export async function recordPhaseEvent(session: Session, work_id: string, executionId: string, phaseWrite: PhaseEventWrite): Promise<PhaseEventRecord> {
   // An event the phase does not accept is a program error, refused before any commit.
-  const step = advance(write.phase, write.event);
+  const step = advance(phaseWrite.phase, phaseWrite.event);
   const at = new Date().toISOString();
-  const recorded = await guardedChange<PhaseEventRecord>(session, work_id, guardOf(executionId, work_id, write), async (work, tx) => {
+  const recorded = await guardedChange<PhaseEventRecord>(session, work_id, guardOf(executionId, work_id, phaseWrite), async (work, tx) => {
     const execution = work.execution!;
-    if ('activation' in write) return confirmActivation(execution, work, write, step, at, installationPaused(await installationIn(tx)));
-    if ('start' in write) return confirmStart(execution, work, write, step, at);
-    if ('refusal' in write) return refuseSession(execution, work, write, step, at);
-    const applied = applyPhaseTransition(execution, write, at);
+    if ('activation' in phaseWrite) return confirmActivation(execution, work, phaseWrite, step, at, installationPaused(await installationIn(tx)));
+    if ('start' in phaseWrite) return confirmStart(execution, work, phaseWrite, step, at);
+    if ('refusal' in phaseWrite) return refuseSession(execution, work, phaseWrite, step, at);
+    const applied = write(execution, phaseWrite, at);
     if (applied === 'stale') return { kind: 'stale' as const };
-    write.execution?.(execution);
-    write.work?.(work);
-    note(work, historyEvent[write.event.kind], executionId, at);
+    phaseWrite.execution?.(execution);
+    phaseWrite.work?.(work);
+    note(work, historyEvent[phaseWrite.event.kind], executionId, at);
     return { kind: 'recorded' as const, step };
   });
   return recorded === 'stale' ? { kind: 'stale' } : recorded;
 }
 
 /** The Work the write belongs to: the current Execution, and for a start receipt only the Work that receipt names. */
-function guardOf(executionId: string, work_id: string, write: PhaseEventWrite): WorkPredicate {
-  if ('start' in write) return allOf(currentExecution(executionId), () => write.start.receipt.workId === work_id);
+function guardOf(executionId: string, work_id: string, phaseWrite: PhaseEventWrite): WorkPredicate {
+  if ('start' in phaseWrite) return allOf(currentExecution(executionId), () => phaseWrite.start.receipt.workId === work_id);
   return currentExecution(executionId);
 }
 
@@ -136,18 +136,18 @@ function dependencyRefusals(work: WorkRecord, attemptId: string, others: number)
 function confirmActivation(
   execution: ExecutionView,
   work: WorkRecord,
-  write: Extract<PhaseEventWrite, { activation: ActivationConfirmation }>,
+  phaseWrite: Extract<PhaseEventWrite, { activation: ActivationConfirmation }>,
   step: PhaseStep,
   at: string,
   paused: boolean,
 ): PhaseEventRecord {
-  const { attemptId, credential, promptSha256, session, bootNotice } = write.activation;
+  const { attemptId, credential, promptSha256, session, bootNotice } = phaseWrite.activation;
   // A record another process changed is never refused for reasons: nothing of it is written.
-  if (!pairChangeOf(execution, write)) return { kind: 'stale' };
+  if (!accepts(execution, phaseWrite)) return { kind: 'stale' };
   const reasons = activationRefusals(execution, work, attemptId, credential, paused);
   // A refused activation writes nothing: its grant is withdrawn and the Execution released before any launch.
   if (reasons.length) return { kind: 'refused', reasons };
-  applyPhaseTransition(execution, write, at);
+  write(execution, phaseWrite, at);
   execution.admission.activationAttemptId = attemptId;
   execution.admission.activationEvaluationId = work.dependencies!.latest!.evaluationId;
   execution.credential = credential;
@@ -156,7 +156,7 @@ function confirmActivation(
   // The boot this Builder session is activated in is the last one it saw.
   if (execution.dispatch.boot) execution.sessionBoot = execution.dispatch.boot;
   if (bootNotice) execution.bootNotice = bootNotice;
-  note(work, historyEvent[write.event.kind], execution.executionId, at);
+  note(work, historyEvent[phaseWrite.event.kind], execution.executionId, at);
   // The attempt is durable BEFORE any launch: a lost receipt or crash can never lead to a blind second publication.
   markPublicationAttempt(work, execution, at);
   return { kind: 'recorded', step };
@@ -166,16 +166,16 @@ function confirmActivation(
 function confirmStart(
   execution: ExecutionView,
   work: WorkRecord,
-  write: Extract<PhaseEventWrite, { start: StartConfirmation }>,
+  phaseWrite: Extract<PhaseEventWrite, { start: StartConfirmation }>,
   step: PhaseStep,
   at: string,
 ): PhaseEventRecord {
-  const { receipt, origin } = write.start;
+  const { receipt, origin } = phaseWrite.start;
   if (receipt.executionId !== execution.executionId || receipt.invocationId !== execution.invocationId) return { kind: 'held', receipt: 'conflict' };
   if (execution.start) return { kind: 'held', receipt: execution.start.receiptId === receipt.id ? 'already-confirmed' : 'conflict' };
-  if (applyPhaseTransition(execution, write, at) === 'stale') return { kind: 'stale' };
+  if (write(execution, phaseWrite, at) === 'stale') return { kind: 'stale' };
   execution.start = { receiptId: receipt.id, confirmedAt: at, harness: harnessOf(receipt.harness), ...(receipt.profile ? { profile: receipt.profile } : {}) };
-  note(work, historyEvent[write.event.kind], execution.executionId, at, receipt.id);
+  note(work, historyEvent[phaseWrite.event.kind], execution.executionId, at, receipt.id);
   // The single consumption of the reservation, in the commit of the confirmed start.
   consumeReservation(work, execution, at);
   if (execution.timing) Object.assign(execution.timing, { origin, startedAt: at, lastActivity: { at, elapsedMs: 0, event: 'started' } });
@@ -205,13 +205,13 @@ function deliverScopeUpdates(work: WorkRecord, execution: ExecutionView, at: str
 function refuseSession(
   execution: ExecutionView,
   work: WorkRecord,
-  write: Extract<PhaseEventWrite, { refusal: RefusedSession }>,
+  phaseWrite: Extract<PhaseEventWrite, { refusal: RefusedSession }>,
   step: PhaseStep,
   at: string,
 ): PhaseEventRecord {
-  if (applyPhaseTransition(execution, write, at) === 'stale') return { kind: 'stale' };
-  execution.request.session = write.refusal.session;
-  execution.request.promptSha256 = write.refusal.promptSha256;
-  note(work, historyEvent[write.event.kind], execution.executionId, at, write.refusal.session.reason);
+  if (write(execution, phaseWrite, at) === 'stale') return { kind: 'stale' };
+  execution.request.session = phaseWrite.refusal.session;
+  execution.request.promptSha256 = phaseWrite.refusal.promptSha256;
+  note(work, historyEvent[phaseWrite.event.kind], execution.executionId, at, phaseWrite.refusal.session.reason);
   return { kind: 'recorded', step };
 }
