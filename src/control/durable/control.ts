@@ -19,6 +19,7 @@ import type {
   RetroOptions,
   RetroPorts,
   PollingView,
+  FailedPassView,
   TriagePorts,
   TriageDetailPorts,
   TriageSourcePollView,
@@ -60,6 +61,8 @@ import {
 import { readWork, readWorks, type WorkRecord } from './work-record.js';
 import { readInstallation, readRequest } from './documents.js';
 import { acceptForgetConfirm, acceptForgetPlan } from './forget.js';
+import { codeOf } from '../rules/effect-failures.js';
+import { maskedFailureDetail } from '../rules/execution-phases.js';
 import { installationPaused, ticketKey } from '../rules/admission.js';
 import { forgottenNextStep, forgottenNotRecoverable } from '../rules/forget.js';
 import { createPoller, systemClock } from './polling.js';
@@ -581,6 +584,23 @@ export async function openControl(input: {
   let stopped = false;
   let recovery: RecoveryView | null = null;
   const calendar = controlCalendar(input, options.execution);
+  /** The passes of the polling cycle whose latest run failed, shown in `status` until they pass again. */
+  const failedPasses = new Map<string, FailedPassView>();
+  /** One pass of the polling cycle: its failure never stops the others, the next cycle runs it again, and `status` shows it meanwhile. */
+  const cyclePass = async (pass: string, run: () => Promise<unknown>) => {
+    try {
+      await run();
+      failedPasses.delete(pass);
+    } catch (error) {
+      const at = new Date(calendar.now()).toISOString();
+      failedPasses.set(pass, {
+        pass,
+        code: codeOf(error, 'PASS_FAILED'),
+        detail: maskedFailureDetail(error instanceof Error ? error.message : String(error)),
+        at,
+      });
+    }
+  };
   // Boot facts of THIS run (ticket 26): a repository whose host Git cache was being prepared stays blocked (a fetch/clone may still run).
   // The Harness quota wait of a credential the Execution uses (its Builder's or a Reviewer's), which holds every Work's start until its reset.
   const credentials = executionCredentials(options.execution);
@@ -674,9 +694,9 @@ export async function openControl(input: {
           // Ticket 15: required-checks tracking after the dispatch tick (off its critical path), whatever the dispatch barrier or pause.
           // Ticket 16: readiness after the checks explanation (its evidence), whatever the pause (tracking, not a new trigger).
           afterCycle: async () => {
-            await attributedTo('delivery', async () => delivery?.cycle()).catch(() => {});
-            await retention?.cycle().catch(() => {});
-            await cycles?.cycle().catch(() => {});
+            await cyclePass('delivery', () => attributedTo('delivery', async () => delivery?.cycle()));
+            await cyclePass('retention', async () => retention?.cycle());
+            await cyclePass('cycles', async () => cycles?.cycle());
             await referenceUnexpectedFailureBlocks(state, () => readWorks(state));
             await settleInternalLosses(
               state,
@@ -688,12 +708,12 @@ export async function openControl(input: {
             await attributedTo('questions', async () => desk?.cycle());
             await jiraInputs?.pass();
             // Jira ticket 08: the Works' links on their Cards (latest desired state, upsert by globalId), whatever the Work's result or cleanup.
-            await jiraLinks?.pass().catch(() => {});
+            await cyclePass('jira-links', async () => jiraLinks?.pass());
             // Ticket 23: human feedback of the own PRs is recorded before the tick (whatever the Work is doing; recording is never delivery).
-            await attributedTo('feedback', async () => feedback?.pass()).catch(() => {});
+            await cyclePass('feedback', () => attributedTo('feedback', async () => feedback?.pass()));
             if (dispatchReason === null) await dispatcher?.tick();
             await afterTick();
-            await applyFactoryDefinition().catch(() => {});
+            await cyclePass('factory-definition', applyFactoryDefinition);
           },
         })
       : undefined;
@@ -786,16 +806,16 @@ export async function openControl(input: {
   });
   const applyFactoryDefinition = () => applyDefinitionInForce(options, adapterPorts);
   const afterTick = async () => {
-    await attributedTo('triage', () => investigations.pass()).catch(() => {});
-    await attributedTo('triage', () => publications.pass()).catch(() => {});
+    await cyclePass('triage-investigations', () => attributedTo('triage', () => investigations.pass()));
+    await cyclePass('triage-publications', () => attributedTo('triage', () => publications.pass()));
     // The Retro is not a Triage and not a Work: its own activity, its own environment, its own cost, after the Triage's passes.
-    await attributedTo('triage', () => retroInvestigations.pass()).catch(() => {});
-    await attributedTo('triage', () => retroPublications.pass()).catch(() => {});
-    await operator.sweep().catch(() => {});
-    await attributedTo('readiness', async () => checks?.pass(tracking.signal)).catch(() => {});
-    await attributedTo('readiness', async () => readiness?.pass(tracking.signal)).catch(() => {});
+    await cyclePass('retro-investigations', () => attributedTo('triage', () => retroInvestigations.pass()));
+    await cyclePass('retro-publications', () => attributedTo('triage', () => retroPublications.pass()));
+    await cyclePass('triage-operator', () => operator.sweep());
+    await cyclePass('checks', () => attributedTo('readiness', async () => checks?.pass(tracking.signal)));
+    await cyclePass('readiness', () => attributedTo('readiness', async () => readiness?.pass(tracking.signal)));
     // Ticket 22: effective impediments of the latest explanation become the Work's correction (selected by the NEXT tick, revalidated first).
-    await attributedTo('publication', async () => repair?.pass(tracking.signal)).catch(() => {});
+    await cyclePass('repair', () => attributedTo('publication', async () => repair?.pass(tracking.signal)));
   };
   if (options.execution && options.access && poller)
     dispatcher = createDispatcher({
@@ -891,8 +911,17 @@ export async function openControl(input: {
     const running = dispatcher?.running(work_id) ?? false;
     return (current: WorkRecord) => ({ running, tree, repositoryConfigured: configuredRepository(current.repository.repository) !== undefined });
   };
-  const pollingView = (): PollingView =>
-    poller?.view() ?? { state: 'disabled', intervalSeconds: null, cycles: 0, lastCycleAt: null, source: 'in-memory-observation', repositories: [] };
+  const pollingView = (): PollingView => {
+    const view = poller?.view() ?? {
+      state: 'disabled',
+      intervalSeconds: null,
+      cycles: 0,
+      lastCycleAt: null,
+      source: 'in-memory-observation',
+      repositories: [],
+    };
+    return failedPasses.size ? { ...view, failedPasses: [...failedPasses.values()] } : view;
+  };
   // Work-level reasons preventing a start now; the dependency evaluation must belong to the repository's current polling round.
   const blockers = (work: WorkRecord, quota: QuotaHold) => [
     ...dispatchBlockers({ impediments: work.impediments, evaluation: work.dependencies.latest, currentAttempt: poller?.currentAttempt(work) ?? null }),

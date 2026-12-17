@@ -1701,7 +1701,14 @@ export type PollingView = {
   sources?: JiraSourcePollView[];
   /** The sources carrying a `triage` block (absent when there is none). */
   triage?: TriageSourcePollView[];
+  /**
+   * The passes of the polling cycle whose latest run failed, by pass, with the code and the masked message of the failure and when it
+   * happened (absent when none): each runs again on the next cycle and leaves this list once it passes.
+   */
+  failedPasses?: FailedPassView[];
 };
+/** A pass of the polling cycle whose latest run failed (`failedPasses` of the polling view). */
+export type FailedPassView = { pass: string; code: string; detail: string; at: string };
 
 /**
  * The Work's environment declaration (the `.factory/` directory at the base commit). Only `pinned` lets the Work start. It is read again

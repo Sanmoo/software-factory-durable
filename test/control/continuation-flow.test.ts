@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { openControl } from './flow-storage.js';
 import { requestCorrection } from '../../src/control/durable/control.js';
-import type { Control, ControlReceipt, AdapterExecutionPorts, ListView, ShowView, WorkView } from '../../src/control/types.js';
+import type { Control, ControlReceipt, ControlStatus, AdapterExecutionPorts, ListView, ShowView, WorkView } from '../../src/control/types.js';
 import type { SessionObservation, WorkerQuestion, WorkerSessionRef } from '../../src/workers/index.js';
 import { lambdaSandbox, githubDoubles, manualClock, remoteIssue, scope, withoutClaims, type Remote, writtenContext } from './doubles.js';
 import { definitionDouble, type DefinitionDouble } from './definition-doubles.js';
@@ -433,6 +433,31 @@ test('AC2: a Host policy change between Executions makes the session incompatibl
   );
   assert.match(h.activations()[1]!.prompt, /reason: SESSION_INCOMPATIBLE/);
   await h.stop();
+});
+
+test('a pass of the polling cycle that fails is in `status` with its code until it passes again', async t => {
+  let unreadable = true;
+  const h = await harness(t, { pulls: {}, issues: [] }, [], {
+    definition: ({ execution }) => {
+      const double = definitionDouble({ start: 'a'.repeat(40), compositions: { ['a'.repeat(40)]: { execution: execution.ports } } });
+      const apply = double.port.apply.bind(double.port);
+      double.port.apply = async () => {
+        if (unreadable) throw new Error('DEFINITION_UNREADABLE');
+        return apply();
+      };
+      return double;
+    },
+  });
+  await h.start();
+  await h.cycles(1);
+  const failed = async () => ((await h.control().inspect({ kind: 'status' })) as ControlStatus).polling.failedPasses;
+  assert.deepEqual(
+    (await failed())?.map(({ pass, code, detail }) => ({ pass, code, detail })),
+    [{ pass: 'factory-definition', code: 'DEFINITION_UNREADABLE', detail: 'DEFINITION_UNREADABLE' }],
+  );
+  unreadable = false;
+  await h.cycles(1);
+  assert.equal(await failed(), undefined, 'gone once the pass passes');
 });
 
 test('a continuation dispatched after an applied definition changed the Builder Harness starts a new session and records SESSION_INCOMPATIBLE', async t => {

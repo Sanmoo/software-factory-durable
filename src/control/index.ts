@@ -50,6 +50,7 @@ export type {
   ShowView,
   WorkView,
   PollingView,
+  FailedPassView,
   PollingClock,
   PollingOptions,
   FactoryDefinitionPort,
