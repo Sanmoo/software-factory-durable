@@ -66,8 +66,8 @@ type CaptureFacts = {
 };
 /**
  * The class of a capture. A merge commit a rebase-only repository cannot integrate goes back to the Builder once, before any reviewer,
- * verification or publication (`mergeCommitCapture`); otherwise no new round only when demonstrably unchanged or held exactly by a new commit
- * (spec §6.4), and an old approval is never reused. A single round (no `multi`) or a failed capture is always a review.
+ * verification or publication (`mergeCommitCapture`); otherwise no new round only when demonstrably unchanged or held exactly by a new commit,
+ * and an old approval is never reused. A single round (no `multi`) or a failed capture is always a review.
  */
 function captureClass(input: CaptureFacts): CaptureClass {
   const { event } = input;

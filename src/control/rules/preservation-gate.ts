@@ -18,6 +18,7 @@ import {
   checkpointUnkept,
   gateCorrectionPush,
   gateRefusalLimit,
+  mergeCommitDetail,
   mergeCommitRefusalCode,
   publicationPreservationLines,
   unpublishedRefusal,
@@ -528,9 +529,7 @@ export function preservationGate<Grant>({
     if (humanTip(commit, { ...facts, activity })) return null;
     return {
       code: mergeCommitRefusalCode,
-      detail:
-        `${commit} holds the merge commit(s) ${own.merges.join(', ')} in the Work's own range over ${base}: the repository accepts only rebase, ` +
-        'and a rebase-merge drops a merge commit, so the update of the Work branch over its base must be redone by rebase',
+      detail: `${mergeCommitDetail(commit, own.merges, base)}, so the update of the Work branch over its base must be redone by rebase`,
     };
   }
   /**

@@ -12,6 +12,10 @@ export const gateRefusedCode = 'PRESERVATION_GATE_REFUSED';
  * Builder once per return of control, to redo the update by rebase, and never counted toward the loss.
  */
 export const mergeCommitRefusalCode = 'MERGE_COMMIT_REBASE_ONLY';
+/** Why a head is refused for its merge commits, as the gate and the review handoff both say it. */
+export const mergeCommitDetail = (head: string, merges: readonly string[], base: string) =>
+  `${head} holds the merge commit(s) ${merges.join(', ')} in the Work's own range over ${base}: the repository accepts only rebase, ` +
+  'and a rebase-merge drops a merge commit';
 export type GateRefusalCode =
   | 'WORKSPACE_MODIFIED'
   | 'WORKSPACE_UNTRACKED'

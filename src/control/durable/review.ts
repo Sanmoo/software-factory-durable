@@ -191,7 +191,7 @@ function unreviewedClass(classification: CaptureClass | undefined, failure: stri
   const refusal = classification?.kind === 'refusal' && !failure ? classification.refusal : null;
   return { exemption, refusal, unreviewed: Boolean(exemption ?? refusal) };
 }
-/** The class of a capture as its round records it (ticket 13), with the Builder's declarations of that capture. */
+/** The class of a capture as its round records it, with the Builder's declarations of that capture. */
 function classFields(event: HandoffEvent, exemption: Exemption | null, refusal: Refusal | null) {
   return {
     kind: exemption ? ('exemption' as const) : refusal ? ('refusal' as const) : ('review' as const),

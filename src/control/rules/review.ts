@@ -23,7 +23,7 @@ import type {
 import { fenced } from './continuation.js';
 import { freeCorrection } from './repair.js';
 import { rebaseOnly } from './checks.js';
-import { mergeCommitRefusalCode } from './preservation.js';
+import { mergeCommitDetail, mergeCommitRefusalCode } from './preservation.js';
 import { executionsOf } from './executions.js';
 import { reviewContextLines, type ReviewTicket } from './review-context.js';
 
@@ -526,8 +526,8 @@ export function mergeCommitCapture(input: {
 export function refusalPrompt(input: { round: number; base: string; refusal: NonNullable<ReviewRoundView['refusal']> }): string {
   const { refusal } = input;
   return [
-    `FACTORY REVIEW — capture ${input.round}: no reviewer ran and nothing was verified or published: ${refusal.code}: ${refusal.head} holds the merge ` +
-      `commit(s) ${refusal.merges.join(', ')} in the Work's own range over ${input.base}. The repository accepts only rebase, and a rebase-merge drops a merge commit.`,
+    `FACTORY REVIEW — capture ${input.round}: no reviewer ran and nothing was verified or published: ${refusal.code}: ` +
+      `${mergeCommitDetail(refusal.head, refusal.merges, input.base)}.`,
     `Redo the update of the Work branch over its base by rebase: replay your own commits onto the base commit you merged (for example \`git rebase <that commit>\`, ` +
       'or reset to the commit before the merge and rebase), keep the same content, resolve any conflict and run the gates again. Then call handoff again.',
     'This refusal is returned once in this Execution: the next capture is reviewed as usual, whatever it holds. Your tools are available again.',
