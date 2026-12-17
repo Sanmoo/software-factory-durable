@@ -1211,8 +1211,10 @@ export function manualClock() {
       if (pending) return Promise.resolve(pending.ms);
       if (ended) return Promise.reject(ended);
       return new Promise((resolve, reject) => {
-        // Unref'd: a wait nobody ends (a controller stopped while a test waited) never keeps the test process alive.
-        const timer = setTimeout(() => reject(new Error('TEST_BUDGET_EXCEEDED waiting for the poller to sleep')), remainingMs()).unref();
+        // Unref'd: a wait nobody ends (a controller stopped while a test waited) never keeps the test process alive. The guard reads
+        // real time: a flow test may freeze Date for its world's calendar, and the runner's deadline is the real epoch ms.
+        const guard = remainingMs(process.env, performance.timeOrigin + performance.now());
+        const timer = setTimeout(() => reject(new Error('TEST_BUDGET_EXCEEDED waiting for the poller to sleep')), guard).unref();
         waiter = {
           resolve: ms => {
             clearTimeout(timer);
