@@ -23,6 +23,7 @@ import {
   blockedStartImpediment,
   blockingStartRefusal,
   classifyInterruption,
+  developerDecidesBlock,
   endDecision,
   interruptionSettlement,
   isBootCapacityRefusal,
@@ -58,6 +59,7 @@ import { accepts, write } from './execution-record.js';
 import { intactRequest, questions, recordQuestionDocument } from './questions.js';
 import { pendingReviewerReservations, settleReviewerReservations } from './review-recovery.js';
 import { recoverInternalLosses } from './self-recovery.js';
+import { blockUnexpectedFailure } from './unexpected-failure-block.js';
 import type { Session } from './store.js';
 
 // Ticket 26 (spec §5.2-5.4/§11.4): boot reconciliation of interrupted Executions — own survivors are stopped, never adopted; the start is
@@ -758,6 +760,7 @@ function settleRefusedStart(
     const detail = execution.held?.detail ?? null;
     execution.blockedStart = { code: blocked, detail, at, cessation, retry: null };
     addImpediment(work, blockedStartImpediment(work.work_id, blocked, detail, at));
-  } else addImpediment(work, recoveryImpediment('RECOVERY_BLOCKED', blocked, at));
+  } else if (developerDecidesBlock(blocked)) blockUnexpectedFailure(work, execution, blocked, at);
+  else addImpediment(work, recoveryImpediment('RECOVERY_BLOCKED', blocked, at));
   return 'blocked';
 }

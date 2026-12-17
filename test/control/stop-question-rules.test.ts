@@ -35,6 +35,9 @@ test('a blocked recovery is a stop only when the Execution returned a failure re
   assert.deepEqual(stopsOf(facts(['RECOVERY_BLOCKED'], { code: 'RECORDS_REQUEST_DAMAGED', override: null })), [], 'a lost Builder request');
   assert.deepEqual(stopsOf(facts(['RECOVERY_BLOCKED'])), [], 'a blocked start or a reviewer retry limit');
   assert.deepEqual(stopsOf(facts([], blocked('WORKER_SECRET_SYNC_SCHEMA'))), [], 'the block was lifted');
+  const unexpected = (override: unknown = null) => ({ code: 'REVALIDATE_UNEXPECTED_FAILURE', cause: 'unexpected-failure' as const, override });
+  assert.deepEqual(stopsOf(facts(['RECOVERY_BLOCKED'], unexpected())), ['RECOVERY_BLOCKED'], 'an unexpected failure before any worker started');
+  assert.deepEqual(stopsOf(facts(['RECOVERY_BLOCKED'], unexpected({ at: 'x' }))), [], 'its override was given');
 });
 
 test('continue lifts the stop and asks for one recovery; it grants the initial recovery limit again only when no unit is left', () => {
@@ -136,6 +139,19 @@ test('the Question says what stopped and why, with the probable cause or what to
   assert.match(
     ask('RECOVERY_BLOCKED', 'WORKER_SECRET_SYNC_SCHEMA', true).question,
     /^Work w1 stopped: its publication activation ended with WORKER_SECRET_SYNC_SCHEMA, /,
+  );
+  assert.match(
+    stopQuestion({
+      questionId,
+      workId: 'w1',
+      code: 'RECOVERY_BLOCKED',
+      detail: 'REVALIDATE_UNEXPECTED_FAILURE',
+      publication: false,
+      unexpected: true,
+      reasons: [],
+      repository,
+    }).question,
+    /^Work w1 stopped: its Execution stopped before any worker started, with an unexpected failure of the Factory \(REVALIDATE_UNEXPECTED_FAILURE\), and the Factory does not try again by itself\. /,
   );
   assert.match(ask('NO_PROGRESS_BETWEEN_BOOTS').question, /without a new commit.*usually a single step longer than one boot/);
   assert.match(ask('NO_PROGRESS_BETWEEN_BOOTS').question, /counting boots from zero/);

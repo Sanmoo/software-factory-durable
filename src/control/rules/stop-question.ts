@@ -27,15 +27,24 @@ const bare = (code: string) => {
   return prefix ? code.slice(prefix.length) : code;
 };
 
+type BlockedRequest = NonNullable<Parameters<typeof stopsOf>[0]['blockedRequest']>;
+/**
+ * A blocked recovery the Question answers: a failure the Execution returned that repeating may fix, or one of a context that cannot be
+ * assembled; or an unexpected failure that stopped it before any worker started (recorded only when the developer decides it).
+ */
+const askableBlock = (request: BlockedRequest) =>
+  request.cause === 'unexpected-failure' ||
+  (request.cause === 'returned-failure' && (!catalogedFailure(request.code) || contextCodes.includes(bare(request.code))));
+
 /**
  * The stops of a Work this Question answers. A blocked recovery is one only when the Execution returned a failure that repeating may fix
- * (the same one twice, or one in a publication activation) or one of a context that cannot be assembled, and no override was given: a lost
- * Builder request, a refused start, a reviewer retry limit and a failure the catalog gives to the installation or to the repository's
- * declaration have other exits.
+ * (the same one twice, or one in a publication activation), one of a context that cannot be assembled, or an unexpected failure before any
+ * worker started, and no override was given: a lost Builder request, a refused start, a reviewer retry limit and a failure the catalog
+ * gives to the installation or to the repository's declaration have other exits.
  */
 export function stopsOf(input: {
   impediments: readonly { code: string }[];
-  blockedRequest: { code: string; cause?: 'returned-failure' | undefined; override: unknown } | null | undefined;
+  blockedRequest: { code: string; cause?: 'returned-failure' | 'unexpected-failure' | undefined; override: unknown } | null | undefined;
   /**
    * The blocked publication behind a publication Impediment: `reevaluable` when only an unexpected branch or pull request blocks it (the
    * developer corrects that on GitHub; there is nothing to answer), `rereading` while the Factory already reads the remote again for it.
@@ -56,10 +65,7 @@ export function stopsOf(input: {
   // A block only by an unexpected branch or pull request is corrected on GitHub, even when the publication session made it: nothing to answer.
   const blocked = input.publication && !input.publication.rereading && !input.publication.reevaluable ? input.publication : null;
   const askable: Record<StopCode, () => boolean> = {
-    RECOVERY_BLOCKED: () =>
-      Boolean(
-        request && request.cause === 'returned-failure' && !request.override && (!catalogedFailure(request.code) || contextCodes.includes(bare(request.code))),
-      ),
+    RECOVERY_BLOCKED: () => Boolean(request && !request.override && askableBlock(request)),
     NO_PROGRESS_BETWEEN_BOOTS: () => true,
     EXECUTION_TIMEOUT: () => true,
     RECOVERY_CONTEXT_INSUFFICIENT: () => true,
@@ -102,11 +108,13 @@ const protectionUnavailableOnPlanWhy = (detail: string, repository: string) =>
   `nothing was published. The Operator sets \`requireBaseProtection: false\` in the \`repositories[]\` entry of ${repository} and restarts ` +
   'the controller, accepting that the branch `base` is not verified there; then you reply continue.';
 
-const why: Record<StopCode, (detail: string, publication: boolean) => string> = {
-  RECOVERY_BLOCKED: (failure, publication) =>
-    publication
-      ? `its publication activation ended with ${failure}, and a publication is never repeated by itself.`
-      : `its Execution ended with ${failure}, the same failure as the Execution before it, so the Factory does not try again by itself.`,
+const why: Record<StopCode, (detail: string, publication: boolean, unexpected: boolean) => string> = {
+  RECOVERY_BLOCKED: (failure, publication, unexpected) =>
+    unexpected
+      ? `its Execution stopped before any worker started, with an unexpected failure of the Factory (${failure}), and the Factory does not try again by itself.`
+      : publication
+        ? `its publication activation ended with ${failure}, and a publication is never repeated by itself.`
+        : `its Execution ended with ${failure}, the same failure as the Execution before it, so the Factory does not try again by itself.`,
   NO_PROGRESS_BETWEEN_BOOTS: () =>
     'its last two boots each ended without a new commit on the Work branch. The cause is usually a single step longer than one boot ' +
     '(a long build or test run); trying again starts counting boots from zero.',
@@ -138,6 +146,8 @@ type StopQuestionInput = {
   code: StopCode;
   detail: string | null;
   publication: boolean;
+  /** The blocked recovery is an unexpected failure of the Factory before any worker started. */
+  unexpected?: boolean;
   /** The reasons the Work's publication holds: a block GitHub's plan causes is told by them, never by the wording of `detail`. */
   reasons: readonly string[];
   /** The Work's repository, named where the answer needs an act on its configuration. */
@@ -148,7 +158,7 @@ type StopQuestionInput = {
 function reasonOf(input: StopQuestionInput) {
   if (input.code === 'PUBLICATION_BLOCKED' && input.reasons.includes(protectionUnavailableOnPlanReason))
     return protectionUnavailableOnPlanWhy(input.detail ?? protectionUnavailableOnPlanReason, input.repository);
-  return why[input.code](input.detail ?? 'a failure', input.publication);
+  return why[input.code](input.detail ?? 'a failure', input.publication, Boolean(input.unexpected));
 }
 
 /** `detail`: the failure of a blocked recovery, the reasons of a publication stop, or where the conversion went (`to ready for review`). */

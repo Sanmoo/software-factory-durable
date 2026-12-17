@@ -22,7 +22,7 @@ export type SelfRecoveryFacts = {
     end: { outcome: string; code: string | null; cessation: string; questionId?: string | null | undefined } | null;
     /** The Execution's own reservation is the pending recovery or continuation, still reserved. */
     reservedRecovery: boolean;
-    blockedRequest: { code: string; cause?: 'returned-failure' | undefined; override: unknown } | null | undefined;
+    blockedRequest: { code: string; cause?: 'returned-failure' | 'unexpected-failure' | undefined; override: unknown } | null | undefined;
     reviewRetryLimit: unknown;
   } | null;
 };

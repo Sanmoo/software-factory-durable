@@ -7,7 +7,7 @@ import {
   type ReviewOpinion,
   type StartRetryRemedy,
 } from '../../contracts/index.js';
-import type { ExecutionView, Impediment, PublicationView, WorkView } from '../types.js';
+import type { BlockedRequestView, ExecutionView, Impediment, PublicationView, WorkView } from '../types.js';
 import { executionsOf } from './executions.js';
 import { harnessQuotaWaitSeconds } from './budget.js';
 import { reviewerRoles } from './review.js';
@@ -453,7 +453,7 @@ export function blockedFailureImpediment(
   reference: string,
   code: string,
   since: string,
-  why: 'deterministic' | 'repeated' | 'publication' | 'reconciled',
+  why: 'deterministic' | 'repeated' | 'publication' | 'reconciled' | 'unexpected',
   /** The cause the Builder's worker recorded at its end: a provider's refusal carries the API's answer. */
   endCause?: InterruptionCause,
 ): Impediment {
@@ -464,7 +464,9 @@ export function blockedFailureImpediment(
         ? 'not a transient operational failure, and the previous Execution of this Work ended with the same failure'
         : why === 'publication'
           ? 'not a transient operational failure of a publication activation (its effects are decided by the discovery, never by a repetition)'
-          : 'not a transient operational failure';
+          : why === 'unexpected'
+            ? 'an unexpected failure before any worker started'
+            : 'not a transient operational failure';
   const fix = failureFix(bareCode(code), endCause);
   return impediment(
     {
@@ -523,7 +525,9 @@ export type OverrideFacts = {
     state: string;
     slotHeld: boolean;
     end: { outcome: string; code: string | null; cessation: string } | null;
-    blockedRequest?: { reference: string; code: string; override: { reference: string } | null } | undefined;
+    blockedRequest?: { reference: string; code: string; cause?: BlockedRequestView['cause']; override: { reference: string } | null } | undefined;
+    /** The hold that released a never started Execution, with the cessation its settlement confirmed (absent: not released by a hold). */
+    released?: { code: string; cessation: string } | null | undefined;
   } | null;
   /** The reference the operator named. */
   reference: string;
@@ -557,14 +561,59 @@ export function overrideBlockedRecoveryDecision(
   if (!blocked) return { kind: 'refuse', code: 'RECOVERY_NOT_BLOCKED' };
   if (!execution || !request || request.override) return { kind: 'refuse', code: 'BLOCK_NOT_A_LOST_REQUEST' };
   if (request.reference !== input.reference) return { kind: 'refuse', code: 'BLOCKED_REFERENCE_MISMATCH' };
-  if (input.running || execution.state !== 'ended') return { kind: 'refuse', code: 'EXECUTION_ACTIVE' };
-  if (!execution.end || execution.end.cessation !== 'confirmed') return { kind: 'refuse', code: 'CESSATION_NOT_CONFIRMED' };
-  if (execution.slotHeld) return { kind: 'refuse', code: 'SLOT_HELD' };
-  if (input.resolved) return { kind: 'refuse', code: 'REQUEST_RESOLVED_BY_RECORDS' };
-  if (execution.end.outcome !== 'failure' || execution.end.code !== request.code) return { kind: 'refuse', code: 'BLOCK_CHANGED' };
-  if (input.pendingRecovery) return { kind: 'refuse', code: 'RECOVERY_ALREADY_PENDING' };
-  return { kind: 'accept', code: request.code };
+  const refused = blockedExecutionRefusal(input, execution, request);
+  return refused ? { kind: 'refuse', code: refused } : { kind: 'accept', code: request.code };
 }
+
+type BlockedExecution = NonNullable<OverrideFacts['execution']>;
+/**
+ * Why the Execution behind a referenced block cannot be continued now, or null. An unexpected failure before any worker started left the
+ * Execution released by its hold, any other block left it ended: either one stopped with confirmed cessation, with the blocked code.
+ */
+function blockedExecutionRefusal(input: OverrideFacts, execution: BlockedExecution, request: NonNullable<BlockedExecution['blockedRequest']>): string | null {
+  const stop = blockedStop(execution, request);
+  if (input.running || !stop) return 'EXECUTION_ACTIVE';
+  const { stopped } = stop;
+  if (!stopped || stopped.cessation !== 'confirmed') return 'CESSATION_NOT_CONFIRMED';
+  if (execution.slotHeld) return 'SLOT_HELD';
+  if (input.resolved) return 'REQUEST_RESOLVED_BY_RECORDS';
+  if (stopped.outcome !== 'failure' || stopped.code !== request.code) return 'BLOCK_CHANGED';
+  return input.pendingRecovery ? 'RECOVERY_ALREADY_PENDING' : null;
+}
+/** How the Execution behind the block stopped, as its cause says it must have: null when it is not in that state. */
+function blockedStop(execution: BlockedExecution, request: NonNullable<BlockedExecution['blockedRequest']>) {
+  if (request.cause !== 'unexpected-failure') return execution.state === 'ended' ? { stopped: execution.end } : null;
+  return execution.state === 'released' ? { stopped: execution.released && { outcome: 'failure', ...execution.released } } : null;
+}
+
+/** Whether the block of a failure before any worker started is the developer's, with the referenced override and the stop Question as exits. */
+export const developerDecidesBlock = (code: string) => !blockingStartRefusal(code) && blockedRecoveryOwner(code) === 'developer';
+
+/**
+ * The code of a block an earlier version recorded for an unexpected failure before any worker started without its reference: the
+ * Execution released by its hold after a settlement that confirmed the cessation and blocked with that code, a failure the developer
+ * decides, and neither a reference nor a refused start of its own. Null for anything else.
+ */
+export function unreferencedUnexpectedBlock(input: {
+  impediments: readonly { code: string }[];
+  execution: {
+    state: string;
+    slotHeld: boolean;
+    held: { code: string } | null | undefined;
+    blockedRequest: unknown;
+    blockedStart: unknown;
+    recovery: readonly { decision: string; code: string | null; cessation: { result: string } }[] | undefined;
+  } | null;
+}): string | null {
+  const execution = input.execution;
+  if (!execution || !input.impediments.some(item => item.code === 'RECOVERY_BLOCKED') || !releasedByHold(execution)) return null;
+  const code = execution.held!.code;
+  const settled = execution.recovery?.at(-1);
+  if (settled?.decision !== 'blocked' || settled.code !== code || settled.cessation.result !== 'confirmed') return null;
+  return developerDecidesBlock(code) ? code : null;
+}
+const releasedByHold = (execution: NonNullable<Parameters<typeof unreferencedUnexpectedBlock>[0]['execution']>) =>
+  execution.state === 'released' && !execution.slotHeld && Boolean(execution.held) && !execution.blockedRequest && !execution.blockedStart;
 
 /** Which refusal codes each explicit remedy applies to. */
 export const startRetryRemedyCodes: Record<StartRetryRemedy, readonly string[]> = {

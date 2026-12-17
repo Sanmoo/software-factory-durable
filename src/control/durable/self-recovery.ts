@@ -24,7 +24,8 @@ const factory = { kind: 'factory' } as const;
 export async function blockedRequestResolved(tx: Tx, work: WorkRecord) {
   const execution = work.execution;
   const blocked = execution?.blockedRequest;
-  if (!execution || !blocked || blocked.cause === 'returned-failure') return false;
+  // A failure the Execution returned or an unexpected failure before any worker started lost no request: nothing a read could resolve.
+  if (!execution || !blocked || blocked.cause) return false;
   const bound: { questionId: string; executionId: string; invocationId: string }[] = [];
   for (const id of work.questions ?? []) {
     const question = (await tx.doc(questions, id, null)).question;

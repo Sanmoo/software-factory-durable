@@ -9,6 +9,7 @@ import {
   overrideBlockedRecoveryDecision,
   positiveResolution,
   returnedFailureRecovery,
+  unreferencedUnexpectedBlock,
   type OverrideFacts,
 } from '../../src/control/rules/recovery.js';
 
@@ -286,4 +287,91 @@ test('an override is refused for a Work closed otherwise, another impediment, a 
     kind: 'refuse',
     code: 'BLOCK_CHANGED',
   });
+});
+
+// The block of an unexpected failure before any worker started (a hold such as REVALIDATE_UNEXPECTED_FAILURE): the reconciliation released
+// the never started Execution after the confirmed cessation and recorded the block with its own reference.
+const unexpectedCode = 'REVALIDATE_UNEXPECTED_FAILURE';
+const unexpectedReference = blockedRequestReference(invocation, unexpectedCode);
+const released = (change: Partial<OverrideFacts> = {}, execution: Partial<NonNullable<OverrideFacts['execution']>> = {}) =>
+  facts(
+    { reference: unexpectedReference, ...change },
+    {
+      state: 'released',
+      end: null,
+      released: { code: unexpectedCode, cessation: 'confirmed' },
+      blockedRequest: { reference: unexpectedReference, code: unexpectedCode, cause: 'unexpected-failure', override: null },
+      ...execution,
+    },
+  );
+
+test("the block of an unexpected failure names the exact override and is the developer's to decide", () => {
+  const impediment = blockedFailureImpediment('w-1', unexpectedReference, unexpectedCode, '2026-12-17T18:40:00.000Z', 'unexpected');
+  assert.equal(impediment.code, 'RECOVERY_BLOCKED');
+  assert.equal(impediment.owner, 'developer');
+  assert.ok(impediment.nextStep.includes(`factory resume w-1 --override-blocked-recovery ${unexpectedReference} --request-id <id>`), impediment.nextStep);
+  assert.ok(impediment.nextStep.includes('`factory cancel w-1`'), impediment.nextStep);
+  assert.ok(impediment.nextStep.includes(`ended with ${unexpectedCode}, which is an unexpected failure before any worker started`), impediment.nextStep);
+});
+
+test('the override of an unexpected failure is accepted on the released Execution, with the same guards as any blocked recovery', () => {
+  assert.deepEqual(overrideBlockedRecoveryDecision(released()), { kind: 'accept', code: unexpectedCode });
+  const refused = (value: OverrideFacts) => {
+    const decided = overrideBlockedRecoveryDecision(value);
+    return decided.kind === 'refuse' ? decided.code : decided.kind;
+  };
+  assert.equal(refused(released({ reference: blockedRequestReference(invocation, 'REVALIDATE_OTHER') })), 'BLOCKED_REFERENCE_MISMATCH');
+  assert.equal(refused(released({ running: true })), 'EXECUTION_ACTIVE');
+  assert.equal(refused(released({}, { state: 'ended' })), 'EXECUTION_ACTIVE', 'an Execution that ended is not this block');
+  assert.equal(refused(released({}, { released: { code: unexpectedCode, cessation: 'unconfirmed' } })), 'CESSATION_NOT_CONFIRMED');
+  assert.equal(refused(released({}, { released: null })), 'CESSATION_NOT_CONFIRMED');
+  assert.equal(refused(released({}, { slotHeld: true })), 'SLOT_HELD');
+  assert.equal(refused(released({}, { released: { code: 'PREPARE_UNEXPECTED_FAILURE', cessation: 'confirmed' } })), 'BLOCK_CHANGED');
+  assert.equal(refused(released({ pendingRecovery: true })), 'RECOVERY_ALREADY_PENDING');
+  assert.equal(refused(released({ cancelling: true })), 'WORK_CANCELLING');
+  assert.equal(refused(released({}, { blockedRequest: undefined })), 'BLOCK_NOT_A_LOST_REQUEST', 'nothing to name without its reference');
+  const overridden = released(
+    { work: { result: 'open', current: true, impediments: [] } },
+    { blockedRequest: { reference: unexpectedReference, code: unexpectedCode, cause: 'unexpected-failure', override: { reference: unexpectedReference } } },
+  );
+  assert.deepEqual(overrideBlockedRecoveryDecision(overridden), { kind: 'already', code: 'BLOCKED_RECOVERY_ALREADY_OVERRIDDEN' });
+});
+
+test('a block an earlier version recorded for an unexpected failure without its reference is recognized by the facts of its settlement', () => {
+  type Facts = Parameters<typeof unreferencedUnexpectedBlock>[0];
+  const settled: NonNullable<Facts['execution']>['recovery'] = [{ decision: 'blocked', code: unexpectedCode, cessation: { result: 'confirmed' } }];
+  const earlier = (execution: Partial<NonNullable<Facts['execution']>> = {}, impediments = [{ code: 'RECOVERY_BLOCKED' }]): Facts => ({
+    impediments,
+    execution: {
+      state: 'released',
+      slotHeld: false,
+      held: { code: unexpectedCode },
+      blockedRequest: null,
+      blockedStart: null,
+      recovery: settled,
+      ...execution,
+    },
+  });
+  assert.equal(unreferencedUnexpectedBlock(earlier()), unexpectedCode);
+  assert.equal(unreferencedUnexpectedBlock(earlier({}, [])), null, 'not blocked');
+  assert.equal(unreferencedUnexpectedBlock({ impediments: [{ code: 'RECOVERY_BLOCKED' }], execution: null }), null);
+  assert.equal(unreferencedUnexpectedBlock(earlier({ state: 'ended' })), null, 'an Execution that started has its own end');
+  assert.equal(unreferencedUnexpectedBlock(earlier({ slotHeld: true })), null);
+  assert.equal(unreferencedUnexpectedBlock(earlier({ blockedRequest: { code: unexpectedCode } })), null, 'already referenced');
+  assert.equal(unreferencedUnexpectedBlock(earlier({ blockedStart: { code: 'BOOT_REFUSED' } })), null, 'a refused start has its own retry');
+  assert.equal(unreferencedUnexpectedBlock(earlier({ held: null })), null);
+  assert.equal(unreferencedUnexpectedBlock(earlier({ recovery: [] })), null, 'no settlement of its own');
+  assert.equal(
+    unreferencedUnexpectedBlock(earlier({ recovery: [{ ...settled[0]!, cessation: { result: 'unconfirmed' } }] })),
+    null,
+    'the cessation was not confirmed',
+  );
+  assert.equal(unreferencedUnexpectedBlock(earlier({ recovery: [{ ...settled[0]!, decision: 'requeued' }] })), null);
+  assert.equal(unreferencedUnexpectedBlock(earlier({ recovery: [{ ...settled[0]!, code: 'PREPARE_UNEXPECTED_FAILURE' }] })), null, 'another block');
+  const operator = 'REVALIDATE_SANDBOX_ADAPTER_NOT_CONFIGURED';
+  assert.equal(
+    unreferencedUnexpectedBlock(earlier({ held: { code: operator }, recovery: [{ ...settled[0]!, code: operator }] })),
+    null,
+    "a failure the catalog gives to the installation keeps the operator's exit",
+  );
 });

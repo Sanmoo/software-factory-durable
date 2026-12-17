@@ -224,9 +224,10 @@ export type ControlInput =
   /** `cancel` ends the cycle (prohibition first, stop requested, artifacts and GitHub untouched); `resume` answers the stops it names;
    * `reopen` reopens the Work's OWN pull request closed without merge, which resumes the cycle (never budget/scope). */
   | { request_id: string; operation: 'cancel' | 'resume' | 'reopen'; work_id: string; origin: 'local-cli' }
-  /** Ticket 41: `resume <work> --override-blocked-recovery <reference>` — the operator's explicit decision to continue a Work blocked
-   * (`RECOVERY_BLOCKED`) by a lost Builder request whose blocked reference is EXACTLY `override_blocked_recovery`. Revalidated in the commit;
-   * the lost request is never invented; the Work returns through ONE operational recovery (ticket 26). */
+  /** `resume <work> --override-blocked-recovery <reference>` — the operator's explicit decision to continue a Work blocked
+   * (`RECOVERY_BLOCKED`) by a lost Builder request, a failure the Execution returned or an unexpected failure before any worker started,
+   * whose blocked reference is EXACTLY `override_blocked_recovery`. Revalidated in the commit; a lost request is never invented; the Work
+   * returns through ONE operational recovery. */
   | { request_id: string; operation: 'resume'; work_id: string; override_blocked_recovery: string; origin: 'local-cli' }
   /** Ticket 51: `resume <work> --new-review-round` — the operator's explicit decision, after REVIEWER_RETRY_LIMIT, to review again in a new round
    * (ONE operational recovery, ticket 26). The other decision is `cancel`; no input accepts the unverified round. */
@@ -2742,8 +2743,9 @@ export type BlockedRequestView = {
   records: string[];
   at: string;
   /** Acceptance finding A9: absent = a lost Builder request (ticket 27). `returned-failure` = the Execution itself returned a failure that is
-   * not transient (no request was lost, `records` is empty): the same block, reference and explicit operator override. */
-  cause?: 'returned-failure';
+   * not transient; `unexpected-failure` = an unexpected failure of the Factory stopped it before any worker started, and its hold released
+   * it. No request was lost in either (`records` is empty): the same block, reference and explicit operator override. */
+  cause?: 'returned-failure' | 'unexpected-failure';
   /** `factory`: the Factory continued by itself without the lost request (one operational recovery). */
   override: {
     request_id: string;

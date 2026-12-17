@@ -296,6 +296,7 @@ function questionOf(
       code: subject.stop,
       detail,
       publication: Boolean(work.execution?.request.publication),
+      unexpected: work.execution?.blockedRequest?.cause === 'unexpected-failure',
       reasons: work.publication?.reasons ?? [],
       repository: work.repository.repository,
     }),
