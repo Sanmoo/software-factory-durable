@@ -473,7 +473,10 @@ export function createReviewRound(deps: {
         // Recorded but never launched (interruption, owner stop, failure before the launch): a proven non-start, recorded as such.
         if (!launched)
           await releaseReviewerRetry(session, work.work_id, executionId, round, plan.role, { attempt: decision.attempt, code: 'RETRY_NOT_LAUNCHED' }).catch(
-            () => {},
+            () => {
+              // The error that stopped the launch is rethrown below; a release that fails too leaves the retry recorded as reserved, as
+              // a crash at this point would.
+            },
           );
         throw error;
       }

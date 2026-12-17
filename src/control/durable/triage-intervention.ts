@@ -149,7 +149,10 @@ export function createTriageInterventions(deps: {
       }),
     );
     // After the receipt: the answer never waits for the stop, which the environment may take long to confirm.
-    if (result.kind === 'durable' && result.attempt && result.triage_request_id) void deps.interrupt?.(result.triage_request_id).catch(() => {});
+    if (result.kind === 'durable' && result.attempt && result.triage_request_id)
+      void deps.interrupt?.(result.triage_request_id).catch(() => {
+        // The cancellation is already recorded and acknowledged; a stop that fails is settled from the observation of the attempt.
+      });
     return result;
   }
 
@@ -209,7 +212,9 @@ export function createTriageInterventions(deps: {
     });
     // A confirmed stop also lets the attempt's directories go, as at any reconciliation.
     if (typeof before !== 'string' && result.kind === 'durable' && result.release?.basis === 'stop-confirmed')
-      await environment?.close(before.attempt.environment).catch(() => {});
+      await environment?.close(before.attempt.environment).catch(() => {
+        // Closing only frees the directories of a released attempt; the next reconciliation closes them again.
+      });
     return result;
   }
 

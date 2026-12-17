@@ -148,7 +148,9 @@ export function credentialLifecycle({ effects, marginMs, stopping }: { effects: 
         current = grant;
         return grant;
       });
-      issuing = pending.catch(() => {});
+      issuing = pending.catch(() => {
+        // The issuance failure reaches the caller of `issueInitial`; a withdrawal only waits for it to settle.
+      });
       return pending;
     },
     /** The live recipient, set once the Builder was activated. A withdrawal that already ran reaches it immediately. */
@@ -192,7 +194,9 @@ export function credentialLifecycle({ effects, marginMs, stopping }: { effects: 
         withdrawn.abort(); // also ends renewal: its wait and its loop watch this signal
         await quietly(effects.withdraw(reason));
         await issuing;
-        await renewing?.catch(() => {});
+        await renewing?.catch(() => {
+          // A renewal records its own outcome; the withdrawal only waits for it to settle.
+        });
         // New commands of a still-running Builder lose the credential before the revocation attempts.
         if (options.notifyWorker && worker) await notify(worker);
         for (const entry of known) await revoke(entry);

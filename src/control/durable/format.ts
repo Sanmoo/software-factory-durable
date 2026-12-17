@@ -655,7 +655,9 @@ export async function inspectStorage(storagePath: string, known: FormatTable = f
     else await database.close();
     return inspection;
   } catch (error) {
-    await database.close().catch(() => {});
+    await database.close().catch(() => {
+      // The error of the examination is the one thrown; a close that fails too adds nothing to it.
+    });
     throw error;
   }
 }

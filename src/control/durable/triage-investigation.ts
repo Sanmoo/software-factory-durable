@@ -59,7 +59,13 @@ const notInvestigating = {
   status: 'refused' as const,
   errors: [{ code: 'TRIAGE_REQUEST_NOT_INVESTIGATING', message: 'This Triage request is no longer being investigated; nothing was recorded. Stop here.' }],
 };
-const systemClock: TriageClock = { now: () => Date.now(), sleep: (ms, signal) => delay(ms, undefined, { ref: false, signal }).catch(() => {}) };
+const systemClock: TriageClock = {
+  now: () => Date.now(),
+  sleep: (ms, signal) =>
+    delay(ms, undefined, { ref: false, signal }).catch(() => {
+      // An aborted sleep is the wake-up the caller asked for.
+    }),
+};
 
 export function createTriageInvestigations(deps: {
   session: Session;
@@ -90,7 +96,10 @@ export function createTriageInvestigations(deps: {
     spent: (started: TriageAttempt, endedAt: number) => number = (started, endedAt) => Math.max(0, endedAt - Date.parse(started.startedAt)),
   ) {
     const cessation = await ports.environment.stop(record).catch(() => unconfirmedStop);
-    if (cessation.cessationConfirmed) await ports.environment.close(record).catch(() => {});
+    if (cessation.cessationConfirmed)
+      await ports.environment.close(record).catch(() => {
+        // Closing only frees the directories of a stopped attempt; the next reconciliation closes them again.
+      });
     // Without a Verdict the request leaves `investigating` in the same commit: back to the queue with balance, else `failed`.
     const at = clock.now();
     await endTriageAttempt(
@@ -124,7 +133,10 @@ export function createTriageInvestigations(deps: {
   /** The stop of an ended attempt that was not confirmed is asked again; once confirmed its environment is removed and its unit is free. */
   async function confirmStop(triage_request_id: string, attempt: TriageAttempt) {
     const cessation = await ports.environment.stop(attempt.environment).catch(() => unconfirmedStop);
-    if (cessation.cessationConfirmed) await ports.environment.close(attempt.environment).catch(() => {});
+    if (cessation.cessationConfirmed)
+      await ports.environment.close(attempt.environment).catch(() => {
+        // Closing only frees the directories of a stopped attempt; the next reconciliation closes them again.
+      });
     else if (!attempt.end || attempt.end.cessation.cessationConfirmed || cessation.code === attempt.end.cessation.code) return;
     await recordTriageCessation(session, triage_request_id, attempt.attempt, cessation, stamp());
   }
@@ -273,7 +285,9 @@ export function createTriageInvestigations(deps: {
       /* `end` keeps the generic failure: the attempt is ended below whatever threw. */
     }
     await deadline.cancel();
-    await activation?.close().catch(() => {});
+    await activation?.close().catch(() => {
+      // The environment is stopped next, which ends the activation whatever its close answered.
+    });
     await endAttempt(state.request.triage_request_id, record, end);
   }
 
@@ -314,7 +328,9 @@ export function createTriageInvestigations(deps: {
     running.set(
       attempt,
       investigate(state, intent, balance.remainingMs)
-        .catch(() => {})
+        .catch(() => {
+          // An attempt that threw stays open in its record; the next pass ends it as interrupted, as any attempt left open.
+        })
         .finally(() => {
           running.delete(attempt);
           halts.delete(attempt);

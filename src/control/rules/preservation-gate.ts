@@ -615,7 +615,9 @@ export function preservationGate<Grant>({
    */
   async function checkpointed(occasion: PreservationOccasion, observation: Observed, refusal: GateRefusal) {
     const outcome = await checkpoint(observation);
-    await effects.recordCheckpoint(outcome).catch(() => {});
+    await effects.recordCheckpoint(outcome).catch(() => {
+      // The outcome of the checkpoint is observed below and decides what follows; its record is detail.
+    });
     effects.observed('preservation-checkpoint', [outcome.status === 'pushed' ? outcome.commit : outcome.code]);
     if (outcome.status !== 'pushed') return { refusal: checkpointRefusal(refusal, outcome), saved: null };
     // The checkpoint published HEAD on the Work branch: the checkout's branch no longer decides whether the work is preserved.
@@ -630,7 +632,9 @@ export function preservationGate<Grant>({
         checkpoint: confirmed && outcome.automatic === true,
         ...(confirmed && outcome.commits?.length ? { unreviewed: outcome.commits } : {}),
       })
-      .catch(() => {});
+      .catch(() => {
+        // The decision is observed below and decides what follows; its record is detail.
+      });
     observedOnce(decision);
     if (!accepted(decision)) return { refusal: { code: decision.code, detail: decision.detail }, saved: null };
     return { refusal: outcome.unkept ? checkpointUnkept(outcome.unkept) : null, saved: outcome.commit };
@@ -649,7 +653,10 @@ export function preservationGate<Grant>({
     if (refusal && !uncommitted && headOf(observation) === cloned) return { outcome: 'nothing-unpublished' };
     const recording = effects.recordCheck({ occasion, decision, lease: null, discarded: [] });
     // Control ends the boot itself whatever the record answers: what is not on origin is lost unless the checkpoint saves it.
-    if (occasion === 'boot-end') await recording.catch(() => {});
+    if (occasion === 'boot-end')
+      await recording.catch(() => {
+        // Control ends the boot itself whatever the record answers.
+      });
     else if ((await recording) === 'stale') return { outcome: 'stale' };
     observedOnce(decision);
     if (!refusal || !checkpointable(observation, refusal.code)) return { outcome: 'checked', refusal, saved: null };

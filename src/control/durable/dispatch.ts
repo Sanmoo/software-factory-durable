@@ -500,7 +500,9 @@ export function createDispatcher(deps: {
     async cancel(work_id: string): Promise<'interrupted' | 'not-running'> {
       const handle = handles.get(work_id);
       if (!handle) return 'not-running';
-      await handle.withdraw('cancelled').catch(() => {});
+      await handle.withdraw('cancelled').catch(() => {
+        // The withdrawal records each revocation outcome itself; the interruption follows whatever it answers.
+      });
       return handle.interrupt('cancelled');
     },
     async withdraw(work_id: string, reason: Extract<CredentialWithdrawal, 'external-wait' | 'cancelled'>): Promise<'withdrawn' | 'not-active'> {

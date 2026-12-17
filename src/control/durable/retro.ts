@@ -776,7 +776,10 @@ export async function acceptRetroCancel(
     return cancelReceipt(input, { state: retro.state, code: retro.code, attempt }, 'accepted', null);
   });
   // After the receipt: the answer never waits for the stop, which the environment may take long to confirm.
-  if (result.kind === 'durable' && result.outcome === 'accepted' && result.attempt) void deps.interrupt?.(input.retro_id).catch(() => {});
+  if (result.kind === 'durable' && result.outcome === 'accepted' && result.attempt)
+    void deps.interrupt?.(input.retro_id).catch(() => {
+      // The cancellation is already recorded and acknowledged; a stop that fails is settled from the observation of the attempt.
+    });
   return result;
 }
 

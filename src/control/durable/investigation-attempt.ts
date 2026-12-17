@@ -20,7 +20,10 @@ export function investigationDeadline(remainingMs: number, sleep: (ms: number, s
       due = true;
       await stop();
     })
-    .catch(() => {});
+    .catch(() => {
+      // A cancelled wait means the attempt ended first; a stop that fails leaves the session to the reconciliation of its
+      // attempt.
+    });
   return {
     due: () => due,
     async cancel() {

@@ -402,7 +402,10 @@ export function createTriageOperator(deps: {
       if (!parsed.success) return { kind: 'refused', code: 'INVALID_COMMAND' };
       if (parsed.data.operation === 'triage-cleanup-plan') return acceptPlan(parsed.data);
       const confirmed = await acceptConfirm(parsed.data);
-      if (confirmed.kind === 'durable' && confirmed.outcome === 'accepted') await execute(parsed.data.triage_request_id).catch(() => {});
+      if (confirmed.kind === 'durable' && confirmed.outcome === 'accepted')
+        await execute(parsed.data.triage_request_id).catch(() => {
+          // The removal intent is recorded; the sweep of the next cycle carries it out again.
+        });
       return confirmed;
     },
     /**

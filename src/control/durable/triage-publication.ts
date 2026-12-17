@@ -357,7 +357,9 @@ export function createTriagePublications(deps: {
   let turns: Promise<unknown> = Promise.resolve();
   function exclusive<T>(work: () => Promise<T>): Promise<T> {
     const result = turns.then(work, work);
-    turns = result.catch(() => {});
+    turns = result.catch(() => {
+      // The chain only orders the turns: each caller of `exclusive` receives the failure of its own turn.
+    });
     return result;
   }
 
@@ -406,7 +408,11 @@ export function createTriagePublications(deps: {
     async pass() {
       for (const request of await liveTriageRequests(session)) {
         if (deps.stopped() || (await deps.paused())) return;
-        if (request.state === 'publishing') await exclusive(() => drive(request.triage_request_id)).catch(() => {});
+        if (request.state === 'publishing')
+          await exclusive(() => drive(request.triage_request_id)).catch(() => {
+            // The reads and writes of a turn on the tracker are caught and held on the request; what still throws leaves it
+            // `publishing`, which `status` shows, for the next pass.
+          });
       }
     },
     complete,

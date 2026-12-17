@@ -364,7 +364,9 @@ export function bootRotation(input: {
       await requestYield();
       await interruptCall();
       if (await until(schedule.endAtMs)) effects.durationReached();
-    })().catch(() => {});
+    })().catch(() => {
+      // Its effects catch their own failures; what ends the clock is an aborted sleep, when the boot is disarmed or armed again.
+    });
   }
   /** Stops the own boot; undefined when the Execution has none. */
   async function stop(reason: string) {
@@ -467,7 +469,9 @@ export function bootRotation(input: {
     for (let attempt = 0; ; attempt += 1) {
       const wait = cessationRecheckWait(attempt, effects.monotonic() - mono, schedule);
       if (wait === null) return false;
-      await effects.sleep(wait, scope).catch(() => {});
+      await effects.sleep(wait, scope).catch(() => {
+        // An aborted sleep is the end of the scope, checked right below.
+      });
       if (scope.aborted) return false;
       const again = await effects.stop({ ...own, reason: 'planned-swap' }).catch(() => null);
       effects.observe('boot-swap-cessation-recheck', [again?.cessationConfirmed ? 'confirmed' : (again?.code ?? 'STOP_UNAVAILABLE')]);
@@ -662,7 +666,10 @@ export function bootRotation(input: {
       rotation.working = working;
       rotation.requested = false;
       rotation.yieldConfirmed = false;
-      if (working) void requestYield().catch(() => {});
+      if (working)
+        void requestYield().catch(() => {
+          // A delivery that fails is observed by `requestYield` itself and asked again with half the margin left.
+        });
     },
     stop,
     noteEnd,

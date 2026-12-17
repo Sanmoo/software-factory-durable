@@ -328,7 +328,15 @@ function triageInvestigations(
   poller: { repositoryId(repository: string): number | undefined } | undefined,
   stopped: () => boolean,
 ): Pick<TriageInvestigations, 'pass' | 'stop'> & Partial<Pick<TriageInvestigations, 'interrupt'>> {
-  if (!options.triage || !options.access || !poller) return { pass: async () => {}, stop: async () => {} };
+  if (!options.triage || !options.access || !poller)
+    return {
+      pass: async () => {
+        // Without Triage composed there is nothing to investigate.
+      },
+      stop: async () => {
+        // Without Triage composed no attempt runs to be stopped.
+      },
+    };
   return createTriageInvestigations({
     session,
     access: options.access,
@@ -372,7 +380,12 @@ function triagePublications(
   stopped: () => boolean,
 ): Pick<TriagePublications, 'pass'> & Partial<TriagePublications> {
   // Without a `triage` block in some source no request is live (the sweep abandons them), so the pass has nothing to read.
-  if (!access || !polling || !access.sources.some(source => source.triage)) return { pass: async () => {} };
+  if (!access || !polling || !access.sources.some(source => source.triage))
+    return {
+      pass: async () => {
+        // Without a source with Triage there is nothing to publish.
+      },
+    };
   const paused = async () => (await readInstallation(session)).paused;
   return createTriagePublications({ session, stopped, paused, publishers: { github: githubTriagePublisher(access), jira: jiraTriagePublisher(access) } });
 }
@@ -577,7 +590,9 @@ export async function openControl(input: {
     await initialize(state);
     await refuseRetiredAdapters(state, options.execution);
   } catch (error) {
-    await store.close().catch(() => {});
+    await store.close().catch(() => {
+      // The error of the boot is the one thrown; a close that fails too adds nothing to it.
+    });
     throw error;
   }
   let dispatcher: ReturnType<typeof createDispatcher> | undefined;
@@ -642,7 +657,10 @@ export async function openControl(input: {
   // Jira ticket 06: answers (and guidance) read from the origin Card of each Jira Work; publication goes through the Jira source round below.
   // A Work cancelled by an answer or a Card's `/factory cancel` is interrupted like the local `cancel` (credentials first, then stop), after its commit.
   const interruptCancelled = (work_id: string) => {
-    void dispatcher?.cancel(work_id).catch(() => {});
+    void dispatcher?.cancel(work_id).catch(() => {
+      // The prohibition is already durable, and the cancel catches its own withdrawal: an interruption that fails leaves the
+      // Execution to end under that prohibition.
+    });
   };
   const jiraInputs = jiraTracker
     ? createJiraInputDesk({
@@ -847,7 +865,10 @@ export async function openControl(input: {
           readWorks: () => readWorks(state),
           stopped: () => stopped,
           cancelled: work_id => {
-            void dispatcher?.cancel(work_id).catch(() => {});
+            void dispatcher?.cancel(work_id).catch(() => {
+              // The prohibition is already durable, and the cancel catches its own withdrawal: an interruption that fails leaves the
+              // Execution to end under that prohibition.
+            });
           },
         })
       : undefined;
@@ -1159,7 +1180,10 @@ export async function openControl(input: {
       if (parsed.data.operation === 'cancel') {
         const receipt = await acceptCancel(state, parsed.data);
         // The prohibition is durable; the interruption (credentials first, then stop) proceeds after the ACK, never proved by it.
-        if (receipt.kind === 'durable' && receipt.outcome === 'accepted') void dispatcher?.cancel(parsed.data.work_id).catch(() => {});
+        if (receipt.kind === 'durable' && receipt.outcome === 'accepted')
+          void dispatcher?.cancel(parsed.data.work_id).catch(() => {
+            // The cancellation is already recorded and acknowledged; the interruption that follows is never proved by the receipt.
+          });
         return receipt;
       }
       if (parsed.data.operation === 'resume') return acceptResume(state, parsed.data, { running: work_id => dispatcher?.running(work_id) ?? false });
@@ -1494,12 +1518,16 @@ export async function openControl(input: {
         loop.abort();
         tracking.abort();
         stopped = true;
-        await polling.catch(() => {});
+        await polling.catch(() => {
+          // The polling loop already ended: its failure was taken as the end of the run above.
+        });
         // An administrative stop is clean only after the confirmed cessation and persistence of every own activity (spec §11.4).
         const uncertain = (await dispatcher?.stop())?.uncertain ?? 0;
         await investigations.stop();
         // An attempt of the Retrospector running here is stopped the same way: its unit ceases, and the Retro settles from its observation.
-        await retroInvestigations.stop().catch(() => {});
+        await retroInvestigations.stop().catch(() => {
+          // The Retro settles from the observation of its attempt at the next start, as any attempt of an earlier process.
+        });
         await conversationIdle();
         // Ticket 33 + 26: ONE outcome (single source) for the run result and its durable end: clean only for a requested stop whose own
         // activities ticket 26's dispatcher stop confirmed ceased and persisted; otherwise `uncertain`. The intention to stop never makes an
@@ -1513,12 +1541,24 @@ export async function openControl(input: {
         loop.abort();
         tracking.abort();
         stopped = true;
-        await polling.catch(() => {});
-        await dispatcher?.stop().catch(() => {});
-        await investigations.stop().catch(() => {});
-        await retroInvestigations.stop().catch(() => {});
-        await conversationIdle().catch(() => {});
-        await state.close(BACKGROUND_CONTEXT).catch(() => {});
+        await polling.catch(() => {
+          // The run is already failing: the stop goes on with every other activity.
+        });
+        await dispatcher?.stop().catch(() => {
+          // The run ends as failed, and the next boot reconciles every Execution it did not settle.
+        });
+        await investigations.stop().catch(() => {
+          // The run ends as failed, and the next pass reconciles the attempts it did not settle.
+        });
+        await retroInvestigations.stop().catch(() => {
+          // The run ends as failed, and the next start reconciles the attempts it did not settle.
+        });
+        await conversationIdle().catch(() => {
+          // The run ends as failed; a comment still owed is sent by a pass of the next run.
+        });
+        await state.close(BACKGROUND_CONTEXT).catch(() => {
+          // The run ends as failed, and a storage not closed records no end: the next boot reads it as a crash.
+        });
         return { kind: 'failed' };
       }
     },

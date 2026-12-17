@@ -89,9 +89,18 @@ export async function openStore(
       return wal === 0 ? { outcome: 'scrubbed' } : { outcome: 'failed', code: 'SCRUB_WAL_NOT_TRUNCATED' };
     }
   } catch (error) {
-    if (session) await session.close(BACKGROUND_CONTEXT).catch(() => {});
-    else if (closeStorage) await closeStorage().catch(() => {});
-    else await database.close().catch(() => {});
+    if (session)
+      await session.close(BACKGROUND_CONTEXT).catch(() => {
+        // The error of the scrub is the one thrown; a close that fails too adds nothing to it.
+      });
+    else if (closeStorage)
+      await closeStorage().catch(() => {
+        // The error of the scrub is the one thrown; a close that fails too adds nothing to it.
+      });
+    else
+      await database.close().catch(() => {
+        // The error of the scrub is the one thrown; a close that fails too adds nothing to it.
+      });
     throw error;
   }
 }
