@@ -298,7 +298,7 @@ export async function acceptResume(
 }
 
 /** The hold that released a never started Execution, with the cessation the settlement that released it confirmed. */
-const releasedByHold = (execution: ExecutionView) =>
+const holdThatReleased = (execution: ExecutionView) =>
   execution.state === 'released' && execution.held
     ? { code: execution.held.code, cessation: execution.recovery?.at(-1)?.cessation.result ?? 'unconfirmed' }
     : null;
@@ -323,7 +323,7 @@ async function acceptBlockedRecoveryOverride(
     const decision = overrideBlockedRecoveryDecision({
       work: work ? { result: work.result, current: index.tickets[ticketKey(work.ticket)]?.current === work.work_id, impediments: work.impediments } : null,
       execution: execution
-        ? { state: execution.state, slotHeld: execution.slot.held, end: execution.end ?? null, blockedRequest: blocked, released: releasedByHold(execution) }
+        ? { state: execution.state, slotHeld: execution.slot.held, end: execution.end ?? null, blockedRequest: blocked, released: holdThatReleased(execution) }
         : null,
       reference: input.override_blocked_recovery,
       running: facts.running(input.work_id),

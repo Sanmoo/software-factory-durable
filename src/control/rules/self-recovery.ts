@@ -3,6 +3,7 @@
 // always to try again, so the Factory lifts them by itself, in one operational recovery, once nothing of the previous Execution can still
 // act. No I/O, clock or randomness.
 import { harnessQuotaCode, reviewerRetryLimitCode } from './recovery.js';
+import type { BlockedRequestView } from '../types.js';
 
 export type SelfRecoveryFacts = {
   result: string;
@@ -22,7 +23,7 @@ export type SelfRecoveryFacts = {
     end: { outcome: string; code: string | null; cessation: string; questionId?: string | null | undefined } | null;
     /** The Execution's own reservation is the pending recovery or continuation, still reserved. */
     reservedRecovery: boolean;
-    blockedRequest: { code: string; cause?: 'returned-failure' | 'unexpected-failure' | undefined; override: unknown } | null | undefined;
+    blockedRequest: { code: string; cause?: BlockedRequestView['cause']; override: unknown } | null | undefined;
     reviewRetryLimit: unknown;
   } | null;
 };

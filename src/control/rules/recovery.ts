@@ -606,13 +606,13 @@ export function unreferencedUnexpectedBlock(input: {
   } | null;
 }): string | null {
   const execution = input.execution;
-  if (!execution || !input.impediments.some(item => item.code === 'RECOVERY_BLOCKED') || !releasedByHold(execution)) return null;
+  if (!execution || !input.impediments.some(item => item.code === 'RECOVERY_BLOCKED') || !unreferencedReleaseByHold(execution)) return null;
   const code = execution.held!.code;
   const settled = execution.recovery?.at(-1);
   if (settled?.decision !== 'blocked' || settled.code !== code || settled.cessation.result !== 'confirmed') return null;
   return developerDecidesBlock(code) ? code : null;
 }
-const releasedByHold = (execution: NonNullable<Parameters<typeof unreferencedUnexpectedBlock>[0]['execution']>) =>
+const unreferencedReleaseByHold = (execution: NonNullable<Parameters<typeof unreferencedUnexpectedBlock>[0]['execution']>) =>
   execution.state === 'released' && !execution.slotHeld && Boolean(execution.held) && !execution.blockedRequest && !execution.blockedStart;
 
 /** Which refusal codes each explicit remedy applies to. */
