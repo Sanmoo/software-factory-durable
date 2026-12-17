@@ -76,6 +76,12 @@ export default [
       ],
     },
   },
+  // Control never swallows a failure in silence: an empty catch block or an empty function (`.catch(() => {})` included) says, in a
+  // comment inside it, why the failure does not matter; one that hides a failure records it where the Operator sees it instead.
+  {
+    files: ['src/control/**/*.{ts,tsx,mts,cts,js,jsx,mjs,cjs}'],
+    rules: { 'no-empty': 'error', '@typescript-eslint/no-empty-function': 'error' },
+  },
   // The Work record and the documents module own the storage documents; everything else goes through what they offer. The
   // storage migration rewrites every document of a format at once and is the one named exception.
   {

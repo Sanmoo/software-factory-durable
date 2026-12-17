@@ -248,7 +248,13 @@ async function writeSessions(workId: string, sessions: readonly RetroSessionRead
 
 /** The code an exception carries when it is one of the Retro's own (never an exception text, a provider output or a path). */
 const ownCode = (error: unknown) => (error instanceof Error && /^[A-Z][A-Z0-9_]{2,63}$/.test(error.message) ? error.message : retroFailures.session);
-const systemClock: TriageClock = { now: () => Date.now(), sleep: (ms, signal) => delay(ms, undefined, { ref: false, signal }).catch(() => {}) };
+const systemClock: TriageClock = {
+  now: () => Date.now(),
+  sleep: (ms, signal) =>
+    delay(ms, undefined, { ref: false, signal }).catch(() => {
+      // An aborted sleep is the wake-up the caller asked for.
+    }),
+};
 const confirmedIdle: InvestigationStop = { cessationConfirmed: true, evidence: 'unit-inactive' };
 
 /** What one attempt left: its result when the session registered one, its code and what the environment answered to the stop. */
@@ -286,7 +292,10 @@ export function createRetroInvestigations(deps: {
   const stopRecord = async (record: InvestigationRecord): Promise<InvestigationStop> =>
     ports ? ports.environment.stop(record).catch(() => unconfirmedStop) : unconfirmedStop;
   const closeRecord = async (record: InvestigationRecord) => {
-    if (ports) await ports.environment.close(record).catch(() => {});
+    if (ports)
+      await ports.environment.close(record).catch(() => {
+        // Closing only frees the directories of a stopped attempt; the next reconciliation closes them again.
+      });
   };
 
   /** An agent that ended without reporting: observed until the environment confirms the attempt ceased or its attempt left this process. */
@@ -488,7 +497,9 @@ export function createRetroInvestigations(deps: {
       code = halt?.due() ? halt.code() : ownCode(error);
     } finally {
       await deadline?.cancel();
-      await activation?.close().catch(() => {});
+      await activation?.close().catch(() => {
+        // The environment is stopped next, which ends the activation whatever its close answered.
+      });
       cessation = await stopRecord(opened?.record ?? intent);
       if (cessation.cessationConfirmed && opened) await closeRecord(opened.record);
       openAttempts.delete(attempt);
@@ -628,7 +639,9 @@ export function createRetroInvestigations(deps: {
     running.set(attempt, done);
     setImmediate(() => {
       void attemptOf(retro_id, attempt, intent, remainingMs, startedAt)
-        .catch(() => {})
+        .catch(() => {
+          // An attempt that threw stays open in its record; the next pass ends it as interrupted, as any attempt left open.
+        })
         .finally(() => {
           running.delete(attempt);
           finish();

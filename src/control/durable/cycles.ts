@@ -1055,7 +1055,9 @@ export function createCycleDesk(deps: {
       // First, so that the Impediment of a Work the definition in force stopped serving (or its lift) is recorded before anything of this pass
       // reads or writes it: a Work whose repository or Ticket source is out is touched by nothing else here.
       await settleRemovalImpediments(all);
-      await labelExit.pass().catch(() => {});
+      await labelExit.pass().catch(() => {
+        // A label exit not sent stays pending on its Work, with its attempts, and the next cycle sends it.
+      });
       await liftRetiredResumes(all);
       const tracked = all.filter(work => inCycle(work) && configured(work.repository.repository) && !definitionRemovalImpeded(work)).sort(leastRecentlyRead);
       for (const work of tracked.slice(0, readsPerCycle)) {

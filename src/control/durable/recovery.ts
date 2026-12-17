@@ -660,7 +660,11 @@ export async function reconcileBoot(deps: RecoveryDeps): Promise<RecoveryView> {
     if (!unsettled(work.execution) || deps.live(work.execution.executionId)) continue;
     const lost = unconfirmedBoot(recordedSandbox(deps.ports, work.execution).sandbox !== null, work, work.execution);
     const { cessation, decision } = await reconcileExecution(deps, work, 'boot', undefined, lost ? 'loss' : undefined);
-    if (lost && cessation.result === 'confirmed' && decision !== 'stale') await recordUninspectedLoss(deps, work, work.execution, lost).catch(() => {});
+    if (lost && cessation.result === 'confirmed' && decision !== 'stale')
+      await recordUninspectedLoss(deps, work, work.execution, lost).catch(() => {
+        // The reconciliation of the Execution is already recorded; the loss next to it is detail, and the next boot reads the
+        // Execution as settled.
+      });
     reconciled++;
     if (cessation.result === 'confirmed') ceased++;
     else unconfirmed++;

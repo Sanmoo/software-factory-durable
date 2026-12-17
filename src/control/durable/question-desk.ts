@@ -52,7 +52,9 @@ export function createQuestionDesk(deps: { session: Session; tracker: IssueTrack
   // One pass at a time in this owner (chained, none skipped).
   function serial(task: () => Promise<void>) {
     const next = chain.then(() => (deps.stopped() ? undefined : task()));
-    chain = next.catch(() => {});
+    chain = next.catch(() => {
+      // The chain only orders the passes: each caller of `serial` receives the failure of its own task.
+    });
     return next;
   }
   return {

@@ -120,7 +120,10 @@ export function createDeliveryDesk(deps: {
         : { outcome: 'unavailable' as const, reasons: [observation.code] };
     const recorded = await recordMergeObservation(deps.session, work.work_id, { own, observedAt: observation.observedAt, decision });
     // Merge during an activity is still delivery; the activity is interrupted so the agent takes no new action (its commits already refuse).
-    if (recorded.kind === 'delivered' && (recorded.duringActivity || deps.running(work.work_id))) await deps.interrupt(work.work_id).catch(() => {});
+    if (recorded.kind === 'delivered' && (recorded.duringActivity || deps.running(work.work_id)))
+      await deps.interrupt(work.work_id).catch(() => {
+        // The delivery is already recorded; the activity that keeps running has its commits refused and ends by its own clock.
+      });
   }
 
   /**

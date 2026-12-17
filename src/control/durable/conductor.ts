@@ -1092,7 +1092,9 @@ async function carryBuilderNotes(input: { session: Session; work: WorkRecord; ex
     kind: 'uncertain' as const,
     code: 'BUILDER_NOTES_UNREADABLE',
   }));
-  await recordBuilderNotes(input.session, { work_id: work.work_id, executionId: execution.executionId, observation }).catch(() => {});
+  await recordBuilderNotes(input.session, { work_id: work.work_id, executionId: execution.executionId, observation }).catch(() => {
+    // The notes are informative and never hold the end; a set not recorded now is still in the Execution that preserved it.
+  });
 }
 /** A Builder that completed or failed: its end recorded once the gate accepted a completion and the Factory checked a failed boot. */
 async function endWithCompletion(state: ExecutionState, ports: PhasePorts, completed: Exclude<WorkerCompletion, { status: 'question' | 'boot-swap' }>) {
@@ -1187,7 +1189,10 @@ async function noteBootEnd(state: ExecutionState, ports: PhasePorts, stop: Await
         { environment: state.environment ?? null, boot: state.boot },
         { reason: channelLossReason(state.channelLost, ports.workspaceNote()), terminatedAt: null },
       )
-      .catch(() => {});
+      .catch(() => {
+        // The end of the Execution, recorded with its own code, is what the Operator sees of this boot; the loss next to it is
+        // detail, and the Slot is released either way.
+      });
   // Every ended boot of the Work enters its ledger. An ordinary end breaks a sequence of boots without progress;
   // a boot ended with its channel unrecoverable, or with unpublished work, is a loss like any other.
   if (state.channelLost) {
@@ -1227,7 +1232,10 @@ const branchAbsentEnd = (kind: 'asked' | 'waiting' | 'end' | 'stale', code: stri
 const cessationOf = (stop: { cessationConfirmed: boolean } | undefined) => (stop?.cessationConfirmed ? 'confirmed' : 'unconfirmed');
 /** Releases the Slot after the stop of the own boot (cleanup waits for a confirmed cessation). */
 const releaseAfterStop = (ports: PhasePorts, stop: { cessationConfirmed: boolean } | undefined) =>
-  releaseAfterCessation(ports.session, ports.work.work_id, ports.execution.executionId, cessationOf(stop)).catch(() => {});
+  releaseAfterCessation(ports.session, ports.work.work_id, ports.execution.executionId, cessationOf(stop)).catch(() => {
+    // A Slot whose release was not recorded stays held, and the next controller boot reconciles an Execution whose end was not
+    // recorded and frees it.
+  });
 /**
  * The interrupted activity settles first: its timeout clock and the review loop (a reviewer retry never launched releases its reservation).
  * The clock is STOPPED here, never awaited as it runs: an Execution interrupted by the cancellation of its Work, or by the end of its
@@ -1235,8 +1243,12 @@ const releaseAfterStop = (ports: PhasePorts, stop: { cessationConfirmed: boolean
  */
 async function activitySettled(state: ExecutionState, ports: PhasePorts) {
   ports.stopTimer();
-  await state.timer?.catch(() => {});
-  await state.reviewTask?.catch(() => {});
+  await state.timer?.catch(() => {
+    // The timer was stopped above: its failure has no duration left to act on, and the end goes on.
+  });
+  await state.reviewTask?.catch(() => {
+    // The review loop records its own failures on the round; here it only has to be settled before the end.
+  });
 }
 /**
  * The prohibition is durable and the credentials were withdrawn BEFORE this interruption (SDK abort through
@@ -1246,7 +1258,9 @@ async function activitySettled(state: ExecutionState, ports: PhasePorts) {
 const endCancelled: PhaseEnding = async (state, ports) => {
   const { session, work, execution } = ports;
   await activitySettled(state, ports);
-  await state.lifecycle?.withdraw('cancelled', { notifyWorker: true }).catch(() => {});
+  await state.lifecycle?.withdraw('cancelled', { notifyWorker: true }).catch(() => {
+    // The withdrawal records each revocation outcome itself; the end goes on whatever it answers.
+  });
   const ended = await recordEnd(session, work.work_id, execution.executionId, 'stopped', 'WORK_CANCELLED', null, ports.elapsed()).catch(() => ({
     kind: 'stale' as const,
   }));
@@ -1258,7 +1272,10 @@ const endCancelled: PhaseEnding = async (state, ports) => {
         'CANCELLED_START_UNCONFIRMED',
         'Cancelled while the start of the activity was not confirmed; the Slot is kept and the next controller boot reconciles it (ticket 26).',
       )
-      .catch(() => {});
+      .catch(() => {
+        // The hold keeps the Slot; when its commit fails too, the next controller boot reconciles an Execution whose end was not
+        // recorded.
+      });
   ports.observe(work.work_id, stop?.cessationConfirmed && ended.kind === 'advanced' ? 'cancelled-slot-released' : 'cancelled-cessation-unconfirmed', [
     'WORK_CANCELLED',
   ]);
@@ -1269,8 +1286,12 @@ const endCancelled: PhaseEnding = async (state, ports) => {
  */
 const endDelivered: PhaseEnding = async (state, ports) => {
   const { session, work, execution } = ports;
-  await state.lifecycle?.withdraw('delivered', { notifyWorker: true }).catch(() => {});
-  await recordEnd(session, work.work_id, execution.executionId, 'failure', 'WORK_DELIVERED', null, ports.elapsed()).catch(() => {});
+  await state.lifecycle?.withdraw('delivered', { notifyWorker: true }).catch(() => {
+    // The withdrawal records each revocation outcome itself; the delivery is already recorded and the end goes on.
+  });
+  await recordEnd(session, work.work_id, execution.executionId, 'failure', 'WORK_DELIVERED', null, ports.elapsed()).catch(() => {
+    // The delivery is already recorded; the next controller boot reconciles an Execution whose end was not recorded.
+  });
   const stop = await ports.bootClock.stop('work delivered');
   await releaseAfterStop(ports, stop);
   ports.observe(work.work_id, stop?.cessationConfirmed ? 'delivered-slot-released' : 'delivered-cessation-unconfirmed', ['WORK_DELIVERED']);
@@ -1287,9 +1308,17 @@ const endEnvironmentEnded: PhaseEnding = async (state, ports) => {
   await activitySettled(state, ports);
   // The boot's own clock ended it, and the service deletes the environment only later: the Factory's one check, with its
   // checkpoint, runs while the Builder's grant is in force. An end the service observed left nothing to check.
-  if (observed?.reason === bootDurationReached) await ports.checkBeforeStop('the boot reached its maximum duration').catch(() => {});
-  await state.lifecycle?.withdraw('ended', { notifyWorker: false }).catch(() => {});
-  if (state.boot && observed) await recordEnvironmentEnd(session, work.work_id, execution.executionId, state.boot, observed).catch(() => {});
+  if (observed?.reason === bootDurationReached)
+    await ports.checkBeforeStop('the boot reached its maximum duration').catch(() => {
+      // The boot ends whatever the check answers: what it could not save is what the end without it loses.
+    });
+  await state.lifecycle?.withdraw('ended', { notifyWorker: false }).catch(() => {
+    // The withdrawal records each revocation outcome itself; the environment is already gone.
+  });
+  if (state.boot && observed)
+    await recordEnvironmentEnd(session, work.work_id, execution.executionId, state.boot, observed).catch(() => {
+      // The observed reason is informative; the end recorded next carries the code of the environment end.
+    });
   // A swap that was open when the boot ended is a loss, and the lost boot enters the Work's ledger.
   await ports.bootClock.noteEnd('loss');
   // A loss publishes the Notas do Builder the Execution preserved: what the Builder recorded is a fact, like a measurement already made.
@@ -1297,7 +1326,9 @@ const endEnvironmentEnded: PhaseEnding = async (state, ports) => {
   const ended = await recordEnd(session, work.work_id, execution.executionId, 'failure', environmentEndedCode, null, ports.elapsed()).catch(() => ({
     kind: 'stale' as const,
   }));
-  await ports.questionUncertain().catch(() => {});
+  await ports.questionUncertain().catch(() => {
+    // The Question stays recorded and publishable; only the mark of its uncertain Execution is missing.
+  });
   const stop = await ports.bootClock.stop('environment ended');
   if (ended.kind === 'advanced') await environmentLoss(state, ports, observed, stop);
   else
@@ -1306,7 +1337,10 @@ const endEnvironmentEnded: PhaseEnding = async (state, ports) => {
         'ENVIRONMENT_ENDED_START_UNCONFIRMED',
         'The environment ended while the start of the activity was not confirmed; the Slot is kept and the next controller boot reconciles it (ticket 26).',
       )
-      .catch(() => {});
+      .catch(() => {
+        // The hold keeps the Slot; when its commit fails too, the next controller boot reconciles an Execution whose end was not
+        // recorded.
+      });
   ports.observe(
     work.work_id,
     stop?.cessationConfirmed && ended.kind === 'advanced' ? 'environment-ended-slot-released' : 'environment-ended-cessation-unconfirmed',
@@ -1327,7 +1361,11 @@ async function environmentLoss(
   // The loss says what the Factory's check before it saved, when it ran.
   const note = observed?.reason === bootDurationReached ? ports.workspaceNote() : null;
   const reason = note ? { ...observed!, reason: `${observed!.reason}: ${note}` } : observed;
-  if (state.boot && reason) await ports.recordLoss({ environment: state.environment ?? null, boot: state.boot }, reason).catch(() => {});
+  if (state.boot && reason)
+    await ports.recordLoss({ environment: state.environment ?? null, boot: state.boot }, reason).catch(() => {
+      // The end of the Execution, recorded with its own code, is what the Operator sees of this boot; the loss next to it is
+      // detail, and the Slot is released either way.
+    });
   await releaseAfterStop(ports, stop);
 }
 /**
@@ -1337,21 +1375,42 @@ async function environmentLoss(
 const endByTimeout: PhaseEnding = async (state, ports) => {
   const { session, work, execution } = ports;
   await activitySettled(state, ports);
-  await ports.checkBeforeStop('the Execution reached its timeout').catch(() => {});
-  if (!state.unpublished) await state.lifecycle?.withdraw('timeout', { notifyWorker: false }).catch(() => {});
-  await recordEnd(session, work.work_id, execution.executionId, 'timeout', 'EXECUTION_TIMEOUT', null, ports.elapsed()).catch(() => {});
+  await ports.checkBeforeStop('the Execution reached its timeout').catch(() => {
+    // The boot ends whatever the check answers: what it could not save is what the end without it loses.
+  });
+  if (!state.unpublished)
+    await state.lifecycle?.withdraw('timeout', { notifyWorker: false }).catch(() => {
+      // The withdrawal records each revocation outcome itself; the timeout is already recorded.
+    });
+  await recordEnd(session, work.work_id, execution.executionId, 'timeout', 'EXECUTION_TIMEOUT', null, ports.elapsed()).catch(() => {
+    // The timeout was recorded when the clock reached it; the next controller boot reconciles an Execution whose end was not
+    // recorded.
+  });
   const stop = await ports.bootClock.stop(ports.stopReasonOf('execution timeout'));
-  await state.lifecycle?.withdraw('timeout', { notifyWorker: false }).catch(() => {});
-  await ports.settleUnpublished(stop).catch(() => {});
+  await state.lifecycle?.withdraw('timeout', { notifyWorker: false }).catch(() => {
+    // The withdrawal records each revocation outcome itself; the end goes on.
+  });
+  await ports.settleUnpublished(stop).catch(() => {
+    // The end of the Execution, recorded with its own code, is what the Operator sees of this boot; the loss next to it is
+    // detail, and the Slot is released either way.
+  });
   await releaseAfterStop(ports, stop);
   ports.observe(work.work_id, stop?.cessationConfirmed ? 'timeout-slot-released' : 'timeout-cessation-unconfirmed', ['EXECUTION_TIMEOUT']);
 };
 /** The owner stopped the controller: the review loop settles, then the host channel closes (worker revoked); the grants are still in memory, so their revocation is attempted. */
 async function ownerStopped(state: ExecutionState, ports: PhasePorts, administrative: boolean) {
-  await state.reviewTask?.catch(() => {});
+  await state.reviewTask?.catch(() => {
+    // The review loop records its own failures on the round; here it only has to be settled before the stop.
+  });
   // Final review, must-fix 1: a graceful stop of the controller ends this boot too. Checked first, while the environment is alive.
-  if (administrative) await ports.checkBeforeStop('the controller was stopped').catch(() => {});
-  if (!state.unpublished) await state.lifecycle?.withdraw('owner-stopped', { notifyWorker: false }).catch(() => {});
+  if (administrative)
+    await ports.checkBeforeStop('the controller was stopped').catch(() => {
+      // The controller stops whatever the check answers: what it could not save is what the stop without it loses.
+    });
+  if (!state.unpublished)
+    await state.lifecycle?.withdraw('owner-stopped', { notifyWorker: false }).catch(() => {
+      // The withdrawal records each revocation outcome itself; the controller stops either way.
+    });
 }
 /**
  * Administrative stop of a requested/started activity. Clean only after the host confirmed cessation and the
@@ -1360,11 +1419,16 @@ async function ownerStopped(state: ExecutionState, ports: PhasePorts, administra
 const stopAdministratively: PhaseEnding = async (state, ports) => {
   await ownerStopped(state, ports, true);
   const stop = await ports.bootClock.stop(ports.stopReasonOf('administrative stop'));
-  await state.lifecycle?.withdraw('owner-stopped', { notifyWorker: false }).catch(() => {});
+  await state.lifecycle?.withdraw('owner-stopped', { notifyWorker: false }).catch(() => {
+    // The withdrawal records each revocation outcome itself; the controller stops either way.
+  });
   const forced = stop?.status === 'success' && stop.termination === 'forced';
   const settled = stop?.cessationConfirmed ? await ports.administrativeStop(forced).catch(() => false) : false;
   // An end that could not be recorded here leaves the loss to the reconciliation of the next controller start.
-  await ports.settleUnpublished(stop).catch(() => {});
+  await ports.settleUnpublished(stop).catch(() => {
+    // The end of the Execution, recorded with its own code, is what the Operator sees of this boot; the loss next to it is
+    // detail, and the Slot is released either way.
+  });
   if (forced) await forcedStop(ports);
   else if (!settled) {
     ports.ownerStop.countUncertain();
@@ -1374,7 +1438,10 @@ const stopAdministratively: PhaseEnding = async (state, ports) => {
         'The owner stopped; the cessation of this activity (or its durable end) is not confirmed. ' +
           'The next controller boot reconciles it as an interruption (failure treatment, not a clean stop).',
       )
-      .catch(() => {});
+      .catch(() => {
+        // The stop is already counted as uncertain; when the hold commit fails too, the next controller boot reconciles it as an
+        // interruption.
+      });
   }
   ports.observe(ports.work.work_id, 'owner-stopped', [state.phase]);
 };
@@ -1387,7 +1454,10 @@ async function forcedStop(ports: PhasePorts) {
         'ADMINISTRATIVE_STOP_FORCED',
         'The own boot had to be terminated forcibly (grace period expired): not a clean stop; the next controller boot reconciles it as an interruption.',
       )
-      .catch(() => {});
+      .catch(() => {
+        // The stop is already counted as uncertain; when the hold commit fails too, the next controller boot reconciles it as an
+        // interruption.
+      });
 }
 /**
  * Stopped before the activation phase: no worker request exists. Nothing is retried because nothing started. If nothing was booted or
@@ -1404,7 +1474,10 @@ const stopBeforeActivation: PhaseEnding = async (state, ports) => {
       ports.execution.executionId,
       ['OWNER_STOPPED_BEFORE_ACTIVATION'],
       'OWNER_STOPPED_BEFORE_ACTIVATION',
-    ).catch(() => {});
+    ).catch(() => {
+      // A reservation whose release was not recorded stays held, and the next controller boot reconciles an Execution whose end
+      // was not recorded and frees it.
+    });
   } else {
     ports.ownerStop.countUncertain();
     await ports
@@ -1413,7 +1486,10 @@ const stopBeforeActivation: PhaseEnding = async (state, ports) => {
         'The owner stopped before activation; no worker was launched and the reservation was released without consumption. The own boot cessation is not confirmed, so the Slot is kept (ticket 26).',
         true,
       )
-      .catch(() => {});
+      .catch(() => {
+        // The stop is already counted as uncertain; when the hold commit fails too, the next controller boot reconciles it as an
+        // interruption.
+      });
   }
   ports.observe(ports.work.work_id, 'owner-stopped', [state.phase]);
 };
@@ -1459,7 +1535,10 @@ async function settleHeldBoot(state: ExecutionState, ports: PhasePorts, code: st
 const holdFailure: PhaseEnding = async (state, ports, event) => {
   if (event.kind !== 'failed') return;
   const code = phaseCode(state.phase, event.code);
-  await ports.hold(code, holdNextStep(event.provenNonStart), event.provenNonStart, maskedFailureDetail(event.message)).catch(() => {});
+  await ports.hold(code, holdNextStep(event.provenNonStart), event.provenNonStart, maskedFailureDetail(event.message)).catch(() => {
+    // The hold withdraws the credentials even when its commit fails; the next controller boot reconciles an Execution whose
+    // end was not recorded.
+  });
   if (event.provenNonStart) await settleHeldBoot(state, ports, code);
 };
 /** The observation of an end the preparation named, else `otherwise`. */
@@ -1854,7 +1933,10 @@ function conductorOf(deps: ConductorDependencies) {
     };
     const activity = async (event: string) => {
       const ms = elapsed();
-      if (ms !== null) await recordActivity(session, work.work_id, executionId, event, ms).catch(() => {});
+      if (ms !== null)
+        await recordActivity(session, work.work_id, executionId, event, ms).catch(() => {
+          // The last activity is informative: the timeout clock reads the elapsed time, not this record.
+        });
     };
     const timerStop = new AbortController();
     // Timer independent of logs/activity: on the configured limit it records the timeout durably, then interrupts the activity.
@@ -1865,7 +1947,9 @@ function conductorOf(deps: ConductorDependencies) {
         while (!signal.aborted) {
           const ms = elapsed()!;
           if (timeoutReached(timeoutSeconds, ms)) {
-            await recordTimeout(session, work.work_id, executionId, ms).catch(() => {});
+            await recordTimeout(session, work.work_id, executionId, ms).catch(() => {
+              // The interruption follows anyway, and the end by timeout records the timeout with its code.
+            });
             interrupt.abort();
             return;
           }
@@ -2031,7 +2115,10 @@ function conductorOf(deps: ConductorDependencies) {
           { reason: lost.reason, terminatedAt: null },
           elapsed(),
           'ended-unpublished',
-        ).catch(() => {});
+        ).catch(() => {
+          // The end of the Execution, recorded with its own code, is what the Operator sees of this boot; the loss next to it is
+          // detail, and the Slot is released either way.
+        });
       if (stop?.cessationConfirmed) await bootClock.noteEnd(lost ? 'loss' : 'end');
     };
     /**
@@ -2339,13 +2426,18 @@ function conductorOf(deps: ConductorDependencies) {
     const endAsLoss = async (code: string) => {
       timerStop.abort();
       const reason = gateLossReason(state.gateLoss!);
-      if (state.boot) await recordEnvironmentEnd(session, work.work_id, executionId, state.boot, { reason, terminatedAt: null }).catch(() => {});
+      if (state.boot)
+        await recordEnvironmentEnd(session, work.work_id, executionId, state.boot, { reason, terminatedAt: null }).catch(() => {
+          // The reason is informative; the end recorded next carries the code of the refusal.
+        });
       // v2 ticket 09 (V2-13, V2-14): a planned swap that was open ends as lost, and the lost boot enters the Work's ledger.
       await bootClock.noteEnd('loss', code);
       await carryBuilderNotes({ session, work, execution, workers: ports.workers });
       const ended = await recordEnd(session, work.work_id, executionId, 'failure', code, null, elapsed()).catch(() => ({ kind: 'stale' as const }));
       const stop = await bootClock.stop('loss');
-      await state.lifecycle?.withdraw('ended', { notifyWorker: false }).catch(() => {});
+      await state.lifecycle?.withdraw('ended', { notifyWorker: false }).catch(() => {
+        // The withdrawal records each revocation outcome itself; the boot is already stopped.
+      });
       if (state.boot && ended.kind === 'advanced')
         await recordLossOf(
           access(),
@@ -2355,9 +2447,15 @@ function conductorOf(deps: ConductorDependencies) {
           { reason, terminatedAt: null },
           elapsed(),
           'preservation-gate-refused',
-        ).catch(() => {});
+        ).catch(() => {
+          // The end of the Execution, recorded with its own code, is what the Operator sees of this boot; the loss next to it is
+          // detail, and the Slot is released either way.
+        });
       if (ended.kind === 'advanced')
-        await releaseAfterCessation(session, work.work_id, executionId, stop?.cessationConfirmed ? 'confirmed' : 'unconfirmed').catch(() => {});
+        await releaseAfterCessation(session, work.work_id, executionId, stop?.cessationConfirmed ? 'confirmed' : 'unconfirmed').catch(() => {
+          // A Slot whose release was not recorded stays held, and the next controller boot reconciles an Execution whose end was not
+          // recorded and frees it.
+        });
       observe(work.work_id, stop?.cessationConfirmed && ended.kind === 'advanced' ? 'gate-loss-slot-released' : 'gate-loss-cessation-unconfirmed', [
         state.gateLoss!.refusal.code,
       ]);
@@ -2381,7 +2479,9 @@ function conductorOf(deps: ConductorDependencies) {
             state.interruption = 'environment-ended';
             interrupt.abort();
           },
-          () => {},
+          () => {
+            // A watch that failed only stops watching: the timeout and the tool channel still end the activity of a boot that ended.
+          },
         );
     };
     // The clock of the CURRENT boot, from the sandbox's boot duration. It is not the Execution timeout: that clock
@@ -2852,7 +2952,9 @@ function conductorOf(deps: ConductorDependencies) {
      */
     const caught = async (error: unknown): Promise<PhaseEvent> => {
       if (interrupted() && !ownerStop.signal.aborted) return { kind: 'interrupted', by: state.interruption };
-      await questionUncertain().catch(() => {});
+      await questionUncertain().catch(() => {
+        // The Question stays recorded and publishable; only the mark of its uncertain Execution is missing.
+      });
       if (ownerStop.signal.aborted) return { kind: 'owner-stop', activated: state.activated };
       return {
         kind: 'failed',

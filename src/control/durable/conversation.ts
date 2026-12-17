@@ -406,7 +406,9 @@ export function createConversation(deps: {
   let chain: Promise<void> = Promise.resolve();
   function serial() {
     const next = chain.then(() => (deps.stopped() ? undefined : everyComment()));
-    chain = next.catch(() => {});
+    chain = next.catch(() => {
+      // The chain only orders the passes: each caller of `serial` receives the failure of its own pass.
+    });
     return next;
   }
 
@@ -415,7 +417,9 @@ export function createConversation(deps: {
     pass: serial,
     /** A pass right after a comment was recorded (a Question), not awaited by whoever recorded it. */
     kick() {
-      void serial().catch(() => {});
+      void serial().catch(() => {
+        // A pass started here is one more than the polling cycle runs: what it did not send, the next pass sends.
+      });
     },
     /** Settles once the passes already asked for are done. */
     idle: () => chain,

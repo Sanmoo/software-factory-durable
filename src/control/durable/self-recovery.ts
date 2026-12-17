@@ -90,7 +90,9 @@ const settle: Record<InternalLoss, Settle> = {
     execution.reviewRetryLimit = { decision: 'new-review-round', request_id, operator: factory, at };
   },
   // The lost end left nothing undecided: the recovery its settlement asked for, if any, resumes the Work.
-  'overrun-not-excluded': () => {},
+  'overrun-not-excluded': () => {
+    // Nothing to change on the Execution.
+  },
   'start-uncertain': (_tx, work, execution, { at }) => spendUncertainStarts(work, execution, at),
   'question-lost': (tx, work, execution, { impediment, at }) => withdrawExecutionQuestions(tx, work, execution, impediment, at),
 };
