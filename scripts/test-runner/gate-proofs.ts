@@ -83,6 +83,15 @@ export const proofs: Proof[] = [
     apply: copy => copy.edit('src/control/rules/budget.ts', append('function proofLint() {\n  const unused = 1;\n}\nexport const proofLintUsed = proofLint;')),
   },
   {
+    id: 'lint-empty-catch',
+    gate: 'Lint',
+    tier: 'fast',
+    location: 'src/control/rules/budget.ts',
+    declared: { step: 'eslint', files: ['src/control/rules/budget.ts'] },
+    violation: 'swallow a rejection with `.catch(() => {})` and no comment in src/control/rules/budget.ts',
+    apply: copy => copy.edit('src/control/rules/budget.ts', append('export const proofEmptyCatch = (pending: Promise<unknown>) => pending.catch(() => {});')),
+  },
+  {
     id: 'lint-suppression',
     gate: 'Lint',
     tier: 'fast',
