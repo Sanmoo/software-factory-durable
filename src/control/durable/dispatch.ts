@@ -639,7 +639,7 @@ export function createDispatcher(deps: {
       };
       // Ticket 21: a reconciliation Execution that asked keeps its reconciliation request (the same authorization, the same preservation check).
       if (previous.request.reconciliation) reconciliation = structuredClone(previous.request.reconciliation);
-      // Ticket 22: a repair Execution that asked keeps its repair request (same correction, same reasons, same charge), on the base tip
+      // A repair Execution that asked keeps its repair request (same correction, same reasons, same charge), on the base tip
       // read again for a conflict or strict update.
       const resumed = await resumedRepair(work, previous.request.repair);
       if (resumed === null) return true;
