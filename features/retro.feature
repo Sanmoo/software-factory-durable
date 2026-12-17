@@ -183,3 +183,26 @@ Funcionalidade: Retro
     Então a CLI mostra a Retro concluída com o Relatório da Retro
     E o Relatório da Retro não traz o Candidato do repositório
     E o GitHub não tem issue do Candidato de Retro
+
+  Cenário: A sobra do teto é publicada na Retro seguinte
+    Dado a Retro está ligada
+    E um Ticket "A" no GitHub
+    E um Ticket "B" no GitHub
+    Quando o desenvolvedor marca o Ticket "A" como pronto para agente
+    E a CLI mostra um Trabalho em execução para o Ticket "A"
+    Quando o desenvolvedor tira a label do Ticket "A"
+    Então a CLI mostra o Trabalho do Ticket "A" como Cancelado
+    E a CLI mostra a Retro em investigação
+    Quando o Retrospector registra 5 Candidatos do repositório
+    Então o GitHub tem 3 issues do Candidato de Retro
+    E a CLI mostra a Retro concluída com 3 Candidatos publicados e 2 não publicados por teto
+    Quando o desenvolvedor marca o Ticket "B" como pronto para agente
+    E a CLI mostra um Trabalho em execução para o Ticket "B"
+    Quando o desenvolvedor tira a label do Ticket "B"
+    Então a CLI mostra o Trabalho do Ticket "B" como Cancelado
+    Quando o operador pede a Retro do repositório
+    Então a CLI mostra a Retro em investigação
+    Quando o Retrospector registra as sobras da Retro anterior
+    Então a CLI mostra a Retro concluída com 2 Candidatos publicados
+    E o GitHub tem 5 issues do Candidato de Retro
+    Quando o operador cancela os Pedidos de Triagem das issues

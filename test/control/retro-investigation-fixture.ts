@@ -24,7 +24,7 @@ import {
 import { readRetroDocument, type RetroDocument } from '../../src/control/durable/retro.js';
 import { createInProcessInvestigationEnvironment } from '../sandbox/investigation-in-process.js';
 import { until } from '../runner/budget.js';
-import { githubDoubles, manualClock, remoteIssue, scope, type Remote } from './doubles.js';
+import { githubDoubles, manualClock, remoteIssue, scope, type Remote, type RemoteIssue } from './doubles.js';
 import { seedRetroWorks, type SeededWork } from './retro-fixture.js';
 import { hang, investigationClock, unavailable, type ModelTurn } from './triage-investigation-fixture.js';
 
@@ -115,6 +115,8 @@ export async function retroWorld(
   t: { after(fn: () => Promise<void> | void): void },
   options: {
     works: readonly SeededWork[];
+    /** Issues the GitHub double serves besides the Works' Tickets (the Retro issues of earlier Retros). */
+    issues?: readonly RemoteIssue[];
     script: ModelTurn[];
     settings?: Partial<RetroSettings>;
     profile?: (root: string) => RetrospectorConfiguration['profile'];
@@ -127,6 +129,12 @@ export async function retroWorld(
     repositoryOutputs?: RetroOptions['repositoryOutputs'] | null;
     /** The store of the Retro reports over the installation data (default: its files); a test gives one whose write fails. */
     retroReports?: (data: string) => RetroReports;
+    /** The Retro issue sources of the memory; null: none (the memory has no issues). */
+    issueSources?: RetroOptions['issueSources'] | null;
+    /** Consumed one per listRetroIssues: the read answers unavailable with this code; absent = the issues carrying the Retro label. */
+    retroIssueListings?: Remote['retroIssueListings'];
+    /** Writes more of the storage under `root` before the Control starts (a Triage request with a Verdict text, for the memory). */
+    seed?: (root: string) => Promise<void>;
   },
 ) {
   const dir = await mkdtemp(join(tmpdir(), 'factory-retro-inv-'));
@@ -137,6 +145,7 @@ export async function retroWorld(
   const environmentRoot = investigationEnvironmentRoot(retroOccupantKind, dir);
   await mkdir(environmentRoot, { recursive: true, mode: 0o700 });
   const ids = await seedRetroWorks(root, options.works);
+  await options.seed?.(root);
   // The upstream the Retro's clone is fetched from: two commits on `main`, so "with history" is observable.
   const upstream = join(dir, 'upstream');
   await mkdir(upstream);
@@ -214,7 +223,11 @@ export async function retroWorld(
     usage: attempt => details.usage(attempt),
     ...options.ports,
   };
-  const remote: Remote = { issues: options.works.map(work => remoteIssue(work.number)), pulls: {} };
+  const remote: Remote = {
+    issues: [...options.works.map(work => remoteIssue(work.number)), ...(options.issues ?? [])],
+    pulls: {},
+    ...(options.retroIssueListings ? { retroIssueListings: options.retroIssueListings } : {}),
+  };
   const github = githubDoubles(remote);
   const storagePath = join(root, 'data', 'control.sqlite');
   const retroReports = options.retroReports?.(join(root, 'data'));
@@ -246,6 +259,8 @@ export async function retroWorld(
           options.repositoryOutputs === null
             ? []
             : (options.repositoryOutputs ?? repositories.map(repository => ({ repository, retroLabel: 'factory:retro', triageRequestLabel: 'needs-triage' }))),
+        issueSources:
+          options.issueSources === null ? [] : (options.issueSources ?? repositories.map(repository => ({ repository, retroLabel: 'factory:retro' }))),
       },
       retroInvestigation: ports,
     });

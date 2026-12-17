@@ -82,7 +82,7 @@
     {
       "name": "retro",
       "path": "prompts/retro.md",
-      "description": "Factory Retrospector activation: the `retro` skill and what the Factory hands this Retro — the Works, their index, the clone of the repository and the outputs that are on.",
+      "description": "Factory Retrospector activation: the `retro` skill and what the Factory hands this Retro — the Works, their index, the sessions of their Executions, the memory of earlier Retros, the clone of the repository and the outputs that are on.",
       "role": "retro"
     }
   ],

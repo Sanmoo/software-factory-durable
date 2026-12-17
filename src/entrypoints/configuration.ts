@@ -13,7 +13,7 @@ import {
   type SandboxAdapter,
 } from '../sandbox/index.js';
 import type { Diagnostic } from '../contracts/index.js';
-import type { RetroRepositoryOutput } from '../control/index.js';
+import type { RetroIssueSource, RetroRepositoryOutput } from '../control/index.js';
 import { parseInstallationConfiguration, retroRetentionErrors, type FactoryDefinition, type TicketSourceConfiguration } from './configuration-schema.js';
 import { tolerantDocument } from './configuration-document.js';
 import {
@@ -98,6 +98,22 @@ export function retroRepositoryOutputs(effective: {
     });
   }
   return [...outputs.values()];
+}
+
+/**
+ * The GitHub Ticket source of each repository, with the label of its Retro issues: the memory of earlier Retros the Retrospector reads,
+ * whatever the repository output is on or off. A repository with no GitHub source has no Retro issue in its memory (the Jira source is
+ * not read by the memory yet).
+ */
+export function retroIssueSources(effective: { ticketSources: readonly TicketSourceConfiguration[] }): RetroIssueSource[] {
+  const sources = new Map<string, RetroIssueSource>();
+  for (const source of effective.ticketSources) {
+    if (source.tracker !== 'github') continue;
+    const key = source.repository.toLowerCase();
+    if (sources.has(key)) continue;
+    sources.set(key, { repository: source.repository, retroLabel: source.retro?.label ?? 'factory:retro' });
+  }
+  return [...sources.values()];
 }
 
 /**

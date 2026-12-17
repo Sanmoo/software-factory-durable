@@ -823,6 +823,8 @@ export async function openControl(input: {
     session: state,
     options: options.retro,
     ports: options.retroInvestigation,
+    access: options.access,
+    reports: retroReports,
     paused: async () => installationPaused(await readInstallation(state)),
     stopped: () => stopped,
     now: retroNow,

@@ -3,7 +3,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { definitionComposer, readConfiguration, retroRepositoryOutputs } from '../../src/entrypoints/configuration.js';
+import { definitionComposer, readConfiguration, retroIssueSources, retroRepositoryOutputs } from '../../src/entrypoints/configuration.js';
 import { configurationDocument, parseFactoryDefinition, parseInstallationConfiguration } from '../../src/entrypoints/configuration-schema.js';
 import { writeMigratedConfiguration } from './configuration.fixture.js';
 
@@ -297,6 +297,28 @@ test('the repository output needs a GitHub source with Triage on: the first such
     [],
     'a Host without the Triage prerequisites leaves every output unavailable',
   );
+});
+
+test('the memory reads the GitHub Ticket source of each repository with its Retro label, whatever the output is on', () => {
+  const definition = definitionOf({
+    retroModel: true,
+    retro: '{}',
+    sources:
+      '  - {tracker: github, repository: owner/project, discover: true, retro: {label: "factory:propostas"}}\n' +
+      '  - {tracker: github, repository: owner/other, discover: true}\n' +
+      '  - tracker: jira\n    discover: false\n    siteId: site-A\n    url: https://equipe.atlassian.net\n    email: fabrica@example.org\n' +
+      '    tokenFile: credentials/jira-token\n    projectId: "10010"\n    label: factory-ready\n    routes: [{componentId: "10021", repository: owner/jira}]\n',
+    repositories:
+      '  - {repository: owner/project, base: main, installationId: 456, workflows: false}\n' +
+      '  - {repository: owner/other, base: main, installationId: 456, workflows: false}\n' +
+      '  - {repository: owner/jira, base: main, installationId: 456, workflows: false}\n',
+  });
+  assert.equal(definition.valid, true, JSON.stringify(definition));
+  if (!definition.valid) return;
+  assert.deepEqual(retroIssueSources({ ticketSources: definition.effective.ticketSources }), [
+    { repository: 'owner/project', retroLabel: 'factory:propostas' },
+    { repository: 'owner/other', retroLabel: 'factory:retro' },
+  ]);
 });
 
 test('without the block nothing changes and no period is checked against the retention', async () => {

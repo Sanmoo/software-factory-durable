@@ -50,6 +50,7 @@ import type {
   QuestionComment,
   QuestionSearch,
   ReportTarget,
+  RetroIssueMemoryFact,
   RetroIssueRef,
   RetroIssueResult,
   TicketCommentFact,
@@ -622,6 +623,48 @@ export function createIssueTracker(options: {
         completeness: 'complete',
         issues: read.value,
         limitations: ['Listing is not an atomic remote snapshot; only issues carrying the Retro label and the marker as their first line count.'],
+      };
+    },
+    async listRetroIssues(scope, retroLabel) {
+      const configured = executableScope(scope);
+      const observedAt = new Date().toISOString();
+      if (!configured)
+        return {
+          kind: 'unavailable',
+          source: 'github-rest',
+          observedAt,
+          repository: scope.repository,
+          completeness: 'incomplete',
+          code: 'REPOSITORY_NOT_CONFIGURED',
+          nextStep: 'Only configured repositories have the memory of Retro issues.',
+        };
+      const read = await options.github.read(configured, 'tracker-read', async session => {
+        // The newest issues first, one page of GitHub's maximum size: the memory keeps the 50 most recent of them.
+        const query = new URLSearchParams({ state: 'all', labels: retroLabel, sort: 'created', direction: 'desc', per_page: '100' });
+        const parsed = z.array(issueSchema).safeParse(await session.get(`/repos/${configured.repository}/issues?${query.toString()}`));
+        if (!parsed.success) throw new InvalidGitHubObservation();
+        const found: RetroIssueMemoryFact[] = [];
+        for (const item of parsed.data) {
+          if (item.pull_request !== undefined) continue;
+          found.push({
+            ticket: reference(configured, session.repositoryId, item),
+            title: item.title ?? null,
+            state: item.state,
+            stateReason: item.state_reason ?? null,
+          });
+        }
+        return found;
+      });
+      if (!read.ok) return unavailable(configured.repository, read);
+      return {
+        kind: 'observed',
+        source: 'github-rest',
+        observedAt: read.observedAt,
+        completeness: 'complete',
+        issues: read.value,
+        limitations: [
+          'One bounded page of the most recent issues carrying the Retro label is not an atomic remote snapshot; a later change is seen by the next Retro.',
+        ],
       };
     },
     async createRetroIssue(scope, issue) {

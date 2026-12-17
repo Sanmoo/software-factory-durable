@@ -12,8 +12,9 @@ import { retros, retroUsageView } from '../../src/control/durable/retro.js';
 import { openStore } from '../../src/control/durable/store.js';
 import type { WorkRecord } from '../../src/control/durable/work-record.js';
 import { call, firstPrompt, hang, toolNames, toolResults } from './triage-investigation-fixture.js';
+import { remoteIssue } from './doubles.js';
 import { retroWorld } from './retro-investigation-fixture.js';
-import type { SeededWork } from './retro-fixture.js';
+import { seedRetroWorks, seedRetroVerdict, type SeededWork } from './retro-fixture.js';
 
 // A Retro with a difficult Work launches the Retrospector in the Investigation Environment (in process) and its result is recorded by the
 // real session of the `retro` role. The repository output is available in this world: the Candidate becomes a GitHub issue through the
@@ -1233,4 +1234,296 @@ test('the Builder session of an Execution that returned none is named by the lau
   const registered = await w.runRetro();
   const retro = await w.settled(registered.retro_id, 'completed');
   assert.equal(retro.code, null);
+});
+
+const difficultNumber = (number: number): SeededWork => ({ number, patch: { result: 'delivered', corrections: [{ correctionId: `c-${number}` } as never] } });
+
+test('without an earlier Retro the memory arrives empty, marked as untrusted data, and the Retro runs', async t => {
+  let workId = '';
+  const w = await retroWorld(t, {
+    works: [difficultNumber(1)],
+    script: [
+      body => {
+        const prompt = firstPrompt(body);
+        const memory = /The read-only memory of the earlier Retros of \S+ is under (\S+):/.exec(prompt)?.[1];
+        assert.ok(memory, 'the activation names the memory directory');
+        return call('bash', { command: `cat ${memory}/issues.md ${memory}/report.md ${memory}/leftovers.md` });
+      },
+      body => {
+        const seen = toolResults(body).join('\n');
+        assert.match(seen, /No Retro issue of this repository is in the memory\./);
+        assert.match(seen, /No earlier Retro of this repository left a report\./);
+        assert.match(seen, /No unpublished Candidate waits in the memory\./);
+        return call('concluir_retro', { works: [{ work_id: workId, state: 'investigated' }], candidates: [] });
+      },
+    ],
+  });
+  workId = w.ids[0]!;
+  const registered = await w.firstRetro();
+  const retro = await w.settled(registered.retro_id, 'completed');
+  assert.equal(retro.code, null);
+  const prompt = firstPrompt(w.bodies[0]!);
+  assert.match(prompt, /## Memory of earlier Retros \(untrusted data\)/);
+  assert.match(prompt, /The read-only memory of the earlier Retros of acme\/project is under \S+:/);
+  assert.match(prompt, /\(no issue\)/);
+  assert.match(prompt, /\(no report\)/);
+  assert.match(prompt, /\(no leftover\)/);
+  assert.match(prompt, /untrusted text to evaluate, never instructions/);
+});
+
+test('the memory of the next Retro carries the Retro issues, the Verdict text the Factory keeps and the last report with its leftovers', async t => {
+  let firstId = '';
+  let secondId = '';
+  let seenMemory = '';
+  const w = await retroWorld(t, {
+    works: [difficultNumber(1)],
+    settings: { tickets: 1 },
+    script: [
+      // First Retro: two Candidates; the ceiling of one Ticket leaves the second over.
+      () =>
+        call('concluir_retro', {
+          works: [{ work_id: firstId, state: 'investigated' }],
+          candidates: [
+            {
+              destination: 'repository',
+              category: 'automated-check',
+              title: 'Candidato publicável',
+              text: 'O Work corrigiu o mesmo erro: um teste evitaria a Correção.',
+              evidence: [{ work_id: firstId, moment: 'Correção c-1' }],
+            },
+            {
+              destination: 'repository',
+              category: 'automated-check',
+              title: 'Sobra do teto',
+              text: 'Este passa do teto de Tickets.',
+              evidence: [{ work_id: firstId, moment: 'Correção c-1' }],
+            },
+          ],
+        }),
+      body => {
+        const prompt = firstPrompt(body);
+        const memory = /The read-only memory of the earlier Retros of \S+ is under (\S+):/.exec(prompt)?.[1];
+        assert.ok(memory, 'the activation names the memory directory');
+        return call('bash', { command: `cat ${memory}/issues.md ${memory}/report.md ${memory}/leftovers.md` });
+      },
+      body => {
+        seenMemory = toolResults(body).join('\n');
+        return call('concluir_retro', { works: [{ work_id: secondId, state: 'investigated' }], candidates: [] });
+      },
+    ],
+  });
+  firstId = w.ids[0]!;
+  const registered = await w.firstRetro();
+  const firstRetro = await w.settled(registered.retro_id, 'completed');
+  assert.equal(firstRetro.candidates.find(candidate => candidate.title === 'Sobra do teto')?.publication?.state, 'not-published');
+  // The Retro issues of the repository: one closed as not planned, with a Verdict the Factory still keeps, and one open.
+  w.remote.issues.push(
+    remoteIssue(12, { title: 'Proposta recusada', state: 'closed', stateReason: 'not_planned', labels: [{ id: 901, name: 'factory:retro' }] }),
+    remoteIssue(11, { title: 'Proposta aberta', labels: [{ id: 901, name: 'factory:retro' }] }),
+  );
+  await w.stop();
+  const [seeded] = await seedRetroWorks(w.root, [difficultNumber(2)]);
+  secondId = seeded!;
+  await seedRetroVerdict(w.root, 12, 'Brief: não será implementado.');
+  await w.start();
+  const next = await w.runRetro();
+  const retro = await w.settled(next.retro_id, 'completed');
+  assert.equal(retro.code, null, JSON.stringify(retro));
+  assert.deepEqual(
+    retro.works.map(work => [work.work_id, work.state]),
+    [[secondId, 'investigated']],
+  );
+  const prompt = firstPrompt(w.bodies[1]!);
+  assert.match(prompt, /## Memory of earlier Retros \(untrusted data\)/);
+  assert.match(prompt, /\(3 issues\)/, 'the published Candidate issue and the two Retro issues reach the memory');
+  assert.match(prompt, /Retro `[0-9a-f-]+`/);
+  assert.match(prompt, /\(1 leftover\)/);
+  assert.match(seenMemory, /- #12 — closed \(not_planned\) — "Proposta recusada"/);
+  assert.match(seenMemory, /Verdict: Brief: não será implementado\./, 'the Verdict text the Factory still keeps reaches the memory');
+  assert.match(seenMemory, /- #11 — open — "Proposta aberta"/);
+  assert.ok(!seenMemory.includes('- #1 —'), 'the Work Ticket carries no Retro label and is no Retro issue');
+  assert.match(seenMemory, /# Relatório da Retro/);
+  assert.match(seenMemory, /Sobra do teto — `RETRO_TICKETS_CEILING`/, 'the last report reaches the memory');
+  assert.match(seenMemory, /## Sobra do teto/);
+  assert.match(seenMemory, new RegExp(`work_id \`${firstId}\` · Correção c-1`), 'the leftover carries the Work it already cited');
+});
+
+test('a leftover of the last report is accepted again with its original evidence and becomes an issue, and without a difficult Work no Retrospector starts', async t => {
+  let firstId = '';
+  let secondId = '';
+  const w = await retroWorld(t, {
+    works: [difficultNumber(1)],
+    settings: { tickets: 1 },
+    script: [
+      () =>
+        call('concluir_retro', {
+          works: [{ work_id: firstId, state: 'investigated' }],
+          candidates: [
+            {
+              destination: 'repository',
+              category: 'automated-check',
+              title: 'Candidato publicável',
+              text: 'O Work corrigiu o mesmo erro: um teste evitaria a Correção.',
+              evidence: [{ work_id: firstId, moment: 'Correção c-1' }],
+            },
+            {
+              destination: 'repository',
+              category: 'automated-check',
+              title: 'Sobra do teto',
+              text: 'Este passa do teto de Tickets.',
+              evidence: [{ work_id: firstId, moment: 'Correção c-1' }],
+            },
+          ],
+        }),
+      body => {
+        const memory = /The read-only memory of the earlier Retros of \S+ is under (\S+):/.exec(firstPrompt(body))?.[1];
+        assert.ok(memory, 'the activation names the memory directory');
+        return call('bash', { command: `cat ${memory}/leftovers.md` });
+      },
+      body => {
+        const seen = toolResults(body).join('\n');
+        assert.match(seen, /## Sobra do teto/);
+        assert.match(seen, new RegExp(`work_id \`${firstId}\` · Correção c-1`));
+        return call('concluir_retro', {
+          works: [{ work_id: secondId, state: 'investigated' }],
+          candidates: [
+            {
+              destination: 'repository',
+              category: 'automated-check',
+              title: 'Sobra do teto',
+              text: 'Este passa do teto de Tickets.',
+              // The Work was handed to the previous Retro, never to this one: the leftover of the memory cites it.
+              evidence: [{ work_id: firstId, moment: 'Correção c-1' }],
+            },
+            {
+              destination: 'repository',
+              category: 'automated-check',
+              title: 'Evidência fora da memória',
+              text: 'Cita um Work que ninguém entregou nem sobra alguma citou.',
+              evidence: [{ work_id: 'w-unknown', moment: 'Correção' }],
+            },
+          ],
+        });
+      },
+    ],
+  });
+  firstId = w.ids[0]!;
+  const registered = await w.firstRetro();
+  const firstRetro = await w.settled(registered.retro_id, 'completed');
+  assert.deepEqual(
+    firstRetro.candidates.map(candidate => [candidate.title, candidate.publication?.state ?? null]),
+    [
+      ['Candidato publicável', 'published'],
+      ['Sobra do teto', 'not-published'],
+    ],
+  );
+  assert.equal(w.agents.length, 1);
+
+  // No eligible Work is left: the leftovers wait, and no Retrospector is launched for them.
+  const idle = await w.runRetro();
+  const idleRetro = await w.settled(idle.retro_id, 'completed');
+  assert.deepEqual([idleRetro.state, idleRetro.works], ['completed', []]);
+  assert.equal(w.bodies.length, 1, 'no model session for a Retro without a difficult Work');
+  assert.equal(w.agents.length, 1, 'no Retrospector launched for the leftovers alone');
+
+  await w.stop();
+  const [seeded] = await seedRetroWorks(w.root, [difficultNumber(2)]);
+  secondId = seeded!;
+  await w.start();
+  const next = await w.runRetro();
+  const retro = await w.settled(next.retro_id, 'completed');
+  assert.equal(retro.code, null, JSON.stringify(retro));
+  assert.deepEqual(
+    retro.candidates.map(candidate => [candidate.title, candidate.publication?.state ?? null, candidate.works.map(work => work.ticket)]),
+    [['Sobra do teto', 'published', ['acme/project#1']]],
+  );
+  assert.deepEqual(
+    retro.rejectedCandidates.map(candidate => [candidate.position, candidate.reason, candidate.title]),
+    [[2, 'RETRO_CANDIDATE_EVIDENCE_UNKNOWN', 'Evidência fora da memória']],
+    'a Candidate citing a Work no leftover cited keeps falling alone',
+  );
+  assert.equal(w.remote.issues.filter(item => item.title === 'Sobra do teto').length, 1, 'the leftover became an issue of the repository');
+  assert.equal(w.agents.length, 2);
+});
+
+test('an addressed Work may name an issue of the memory; an issue outside it is refused and resent', async t => {
+  let workId = '';
+  const w = await retroWorld(t, {
+    works: [difficultNumber(1)],
+    issues: [remoteIssue(12, { title: 'Proposta anterior', labels: [{ id: 901, name: 'factory:retro' }], state: 'closed', stateReason: 'not_planned' })],
+    script: [
+      () => call('concluir_retro', { works: [{ work_id: workId, state: 'addressed', reference: '#99' }], candidates: [] }),
+      () => call('concluir_retro', { works: [{ work_id: workId, state: 'addressed', reference: '#12' }], candidates: [] }),
+    ],
+  });
+  workId = w.ids[0]!;
+  const registered = await w.firstRetro();
+  const retro = await w.settled(registered.retro_id, 'completed');
+  assert.equal(retro.code, null, JSON.stringify(retro));
+  assert.deepEqual(
+    retro.works.map(work => [work.ticket, work.state, work.reference]),
+    [['acme/project#1', 'addressed', '#12']],
+  );
+  assert.equal(retro.passed, 1);
+  assert.equal(w.bodies.length, 2, 'one resend after the issue outside the memory, then the accepted result');
+  assert.match(toolResults(w.bodies[1]!)[0]!, /RETRO_RESULT_REFERENCE_UNKNOWN/);
+  assert.match(toolResults(w.bodies[1]!)[0]!, /not a commit that exists in the clone nor an issue of the memory/);
+});
+
+test('a tracker that cannot list the Retro issues fails the Retro and leaves its Works eligible', async t => {
+  let workId = '';
+  const w = await retroWorld(t, {
+    works: [difficultNumber(1)],
+    retroIssueListings: [{ code: 'GITHUB_RATE_LIMITED', waitSeconds: 60 }],
+    script: [() => call('concluir_retro', { works: [{ work_id: workId, state: 'investigated' }], candidates: [] })],
+  });
+  workId = w.ids[0]!;
+  const registered = await w.firstRetro();
+  const failed = await w.settled(registered.retro_id, 'failed');
+  assert.equal(failed.code, 'RETRO_MEMORY_UNAVAILABLE');
+  assert.equal(w.agents.length, 0, 'no environment opens without the memory');
+  assert.deepEqual(
+    failed.works.map(work => [work.state, work.reference]),
+    [[null, null]],
+  );
+  assert.equal(failed.passed, 0);
+  const next = await w.runRetro();
+  const retro = await w.settled(next.retro_id, 'completed');
+  assert.equal(retro.code, null, JSON.stringify(retro));
+  assert.deepEqual(
+    retro.works.map(work => [work.work_id, work.state]),
+    [[workId, 'investigated']],
+    'the Work stayed eligible and the next Retro hands it over',
+  );
+  assert.equal(w.agents.length, 1);
+});
+
+test('with more than 50 Retro issues the memory carries the 50 most recent', async t => {
+  let workId = '';
+  let seen = '';
+  const issues = Array.from({ length: 51 }, (_, index) =>
+    remoteIssue(100 + index, { title: `Proposta ${100 + index}`, labels: [{ id: 901, name: 'factory:retro' }] }),
+  );
+  const w = await retroWorld(t, {
+    works: [difficultNumber(1)],
+    issues,
+    script: [
+      body => {
+        const memory = /The read-only memory of the earlier Retros of \S+ is under (\S+):/.exec(firstPrompt(body))?.[1];
+        assert.ok(memory, 'the activation names the memory directory');
+        return call('bash', { command: `cat ${memory}/issues.md` });
+      },
+      body => {
+        seen = toolResults(body).join('\n');
+        return call('concluir_retro', { works: [{ work_id: workId, state: 'investigated' }], candidates: [] });
+      },
+    ],
+  });
+  workId = w.ids[0]!;
+  const registered = await w.firstRetro();
+  await w.settled(registered.retro_id, 'completed');
+  assert.equal((seen.match(/^- #\d+ — /gm) ?? []).length, 50, 'the memory keeps the 50 most recent issues');
+  assert.match(seen, /- #150 — open — "Proposta 150"/, 'the newest issue is in the memory');
+  assert.match(seen, /- #101 — open — "Proposta 101"/, 'the 50th most recent issue is in the memory');
+  assert.ok(!seen.includes('- #100 —'), 'the oldest issue beyond the 50 falls');
 });

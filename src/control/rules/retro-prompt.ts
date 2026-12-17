@@ -1,6 +1,8 @@
-// What the Control injects into the first prompt of a Retrospector, as text. Pure: the caller passes what it prepared. Exactly five fields:
-// the Works with the file of their index, the clone the environment mounts, the destinations that are on, the room of investigated Works and
-// the time left.
+// What the Control injects into the first prompt of a Retrospector, as text. Pure: the caller passes what it prepared. Exactly six fields:
+// the Works with the file of their index, the memory of earlier Retros, the clone the environment mounts, the destinations that are on,
+// the room of investigated Works and the time left.
+
+import { retroMemoryListing, type RetroMemoryFacts } from './retro-memory.js';
 
 export type RetroPromptWork = { ticket: string; signals: readonly string[]; file: string };
 
@@ -9,18 +11,21 @@ export type RetroPromptClone = { path: string; repository: string; base: string;
 
 export type RetrospectorActivationText = {
   index: string;
+  memory: string;
   repository: string;
   outputs: string;
   investigatedWorks: string;
   remainingInvestigationTime: string;
 };
 
-/** The five values the pack's `retro` template receives, from what the attempt prepared. */
+/** The six values the pack's `retro` template receives, from what the attempt prepared. */
 export function retrospectorActivation(input: {
   works: readonly RetroPromptWork[];
   clone: RetroPromptClone;
   /** The index directory as the commands of the attempt see it: the path the environment gave the mount of the Works. */
   indexDirectory: string;
+  /** The memory directory as the commands of the attempt see it and the memory of the earlier Retros of the repository. */
+  memory: { directory: string; facts: RetroMemoryFacts };
   outputs: { repository: boolean; factory: boolean };
   /** `retro.investigatedWorks`: the ceiling of Works whose sessions the agent may read. */
   investigatedWorks: number;
@@ -29,6 +34,7 @@ export function retrospectorActivation(input: {
   const on = [input.outputs.repository ? '`repository`' : null, input.outputs.factory ? '`factory`' : null].filter((item): item is string => item !== null);
   return {
     index: retroIndexListing(input.works, input.indexDirectory),
+    memory: retroMemoryListing(input.memory.facts, input.memory.directory),
     repository:
       `${input.clone.repository} is cloned at ${input.clone.path} (read-only, with its history), on the branch \`${input.clone.base}\`, ` +
       `at commit ${input.clone.commit}.`,

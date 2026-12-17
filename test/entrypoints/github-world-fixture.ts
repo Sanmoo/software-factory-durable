@@ -558,8 +558,12 @@ exit "\${response%%"
   }
   } else if (rest === '/issues') {
   const state = url.searchParams.get('state'); const label = url.searchParams.get('labels');
-  body = page(issuesOf(repo).filter(i => (!state || state === 'all' || i.state === state) &&
-    (!label || i.labels.some(l => l.name.toLowerCase() === label.toLowerCase()))).map(shape));
+  const sort = url.searchParams.get('sort'); const direction = url.searchParams.get('direction');
+  let listed = issuesOf(repo).filter(i => (!state || state === 'all' || i.state === state) &&
+    (!label || i.labels.some(l => l.name.toLowerCase() === label.toLowerCase())));
+  // As on GitHub, sort=created orders by creation: the world's issues are created in number order, so the number orders them.
+  if (sort === 'created') listed = [...listed].sort((a, b) => (direction === 'asc' ? a.number - b.number : b.number - a.number));
+  body = page(listed.map(shape));
   } else if (/^\\/issues\\/\\d+\\/timeline$/.test(rest)) {
   // A pull request's timeline is an issue timeline too (its base change and force-push events).
   const found = issuesOf(repo).find(i => i.number === Number(rest.split('/')[2])) ?? world.pulls.find(p => p.number === Number(rest.split('/')[2]));

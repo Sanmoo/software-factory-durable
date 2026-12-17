@@ -4568,12 +4568,19 @@ export type RetroRepositoryOutput = {
   /** `triage.needsTriage` of the source: the Triage request label the issue carries. */
   triageRequestLabel: string;
 };
-/** What Control needs to register a Retro: the block, the executable repositories it serves and its available repository outputs. */
+/**
+ * The GitHub Ticket source of one repository, as the memory of a Retro reads its issues: the repository and the label of the Retro issues.
+ * A repository with no GitHub source has no Retro issue in its memory.
+ */
+export type RetroIssueSource = { repository: string; retroLabel: string };
+/** What Control needs to register a Retro: the block, the executable repositories it serves, its available repository outputs and the memory sources. */
 export type RetroOptions = {
   settings: RetroSettings;
   repositories: readonly string[];
   /** The repositories whose repository output is available; a repository without one behaves as if `retro.repository` were off. */
   repositoryOutputs?: readonly RetroRepositoryOutput[];
+  /** The GitHub Ticket source of each repository with a Retro label: where the memory reads the issues of earlier Retros. */
+  issueSources?: readonly RetroIssueSource[];
 };
 export type TriageClock = { now(): number; sleep(ms: number, signal: AbortSignal): Promise<void> };
 export type TriageRequestsView = {

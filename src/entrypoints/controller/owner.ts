@@ -6,6 +6,7 @@ import { controllerPaths, createServiceHeartbeat, onParentLost, startFailureCaus
 import {
   definitionComposer,
   readConfiguration,
+  retroIssueSources,
   retroRepositoryOutputs,
   type FactoryDefinitionEffective,
   type TicketSourceConfiguration,
@@ -39,6 +40,7 @@ const retroOptions = (effective: {
         settings: effective.retro,
         repositories: effective.repositories.map(item => item.repository),
         repositoryOutputs: retroRepositoryOutputs(effective),
+        issueSources: retroIssueSources(effective),
       }
     : undefined;
 

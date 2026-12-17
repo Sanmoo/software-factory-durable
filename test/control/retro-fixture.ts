@@ -1,10 +1,12 @@
 // TEST ONLY: an installation whose storage holds the ended Works a Retro chooses from, recorded as the flows leave them.
+import { createHash } from 'node:crypto';
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context';
 import { admitTicket, initialize } from '../../src/control/durable/admission.js';
 import { openStore } from './flow-storage.js';
 import { works, type WorkRecord } from '../../src/control/durable/work-record.js';
+import { requestTriage, triageRequests, triageVerdicts } from '../../src/control/durable/triage-requests.js';
 import { ticket } from './doubles.js';
 
 /** One seeded Work of a repository (default `acme/project`): its Ticket number and the record of the flow it stands for. */
@@ -34,6 +36,40 @@ export async function seedRetroWorks(root: string, seeded: readonly SeededWork[]
       ids.push(admitted.work_id);
     }
     return ids;
+  } finally {
+    await opened.close();
+  }
+}
+
+/**
+ * Records one Triage request of `number` with a Verdict text, as the Triage investigation leaves it, in the storage under `root`: the
+ * memory of a Retro reads the text of the Parecer from it. The text is removed when the request's details are cleaned.
+ */
+export async function seedRetroVerdict(root: string, number: number, text: string, repository = 'acme/project'): Promise<void> {
+  const opened = await openStore(join(root, 'data', 'control.sqlite'));
+  try {
+    await initialize(opened.session);
+    const requested = await requestTriage(opened.session, {
+      ticket: ticket(number, { repository, url: `https://github.com/${repository}/issues/${number}` }),
+      source: { tracker: 'github', repository },
+      after: null,
+      authorization: { label: 'needs-triage', observedAt: 'now', application: null },
+    });
+    if (requested.kind !== 'requested') throw new Error('TRIAGE_REQUEST_NOT_CREATED');
+    const id = requested.request.triage_request_id;
+    await opened.session.commit(async tx => {
+      const request = (await tx.doc(triageRequests, id, null)).request!;
+      request.verdict = {
+        outcome: 'ready-for-human',
+        category: 'enhancement',
+        component: null,
+        attempt: 'seed-1',
+        recordedAt: 'now',
+        textSha256: createHash('sha256').update(text).digest('hex'),
+        textBytes: Buffer.byteLength(text),
+      };
+      (await tx.doc(triageVerdicts, id, null)).verdict = { triage_request_id: id, text };
+    }, BACKGROUND_CONTEXT);
   } finally {
     await opened.close();
   }
