@@ -316,6 +316,22 @@ export function ownMergesOf(comparison: OriginComparison | null, from: string, t
   if (merges.length === 0 && comparison.truncated) return { state: 'unknown', code: 'OWN_RANGE_TRUNCATED' };
   return { state: 'complete', merges };
 }
+/**
+ * The heads of a Work that reviewers or a developer already saw: the content its end-of-Execution verification established (and the head
+ * that verification named before GitHub's rebase after the Base's merge) and every head a publication attempted or linked. A rebase over
+ * one of them would leave its pull request on content no review round and no validation saw, so the merge commit refusal never turns one
+ * down.
+ */
+export function verifiedHeads(publication: Pick<PublicationView, 'verified' | 'attempts' | 'linkedHeads'> | null | undefined): string[] {
+  const verified = publication?.verified;
+  return [
+    ...new Set([
+      ...(verified ? [verified.head, ...(verified.basisHead ? [verified.basisHead] : [])] : []),
+      ...(publication?.attempts ?? []).map(item => item.head),
+      ...(publication?.linkedHeads ?? []),
+    ]),
+  ];
+}
 /** Control's own read of the Work branch on `origin`: its tip (`unknown` when the read did not conclude), the comparison from `compareFrom`, the push activity when asked. */
 export type GateOriginRead = { origin: OriginObservation; comparison: OriginComparison | null; activity: PushActivity | undefined };
 /** The correction activation to launch: its invocation, instruction and the one push it allows, for the session that returned control. */
@@ -344,6 +360,8 @@ export type GateEffects<Grant> = {
   mergeMethods(): Promise<AcceptedMergeMethods>;
   /** Control's own read on origin of the merge commits of the Work's own range over its base, up to `commit`. */
   ownMerges(commit: string): Promise<OwnMerges>;
+  /** The heads the Work verified or published (`verifiedHeads`), as Control recorded them. */
+  verifiedHeads(): Promise<readonly string[]>;
   /** `checkpoint`: the check after the Factory's checkpoint, and whether it accepted the commit that checkpoint published. */
   recordCheck(check: {
     occasion: PreservationOccasion;
@@ -494,10 +512,11 @@ export function preservationGate<Grant>({
    * The refusal of an accepted check whose Work branch holds a merge commit the repository cannot integrate: rebase is the only method it
    * accepts, the branch holds no commit someone else pushed (none recorded, no human lease, and its tip is the Factory's own by `humanTip`)
    * and its own range over the base holds a merge commit. Null otherwise: methods, a range or a tip Control could not read never refuse, and
-   * neither does a Publication Execution, which only publishes the verified head and never rebases.
+   * neither does a Publication Execution, which only publishes the verified head and never rebases, nor a head the Work already verified
+   * or published (`verifiedHeads`), which a rebase would leave its pull request without review.
    */
   async function mergeRefusal(decision: GateDecision, lease: GateLease | null): Promise<GateRefusal | null> {
-    if (publication || !accepted(decision) || lease?.human || !rebaseOnly(await effects.mergeMethods())) return null;
+    if (!accepted(decision) || !(await mergeRefusable(decision.commit, lease))) return null;
     const facts = await effects.tipFacts();
     if (facts.human.length > 0) return null;
     const { commit } = decision;
@@ -511,6 +530,14 @@ export function preservationGate<Grant>({
         `${commit} holds the merge commit(s) ${own.merges.join(', ')} in the Work's own range over ${base}: the repository accepts only rebase, ` +
         'and a rebase-merge drops a merge commit, so the update of the Work branch over its base must be redone by rebase',
     };
+  }
+  /**
+   * Whether the merge commit refusal may turn `commit` down before its range is read: outside a Publication Execution, over no human lease,
+   * in a repository that accepts only rebase, and for a head the Work neither verified nor published.
+   */
+  async function mergeRefusable(commit: string, lease: GateLease | null): Promise<boolean> {
+    if (publication || lease?.human || !rebaseOnly(await effects.mergeMethods())) return false;
+    return !(await effects.verifiedHeads()).includes(commit);
   }
   /**
    * One check of a return of control and the lease its correction carries. While it is due (`merges.due`, cleared once it is made), an
