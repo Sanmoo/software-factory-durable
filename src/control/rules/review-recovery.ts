@@ -96,23 +96,27 @@ const harnessStopCauses: Record<string, string> = {
   [harnessRateCode]: "The provider's rate limit of %s held it",
 };
 /** When a stopped round is redone: after the reset, the wait the provider asked for, the rate wait or the fixed wait. */
-function redoneAfter(code: string, resetsAt: string | null, retryAfterSeconds: number | undefined) {
+function redoneAfter(code: string, { resetsAt, retryAfterSeconds }: HarnessWait) {
   if (retryAfterSeconds !== undefined) return 'after the wait its provider asked for';
   if (resetsAt) return `after ${resetsAt}`;
   return code === harnessRateCode ? 'after the rate wait' : 'after the fixed wait';
 }
-const harnessWaitStop = (code: string, credential: string | null, resetsAt: string | null, streak?: number, retryAfterSeconds?: number): RoundStop => [
+const harnessWaitStop = (code: string, quota: HarnessWait): RoundStop => [
   code,
-  `${harnessStopCauses[code]!.replace('%s', credential ?? 'a reviewer credential')}; the own boot is stopped and the review round is redone by ` +
-    `itself ${redoneAfter(code, resetsAt, retryAfterSeconds)}, charging nothing.`,
-  { resetsAt, credential, ...(streak === undefined ? {} : { streak }), ...(retryAfterSeconds === undefined ? {} : { retryAfterSeconds }) },
+  `${harnessStopCauses[code]!.replace('%s', quota.credential ?? 'a reviewer credential')}; the own boot is stopped and the review round is redone ` +
+    `by itself ${redoneAfter(code, quota)}, charging nothing.`,
+  quota,
 ];
 /** The stop of a round whose reviewers' credentials are in a Harness wait at `now`: none of them starts, and the Work waits for it too. */
 export function quotaWaitOf(works: readonly Pick<WorkView, 'bootDeferral'>[], credentials: readonly (string | null)[], now: string): RoundStop | null {
   const waiting = harnessWaitHold(works, credentials, now);
   // A rate wait that holds the round is not a new rate limit: it keeps the run of the one that started it.
   return waiting
-    ? harnessWaitStop(waiting.code, waiting.credential ?? null, waiting.notBefore, waiting.code === harnessRateCode ? waiting.attempt : undefined)
+    ? harnessWaitStop(waiting.code, {
+        resetsAt: waiting.notBefore,
+        credential: waiting.credential ?? null,
+        ...(waiting.code === harnessRateCode ? { streak: waiting.attempt } : {}),
+      })
     : null;
 }
 /** Why the round stops once both reviewers ended: a refused credential, the Harness quota or rate limit (waits), or the retry limit; else null. */
@@ -133,7 +137,12 @@ export function roundStopOf(rounds: readonly ReviewRoundView[], retryLimited: bo
         `${providerSaid(providerRefusals(rounds, 'WORKER_PROVIDER_REFUSED'))} ${opencodeGoRefusalFix}; ${decide}`,
     ];
   const quota = harnessLimitedReview(rounds);
-  if (quota) return harnessWaitStop(quota.code, credentialOf(quota.role), quota.resetsAt, undefined, quota.retryAfterSeconds);
+  if (quota)
+    return harnessWaitStop(quota.code, {
+      resetsAt: quota.resetsAt,
+      credential: credentialOf(quota.role),
+      ...(quota.retryAfterSeconds === undefined ? {} : { retryAfterSeconds: quota.retryAfterSeconds }),
+    });
   // Operator decision 2026-11-15: two failed retries of the same role in this round hold the Execution, whatever budget remains.
   if (!retryLimited) return null;
   return [

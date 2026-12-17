@@ -167,7 +167,7 @@ function harnessWaitOf(code: string, quota: HarnessWait | undefined, atMs: numbe
   return { ...harnessRateWait(quota?.streak ?? 0, atMs), source: 'rate' as const };
 }
 /** The reset the Harness gave, when it is still ahead of `atMs`; else null. */
-function resetAhead(quota: HarnessQuota | undefined, atMs: number) {
+function resetAhead(quota: HarnessWait | undefined, atMs: number) {
   const reset = quota?.resetsAt ? Date.parse(quota.resetsAt) : Number.NaN;
   return Number.isFinite(reset) && reset > atMs ? reset : null;
 }

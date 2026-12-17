@@ -580,7 +580,7 @@ export const opinionSchema = z.strictObject({
     .max(reviewerResubmissionsPerAttempt)
     .optional(),
   quotaResetsAt: z.iso.datetime().optional(),
-  retryAfterSeconds: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER).optional(),
+  retryAfterSeconds: count.optional(),
   providerRefusal: z.strictObject({ status: z.number().int().min(400).max(499), message: z.string().max(effectDescriptionLimit) }).optional(),
   recordedAt: z.iso.datetime(),
 });
