@@ -310,9 +310,15 @@ test('a merge rule that blocks readiness is re-read every polling interval, with
 // finds `mergeable: null`. That unknown mergeability is transient evidence: it is re-read on the next polling cycle, and only a run of
 // unknown reads backs off (one, two, four and eight cycles, never past the stable interval), so a conflict reaches readiness in seconds
 // instead of after the stable interval.
+/** GitHub computes both answers together: while it computes, `mergeable` and `rebaseable` are null alike. */
 const mergeability = (value: boolean | null): Extract<PullRequestObservation, { kind: 'observed' }> =>
   observed([{ id: 1, name: 'build' }], {
-    pullRequest: { ...observed([]).pullRequest, mergeable: value, mergeableState: value === null ? null : value ? 'clean' : 'dirty' },
+    pullRequest: {
+      ...observed([]).pullRequest,
+      mergeable: value,
+      rebaseable: value,
+      mergeableState: value === null ? null : value ? 'clean' : 'dirty',
+    },
   });
 const isFull = (read: { args?: unknown }) => (read.args as { unless?: unknown }).unless === undefined;
 const fullReads = (h: { reads(): { args?: unknown }[] }) => h.reads().filter(isFull).length;
