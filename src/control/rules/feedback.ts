@@ -24,7 +24,7 @@ export const humanCodes: readonly HumanFeedbackCode[] = ['HUMAN_CHANGES_REQUESTE
 export const isHumanReason = (reason: Pick<RepairReason, 'code'>) => (humanCodes as readonly string[]).includes(reason.code);
 export const feedbackLimits = Object.freeze({ content: 4000, comments: 10, comment: 1000, requests: 50, ignored: 20 });
 /** A human request's content within the content limit; when cut, the original length is kept so the review context can say so. */
-export function boundFeedbackContent(text: string): { content: string; originalContentLength?: number } {
+function boundFeedbackContent(text: string): { content: string; originalContentLength?: number } {
   return text.length > feedbackLimits.content ? { content: text.slice(0, feedbackLimits.content), originalContentLength: text.length } : { content: text };
 }
 type Digest = (text: string) => string;
