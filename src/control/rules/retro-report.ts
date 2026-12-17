@@ -2,11 +2,15 @@
 // header, the state of each handed Work, the published and unpublished Candidates, the rejected ones and the Factory Candidates grouped
 // by audience. Pure: the caller passes the facts, the release and the retention clock, and nothing here reads the storage or the time.
 
-import { withoutHostPaths } from './retro-index.js';
-import type { RetroAudience, RetroCandidateRejection, RetroCategory, RetroDestination, RetroWorkState } from './retro-result.js';
-
-/** The Factory audiences in the order the report groups them. */
-export const retroReportAudiences = ['operator', 'maintainer'] as const;
+import { oneLine, withoutHostPaths } from './retro-index.js';
+import {
+  retroAudiences,
+  type RetroAudience,
+  type RetroCandidateRejection,
+  type RetroCategory,
+  type RetroDestination,
+  type RetroWorkState,
+} from './retro-result.js';
 
 /** Where the publication of a Candidate stands, as the report reads it. */
 export type RetroReportPublication =
@@ -53,10 +57,6 @@ export function retroHasReport(retro: { state: string; works: readonly unknown[]
   return retro.state === 'completed' && retro.works.length > 0;
 }
 
-const oneLine = (text: string) =>
-  withoutHostPaths(text)
-    .replace(/[\r\n]+/g, ' ')
-    .trim();
 const listed = (lines: readonly string[]) => (lines.length ? lines : ['- nenhum']);
 
 function workLine(work: RetroReportWork): string {
@@ -127,7 +127,7 @@ function headerLines(facts: RetroReportFacts): string[] {
 
 function factorySections(facts: RetroReportFacts, works: ReadonlyMap<string, RetroReportWork>): string[] {
   const factory = facts.candidates.filter(candidate => candidate.destination === 'factory');
-  return retroReportAudiences.flatMap(audience => [
+  return retroAudiences.flatMap(audience => [
     `### ${audience}`,
     '',
     ...listed(factory.filter(candidate => candidate.audience === audience).flatMap(candidate => factoryCandidateLines(candidate, works))),

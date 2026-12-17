@@ -17,7 +17,6 @@ const missing = (error: unknown) => error instanceof Error && 'code' in error &&
 
 /** The reports of one installation data directory. */
 export type RetroReports = {
-  readonly directory: string;
   write(retro_id: string, text: string): Promise<void>;
   read(retro_id: string): Promise<string | null>;
   list(): Promise<string[]>;
@@ -64,7 +63,6 @@ async function readReport(directory: string, retro_id: string): Promise<string |
 export function createRetroReports(dataRoot: string): RetroReports {
   const directory = join(dataRoot, retroReportsDirectoryName);
   return {
-    directory,
     async write(retro_id, text) {
       if (!retroIdentity.test(retro_id)) throw new Error('RETRO_REPORT_IDENTITY_INVALID');
       if (Buffer.byteLength(text) > maxReportBytes) throw new Error('RETRO_REPORT_TOO_LARGE');

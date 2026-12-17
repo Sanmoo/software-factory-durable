@@ -126,11 +126,12 @@ export const withoutHostPaths = (text: string) => text.replace(hostPath, '<path>
 /** Whether a text names no absolute path of the Host. */
 export const hostPathFree = (text: string) => withoutHostPaths(text) === text;
 
-const line = (text: string) =>
+/** One line of text without a path of the Host or a line break: the shared reading of every Retro text the Operator reads. */
+export const oneLine = (text: string) =>
   withoutHostPaths(text)
     .replace(/[\r\n]+/g, ' ')
     .trim();
-const optional = (value: string | null | undefined) => (value === null || value === undefined || value === '' ? '' : ` · ${line(value)}`);
+const optional = (value: string | null | undefined) => (value === null || value === undefined || value === '' ? '' : ` · ${oneLine(value)}`);
 const section = (title: string, items: readonly string[]) => [`## ${title}`, '', ...(items.length ? items.map(item => `- ${item}`) : ['- none']), ''];
 /** One session of the index: the path came from the environment's mount (never a text a person wrote) and is listed as the commands see it. */
 const sessionLine = (session: RetroIndexSession) =>
@@ -154,7 +155,7 @@ export function retroWorkIndexText(facts: RetroWorkIndex): string {
     '',
     ...section(
       'Timeline',
-      facts.timeline.map(moment => `${moment.at} ${line(moment.what)}`),
+      facts.timeline.map(moment => `${moment.at} ${oneLine(moment.what)}`),
     ),
     ...section(
       'Corrections',
@@ -162,11 +163,11 @@ export function retroWorkIndexText(facts: RetroWorkIndex): string {
     ),
     ...section(
       'Human repair requests',
-      facts.humanRepairs.map(moment => `${moment.at} ${line(moment.what)}`),
+      facts.humanRepairs.map(moment => `${moment.at} ${oneLine(moment.what)}`),
     ),
     ...section(
       'Human commits incorporated',
-      facts.humanCommits.map(commit => `${commit.at} ${commit.commit} ${line(commit.summary)}`),
+      facts.humanCommits.map(commit => `${commit.at} ${commit.commit} ${oneLine(commit.summary)}`),
     ),
     ...section(
       'Opinions',
@@ -174,12 +175,12 @@ export function retroWorkIndexText(facts: RetroWorkIndex): string {
     ),
     ...section(
       'Findings',
-      facts.findings.map(finding => `round ${finding.round} · ${finding.role} · ${line(finding.summary)}`),
+      facts.findings.map(finding => `round ${finding.round} · ${finding.role} · ${oneLine(finding.summary)}`),
     ),
     ...section(
       'Treatments',
       facts.treatments.map(
-        treatment => `round ${treatment.round} · ${treatment.role} · ${treatment.outcome} · ${line(treatment.finding)}${optional(treatment.justification)}`,
+        treatment => `round ${treatment.round} · ${treatment.role} · ${treatment.outcome} · ${oneLine(treatment.finding)}${optional(treatment.justification)}`,
       ),
     ),
     ...section(
