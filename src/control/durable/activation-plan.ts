@@ -1,6 +1,6 @@
 import type { ChannelReport } from '../../contracts/index.js';
 import type { BootRef, EnvironmentRef } from '../../sandbox/index.js';
-import type { AdapterExecutionPorts, ConfiguredRepository, ExecutionPorts, ExecutionView, SessionRef } from '../types.js';
+import type { AdapterExecutionPorts, ConfiguredRepository, ExecutionView, SessionRef } from '../types.js';
 import { preservedReviewContext } from '../rules/review-recovery.js';
 import { answerAuthorLabel, recoveryPrompt, type KnownContext } from '../rules/questions.js';
 import { withNotice, type RecreatedContext } from '../rules/boot-notice.js';
