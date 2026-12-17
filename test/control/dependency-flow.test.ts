@@ -3317,3 +3317,47 @@ test('a conflict Repair resumed after a Question goes onto the base tip read aga
   assert.deepEqual(work.impediments, [], 'no block');
   await h.stop();
 });
+
+test('conflicts deferred on earlier tips while a Repair waits for its answer go onto the tip read again: no earlier tip is checked nor shown', async t => {
+  const questionId = '0b9c6a52-3d3e-4c8f-9a51-000000011180';
+  const [older, old, current] = ['6'.repeat(40), '7'.repeat(40), '8'.repeat(40)];
+  const { h, remote, show, activations } = await stackedConflict(t, [
+    { kind: 'ask', head: stackHead, question: 'The recorded base tip is not on the Base branch: which one?', questionId },
+    { kind: 'implement', head: stackRepaired },
+    { kind: 'publish', publish: publishStackedRepair, end: 'success' },
+  ]);
+  for (let round = 0; round < 30 && (await show()).execution?.end?.outcome !== 'question'; round++) await h.cycle();
+  // While the Question waits, the same conflict is observed on two other tips, none on the branch read at the answer: both are deferred.
+  for (const tip of [older, old]) {
+    stackedPull(remote, stackHead, false, tip);
+    for (let round = 0; round < 10 && !(await show()).correction?.pendingReasons?.some(item => item.baseTip === tip); round++) await h.cycle();
+  }
+  assert.deepEqual(
+    (await show()).correction?.pendingReasons?.map(item => [item.code, item.baseTip, item.evidence.at(-1)]),
+    [
+      ['MERGE_CONFLICT', older, `base-tip:${older}`],
+      ['MERGE_CONFLICT', old, `base-tip:${old}`],
+    ],
+    'deferred on their own tips',
+  );
+  stackedPull(remote, stackHead, false, current);
+  const answered = (await h
+    .control()
+    .accept({ request_id: 'a11180', operation: 'answer', question_id: questionId, text: 'continue', origin: 'local-cli' })) as {
+    outcome?: string;
+  };
+  assert.equal(answered.outcome, 'accepted');
+  for (let round = 0; round < 30 && ((await show()).corrections ?? []).length === 0; round++) await h.cycle();
+  const work = await show();
+  const resumed = [...work.previousExecutions, ...(work.execution ? [work.execution] : [])].find(item => item.request.resume?.reason === 'QUESTION_ANSWERED')!;
+  assert.deepEqual(
+    [resumed.request.repair?.baseTip, resumed.request.repair?.reasons.map(item => [item.code, item.baseTip, item.evidence])],
+    [current, [['MERGE_CONFLICT', current, ['mergeable:false', `base-tip:${current}`]]]],
+    'one conflict, on the tip read again, with its evidence',
+  );
+  const builder = activations().find(item => item.executionId === resumed.executionId && item.phaseId === 'builder-continuation')!;
+  assert.ok(builder.prompt.includes(`FETCH_HEAD succeeds for ${current}.`), 'only the tip read again is an ancestor to check');
+  for (const tip of [baseBranchTip, older, old]) assert.ok(!builder.prompt.includes(tip), `${tip.slice(0, 1)}: no earlier tip in the Repair`);
+  assert.deepEqual(work.impediments, [], 'no block');
+  await h.stop();
+});

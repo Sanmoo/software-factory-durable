@@ -29,7 +29,6 @@ import { installationCapacity } from './adapters.js';
 import { builderBudgetPolicy, reviewerBudgetPolicy } from '../rules/budget-continuation.js';
 import type { Session } from './store.js';
 import {
-  fingerprint,
   queueOrder,
   readsBaseTip,
   recordedRepairUpdate,
@@ -39,6 +38,7 @@ import {
   observationDriven,
   ontoTrunkOnly,
   withBaseTip,
+  withPendingReasons,
 } from '../rules/repair.js';
 import { ownPullRequestOf } from '../rules/delivery.js';
 import { observeRepair, ontoTrunkDue, recordRepairRevalidation } from './repair.js';
@@ -281,13 +281,19 @@ export function createDispatcher(deps: {
   }
 
   /**
-   * The repair request a repair Execution that asked resumes with: the same one, except that a conflict or strict update goes onto the base
-   * tip read now, as a new repair would, never onto the one recorded before the Question. Null when that read decides nothing (observed).
+   * The repair request a repair Execution that asked resumes with: the same one, except that a conflict or strict update, asked or deferred
+   * since, goes onto the base tip read now (`tip`), as a new repair would, never onto one recorded before the Question. Null when that read
+   * decides nothing (observed).
    */
-  async function resumedRepair(work: WorkRecord, asked: ExecutionView['request']['repair']): Promise<ExecutionView['request']['repair'] | null> {
-    if (!asked || !readsBaseTip(asked)) return asked ? structuredClone(asked) : undefined;
+  async function resumedRepair(
+    work: WorkRecord,
+    asked: ExecutionView['request']['repair'],
+  ): Promise<{ repair: NonNullable<ExecutionView['request']['repair']> | undefined; tip: string | null } | null> {
+    const deferred = work.correction?.pendingReasons ?? [];
+    if (!asked) return { repair: undefined, tip: null };
+    if (!readsBaseTip({ reasons: [...asked.reasons, ...deferred] })) return { repair: structuredClone(asked), tip: null };
     const tip = await currentBaseTip(work);
-    if (tip.kind === 'read') return withBaseTip(structuredClone(asked), tip.tip);
+    if (tip.kind === 'read') return { repair: withBaseTip(structuredClone(asked), tip.tip), tip: tip.tip };
     observe(work.work_id, 'refused', tip.reasons);
     return null;
   }
@@ -618,6 +624,8 @@ export function createDispatcher(deps: {
     let publication: NonNullable<ExecutionView['request']['publication']> | undefined;
     let reconciliation: NonNullable<ExecutionView['request']['reconciliation']> | undefined;
     let repair: NonNullable<ExecutionView['request']['repair']> | undefined;
+    /** The base tip read again when a repair resumes after a Question, which its deferred reasons go onto too. */
+    let readTip: string | null = null;
     if (revalidated) {
       resume = { previousExecutionId: revalidated.basisExecutionId, questionId: null, answerSha256: null, scopeUpdateIds, reason: 'REPAIR_REQUESTED' };
       repair = revalidated.request;
@@ -643,7 +651,7 @@ export function createDispatcher(deps: {
       // read again for a conflict or strict update.
       const resumed = await resumedRepair(work, previous.request.repair);
       if (resumed === null) return true;
-      repair = resumed;
+      ({ repair, tip: readTip } = resumed);
     } else if (previous && work.publication?.state === 'reconciling' && reconciliationInterrupted(work, previous)) {
       // Real run q21-human-v4: the reconciliation Execution was interrupted (transient worker failure): ticket 26's operational recovery
       // continues it with the SAME reconciliation request (preserve check, later lease) and the authorization stays bound (no resume).
@@ -694,13 +702,7 @@ export function createDispatcher(deps: {
         repair ??
         [...work.previousExecutions, ...(work.execution ? [work.execution] : [])].reverse().find(item => item.request.repair?.correctionId === id)?.request
           .repair;
-      if (last) {
-        const known = new Set(last.reasons.map(fingerprint));
-        repair = {
-          ...structuredClone(last),
-          reasons: [...last.reasons, ...(work.correction.pendingReasons ?? []).filter(item => !known.has(fingerprint(item)))].slice(0, 16),
-        };
-      }
+      if (last) repair = withPendingReasons(last, work.correction.pendingReasons ?? [], readTip);
     }
     // Ticket 26: after an interrupted Execution, its basis (operational recovery or clean-stop continuation), re-checked in the commit.
     const interruption = interruptionBasis(work);

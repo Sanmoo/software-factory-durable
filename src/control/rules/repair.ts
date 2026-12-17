@@ -419,11 +419,31 @@ const unpinnedOnTheBase: readonly RepairReason['code'][] = ['MERGE_CONFLICT', 'S
 export const readsBaseTip = (repair: { reasons: readonly RepairReason[] }) => repair.reasons.some(item => unpinnedOnTheBase.includes(item.code));
 /**
  * The repair request a resumption after a Question carries: the base tip read again from the pull request replaces the one recorded, in the
- * request and in each conflict or strict reason together, so the earlier tip is neither the target nor a required ancestor any more. The
- * reasons that pin their own tip (a Base update, a move onto the trunk) are kept as they are.
+ * request and in each conflict or strict reason together (its `base-tip:` evidence too), so the earlier tip is neither the target, a required
+ * ancestor nor a fact shown to the Builder any more; reasons that become the same reason on the new tip are kept once. The reasons that pin
+ * their own tip (a Base update, a move onto the trunk) are kept as they are.
  */
 export function withBaseTip<T extends { reasons: readonly RepairReason[]; baseTip: string | null }>(repair: T, tip: string): T {
-  return { ...repair, baseTip: tip, reasons: repair.reasons.map(item => (unpinnedOnTheBase.includes(item.code) ? { ...item, baseTip: tip } : item)) };
+  const moved = repair.reasons.map(item =>
+    unpinnedOnTheBase.includes(item.code)
+      ? { ...item, baseTip: tip, evidence: item.evidence.map(fact => (fact.startsWith('base-tip:') ? `base-tip:${tip}` : fact)) }
+      : item,
+  );
+  return { ...repair, baseTip: tip, reasons: moved.filter((item, index) => moved.findIndex(other => fingerprint(other) === fingerprint(item)) === index) };
+}
+/**
+ * A charged correction's request with the reasons deferred since its charge. With the base tip read again on a resumption (`tip`), the
+ * deferred conflict or strict reasons go onto it too: none brings back a tip read earlier.
+ */
+export function withPendingReasons<T extends { reasons: readonly RepairReason[]; baseTip: string | null }>(
+  repair: T,
+  pending: readonly RepairReason[],
+  tip: string | null,
+): T {
+  const known = new Set(repair.reasons.map(fingerprint));
+  const joined = { ...structuredClone(repair), reasons: [...repair.reasons, ...pending.filter(item => !known.has(fingerprint(item)))] };
+  const moved = tip ? withBaseTip(joined, tip) : joined;
+  return { ...moved, reasons: moved.reasons.slice(0, 16) };
 }
 /** The identity of a reason across a re-read of the base tip: a conflict or a strict update is the same reason on another base tip. */
 export const resumedIdentity = (reason: RepairReason) => fingerprint(unpinnedOnTheBase.includes(reason.code) ? { ...reason, baseTip: null } : reason);
