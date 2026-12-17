@@ -89,6 +89,8 @@ async function scenario(
     publication?: Partial<PublicationView>;
     /** The adapter the base Execution names: a name, `null` for none (a record before storage format 5), absent for the admitted one. */
     adapter?: string | null;
+    /** The injected Factory App identity read, called outside every catch of the discovery's read (the pinned App by default). */
+    appIdentity?: () => Promise<typeof app | null>;
   },
 ) {
   const dir = await mkdtemp(join(tmpdir(), 'factory-discovery-'));
@@ -182,7 +184,7 @@ async function scenario(
     sources: [],
     factoryApp: async () => app,
   };
-  const discovery = createDiscovery({ session, access, appIdentity: async () => app });
+  const discovery = createDiscovery({ session, access, appIdentity: options.appIdentity ?? (async () => app) });
   const work = async () => (await readWork(session, work_id))!;
   /** The operation through its interface: the Work as Control holds it, read for this discovery. */
   const discover = async (run: Partial<DiscoveryRun> = {}): Promise<DiscoveryOutcome> => {
@@ -304,6 +306,56 @@ test('an incomplete read of the repository decides nothing', async t => {
     publication.discoveries.map(item => item.outcome),
     ['incomplete'],
   );
+});
+
+test('a discovery that throws ends incomplete: its failure is in the history and the next step once per change, and a later discovery replaces it', async t => {
+  let failure: Error | null = new Error('SANDBOX_ADAPTER_NOT_CONFIGURED: lambda');
+  const remote: Remote = { pulls: {}, issues: [remoteIssue(3)] };
+  const h = await scenario(t, {
+    remote,
+    appIdentity: async () => {
+      if (failure) throw failure;
+      return app;
+    },
+  });
+  const failures = async () => (await h.work()).history.flatMap(item => (item.event === 'publication-discovery-incomplete' ? [item.detail] : []));
+
+  const outcome = await h.discover();
+  assert.deepEqual(
+    [outcome.kind, outcome.decision.outcome, outcome.decision.reasons],
+    ['recorded', 'incomplete', ['DISCOVERY_FAILED:SANDBOX_ADAPTER_NOT_CONFIGURED', 'lambda']],
+  );
+  let publication = (await h.work()).publication!;
+  assert.equal(publication.state, 'awaiting-discovery', 'a failed discovery decides nothing');
+  assert.deepEqual(publication.reasons, ['DISCOVERY_FAILED:SANDBOX_ADAPTER_NOT_CONFIGURED', 'lambda']);
+  assert.match(publication.nextStep!, /SANDBOX_ADAPTER_NOT_CONFIGURED/);
+  assert.match(publication.nextStep!, /more and more spaced/);
+  assert.match(publication.nextStep!, /controller logs/);
+  assert.deepEqual(await failures(), ['DISCOVERY_FAILED:SANDBOX_ADAPTER_NOT_CONFIGURED,lambda']);
+  assert.ok(!(await h.work()).impediments.length, 'a failed discovery is no Impediment');
+
+  // The same failure again: no new record and no new discovery.
+  await h.discover();
+  assert.deepEqual(await failures(), ['DISCOVERY_FAILED:SANDBOX_ADAPTER_NOT_CONFIGURED,lambda']);
+  assert.equal((await h.work()).publication!.discoveries.length, 1);
+
+  // A failure without a code: the generic code and the class of the error, recorded as a new failure.
+  failure = new TypeError("Cannot read properties of undefined (reading 'head')");
+  const untyped = await h.discover();
+  assert.deepEqual(untyped.decision.reasons, ['DISCOVERY_FAILED:PUBLICATION_DISCOVERY_FAILED', 'TypeError']);
+  assert.deepEqual(await failures(), ['DISCOVERY_FAILED:SANDBOX_ADAPTER_NOT_CONFIGURED,lambda', 'DISCOVERY_FAILED:PUBLICATION_DISCOVERY_FAILED,TypeError']);
+  assert.match((await h.work()).publication!.nextStep!, /PUBLICATION_DISCOVERY_FAILED/);
+
+  // A discovery that concludes afterwards records its own decision and its own next step.
+  failure = null;
+  remote.refs = { [h.branch]: head };
+  remote.pulls[3] = [ownPull(h.work_id, h.branch, head)];
+  const concluded = await h.discover();
+  assert.equal(concluded.decision.outcome, 'linked');
+  publication = (await h.work()).publication!;
+  assert.equal(publication.state, 'published');
+  assert.doesNotMatch(publication.nextStep!, /DISCOVERY_FAILED|controller logs/);
+  assert.equal((await failures()).length, 2, 'the recovery adds no record of its own');
 });
 
 test('the Visual evidence read is recorded by the discovery after the cessation and by the discovery of the boot', async t => {

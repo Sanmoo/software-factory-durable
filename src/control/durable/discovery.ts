@@ -11,6 +11,7 @@ import {
   decideDiscovery,
   explainedRefs,
   descriptionVisualEvidenceOf,
+  discoveryFailureReasons,
   otherPublications,
   otherWorkBranches,
   otherWorkCleanups,
@@ -51,11 +52,15 @@ export type DiscoveryRun = {
 /** One discovery's read and decision, before the recording: the observation the rule read and what it decided over it. */
 export type DiscoveryReading = { observation: DiscoveryObservation; observedAt: string | null; decision: DiscoveryDecision };
 
-/** What one discovery left: the publication as it now stands, nothing recorded over a Base's merge, or a decision that applied to nothing. */
+/**
+ * What one discovery left: the publication as it now stands, nothing recorded over a Base's merge, a decision that applied to nothing, or
+ * the incomplete discovery of a failure whose own recording failed too (nothing was written in that attempt).
+ */
 export type DiscoveryOutcome =
   | { kind: 'recorded'; publication: PublicationView; decision: DiscoveryDecision }
   | { kind: 'stale'; decision: DiscoveryDecision }
-  | { kind: 'base-merge-adopted'; decision: DiscoveryDecision };
+  | { kind: 'base-merge-adopted'; decision: DiscoveryDecision }
+  | { kind: 'unrecorded'; decision: DiscoveryDecision };
 
 type PublicationRead = Awaited<ReturnType<AccessDependencies['repository']['findPublication']>>;
 type ObservedPublicationRead = Extract<PublicationRead, { kind: 'observed' }>;
@@ -127,7 +132,8 @@ const prOnlyRecovery = (publication: PublicationView) => {
 /**
  * The Discovery of a Work's own publication: the correlation of the remote read, the Visual evidence read, the facts the pure rule decides
  * over and the recording of that decision, in one operation. Its callers only say WHEN a discovery happens: the dispatcher after the
- * cessation of an Execution (and for the reevaluations it schedules) and the conductor for a basis still live in its boot.
+ * cessation of an Execution (and for the reevaluations it schedules) and the conductor for a basis still live in its boot. A discovery never
+ * throws for a failure of its read, decision or recording: it ends incomplete, as a read of GitHub that failed (#1080).
  */
 export function createDiscovery(deps: {
   session: Session;
@@ -338,8 +344,23 @@ export function createDiscovery(deps: {
     return { observation, observedAt, decision };
   }
 
-  /** One discovery of the Work's own publication: the read it needs, the decision over it, and what it leaves in the Work. */
+  /**
+   * One discovery of the Work's own publication: the read it needs, the decision over it, and what it leaves in the Work. A failure ends it
+   * incomplete, with the code and detail of the failure as its reasons, recorded as any incomplete discovery (in the history once per change
+   * of failure); a failure whose recording fails too is returned unrecorded, so that its caller still spaces the next attempt.
+   */
   async function discover(work: DiscoveryWork, run: DiscoveryRun): Promise<DiscoveryOutcome> {
+    try {
+      return await discovered(work, run);
+    } catch (error) {
+      const decision: DiscoveryDecision = { outcome: 'incomplete', reasons: discoveryFailureReasons(error), candidates: [] };
+      const observation: DiscoveryObservation = { kind: 'incomplete', code: decision.reasons[0]! };
+      return record(work, run, decision, observation, null, {}).catch(() => ({ kind: 'unrecorded' as const, decision }));
+    }
+  }
+
+  /** The discovery itself, whose failure `discover` turns into an incomplete discovery. */
+  async function discovered(work: DiscoveryWork, run: DiscoveryRun): Promise<DiscoveryOutcome> {
     const { observation, observedAt, decision, visualEvidence } = await reading(work, run);
     const configured = configuredScope(work);
     // Only the discovery after the cessation of an Execution adopts the merge of the Base: the boot already stops before it.
