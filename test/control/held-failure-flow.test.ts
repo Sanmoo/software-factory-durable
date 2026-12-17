@@ -8,14 +8,19 @@ import { untilHolds } from '../runner/budget.js';
 import { openControl, openStore } from './flow-storage.js';
 import { works, type WorkRecord } from '../../src/control/durable/work-record.js';
 import { recoveryImpediment } from '../../src/control/rules/recovery.js';
-import type { Control, ControlStatus, ListView, ShowView } from '../../src/control/types.js';
+import type { Control, ControlStatus, ListView, QuestionView, ShowView } from '../../src/control/types.js';
 import { comment, githubDoubles, manualClock, remoteIssue, scope, type Remote } from './doubles.js';
-import { recoveryDoubles, updateHost, workerWritesSettled } from './recovery-doubles.js';
+import { recoveryDoubles, updateHost, workerWritesSettled, type RecoveryScript } from './recovery-doubles.js';
+import { questions } from '../../src/control/durable/questions.js';
 
 // An unexpected failure after the boot and before the Builder activation: the dispatch revalidation throws (its own read of the Ticket) and
 // the Sandbox host double says whether stopping the boot confirms its cessation. Real Control + Pi Durable/SQLite + Records; doubled:
 // Sandbox host, Builder, credentials, GitHub and the failure itself. Not evidence of a VM, a model or GitHub.
-async function harness(t: { after(fn: () => Promise<void>): void }, input: { message: string; cessation: 'confirmed' | 'unconfirmed' }) {
+/** `scripts`: what the Builder does in each activation; `failingBoot`: the boot whose revalidation fails (1, the first Execution's, by default). */
+async function harness(
+  t: { after(fn: () => Promise<void>): void },
+  input: { message: string; cessation: 'confirmed' | 'unconfirmed'; scripts?: RecoveryScript[]; failingBoot?: number },
+) {
   const dir = await mkdtemp(join(tmpdir(), 'factory-held-failure-'));
   const world: Remote = { pulls: {}, issues: [remoteIssue(3)] };
   const github = githubDoubles(world);
@@ -32,14 +37,14 @@ async function harness(t: { after(fn: () => Promise<void>): void }, input: { mes
       return github.tracker.readTicket(ref);
     },
   };
-  const doubles = recoveryDoubles(dir, [], { world });
+  const doubles = recoveryDoubles(dir, input.scripts ?? [], { world });
   const start = doubles.sandbox.start;
-  // The Sandbox host double: after the first boot it arms the revalidation failure, and keeps that boot stuck when the cessation stays
-  // unconfirmed. A later boot (the substitute Execution of a recovery) revalidates normally.
+  // The Sandbox host double: after the failing boot it arms the revalidation failure, and keeps that boot stuck when the cessation stays
+  // unconfirmed. Any other boot (an earlier one, or the substitute Execution of a recovery) revalidates normally.
   let boots = 0;
   doubles.sandbox.start = async request => {
     const started = await start(request);
-    if (started.status === 'success' && ++boots === 1) {
+    if (started.status === 'success' && ++boots === (input.failingBoot ?? 1)) {
       if (input.cessation === 'unconfirmed') updateHost(dir, state => state.stuck.push(started.boot));
       unreadTicket = new Error(input.message);
     }
@@ -73,10 +78,13 @@ async function harness(t: { after(fn: () => Promise<void>): void }, input: { mes
     await open();
   }
   /** With the owner stopped: rewrites the stored Work as an earlier version left it (new objects, never in place). */
-  async function seed(work_id: string, change: (work: WorkRecord) => void) {
+  async function seed(
+    work_id: string,
+    change: (work: WorkRecord, question: (id: string) => Promise<{ question: QuestionView | null }>) => void | Promise<void>,
+  ) {
     const store = await openStore(join(dir, 'control.sqlite'));
     await store.session.commit(async tx => {
-      change((await tx.doc(works, work_id, null)).work!);
+      await change((await tx.doc(works, work_id, null)).work!, id => tx.doc(questions, id, null));
     }, BACKGROUND_CONTEXT);
     await store.close();
   }
@@ -182,10 +190,13 @@ const overrideOf = (h: Harness, work_id: string) => async (request_id: string, r
   const receipt = await h.accept({ request_id, operation: 'resume', work_id, override_blocked_recovery: reference, origin: 'local-cli' });
   return ['outcome' in receipt && receipt.outcome, 'reason' in receipt ? receipt.reason : null];
 };
-/** A new Execution, started by the operational recovery, ran to its end, charged to one recovery unit (the blocked one never started). */
-async function recovered(h: Harness, blockedExecutionId: string) {
+/**
+ * A new Execution, started by the operational recovery, ran to its end, charged to one recovery unit (the blocked one never started).
+ * `activations`: the Builder activations of the Work by then, the recovery's included.
+ */
+async function recovered(h: Harness, blockedExecutionId: string, activations = 1) {
   h.doubles.jumpCalendar(60000);
-  await h.until(async () => h.doubles.calls('activate').length === 1 && (await h.work()).execution?.end?.outcome === 'completed', 'recovery ran');
+  await h.until(async () => h.doubles.calls('activate').length === activations && (await h.work()).execution?.end?.outcome === 'completed', 'recovery ran');
   const after = await h.work();
   assert.notEqual(after.execution!.executionId, blockedExecutionId);
   assert.deepEqual([after.execution!.charge!.kind, after.budget!.recoveries.consumed, after.pendingRecovery, after.impediments], ['recovery', 1, null, []]);
@@ -268,3 +279,83 @@ async function stopQuestionOf(h: Harness, work_id: string) {
   );
   return (await h.show(work_id)).questions.find(item => item.stop)!;
 }
+
+/**
+ * The first Execution returned a failure the Factory recovers from by itself; the revalidation of that recovery's Execution fails. Released
+ * without consumption, the blocked recovery Execution keeps its operational recovery pending.
+ */
+async function harnessInRecovery(t: Parameters<typeof harness>[0]) {
+  return harness(t, {
+    message: 'the revalidation exploded',
+    cessation: 'confirmed',
+    scripts: [{ kind: 'fail', code: 'WORKER_SECRET_SYNC_SCHEMA' }],
+    failingBoot: 2,
+  });
+}
+async function blockedInRecovery(h: Harness) {
+  await h.until(async () => h.doubles.calls('activate').length === 1 && Boolean((await h.work()).pendingRecovery), 'automatic recovery requested');
+  h.doubles.jumpCalendar(60000);
+  const blocked = await blockedByRevalidation(h);
+  const execution = blocked.work.execution!;
+  assert.deepEqual(
+    [execution.mode, execution.charge?.kind, execution.charge?.state, blocked.work.pendingRecovery?.reason],
+    ['recovery', 'recovery', 'released', 'returned-failure:WORKER_SECRET_SYNC_SCHEMA'],
+    'the recovery the blocked Execution was charged to stays pending',
+  );
+  return blocked;
+}
+const recoveryRequests = (work: Awaited<ReturnType<Harness['work']>>) => work.history.filter(item => item.event === 'recovery-requested').length;
+
+test('the override of an unexpected failure in a recovery Execution reuses the recovery it kept pending, never a second one', async t => {
+  const h = await harnessInRecovery(t);
+  const { work, reference } = await blockedInRecovery(h);
+  const impediment = work.impediments.find(item => item.code === 'RECOVERY_BLOCKED')!;
+  assert.ok(impediment.nextStep.includes(`--override-blocked-recovery ${reference}`), impediment.nextStep);
+  assert.deepEqual(await overrideOf(h, work.work_id)('held-in-recovery', reference), ['accepted', null]);
+  const accepted = await h.work();
+  assert.deepEqual(
+    [accepted.pendingRecovery?.reason, accepted.execution!.blockedRequest!.override?.recoveryRequest, recoveryRequests(accepted)],
+    ['returned-failure:WORKER_SECRET_SYNC_SCHEMA', 'already-open', 1],
+  );
+  await recovered(h, work.execution!.executionId, 2);
+  assert.equal(recoveryRequests(await h.work()), 1, 'one operational recovery');
+});
+
+test('a Work stored as #956 was (a recovery pending, an answered Question) gains the reference of its block and its override is accepted', async t => {
+  const h = await harnessInRecovery(t);
+  const { work, reference } = await blockedInRecovery(h);
+  const asked = await stopQuestionOf(h, work.work_id);
+  await h.halt();
+  // As an earlier version stored it: the block without its reference, the recovery a `continue` on a timeout asked for, still pending, and
+  // that Question, answered, among the Work's Questions.
+  const since = work.impediments.find(item => item.code === 'RECOVERY_BLOCKED')!.since!;
+  await h.seed(work.work_id, async (record, question) => {
+    const { blockedRequest: _blocked, ...execution } = record.execution!;
+    record.execution = execution;
+    record.impediments = [recoveryImpediment('RECOVERY_BLOCKED', 'REVALIDATE_UNEXPECTED_FAILURE', since)];
+    record.pendingRecovery = { ...record.pendingRecovery!, reason: 'question-continue:EXECUTION_TIMEOUT' };
+    const document = await question(asked.questionId);
+    document.question = {
+      ...document.question!,
+      stop: { code: 'EXECUTION_TIMEOUT', decision: 'continue' },
+      state: 'answered',
+      answer: {
+        text: 'continue',
+        sha256: 'a'.repeat(64),
+        acceptedAt: since,
+        author: { kind: 'github', id: developer.id, login: developer.login },
+        origin: { kind: 'github-comment', commentId: 1, url: 'https://github.com/acme/project/issues/3#issuecomment-1' },
+      },
+    };
+  });
+  await h.open();
+  await h.until(async () => Boolean((await h.work()).execution?.blockedRequest), 'referenced by the next pass');
+  assert.deepEqual(await overrideOf(h, work.work_id)('held-956', reference), ['accepted', null]);
+  const accepted = await h.work();
+  assert.deepEqual(
+    [accepted.pendingRecovery?.reason, accepted.execution!.blockedRequest!.override?.recoveryRequest],
+    ['question-continue:EXECUTION_TIMEOUT', 'already-open'],
+  );
+  await recovered(h, work.execution!.executionId, 2);
+  assert.equal(recoveryRequests(await h.work()), 1, 'one operational recovery');
+});

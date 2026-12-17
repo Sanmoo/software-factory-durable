@@ -303,6 +303,20 @@ const holdThatReleased = (execution: ExecutionView) =>
     ? { code: execution.held.code, cessation: execution.recovery?.at(-1)?.cessation.result ?? 'unconfirmed' }
     : null;
 
+/** The Execution was charged to the pending recovery or continuation and released it without consumption, so that request stays pending. */
+const keptOwnRecovery = (execution: ExecutionView) =>
+  execution.charge?.state === 'released' && (execution.charge.kind === 'recovery' || execution.charge.kind === 'continuation');
+/** What the override decides on about the Execution behind the block. */
+const blockedExecutionFacts = (execution: ExecutionView | null) =>
+  execution && {
+    state: execution.state,
+    slotHeld: execution.slot.held,
+    end: execution.end ?? null,
+    blockedRequest: execution.blockedRequest,
+    released: holdThatReleased(execution),
+    ownRecoveryKept: keptOwnRecovery(execution),
+  };
+
 /**
  * Ticket 41: `resume <work> --override-blocked-recovery <reference>` — ONE commit (deduplicated by request identity) revalidates the block
  * against the durable facts (exact reference, confirmed cessation, no activity/Slot, no Question bound by a later complete read), records the
@@ -319,12 +333,9 @@ async function acceptBlockedRecoveryOverride(
     const index = await ticketIndexIn(tx);
     const work = await loadWork(tx, input.work_id);
     const execution = work?.execution ?? null;
-    const blocked = execution?.blockedRequest;
     const decision = overrideBlockedRecoveryDecision({
       work: work ? { result: work.result, current: index.tickets[ticketKey(work.ticket)]?.current === work.work_id, impediments: work.impediments } : null,
-      execution: execution
-        ? { state: execution.state, slotHeld: execution.slot.held, end: execution.end ?? null, blockedRequest: blocked, released: holdThatReleased(execution) }
-        : null,
+      execution: blockedExecutionFacts(execution),
       reference: input.override_blocked_recovery,
       running: facts.running(input.work_id),
       cancelling: Boolean(work?.cancellation),
@@ -344,8 +355,8 @@ async function acceptBlockedRecoveryOverride(
       executionId: execution!.executionId,
       detail: `${input.request_id}:${input.override_blocked_recovery}`.slice(0, 512),
     });
-    // No recovery was pending (revalidated above), so this opens exactly one new request.
-    applyRecoveryRequest(work!, {
+    // No recovery was pending (revalidated above) but the blocked Execution's own, which this keeps: never a second request.
+    const opened = applyRecoveryRequest(work!, {
       executionId: execution!.executionId,
       code: decision.code,
       at,
@@ -359,7 +370,7 @@ async function acceptBlockedRecoveryOverride(
         operator: { kind: 'local-administrator' },
         at,
         reference: input.override_blocked_recovery,
-        recoveryRequest: 'requested',
+        recoveryRequest: opened,
       },
     };
     return receiptOf(input, work!.work_id, 'accepted', null);

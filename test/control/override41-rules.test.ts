@@ -327,7 +327,17 @@ test('the override of an unexpected failure is accepted on the released Executio
   assert.equal(refused(released({}, { released: null })), 'CESSATION_NOT_CONFIRMED');
   assert.equal(refused(released({}, { slotHeld: true })), 'SLOT_HELD');
   assert.equal(refused(released({}, { released: { code: 'PREPARE_UNEXPECTED_FAILURE', cessation: 'confirmed' } })), 'BLOCK_CHANGED');
-  assert.equal(refused(released({ pendingRecovery: true })), 'RECOVERY_ALREADY_PENDING');
+  assert.equal(refused(released({ pendingRecovery: true })), 'RECOVERY_ALREADY_PENDING', 'a recovery the blocked Execution was not charged to');
+  assert.deepEqual(
+    overrideBlockedRecoveryDecision(released({ pendingRecovery: true }, { ownRecoveryKept: true })),
+    { kind: 'accept', code: unexpectedCode },
+    'a blocked recovery Execution kept its own recovery pending: the override reuses it',
+  );
+  assert.equal(
+    refused(facts({ pendingRecovery: true }, { ownRecoveryKept: true })),
+    'RECOVERY_ALREADY_PENDING',
+    'only the block of an unexpected failure reuses the pending recovery',
+  );
   assert.equal(refused(released({ cancelling: true })), 'WORK_CANCELLING');
   assert.equal(refused(released({}, { blockedRequest: undefined })), 'BLOCK_NOT_A_LOST_REQUEST', 'nothing to name without its reference');
   const overridden = released(

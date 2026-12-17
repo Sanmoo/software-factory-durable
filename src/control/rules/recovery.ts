@@ -528,6 +528,11 @@ export type OverrideFacts = {
     blockedRequest?: { reference: string; code: string; cause?: BlockedRequestView['cause']; override: { reference: string } | null } | undefined;
     /** The hold that released a never started Execution, with the cessation its settlement confirmed (absent: not released by a hold). */
     released?: { code: string; cessation: string } | null | undefined;
+    /**
+     * The Execution was charged to the pending recovery and released it without consumption, so that recovery stays pending: the override
+     * of an unexpected failure before any worker started reuses it instead of refusing.
+     */
+    ownRecoveryKept?: boolean | undefined;
   } | null;
   /** The reference the operator named. */
   reference: string;
@@ -578,8 +583,11 @@ function blockedExecutionRefusal(input: OverrideFacts, execution: BlockedExecuti
   if (execution.slotHeld) return 'SLOT_HELD';
   if (input.resolved) return 'REQUEST_RESOLVED_BY_RECORDS';
   if (stopped.outcome !== 'failure' || stopped.code !== request.code) return 'BLOCK_CHANGED';
-  return input.pendingRecovery ? 'RECOVERY_ALREADY_PENDING' : null;
+  return pendingRecoveryAllows(input, execution, request) ? null : 'RECOVERY_ALREADY_PENDING';
 }
+/** No recovery is pending, or the only one is what the blocked Execution of an unexpected failure was charged to and kept: it is reused. */
+const pendingRecoveryAllows = (input: OverrideFacts, execution: BlockedExecution, request: NonNullable<BlockedExecution['blockedRequest']>) =>
+  !input.pendingRecovery || (request.cause === 'unexpected-failure' && Boolean(execution.ownRecoveryKept));
 /** How the Execution behind the block stopped, as its cause says it must have: null when it is not in that state. */
 function blockedStop(execution: BlockedExecution, request: NonNullable<BlockedExecution['blockedRequest']>) {
   if (request.cause !== 'unexpected-failure') return execution.state === 'ended' ? { stopped: execution.end } : null;
