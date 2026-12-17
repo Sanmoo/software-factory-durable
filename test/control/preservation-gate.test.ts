@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { PreservationObservation } from '../../src/contracts/index.js';
 import type { PreservationOccasion } from '../../src/control/types.js';
+import { ownMergesOf } from '../../src/control/rules/preservation-gate.js';
 import { activityOf, app, base, branch, compared, decide, gateOver, guest, head, other, pushed, remote, tip } from './preservation-gate-doubles.js';
 
 // The preservation gate through its interface, over doubles of every effect: what one check decides, and the loop that returns a
@@ -877,4 +878,138 @@ test('a commit the checkpoint published that the check after it does not find on
   assert.equal(checked.outcome === 'checked' && checked.refusal?.code, 'REMOTE_UNCONFIRMED');
   assert.equal(checked.outcome === 'checked' && checked.saved, null);
   assert.equal(log.checks[1]!.checkpoint, false);
+});
+
+// Spec #862, "Gate de preservação": in a repository that accepts only rebase, a Work branch whose own range over its base holds a merge
+// commit goes back to the Builder ONCE, to redo the update by rebase; the refusal never counts toward the loss.
+const merged = '5'.repeat(40);
+const rebaseOnlyMethods = { state: 'complete' as const, value: ['rebase' as const] };
+const mergeRefusalDetail =
+  `${head} holds the merge commit(s) ${merged} in the Work's own range over ${base}: the repository accepts only rebase, ` +
+  'and a rebase-merge drops a merge commit, so the update of the Work branch over its base must be redone by rebase';
+/** A rebase-only repository whose Work branch tip, pushed by the Factory App, holds a merge commit over the base. */
+const mergedWorld = (patch: Partial<Parameters<typeof gateOver>[0]> = {}) =>
+  gateOver({
+    observations: [guest()],
+    methods: rebaseOnlyMethods,
+    merges: { state: 'complete', merges: [merged] },
+    activity: activityOf([pushed(head, app)]),
+    ...patch,
+  });
+
+test('a merge commit in the own range of a rebase-only repository goes back to the Builder once to redo the update by rebase; the next check accepts it', async () => {
+  const { log, gate } = mergedWorld();
+  assert.deepEqual(await gate.gate('ci-wait', returned()), { outcome: 'accepted' });
+  assert.deepEqual(codes(log), ['MERGE_COMMIT_REBASE_ONLY', head]);
+  assert.deepEqual(log.checks[0], {
+    occasion: 'ci-wait',
+    decision: { outcome: 'refused', code: 'MERGE_COMMIT_REBASE_ONLY', detail: mergeRefusalDetail },
+    lease: { sha: head, human: false },
+    discarded: [],
+  });
+  assert.deepEqual(log.merges, [head], 'the own range is read for the commit the check accepted, once');
+  assert.deepEqual(log.reads[1], { compareFrom: undefined, activity: true }, 'whose the tip is is read with its push activity');
+  assert.equal(log.launched.length, 1);
+  const [launched] = log.launched;
+  // The rebased branch replaces the tip the gate read, and only that one.
+  assert.deepEqual(launched!.pushPolicy, { branch, head, expected: head, remote, wip: true });
+  const { prompt } = launched!;
+  assert.ok(prompt.includes(`The gate refused, once and without counting toward the loss: MERGE_COMMIT_REBASE_ONLY: ${mergeRefusalDetail}`));
+  assert.ok(!/refusal 1 of 3/.test(prompt));
+  assert.ok(
+    prompt.includes(
+      `- Redo the update of the Work branch over its base ${base} by rebase, never by merge: git -C /workspace/checkout fetch ${remote} ` +
+        `refs/heads/${base} && git -C /workspace/checkout rebase FETCH_HEAD replays your own commits without the merge commit; resolve any conflict yourself in them.`,
+    ),
+  );
+  assert.ok(prompt.includes(`(any other push is refused): ${pushOf(head)}`));
+  assert.ok(prompt.includes(`The push replaces the Work branch only while origin is still at ${head}, the tip the Factory read.`));
+  assert.deepEqual(log.events, [
+    ['preservation-refused', ['MERGE_COMMIT_REBASE_ONLY']],
+    ['preservation-accepted', [head]],
+  ]); // Every merge commit of the own range is named.
+  const two = mergedWorld({ merges: { state: 'complete', merges: [merged, wip] } });
+  await two.gate.gate('ci-wait', returned());
+  const detail = two.log.checks[0]!.decision.outcome === 'refused' ? two.log.checks[0]!.decision.detail : '';
+  assert.ok(detail.startsWith(`${head} holds the merge commit(s) ${merged}, ${wip} in the Work's own range over ${base}:`));
+});
+
+test('the merge commit refusal never counts toward the loss: three other refusals are still needed, before or after it', async () => {
+  const after = mergedWorld({ observations: [guest(), guest({ stashes: 1 }), guest({ stashes: 2 }), guest({ stashes: 3 })] });
+  const lost = await after.gate.gate('question', returned());
+  assert.deepEqual(lost.outcome === 'lost' && [lost.refusal.code, lost.refusals], ['STASH_PRESENT', 3]);
+  assert.deepEqual(codes(after.log), ['MERGE_COMMIT_REBASE_ONLY', 'STASH_PRESENT', 'STASH_PRESENT', 'STASH_PRESENT']);
+  assert.equal(after.log.launched.length, 3);
+  assert.match(after.log.launched[1]!.prompt, /refusal 1 of 3/);
+  assert.match(after.log.launched[2]!.prompt, /refusal 2 of 3/);
+  // After two refusals that count, the merge commit refusal is still returned to the Builder and the third check accepts.
+  const before = mergedWorld({ observations: [guest({ stashes: 1 }), guest({ stashes: 2 }), guest()] });
+  assert.deepEqual(await before.gate.gate('question', returned()), { outcome: 'accepted' });
+  assert.deepEqual(codes(before.log), ['STASH_PRESENT', 'STASH_PRESENT', 'MERGE_COMMIT_REBASE_ONLY', head]);
+  assert.equal(before.log.launched.length, 3);
+});
+
+test('no merge commit refusal with a human commit, unknown methods, a repository that accepts a merge commit or squash, or no merge commit known', async () => {
+  const acceptedAtOnce = async (patch: Partial<Parameters<typeof gateOver>[0]>) => {
+    const { log, gate } = mergedWorld(patch);
+    assert.deepEqual(await gate.gate('ci-wait', returned()), { outcome: 'accepted' });
+    assert.deepEqual([codes(log), log.launched.length], [[head], 0]);
+    return log;
+  };
+  const human = await acceptedAtOnce({ facts: { human: [other] } });
+  assert.deepEqual(human.merges, [], 'a branch with a human commit is never read for merge commits');
+  const unknown = await acceptedAtOnce({ methods: { state: 'unknown', code: 'MERGE_SETTINGS_NOT_READ', nextStep: 'read again' } });
+  assert.deepEqual([unknown.merges, unknown.facts], [[], 1], 'unknown methods read nothing more: only the lease reads the tip facts');
+  await acceptedAtOnce({ methods: { state: 'complete', value: ['merge', 'rebase'] } });
+  await acceptedAtOnce({ methods: { state: 'complete', value: ['squash', 'rebase'] } });
+  await acceptedAtOnce({ methods: { state: 'complete', value: ['squash'] } });
+  await acceptedAtOnce({ methods: { state: 'complete', value: [] } });
+  await acceptedAtOnce({ merges: { state: 'complete', merges: [] } });
+  await acceptedAtOnce({ merges: { state: 'unknown', code: 'OWN_RANGE_NOT_READ' } });
+  // A tip the Factory App did not push, or whose push activity was not read, is someone else's: the branch has a human commit.
+  await acceptedAtOnce({ activity: activityOf([pushed(head, { login: 'dev', id: 7 })]) });
+  await acceptedAtOnce({ activity: undefined });
+  // A tip the gate already confirmed is the Factory's own, whatever the activity says.
+  const confirmed = mergedWorld({ activity: undefined, facts: { preserved: [head] } });
+  assert.deepEqual(await confirmed.gate.gate('ci-wait', returned()), { outcome: 'accepted' });
+  assert.deepEqual(codes(confirmed.log), ['MERGE_COMMIT_REBASE_ONLY', head]);
+});
+
+test('no merge commit refusal over the human tip a correction of the same return of control integrated', async () => {
+  const { log, gate } = mergedWorld({
+    observations: [guest({ remote: { state: 'present', sha: other } }), guest()],
+    origins: [tip(other), tip(head)],
+    activity: activityOf([pushed(head, app)]),
+    comparisons: { [other]: compared(other, head, 0) },
+  });
+  assert.deepEqual(await gate.gate('question', returned()), { outcome: 'accepted' });
+  assert.deepEqual(codes(log), ['HEAD_NOT_PUBLISHED', head]);
+  assert.deepEqual(log.merges, []);
+});
+
+test('the single check, with no Builder session to return a refusal to, never refuses a merge commit', async () => {
+  const { log, gate } = mergedWorld();
+  assert.deepEqual(await gate.checkOnce('boot-end'), { outcome: 'checked', refusal: null, saved: null });
+  assert.deepEqual([log.methods, log.merges], [0, []]);
+});
+
+test('a Publication Execution, which only publishes the verified head, never refuses a merge commit', async () => {
+  const { log, gate } = mergedWorld({ publication: { head, expected: head, command: 'PUBLICATION PUSH' } });
+  assert.deepEqual(await gate.gate('ci-wait', returned()), { outcome: 'accepted' });
+  assert.deepEqual([codes(log), log.launched.length, log.methods, log.merges], [[head], 0, 0, []]);
+});
+
+test('the merge commits of the own range come from the comparison of exactly the base tip with the Work branch tip; a cut one without them is unknown', () => {
+  const commit = (sha: string, merge = false) => ({ sha, subject: 's', author: null, authorName: null, ...(merge ? { merge: true as const } : {}) });
+  const comparison = (commits: ReturnType<typeof commit>[], truncated = false) => ({ ...compared(other, head, 0), commits, truncated });
+  assert.deepEqual(ownMergesOf(comparison([commit(human), commit(merged, true), commit(wip)]), other, head), { state: 'complete', merges: [merged] });
+  assert.deepEqual(ownMergesOf(comparison([commit(human), commit(wip)]), other, head), { state: 'complete', merges: [] });
+  // A cut comparison still proves the merge commits it shows.
+  assert.deepEqual(ownMergesOf(comparison([commit(merged, true)], true), other, head), { state: 'complete', merges: [merged] });
+  assert.deepEqual(ownMergesOf(comparison([commit(human)], true), other, head), { state: 'unknown', code: 'OWN_RANGE_TRUNCATED' });
+  const notRead = { state: 'unknown', code: 'OWN_RANGE_NOT_READ' };
+  assert.deepEqual(ownMergesOf(null, other, head), notRead);
+  assert.deepEqual(ownMergesOf({ state: 'unknown', code: 'X' }, other, head), notRead);
+  assert.deepEqual(ownMergesOf(comparison([commit(merged, true)]), wip, head), notRead, 'another base tip');
+  assert.deepEqual(ownMergesOf(comparison([commit(merged, true)]), other, wip), notRead, 'another branch tip');
 });

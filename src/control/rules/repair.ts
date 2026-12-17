@@ -15,6 +15,7 @@ import { fenced } from './continuation.js';
 import { feedbackSection, isHumanReason, retryOrCancelStep } from './feedback.js';
 import { notPublishableImpediment } from './dependencies.js';
 import { humanTips } from './preservation-gate.js';
+import { rebaseOnly } from './checks.js';
 import { notYetPublished, type TrunkMove } from './base-merge.js';
 import { sinceRestart } from './environment.js';
 
@@ -28,9 +29,6 @@ import { sinceRestart } from './environment.js';
 /** `certain`: a complete, eligible read confirmed no effective impediment (the only outcome that may withdraw or lift anything). */
 export type TriggerOutcome = { kind: 'triggers'; reasons: RepairReason[] } | { kind: 'none'; why: string[]; certain: boolean };
 
-/** Whether rebase is the only merge method the repository accepts: the one fact that makes a merge update unable to help. */
-const rebaseOnly = (accepted: AcceptedMergeMethods | undefined) =>
-  accepted?.state === 'complete' && accepted.value.length === 1 && accepted.value[0] === 'rebase';
 /**
  * Whether the confirmed conflict with the base is left to the human whose commit the branch holds: rebase is the only method the repository
  * accepts and the branch holds a commit someone else pushed, which the Factory never rewrites — and a merge would fix `mergeable` without

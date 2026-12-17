@@ -1,14 +1,24 @@
 import { branchStateLabel, type CheckpointOutcome, type PreservationObservation } from '../../contracts/index.js';
-import type { FactoryAppIdentity, OriginObservation, PreservationOccasion, PreservationView, PublicationView, SessionRef } from '../types.js';
+import type {
+  AcceptedMergeMethods,
+  FactoryAppIdentity,
+  OriginObservation,
+  PreservationOccasion,
+  PreservationView,
+  PublicationView,
+  SessionRef,
+} from '../types.js';
 import type { OriginComparison } from './boot-notice.js';
 import { reconciliationInForce } from './reconciliation.js';
 import { pushedByApp, type PushActivity } from './publication.js';
 import { githubWaitDefaultSeconds, isGitHubWait } from './github-wait.js';
+import { rebaseOnly } from './checks.js';
 import {
   checkpointRefusal,
   checkpointUnkept,
   gateCorrectionPush,
   gateRefusalLimit,
+  mergeCommitRefusalCode,
   publicationPreservationLines,
   unpublishedRefusal,
   type PublicationPreservation,
@@ -164,8 +174,12 @@ function gateWaitSeconds(refusal: GateRefusal, origin: OriginObservation | null)
 }
 /** Refusals no correction under the lease can resolve: origin left the leased tip, or a human tip was already replaced. */
 const endingRefusals: readonly GateRefusalCode[] = ['REMOTE_DIVERGED', 'HUMAN_TIP_REPLACED'];
-/** Whether a refusal that is no wait for GitHub ends the return of control as a loss: the last refusal, or a divergence. */
-const endsReturn = (attempt: number, refusal: GateRefusal) => attempt >= gateRefusalLimit || endingRefusals.includes(refusal.code);
+/**
+ * Whether a refusal that is no wait for GitHub ends the return of control as a loss: the last refusal, or a divergence; never the merge
+ * commit refusal, which does not count toward the loss.
+ */
+const endsReturn = (attempt: number, refusal: GateRefusal) =>
+  refusal.code !== mergeCommitRefusalCode && (attempt >= gateRefusalLimit || endingRefusals.includes(refusal.code));
 
 /** A workspace the guest could observe. */
 type Observed = Extract<PreservationObservation, { status: 'observed' }>;
@@ -233,6 +247,11 @@ const occasionText: Record<PreservationOccasion, string> = {
   'boot-end': 'the environment is about to be shut down',
 };
 
+/** The line that names the refusal: its place among the refusals that make the loss, or that it is returned once and never counted. */
+const refusedLine = ({ refusal, attempt }: { refusal: GateRefusal; attempt: number }) =>
+  refusal.code === mergeCommitRefusalCode
+    ? `The gate refused, once and without counting toward the loss: ${refusal.code}: ${refusal.detail}`
+    : `The gate refused (refusal ${attempt} of ${gateRefusalLimit}; after ${gateRefusalLimit} in a row this environment is ended and what is not on origin is LOST): ${refusal.code}: ${refusal.detail}`;
 /**
  * The refusal returned to the Builder, in the same return of control, for correction. It names the reason, the ONE push the Builder
  * Host allows in this activation, and says that publishing work in progress needs no pull request and never authorizes versioning
@@ -244,7 +263,8 @@ function gateCorrectionPrompt(input: {
   refusal: GateRefusal;
   attempt: number;
   branch: string;
-  /** The remote token of the push, for the fetch of a human tip. */ remote: string;
+  /** The branch the Work started over, which a rebase replays its commits onto. */ base: string;
+  /** The remote token of the push, for the fetch of a human tip or of the base. */ remote: string;
   push: string;
   /** The origin tip the push is leased on, when Control read one. */ lease?: GateLease | null;
   pullRequest: boolean;
@@ -252,11 +272,17 @@ function gateCorrectionPrompt(input: {
 }): string {
   return [
     `Factory preservation gate: ${occasionText[input.occasion]}. This environment keeps NO disk: whatever is not on the Work branch ${input.branch} on origin is lost.`,
-    `The gate refused (refusal ${input.attempt} of ${gateRefusalLimit}; after ${gateRefusalLimit} in a row this environment is ended and what is not on origin is LOST): ${input.refusal.code}: ${input.refusal.detail}`,
+    refusedLine(input),
     'Correct exactly that, in /workspace/checkout, and end your turn; the Factory checks again by itself. The gate accepts only: no uncommitted change, no untracked ' +
       `file that is not ignored, no stash, the checkout on the Work branch ${input.branch}, and HEAD equal to the tip of the Work branch on origin.`,
     ...(input.refusal.code === 'BRANCH_MISMATCH'
       ? [`- Put the checkout on the Work branch '${input.branch}' (for example: git -C /workspace/checkout checkout ${input.branch}).`]
+      : []),
+    ...(input.refusal.code === mergeCommitRefusalCode
+      ? [
+          `- Redo the update of the Work branch over its base ${input.base} by rebase, never by merge: git -C /workspace/checkout fetch ${input.remote} ` +
+            `refs/heads/${input.base} && git -C /workspace/checkout rebase FETCH_HEAD replays your own commits without the merge commit; resolve any conflict yourself in them.`,
+        ]
       : []),
     ...(input.publication ? publicationPreservationLines(input.publication) : wipCorrectionLines(input)),
     'Do not continue the implementation, do not ask questions and do not hand off for review in this activation.',
@@ -275,6 +301,21 @@ const wipCorrectionLines = (input: { branch: string; remote: string; push: strin
 
 /** The commits the gate confirmed on `origin` for a Work: the Factory's own history on the Work branch. */
 export const preservedHeads = (work: { preservation?: PreservationView | undefined }): string[] => [...(work.preservation?.heads ?? [])];
+/**
+ * The merge commits of the Work's own range over its base (the commits of the Work branch the base does not have), as Control read them
+ * on origin; `unknown` when the read did not conclude, or was cut before it showed a merge commit.
+ */
+export type OwnMerges = { state: 'complete'; merges: readonly string[] } | { state: 'unknown'; code: string };
+/**
+ * The merge commits of the Work's own range from GitHub's comparison of the base tip `from` with the Work branch tip `to`; unknown when the
+ * comparison is not of exactly those commits, or when it was cut without showing one.
+ */
+export function ownMergesOf(comparison: OriginComparison | null, from: string, to: string): OwnMerges {
+  if (comparison?.state !== 'complete' || comparison.from !== from || comparison.to !== to) return { state: 'unknown', code: 'OWN_RANGE_NOT_READ' };
+  const merges = comparison.commits.filter(item => item.merge === true).map(item => item.sha);
+  if (merges.length === 0 && comparison.truncated) return { state: 'unknown', code: 'OWN_RANGE_TRUNCATED' };
+  return { state: 'complete', merges };
+}
 /** Control's own read of the Work branch on `origin`: its tip (`unknown` when the read did not conclude), the comparison from `compareFrom`, the push activity when asked. */
 export type GateOriginRead = { origin: OriginObservation; comparison: OriginComparison | null; activity: PushActivity | undefined };
 /** The correction activation to launch: its invocation, instruction and the one push it allows, for the session that returned control. */
@@ -299,6 +340,10 @@ export type GateEffects<Grant> = {
   compare(from: string, base: string): Promise<OriginComparison | null>;
   /** The tips the Work records as human, the commits the gate confirmed and the Factory App (`TipFacts` without the activity). */
   tipFacts(): Promise<Omit<TipFacts, 'activity'>>;
+  /** The merge methods the repository accepts, as Control last read them; unknown when it did not. */
+  mergeMethods(): Promise<AcceptedMergeMethods>;
+  /** Control's own read on origin of the merge commits of the Work's own range over its base, up to `commit`. */
+  ownMerges(commit: string): Promise<OwnMerges>;
   /** `checkpoint`: the check after the Factory's checkpoint, and whether it accepted the commit that checkpoint published. */
   recordCheck(check: {
     occasion: PreservationOccasion;
@@ -423,6 +468,7 @@ export function preservationGate<Grant>({
       refusal: input.refusal,
       attempt: input.attempt,
       branch,
+      base,
       remote,
       push,
       lease,
@@ -445,6 +491,39 @@ export function preservationGate<Grant>({
     return true;
   }
   /**
+   * The refusal of an accepted check whose Work branch holds a merge commit the repository cannot integrate: rebase is the only method it
+   * accepts, the branch holds no commit someone else pushed (none recorded, no human lease, and its tip is the Factory's own by `humanTip`)
+   * and its own range over the base holds a merge commit. Null otherwise: methods, a range or a tip Control could not read never refuse, and
+   * neither does a Publication Execution, which only publishes the verified head and never rebases.
+   */
+  async function mergeRefusal(decision: GateDecision, lease: GateLease | null): Promise<GateRefusal | null> {
+    if (publication || !accepted(decision) || lease?.human || !rebaseOnly(await effects.mergeMethods())) return null;
+    const facts = await effects.tipFacts();
+    if (facts.human.length > 0) return null;
+    const { commit } = decision;
+    const own = await effects.wait(effects.ownMerges(commit));
+    if (own.state !== 'complete' || own.merges.length === 0) return null;
+    const { activity } = await effects.wait(effects.readOrigin({ compareFrom: undefined, activity: true }));
+    if (humanTip(commit, { ...facts, activity })) return null;
+    return {
+      code: mergeCommitRefusalCode,
+      detail:
+        `${commit} holds the merge commit(s) ${own.merges.join(', ')} in the Work's own range over ${base}: the repository accepts only rebase, ` +
+        'and a rebase-merge drops a merge commit, so the update of the Work branch over its base must be redone by rebase',
+    };
+  }
+  /**
+   * One check of a return of control and the lease its correction carries. While it is due (`merges.due`, cleared once it is made), an
+   * acceptance the merge commit refusal turns down is leased on the tip the gate read, the Factory's own, which the rebased branch replaces.
+   */
+  async function leasedCheck(lease: GateLease | null, merges: { due: boolean }): Promise<GateCheck & { merge: boolean; lease: GateLease | null }> {
+    const checked = await effects.wait(check(lease, true));
+    const merge = merges.due ? await mergeRefusal(checked.decision, lease) : null;
+    merges.due &&= merge === null;
+    if (merge) return { ...checked, decision: refusedFrom(merge), merge: true, lease: { sha: headOf(checked.observation)!, human: false } };
+    return { ...checked, merge: false, lease: gateLease(lease, checked.decision, checked.origin, await tipFacts(checked.activity)) };
+  }
+  /**
    * The gate before a return of control whose boot is about to end. A refusal is returned to the session that returned control
    * (`returned`, updated to the session as each correction left it) and the gate is checked again; the corrections are leased on the
    * origin tip Control read at the first unpublished HEAD, never captured again. An acceptance records the refused HEADs it discarded.
@@ -455,13 +534,15 @@ export function preservationGate<Grant>({
     let lease: GateLease | null = null;
     let refusal: GateRefusal | null = null;
     const refused = new Set<string>();
+    // The merge commit refusal goes back to the Builder once: the next check accepts what the Builder left.
+    const merges = { due: true };
     let attempt = 1;
     for (; attempt <= gateRefusalLimit; attempt += 1) {
       effects.checkStop();
-      const checked = await effects.wait(check(lease, true));
-      const { observation, decision } = checked;
+      const checked = await leasedCheck(lease, merges);
+      const { observation, decision, merge } = checked;
       const discarded = await effects.wait(discardedBy(decision, refused));
-      lease = gateLease(lease, decision, checked.origin, await tipFacts(checked.activity));
+      lease = checked.lease;
       for (const head of unpublishedHeads(observation)) refused.add(head);
       if (!(await recorded(occasion, decision, lease, discarded))) return { outcome: 'stale' };
       if (accepted(decision)) return { outcome: 'accepted' };
@@ -476,6 +557,8 @@ export function preservationGate<Grant>({
       // A workspace that could not even be observed is nothing the Builder can correct: it is only checked again.
       if (observation.status === 'observed' && !(await correct({ occasion, attempt, refusal, head: observation.head, lease, returned })))
         return { outcome: 'stale' };
+      // The merge commit refusal never counts toward the loss.
+      if (merge) attempt -= 1;
     }
     return { outcome: 'lost', occasion, refusal: refusal!, refusals: attempt };
   }

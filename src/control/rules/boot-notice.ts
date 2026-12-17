@@ -14,7 +14,8 @@ export type OriginComparison =
       to: string;
       behindBy: number;
       truncated: boolean;
-      commits: readonly { sha: string; subject: string; author: { login: string } | null; authorName: string | null }[];
+      /** `merge`: a commit with more than one parent. */
+      commits: readonly { sha: string; subject: string; author: { login: string } | null; authorName: string | null; merge?: true }[];
     }
   | { state: 'unknown'; code: string };
 export type NewCommit = { sha: string; subject: string; author: string | null };
