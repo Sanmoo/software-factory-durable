@@ -284,7 +284,13 @@ branch tem um commit que outra pessoa enviou (incorporado pela fábrica), o Repa
 que seja `repairUpdate`: o commit humano nunca é reescrito, a captura da proposta confere que ele segue ancestral do
 HEAD e a publicação com lease só sai assim. Nesse repositório que só aceita rebase, um conflito com a base e um commit
 humano na branch não abrem Reparo: um rebase reescreveria o commit da pessoa e um merge não tornaria a branch
-reaplicável, então o Trabalho espera uma pessoa fazer o rebase e o `status` diz o motivo (`MERGE_CONFLICT`). Sem commit
+reaplicável, então o Trabalho espera uma pessoa fazer o rebase e o `status` diz o motivo (`MERGE_CONFLICT`). A fábrica
+publica um Aviso no PR (`HUMAN_COMMIT_REBASE_REQUIRED`), uma vez por head do PR: ele diz que o PR conflita com a base, que a
+branch tem um commit humano e que o desenvolvedor precisa fazer o rebase da branch sobre a base e o force push. Um Aviso
+que ainda não saiu quando o conflito acaba é retirado e nunca sai. O force push do rebase é uma mudança humana como as
+outras: a fábrica lê o PR numa ponta que ela não publicou, incorpora a nova ponta numa Execução de reconciliação, publica o
+Relato de incorporação e continua o Trabalho, sem Pergunta. O commit humano antigo, que saiu da branch pelo push da pessoa,
+não é um commit perdido: a fábrica não o busca de volta. Sem commit
 humano, a atualização de um Trabalho empilhado sobre a nova ponta da Base é sempre por rebase. Uma release anterior a
 este campo recusa uma configuração que o declare: antes de um `upgrade rollback` para ela, remova `repairUpdate`.
 

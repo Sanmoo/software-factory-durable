@@ -608,3 +608,43 @@ test('a Stacked Work in STACK_TRUNK_CONFLICT is told on its pull request, once p
   const jira = { ticket: { tracker: 'jira' as const }, authorization: { ...work().authorization, basis: { label: { name: 'factory-ready' } } } as never };
   assert.deepEqual(noticesDue(work({ stack, ...jira })), [notice]);
 });
+
+test('a pull request that conflicts with its base in a repository that accepts only rebase, with a commit someone else pushed, tells the developer to rebase, once per head', () => {
+  const head = 'e'.repeat(40);
+  const human = '1'.repeat(40);
+  const rebaseOnly = { state: 'complete' as const, value: ['rebase' as const] };
+  const latest = (extra: object = {}) =>
+    ({ conflict: 'conflict', acceptedMergeMethods: rebaseOnly, pullRequest: { headSha: head, baseRef: 'main' }, ...extra }) as never;
+  const divergence = { current: human, state: 'resolved' } as never;
+  const publication = { state: 'published', branch: 'factory/3-abc', divergences: [divergence], reconciliation: null };
+  const [notice, ...rest] = noticesDue(work({ checks: { latest: latest() }, publication }));
+  assert.deepEqual(rest, []);
+  assert.deepEqual(
+    [notice!.key, notice!.code, notice!.owner, notice!.onPullRequest],
+    [`HUMAN_COMMIT_REBASE_REQUIRED:${head}`, 'HUMAN_COMMIT_REBASE_REQUIRED', 'developer', true],
+  );
+  assert.equal(
+    notice!.body,
+    [
+      '**Software Factory notice**',
+      '',
+      `This pull request conflicts with its base \`main\`, and its branch holds a commit someone else pushed (\`${human}\`). The repository ` +
+        'accepts only rebase merges, and the Software Factory never rewrites a commit someone else pushed: it does not repair this conflict, ' +
+        'and the Work waits.',
+      '',
+      'Who resolves it: you, on GitHub.',
+      '',
+      'Rebase the branch `factory/3-abc` onto `main` and force-push it. The Software Factory reads it again on each pass, incorporates the ' +
+        'rebased branch and continues the Work.',
+    ].join('\n'),
+  );
+  // Told once per head; gone with any of its three facts.
+  assert.deepEqual(noticesDue(work({ checks: { latest: latest() }, publication, told: [notice!.key] })), []);
+  assert.deepEqual(noticesDue(work({ checks: { latest: latest({ conflict: 'unknown' }) }, publication })), [], 'no confirmed conflict');
+  assert.deepEqual(noticesDue(work({ checks: { latest: latest({ conflict: 'none' }) }, publication })), [], 'the conflict ended');
+  const both = { state: 'complete' as const, value: ['merge' as const, 'rebase' as const] };
+  assert.deepEqual(noticesDue(work({ checks: { latest: latest({ acceptedMergeMethods: both }) }, publication })), [], 'a merge commit integrates it');
+  assert.deepEqual(noticesDue(work({ checks: { latest: latest() }, publication: { ...publication, divergences: [] } })), [], 'no human commit: a Repair');
+  assert.deepEqual(noticesDue(work({ checks: null, publication })), []);
+  assert.deepEqual(noticesDue(work({ result: 'closed-unmerged', checks: { latest: latest() }, publication })), []);
+});

@@ -238,14 +238,14 @@ export function preservationCheck(
   if (!activity) return { kind: 'incomplete', code: 'ACTIVITY_NOT_REPORTED' };
   if (activity.state !== 'complete') return { kind: 'incomplete', code: `ACTIVITY_UNKNOWN:${activity.code}` };
   if (activity.truncated) return { kind: 'incomplete', code: 'ACTIVITY_TRUNCATED' };
-  const waived = new Set(known.waived);
+  const bySelf = (actor: { login: string; id: number } | null) =>
+    Boolean(actor && actor.id === app.id && actor.login.toLowerCase() === app.login.toLowerCase());
+  const waived = new Set([...(known.waived ?? []), ...rewrittenBySomeoneElse(activity.entries, bySelf, known.heads)]);
   const required = new Set<string>();
   const add = (tip: string) => {
     if (!zero.test(tip) && tip !== head && !attributable(tip) && !waived.has(tip)) required.add(tip);
   };
   for (const item of known.required ?? []) add(item.tip);
-  const bySelf = (actor: { login: string; id: number } | null) =>
-    Boolean(actor && actor.id === app.id && actor.login.toLowerCase() === app.login.toLowerCase());
   // A push by someone else leaves its tip; a Factory push that REPLACED a tip it never made (a recaptured lease) leaves the replaced one.
   for (const entry of activity.entries) add(bySelf(entry.actor) ? entry.before : entry.after);
   for (const tip of required) {
@@ -253,6 +253,32 @@ export function preservationCheck(
     if (found) return found;
   }
   return { kind: 'preserved' };
+}
+/**
+ * The tips someone else rewrote by a later push of their own (a rebase and a force push, or a discard), never pushed back since: the
+ * Factory never requires them again. That push rewrites the tip it replaced and, when that tip is a head the Factory linked or pushed (which
+ * held every commit required before it), every tip pushed before it. A fast-forward keeps them as ancestors of its own tip, which stays
+ * required, so waiving them loses nothing; a tip only the Factory App replaced is never waived here.
+ */
+function rewrittenBySomeoneElse(
+  entries: readonly { before: string; after: string; actor: { login: string; id: number } | null }[],
+  bySelf: (actor: { login: string; id: number } | null) => boolean,
+  heads: readonly string[],
+): Set<string> {
+  const pushed = new Set<string>();
+  const rewritten = new Set<string>();
+  // Oldest push first.
+  for (const entry of [...entries].reverse()) {
+    if (bySelf(entry.actor)) {
+      pushed.add(entry.before);
+      continue;
+    }
+    if (heads.includes(entry.before)) for (const tip of pushed) rewritten.add(tip);
+    rewritten.add(entry.before);
+    rewritten.delete(entry.after);
+    pushed.add(entry.after);
+  }
+  return rewritten;
 }
 /** What the comparison of one required tip with the new own head proves: nothing to report (an ancestor), or why it is not linked. */
 function tipPreservation(tip: string, compared: DivergenceComparison | undefined) {
@@ -1610,7 +1636,14 @@ export function publicationTicketWording(ticket: { tracker?: 'github'; number: n
   return { reference: `Ticket #${ticket.number} ${ticket.url}`, requirement, link: `it ${requirement}` };
 }
 
-type WorkFacts = { result: string; execution: ExecutionView | null; previousExecutions?: ExecutionView[]; publication?: PublicationView | null };
+type WorkFacts = {
+  result: string;
+  execution: ExecutionView | null;
+  previousExecutions?: ExecutionView[];
+  publication?: PublicationView | null;
+  /** The latest evaluation of the own pull request: the head GitHub reports for it. */
+  checks?: { latest: { pullRequest: { number: number | null; headSha: string | null } } } | null;
+};
 const active = (execution: ExecutionView | null) =>
   execution !== null && execution.state !== 'released' && !(execution.state === 'ended' && !execution.slot.held);
 /**
@@ -1664,6 +1697,8 @@ export function publicationStep(work: WorkFacts): PublicationStep {
     return { kind: 'discover', trigger: 'reconciliation', attempted: publicationAttempted(work) };
   if (publication?.state === 'diverged') return { kind: 'none' };
   if (newBasis) return { kind: 'evaluate', basisExecutionId: last.executionId };
+  // A head someone else pushed after the publication is read outside any attempt: the guest's window is long closed.
+  if (headMovedByOthers(work, publication)) return { kind: 'discover', trigger: 'verified', attempted: false };
   if (publication?.state === 'awaiting-discovery') {
     const attempted = publicationAttempted(work);
     return { kind: 'discover', trigger: attempted ? 'after-publication' : 'verified', attempted };
@@ -1671,6 +1706,15 @@ export function publicationStep(work: WorkFacts): PublicationStep {
   return { kind: 'none' };
 }
 
+/**
+ * A published Work whose own pull request GitHub reports at a head the Factory never linked: someone else pushed to its branch (a rebase and
+ * a force push included), and the discovery reads it as any change pushed after the publication, which the Factory incorporates.
+ */
+export function headMovedByOthers(work: Pick<WorkFacts, 'checks'>, publication: PublicationView | null | undefined): boolean {
+  const pull = work.checks?.latest.pullRequest;
+  if (publication?.state !== 'published' || !publication.pullRequest || !pull?.headSha) return false;
+  return pull.number === publication.pullRequest.number && !(publication.linkedHeads ?? []).includes(pull.headSha);
+}
 /** A completed implementation Execution the publication was not evaluated for. */
 const isNewBasis = (last: ExecutionView, publication: PublicationView | null) =>
   !last.request.publication && last.end?.outcome === 'completed' && publication?.basisExecutionId !== last.executionId;

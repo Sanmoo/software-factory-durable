@@ -20,6 +20,7 @@ import {
   publicationAttempted,
   publicationMarker,
   publicationStep,
+  headMovedByOthers,
   publishableContent,
   liveBasisRecoverable,
   refActivityIncompletePrefix,
@@ -608,9 +609,10 @@ export async function recordDiscovery(
       // A block corrected on GitHub is read again on every pass, with no request; so is a commit the own head lost, until it is pushed back.
       const correcting = !reevaluation && correctableOnGitHub(publication);
       const lost = lostCommitBlock(publication);
+      const moved = headMovedByOthers(work, publication);
       if (
         !publication ||
-        (publication.state !== 'awaiting-discovery' && publication.state !== 'base-changed' && !reevaluation && !reread && !correcting && !lost) ||
+        (publication.state !== 'awaiting-discovery' && publication.state !== 'base-changed' && !reevaluation && !reread && !correcting && !lost && !moved) ||
         publication.basisExecutionId !== input.basisExecutionId ||
         (work.execution?.executionId ?? null) !== input.executionId ||
         (!input.live && publicationStep(work).kind !== 'discover')

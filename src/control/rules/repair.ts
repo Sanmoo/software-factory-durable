@@ -36,8 +36,10 @@ const rebaseOnly = (accepted: AcceptedMergeMethods | undefined) =>
  * accepts and the branch holds a commit someone else pushed, which the Factory never rewrites — and a merge would fix `mergeable` without
  * making the branch replayable.
  */
-const leftToHuman = (checks: ChecksEvaluation, publication: PublicationView | null | undefined) =>
-  checks.conflict === 'conflict' && rebaseOnly(checks.acceptedMergeMethods) && humanTips(publication).length > 0;
+export const leftToHuman = (
+  checks: Pick<ChecksEvaluation, 'conflict' | 'acceptedMergeMethods'>,
+  publication: Pick<PublicationView, 'divergences' | 'reconciliation'> | null | undefined,
+) => checks.conflict === 'conflict' && rebaseOnly(checks.acceptedMergeMethods) && humanTips(publication).length > 0;
 /** The one confirmed conflict with the base, with the fact that decided it, unless it is left to the human whose commit the branch holds. */
 function mergeConflict(
   checks: ChecksEvaluation,

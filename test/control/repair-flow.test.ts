@@ -393,8 +393,11 @@ test('a mergeability fact still being computed opens no repair', async t => {
   assert.notEqual(work.readiness?.internal, 'ready');
 });
 
-test('a conflict only a rebase could fix waits for the person who pushed to the branch, in a repository that accepts only rebase', async t => {
-  const remote: Remote = { pulls: {}, issues: [remoteIssue(3)] };
+/**
+ * A Work whose branch holds a commit someone else pushed (incorporated and published by the Factory), then a base advance GitHub cannot
+ * replay the branch onto, in a repository that accepts only rebase: the conflict is left to the developer.
+ */
+async function conflictLeftToDeveloper(t: { after(fn: () => Promise<void>): void }, remote: Remote, after: Script[] = []) {
   const h = await harness(
     t,
     remote,
@@ -405,6 +408,7 @@ test('a conflict only a rebase could fix waits for the person who pushed to the 
       wipCorrection(updated),
       { kind: 'implement', head: reconciled },
       { kind: 'publish', publish: leasedPublish, end: 'success' },
+      ...after,
     ],
     { repairUpdate: 'merge' },
   );
@@ -420,16 +424,75 @@ test('a conflict only a rebase could fix waits for the person who pushed to the 
     origin: 'local-cli',
   });
   await h.settle(work => work.publication?.state === 'published' && work.publication.verified?.head === reconciled, 'incorporated and published');
-  const charged = (await h.work()).budget!.corrections.consumed;
-  const closedBefore = (await h.work()).corrections ?? [];
+  const before = await h.work();
   remote.main = advanced;
   observe(remote, reconciled, { mergeable: true, rebaseable: false, baseTip: advanced, mergeSettings: rebaseOnly });
-  await h.settle(work => work.checks?.latest.conflict === 'conflict', 'conflict read');
+  return { h, branch: branch!, charged: before.budget!.corrections.consumed, closedBefore: before.corrections ?? [] };
+}
+/** The developer rebases the Work branch onto the advanced base and force-pushes it: the old human commit leaves the branch. */
+const rebased = '5'.repeat(40),
+  incorporated = '6'.repeat(40);
+function developerRebase(remote: Remote, branch: string) {
+  (remote.graph ??= {})[rebased] = [advanced];
+  remote.graph[incorporated] = [rebased];
+  pushAs(remote, branch, rebased, { login: 'operator-one', id: 5 });
+  for (const pull of remote.pulls[3] ?? []) if (pull.headRef === branch) pull.headSha = rebased;
+  observe(remote, rebased, { mergeable: true, rebaseable: true, baseTip: advanced, mergeSettings: rebaseOnly });
+}
+const noticeMarker = /^<!-- software-factory:notice:[0-9a-f-]{36} -->\n/;
+const noticesOnPull = (remote: Remote) => (remote.comments?.[4] ?? []).filter(item => noticeMarker.test(item.body));
+
+test('a conflict only a rebase could fix waits for the person who pushed to the branch, in a repository that accepts only rebase, with a Notice on the pull request; their rebase is incorporated', async t => {
+  const remote: Remote = { pulls: {}, issues: [remoteIssue(3)] };
+  const incorporation = { strategy: 'rebase' as const, conflictsResolved: [], humanFilesChanged: [] };
+  const publishIncorporated = (target: Remote, activation: Activation) => {
+    leasedPublish(target, activation);
+    observe(target, incorporated, { mergeable: true, rebaseable: true, baseTip: advanced, mergeSettings: rebaseOnly });
+  };
+  const { h, branch, charged, closedBefore } = await conflictLeftToDeveloper(t, remote, [
+    { kind: 'implement', head: incorporated, incorporation },
+    { kind: 'publish', publish: publishIncorporated, end: 'success' },
+  ]);
+  await h.settle(work => work.checks?.latest.conflict === 'conflict' && noticesOnPull(remote).length === 1, 'conflict read and told');
   await h.cycles(5);
-  const work = await h.work();
-  assert.deepEqual([work.correction, work.corrections ?? [], work.budget!.corrections.consumed], [null, closedBefore, charged], 'no repair, no budget spent');
+  const waiting = await h.work();
+  assert.deepEqual([waiting.correction, waiting.corrections ?? [], waiting.budget!.corrections.consumed], [null, closedBefore, charged], 'no repair, no budget spent');
   assert.equal(h.activations().length, 6, 'nothing launched');
-  assert.notEqual(work.readiness?.internal, 'ready', 'the Work waits for a person');
+  assert.notEqual(waiting.readiness?.internal, 'ready', 'the Work waits for a person');
+  const [notice, ...more] = noticesOnPull(remote);
+  assert.deepEqual(more, [], 'told once, however many passes read the same conflict');
+  for (const text of ['conflicts with its base `main`', human, 'accepts only rebase merges', `Rebase the branch \`${branch}\` onto \`main\` and force-push it`])
+    assert.ok(notice!.body.includes(text), text);
+  assert.equal((remote.comments?.[3] ?? []).filter(item => noticeMarker.test(item.body)).length, 0, 'nothing on the Ticket');
+
+  developerRebase(remote, branch);
+  await h.settle(work => work.publication?.state === 'published' && work.publication.verified?.head === incorporated, 'rebase incorporated and published');
+  await h.cycles(3);
+  const work = await h.work();
+  const reconciliation = executionsOf(work).filter(item => item.request.resume?.reason === 'HUMAN_CHANGE_INCORPORATION').at(-1)!;
+  assert.equal(reconciliation.request.reconciliation!.authorizedRemote, rebased, 'the rebased tip is incorporated as a human change');
+  const report = remote.feedback?.[4];
+  const reports = report && report !== 'unavailable' ? (report.comments ?? []).filter(item => item.body.includes('**Incorporation report**')) : [];
+  assert.ok(reports.at(-1)!.body.includes(rebased) && reports.at(-1)!.body.includes(`Published tip: \`${incorporated}\``), 'with its Incorporation report');
+  assert.deepEqual([work.questions, work.impediments], [[], []], 'no Question and no block: the old human commit left the branch by the rebase');
+  assert.ok(!(work.publication!.divergences ?? []).some(item => item.kind === 'lost'), 'never a lost commit');
+  assert.equal(remote.refs![branch], incorporated);
+  assert.equal(noticesOnPull(remote).length, 1, 'the Notice is not told again once the conflict ended');
+});
+
+test('a Notice asking the developer to rebase that could not be sent before the rebase is withdrawn and never sent', async t => {
+  const remote: Remote = { pulls: {}, issues: [remoteIssue(3)] };
+  const { h, branch } = await conflictLeftToDeveloper(t, remote);
+  // GitHub's rate limit refuses the first POST: the Notice waits its window.
+  remote.postOutcomes = ['rate-limited'];
+  await h.settle(work => work.notices?.[0]?.publication.state === 'failed', 'the first POST refused');
+  developerRebase(remote, branch);
+  await h.settle(work => work.checks?.latest.pullRequest.headSha === rebased, 'the rebased head read');
+  // The rate limit window passes: the next send finds the conflict gone.
+  h.shift(60 * 60_000);
+  await h.settle(work => work.notices?.[0]?.publication.state === 'withdrawn', 'withdrawn');
+  await h.cycles(3);
+  assert.deepEqual(noticesOnPull(remote), [], 'never sent');
 });
 
 test('a conflict repair whose base only advanced after the conflict was recorded updates onto the newer tip without asking, and publishes over it', async t => {
