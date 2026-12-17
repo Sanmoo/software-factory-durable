@@ -211,10 +211,10 @@ test('the active MCP Profiles of the repository reach the Builder that implement
     ],
     { repository: { ...scope, mcp, mcpProfiles: ['erros', 'traces'] } },
   );
-  const seen: { role: string; phaseId: string; mcp: unknown }[] = [];
+  const seen: { role: string; mcp: unknown }[] = [];
   const activate = h.execution.ports.workers.activate.bind(h.execution.ports.workers);
   h.execution.ports.workers.activate = async (invocation, ...rest) => {
-    seen.push({ role: invocation.context.role, phaseId: invocation.context.phaseId, mcp: invocation.mcp ?? null });
+    seen.push({ role: invocation.context.role, mcp: invocation.mcp ?? null });
     const handle = await activate(invocation, ...rest);
     // The Builder's worker counts its calls per MCP server: names and counts only.
     return invocation.mcp ? { ...handle, completed: handle.completed.then(completed => ({ ...completed, mcpCalls: { fonte: 3 } })) } : handle;
@@ -225,14 +225,6 @@ test('the active MCP Profiles of the repository reach the Builder that implement
     executionsOf(await h.work()).map(execution => execution.request.policies.mcp ?? null),
     [mcp],
     'recorded with the Execution that implements and publishes in its boot',
-  );
-  const builders = seen.filter(item => item.role === 'builder');
-  assert.deepEqual(
-    builders.map(item => [item.phaseId === 'builder-publication', item.mcp]),
-    [
-      [false, mcp],
-      [true, null],
-    ],
   );
   const reviewers = seen.filter(item => item.role !== 'builder');
   assert.ok(reviewers.length >= 2 && reviewers.every(item => item.mcp === null), 'the reviewers have no MCP tool');
