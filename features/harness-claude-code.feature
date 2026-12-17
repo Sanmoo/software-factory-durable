@@ -3,7 +3,8 @@ Funcionalidade: Harness Claude Code
   O operador escolhe o Claude Code como Harness do Builder, dos Revisores, do Triager e do
   Retrospector. Quando a credencial ou a quota falham, a fábrica mostra a causa e não gasta as
   recuperações do Trabalho. O Retrospector no Claude Code investiga o ambiente e registra o
-  resultado pela mesma ferramenta de conclusão.
+  resultado pela mesma ferramenta de conclusão; o Candidato do repositório vira issue com Pedido
+  de Triagem, e o Triador a avalia.
 
   Cenário: O limite de quota faz o Trabalho esperar e voltar sozinho
     Dado uma instalação com o Builder no Harness Claude Code
@@ -49,3 +50,5 @@ Funcionalidade: Harness Claude Code
     Então a CLI mostra a Retro em investigação
     Quando o Retrospector registra um Candidato
     Então a CLI mostra a Retro concluída com o Candidato
+    E a CLI mostra o Pedido de Triagem da issue em investigação
+    Quando o Triador da issue registra um Parecer com o desfecho "precisa de esclarecimentos"

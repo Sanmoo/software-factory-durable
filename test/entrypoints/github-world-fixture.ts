@@ -99,6 +99,8 @@ export type World = {
   labels?: { id?: number; name: string; color?: string }[];
   /** POST /labels of these names answers 422 already_exists after creating the label, as another write creating it in between would. */
   labelRaces?: string[];
+  /** POST /labels of these names answers 422 with a validation error other than already_exists (an invalid name), creating nothing. */
+  labelRefusals?: string[];
   /** Outcomes of POST /issues consumed one per creation; `created` decides whether the issue was created anyway (ambiguous 5xx). */
   issueFaults?: { status: number; created: boolean }[];
   /** The label and closing writes answer with this status; `applied` decides whether the change happened anyway. */
@@ -492,7 +494,9 @@ exit "\${response%%"
     const labels = repoLabels();
     const existing = labels.find(l => l.name.toLowerCase() === request.name.toLowerCase());
     const raced = (world.labelRaces ?? []).some(name => name.toLowerCase() === request.name.toLowerCase());
-    if (existing || raced) {
+    const refused = (world.labelRefusals ?? []).some(name => name.toLowerCase() === request.name.toLowerCase());
+    if (refused) { status = 422; body = { message: 'Validation Failed', errors: [{ resource: 'Label', field: 'name', code: 'invalid' }] }; }
+    else if (existing || raced) {
       if (!existing) { const created = { id: 800 + labels.length, name: request.name, color: request.color }; world.labels = [...labels, created]; saveWorld(world); }
       status = 422; body = { message: 'Validation Failed', errors: [{ resource: 'Label', field: 'name', code: 'already_exists' }] };
     }

@@ -143,6 +143,16 @@ test('a refusal of the grant issuance is a definitive failure, not an unknown on
   assert.equal(refused.revocation, 'not-issued');
 });
 
+test('a 422 of the label creation other than already_exists (an invalid name) refuses the publication and creates no issue', async t => {
+  const world = await compose(t, { issues: [issue(3)], pulls: [], labelRefusals: ['factory:retro'] });
+  const refused = await world.tracker.createRetroIssue!(worldScope, issueWrite);
+  assert.equal(refused.kind, 'failed', JSON.stringify(refused));
+  assert.equal(refused.kind === 'failed' && refused.code, 'GITHUB_QUERY_FAILED');
+  assert.equal(refused.revocation, 'revoked');
+  const after = await world.tracker.findRetroIssue!(worldScope, 'factory:retro', issueWrite.candidateId);
+  assert.deepEqual(after.kind === 'observed' && after.issues, [], 'a refused label made no issue');
+});
+
 test('a label created by another write between the listing and the POST (422 already_exists) is not a refusal', async t => {
   const world = await compose(t, { issues: [issue(3)], pulls: [], labelRaces: ['factory:retro'] });
   const created = await world.tracker.createRetroIssue!(worldScope, issueWrite);
