@@ -13,7 +13,7 @@ import { createDiscovery, discoveryWork, type DiscoveryOutcome, type DiscoveryRu
 import { workBranchName } from '../../src/control/rules/admission.js';
 import type { AccessDependencies, DependencyEvaluation, PublicationView } from '../../src/control/types.js';
 import type { GitHubTicketRef } from '../../src/issue-tracker/index.js';
-import { app, executionDoubles, ownPull } from './publication-doubles.js';
+import { app, ownPull } from './publication-doubles.js';
 import { githubDoubles, remoteIssue, scope, ticket, type Remote } from './doubles.js';
 import { card, refOf, site } from './jira-doubles.js';
 
@@ -67,7 +67,14 @@ const publicationOf = (input: { workId: string; executionId: string; branch: str
  */
 async function scenario(
   t: { after(fn: () => Promise<void>): void },
-  options: { remote: Remote; jira?: boolean; live?: boolean; publication?: Partial<PublicationView> },
+  options: {
+    remote: Remote;
+    jira?: boolean;
+    live?: boolean;
+    publication?: Partial<PublicationView>;
+    /** The adapter the base Execution names: a name, `null` for none (a record before storage format 5), absent for the admitted one. */
+    adapter?: string | null;
+  },
 ) {
   const dir = await mkdtemp(join(tmpdir(), 'factory-discovery-'));
   const opened = await openStore(join(dir, 'control.sqlite'));
@@ -78,7 +85,6 @@ async function scenario(
   const session = opened.session;
   await initialize(session);
   const github = githubDoubles(options.remote);
-  const ports = executionDoubles(options.remote, []).ports;
   const workTicket = options.jira ? refOf(card('10001', 'ACME-1')) : ticket(3);
   const admitted = await admitTicket(
     session,
@@ -123,6 +129,14 @@ async function scenario(
   });
   assert.equal(reserved.kind, 'reserved');
   const executionId = (reserved as { execution: { executionId: string } }).execution.executionId;
+  const recordedAdapter = options.adapter;
+  if (recordedAdapter !== undefined) {
+    await session.commit(async tx => {
+      const execution = (await tx.doc(works, work_id, null)).work!.execution!;
+      if (recordedAdapter === null) delete execution.adapter;
+      else execution.adapter = recordedAdapter;
+    }, BACKGROUND_CONTEXT);
+  }
   await recordPhaseEvent(session, work_id, executionId, { phase: 'prepare', event: { kind: 'prepared' } });
   await recordPhaseEvent(session, work_id, executionId, { phase: 'start', event: { kind: 'booted' } });
   await recordIssuance(session, work_id, executionId, { requestedAt: 'x', outcome: 'requested' });
@@ -153,7 +167,7 @@ async function scenario(
     sources: [],
     factoryApp: async () => app,
   };
-  const discovery = createDiscovery({ session, access, ports, appIdentity: async () => app });
+  const discovery = createDiscovery({ session, access, appIdentity: async () => app });
   const work = async () => (await readWork(session, work_id))!;
   /** The operation through its interface: the Work as Control holds it, read for this discovery. */
   const discover = async (run: Partial<DiscoveryRun> = {}): Promise<DiscoveryOutcome> => {
@@ -502,4 +516,91 @@ test('a base changed to the trunk from a branch gone from the repository, with n
   assert.match(step, /factory\/3-base is no longer in the repository, so that base cannot be restored/);
   assert.doesNotMatch(step, /restored to/);
   assert.match(step, new RegExp(`factory cancel ${h.work_id}`));
+});
+
+test('a base Execution whose Sandbox adapter left the configuration still counts the work in progress the Factory pushed, and one naming no adapter counts none', async t => {
+  const wip = 'e'.repeat(40);
+  const pushedByApp = [{ before: '0'.repeat(40), after: wip, type: 'push', actor: app, at: 'x' }];
+  const cases = [
+    { label: 'configured adapter', adapter: undefined, expected: ['absent', []] },
+    { label: 'adapter retired from the configuration', adapter: 'lambda', expected: ['absent', []] },
+    { label: 'Execution recorded before adapters were named', adapter: null, expected: ['blocked', ['REMOTE_BRANCH_UNKNOWN_CHANGE']] },
+  ] as const;
+  for (const item of cases) {
+    const remote: Remote = { pulls: {}, issues: [remoteIssue(3)] };
+    const h = await scenario(t, { remote, ...(item.adapter === undefined ? {} : { adapter: item.adapter }) });
+    // No pull request yet, and the own branch holds a tip the Factory App pushed: only an Execution that publishes work in progress makes it
+    // the Factory's own; without it the tip is an unknown change.
+    remote.refs = { [h.branch]: wip };
+    remote.activity = { [h.branch]: pushedByApp };
+    const outcome = await h.discover();
+    assert.deepEqual([outcome.decision.outcome, outcome.decision.reasons], item.expected, item.label);
+  }
+});
+
+test("after its Base's merge, a Work whose base Execution ran on an adapter retired from the configuration adopts GitHub's retarget of its pull request and links it as one with a configured adapter", async t => {
+  const mergeCommit = 'c'.repeat(40);
+  const baseHead = 'a'.repeat(40);
+  const baseBranch = 'factory/3-base';
+  const patch = (from: string, to: string, mergeBase: string) => ({ state: 'complete' as const, from, to, mergeBase, behindBy: 0, patch: 'p'.repeat(64) });
+  const deliveredBase = {
+    work_id: 'b0000000-0000-4000-8000-000000000001',
+    result: 'delivered',
+    repository: { repository: 'acme/project', repositoryId: 3, base: 'main' },
+    ticket: ticket(1),
+    publication: { state: 'published', branch: baseBranch, pullRequest: { number: 1 } },
+    delivery: { merge: { headSha: baseHead, mergeCommitSha: mergeCommit } },
+  } as unknown as WorkRecord;
+  const baseChange = { from: baseBranch, to: 'main', observedAt: 'x', pullRequest: 4, fromAbsent: true as const };
+  const results: unknown[] = [];
+  for (const [label, adapter] of [
+    ['configured adapter', undefined],
+    ['adapter retired from the configuration', 'lambda'],
+  ] as const) {
+    const remote: Remote = { pulls: {}, issues: [remoteIssue(3)] };
+    const h = await scenario(t, {
+      remote,
+      ...(adapter === undefined ? {} : { adapter }),
+      publication: { base: baseBranch, refsBefore: { 'refs/heads/main': 'b'.repeat(40) }, state: 'base-changed', baseChange },
+    });
+    await h.session.commit(async tx => {
+      const record = (await tx.doc(works, h.work_id, null)).work!;
+      record.publication!.attempts = [{ executionId: h.executionId, head, at: 'x', expectedRemote: { state: 'absent' } }];
+      record.impediments.push({ code: 'BASE_TARGET_CHANGED', scope: 'work', owner: 'developer', since: 'x', nextStep: 'restore' });
+    }, BACKGROUND_CONTEXT);
+    // The Base's branch is gone and GitHub only retargeted the own pull request to the trunk, keeping its head.
+    remote.refs = { [h.branch]: head, main: mergeCommit };
+    remote.pulls[3] = [{ ...ownPull(h.work_id, h.branch, head), baseRef: 'main' }];
+    remote.baseMerges = {
+      4: {
+        events: ['automatic_base_change_succeeded'],
+        before: patch(baseHead, head, baseHead),
+        after: { ...patch(mergeCommit, head, mergeCommit), behindBy: 1 },
+      },
+    };
+    const listing = async () => [...(await h.listing()), deliveredBase];
+    const adopted = await h.discover({ trigger: 'after-publication', attempted: true, listing: await listing() });
+    assert.equal(adopted.kind, 'base-merge-adopted', label);
+    const afterAdoption = (await h.work()).publication!;
+    assert.deepEqual(
+      [afterAdoption.base, afterAdoption.verified?.head, afterAdoption.baseChange, afterAdoption.baseMerge?.mergeCommit],
+      ['main', head, null, mergeCommit],
+      label,
+    );
+    assert.deepEqual((await h.work()).impediments, [], `${label}: no BASE_TARGET_CHANGED`);
+    const linked = await h.discover({ trigger: 'after-publication', attempted: true, listing: await listing() });
+    assert.deepEqual([linked.decision.outcome, linked.decision.reasons], ['linked', []], label);
+    const work = await h.work();
+    assert.deepEqual(
+      [work.publication!.state, work.publication!.pullRequest?.number, work.publication!.pullRequest?.headSha, work.pullRequest?.number],
+      ['published', 4, head, 4],
+      `${label}: the pull request is linked on the trunk`,
+    );
+    results.push({
+      adopted: [adopted.kind, adopted.decision.outcome, adopted.decision.reasons],
+      publication: [work.publication!.state, work.publication!.base, work.publication!.verified?.head, work.publication!.pullRequest?.headSha],
+      history: work.history.filter(item => /^publication-/.test(item.event)).map(item => item.event),
+    });
+  }
+  assert.deepEqual(results[0], results[1], 'the retired adapter changes nothing in the adoption nor in the link');
 });

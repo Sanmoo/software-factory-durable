@@ -142,7 +142,7 @@ export function createDispatcher(deps: {
   let factoryApp: FactoryAppIdentity | null = null;
   const appIdentity = async () => (factoryApp ??= (await deps.access.factoryApp?.().catch(() => null)) ?? null);
   /** The Discovery of a Work's own publication: the dispatcher says when, the operation reads, decides and records. */
-  const discovery = createDiscovery({ session, access: deps.access, ports, appIdentity });
+  const discovery = createDiscovery({ session, access: deps.access, appIdentity });
   /** At most this many discovery reads (each a few GitHub requests) per tick; the rest wait for a later cycle. */
   const discoveriesPerTick = 4;
   /** The pass over the Works' own publications, its GitHub requests counted as the publication's. */

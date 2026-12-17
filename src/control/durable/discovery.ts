@@ -1,6 +1,6 @@
 import type { ExplainedRef } from '../../contracts/index.js';
 import type { TicketRef } from '../../issue-tracker/index.js';
-import type { AccessDependencies, AdapterExecutionPorts, ConfiguredRepository, FactoryAppIdentity, PublicationDiscovery, PublicationView } from '../types.js';
+import type { AccessDependencies, ConfiguredRepository, FactoryAppIdentity, PublicationDiscovery, PublicationView } from '../types.js';
 import { githubOnly } from '../rules/admission.js';
 import { comparisonBase, knownRemote, preservationTips } from '../rules/divergence.js';
 import { executionsOf } from '../rules/executions.js';
@@ -23,7 +23,6 @@ import { deliveredBaseRefs } from '../rules/base-merge.js';
 import { reconciliationInForce } from '../rules/reconciliation.js';
 import { feedbackPublicationDue } from '../rules/repair.js';
 import { visualEvidenceOf } from './activation-plan.js';
-import { recordedSandbox } from './adapters.js';
 import { observeBaseMerge } from './base-merge.js';
 import { blockLivePublication, recordDiscovery } from './publication.js';
 import type { Session } from './store.js';
@@ -133,7 +132,6 @@ const prOnlyRecovery = (publication: PublicationView) => {
 export function createDiscovery(deps: {
   session: Session;
   access: AccessDependencies;
-  ports: AdapterExecutionPorts;
   /** The pinned Factory App identity of this process: a safe read whose absence decides nothing (`own` is never inferred). */
   appIdentity(): Promise<FactoryAppIdentity | null>;
 }) {
@@ -251,7 +249,9 @@ export function createDiscovery(deps: {
       prOnlyRecovery: prOnlyRecovery(publication),
       known,
       preservedHeads: preserved,
-      wipPushes: recordedSandbox(deps.ports, basisOf(work)) !== null,
+      // Every adapter preserves work in progress on the branch: the adapter the basis names is enough, whether or not it is still
+      // configured; a record before storage format 5 names none.
+      wipPushes: basisOf(work)?.adapter !== undefined,
       refsBefore: publication.refsBefore ?? null,
       observation,
       // The other Works' own publication expectations (Control state): their own branch at a recorded head is not unexpected.
