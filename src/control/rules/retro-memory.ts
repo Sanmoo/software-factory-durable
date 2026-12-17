@@ -14,11 +14,12 @@ export const retroMemoryIssueLimit = 50;
 
 /** One Retro issue of the repository, as the memory carries it. */
 export type RetroMemoryIssue = {
-  number: number;
+  /** How the origin names it: `#12` on GitHub, the Card key (e.g. `PAG-42`) on Jira. */
+  reference: string;
   url: string;
   title: string;
   state: 'open' | 'closed';
-  /** The origin's reason for the closing (`completed`, `not_planned`, ...): null when open or when the origin sent none. */
+  /** The origin's reason for the closing (`completed`, `not_planned`, a Jira resolution, ...): null when open or when the origin sent none. */
   stateReason: string | null;
   /** The Verdict text of its Triage request, when the Factory still keeps it. */
   verdict: string | null;
@@ -62,14 +63,14 @@ export function retroMemoryWorks(facts: RetroMemoryFacts): { work_id: string; ti
 }
 
 /** The issues the memory carries, by identity: an `addressed` Work may name one of them. */
-export const retroMemoryIssues = (facts: RetroMemoryFacts) => facts.issues.map(issue => ({ number: issue.number, url: issue.url }));
+export const retroMemoryIssues = (facts: RetroMemoryFacts) => facts.issues.map(issue => ({ reference: issue.reference, url: issue.url }));
 
 const count = (items: number, noun: string) => (items === 0 ? `no ${noun}` : `${items} ${noun}${items === 1 ? '' : 's'}`);
 
-/** How one issue reads: its number, state and the reason of a closing. */
+/** How one issue reads: its reference, state and the reason of a closing. */
 function issueHead(issue: RetroMemoryIssue): string {
   const state = issue.state === 'closed' ? (issue.stateReason ? `closed (${oneLine(issue.stateReason)})` : 'closed') : 'open';
-  return `- #${issue.number} — ${state} — "${oneLine(issue.title)}"`;
+  return `- ${oneLine(issue.reference)} — ${state} — "${oneLine(issue.title)}"`;
 }
 
 /**

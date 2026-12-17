@@ -250,7 +250,13 @@ test('a Candidate may cite a Work a leftover of the memory cited; one outside th
 });
 
 test('an addressed Work names a commit of the clone or an issue of the memory; an issue outside the memory is refused', () => {
-  const memory = { works: [], issues: [{ number: 12, url: 'https://github.com/acme/project/issues/12' }] };
+  const memory = {
+    works: [],
+    issues: [
+      { reference: '#12', url: 'https://github.com/acme/project/issues/12' },
+      { reference: 'PAG-42', url: 'https://equipe.atlassian.net/browse/PAG-42' },
+    ],
+  };
   const addressed = (reference: string) =>
     check(
       result({
@@ -266,6 +272,8 @@ test('an addressed Work names a commit of the clone or an issue of the memory; a
   assert.equal(byNumber.valid, true, JSON.stringify(byNumber));
   if (byNumber.valid) assert.equal(byNumber.works[0]?.reference, '#12');
   assert.equal(addressed('https://github.com/acme/project/issues/12').valid, true, 'the URL of a memory issue names it too');
+  assert.equal(addressed('PAG-42').valid, true, 'a Jira Card of the memory is named by its key');
+  assert.equal(addressed('https://equipe.atlassian.net/browse/PAG-42').valid, true, 'and by its URL');
   const outside = addressed('#13');
   assert.equal(outside.valid, false);
   if (!outside.valid)

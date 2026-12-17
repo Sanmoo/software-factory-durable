@@ -586,7 +586,7 @@ export function githubDoubles(remote: Remote) {
         if (missing) return failure(scope.repository, missing);
         const issues = remote.issues
           .filter(item => item.labels.some(label => label.name.toLowerCase() === retroLabel.toLowerCase()))
-          .map(item => ({ ticket: item.ref, title: item.title ?? null, state: item.state, stateReason: item.stateReason ?? null }));
+          .map(item => ({ ticket: item.ref, title: item.title ?? null, state: item.state, stateReason: item.stateReason ?? null, order: item.ref.number }));
         return {
           kind: 'observed' as const,
           source: 'github-rest' as const,

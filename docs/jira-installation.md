@@ -13,7 +13,10 @@ credencial Jira é aberto.
 
 - Use uma conta Atlassian que consiga, **no projeto configurado**: _Browse projects_ (ler projeto,
   Tickets, vínculos, categoria de status e comentários), _Add comments_ (comentários comuns, sem
-  restrição de visibilidade) e _Link issues_ (manter os _remote links_ da Factory). Nada além disso.
+  restrição de visibilidade), _Link issues_ (manter os _remote links_ da Factory) e, quando a fonte
+  tem o bloco `retro:` com `issueTypeId`, _Create issues_ (criar o Card de cada Candidato da Retro no
+  projeto). A Factory nunca preenche campo customizado: um campo obrigatório que ela não conhece é uma
+  recusa do Jira, não um convite para ampliar a conta. Nada além disso.
 - **Não** é preciso uma conta exclusiva nem informar `accountId`: a Factory reconhece os próprios
   comentários pelo cabeçalho reservado `[Software Factory · …]` e descobre a conta pela própria leitura.
   Comentários seus, feitos pela mesma conta, continuam valendo como conversa ou comando.
@@ -59,6 +62,9 @@ ticketSources:
     linkTypes: # opcional: sentido de tipos de vínculo customizados (por ID)
       - { id: '10500', blocks: inward } # o vizinho em inwardIssue bloqueia o Card
       - { id: '10501', blocks: none } # nunca bloqueia
+    retro: # opcional: o Card que a Retro cria para um Candidato do repositório
+      label: factory:retro # a label de retro do Card (padrão factory:retro)
+      issueTypeId: '10101' # o tipo do Card; sem padrão no Jira, quem cria nomeia
 ```
 
 - Um repositório só é origem GitHub se aparecer em `ticketSources` com `tracker: github`.
@@ -81,6 +87,24 @@ ticketSources:
   como `inwardIssue` bloqueia o Card, `outward` = o que vem como `outwardIssue` bloqueia, `none` = o tipo
   nunca bloqueia. A indicação nunca substitui o `Blocks` padrão nem os tipos padrão que não bloqueiam.
   Como o catálogo é do site, todas as fontes de um mesmo `siteId` precisam da mesma lista.
+- O bloco `retro:` da fonte tem `label` (padrão `factory:retro`) e `issueTypeId`, sem padrão. A saída de
+  repositório da Retro fica disponível quando a fonte tem Triagem ligada, `retro.issueTypeId` e uma rota
+  que contém o repositório; com mais de uma fonte disponível para o mesmo repositório, vale a primeira na
+  ordem de `ticketSources`. Sem `issueTypeId` ou sem Triagem, a saída de repositório fica indisponível e
+  nenhum Card é criado. Ligada, cada Candidato de destino `repository` vira um Card no projeto da fonte
+  com: o tipo de `issueTypeId`; o componente da rota do repositório, para a Triagem roteá-lo sem ajuste à
+  mão; o resumo igual ao título do Candidato; a descrição com o cabeçalho fixo da fábrica, o texto do
+  Candidato e a evidência como links para os Cards e os PRs dos Works, sem caminho do host; e as labels
+  `retro.label` e `triage.needsTriage`. Antes de criar, a fábrica procura o marcador do Candidato na
+  descrição, então um reinício ou uma resposta perdida não cria o mesmo Card duas vezes. Uma recusa
+  definitiva do Jira (um campo obrigatório do projeto, por exemplo) deixa o Candidato no relatório como
+  não publicado, com o código, sem nova tentativa na mesma Retro, e ele volta como sobra na Retro
+  seguinte; uma falha passageira é tentada de novo. Depois de criado, o Card não tem tratamento especial:
+  gera um Pedido de Triagem como o de um desenvolvedor, e um Parecer "pronto para agente" leva a um Work
+  no repositório da rota.
+- Os Cards com a label de retro da fonte, abertos e fechados, entram na memória do Retrospector do
+  repositório, com o título, o estado e o motivo do encerramento (a resolução do Jira), até os 50 mais
+  recentes, como as issues de retro do GitHub.
 - A configuração é lida no início do controlador: depois de editar, reinicie o serviço.
 
 ## 3. Conferir o acesso

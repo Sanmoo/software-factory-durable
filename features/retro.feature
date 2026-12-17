@@ -3,8 +3,8 @@ Funcionalidade: Retro
   Uma Retro avalia os Works difíceis encerrados de um repositório e registra Candidatos: mudanças no
   ambiente em que os agentes trabalham, nunca no código do produto. O Retrospector investiga num
   Ambiente de Investigação, com o índice de cada Work e o clone do repositório só para leitura; a
-  fábrica publica os Candidatos do repositório como issues no GitHub, com um Pedido de Triagem, e a
-  CLI mostra o resultado e o link de cada issue.
+  fábrica publica os Candidatos do repositório como issues no GitHub ou Cards no Jira, com um Pedido
+  de Triagem, e a CLI mostra o resultado e o link de cada issue ou Card.
 
   Cenário: O Candidato do repositório vira issue e o ciclo chega ao Work
     Dado a Retro está ligada
@@ -206,3 +206,26 @@ Funcionalidade: Retro
     Então a CLI mostra a Retro concluída com 2 Candidatos publicados
     E o GitHub tem 5 issues do Candidato de Retro
     Quando o operador cancela os Pedidos de Triagem das issues
+
+  Cenário: O Candidato do repositório vira Card no Jira com o componente da rota e o ciclo chega ao Work
+    Dado a Retro está ligada
+    E um repositório cuja Ticket source é um projeto do Jira
+    E um Trabalho difícil Entregue
+    Então a CLI mostra a Retro em investigação
+    Quando o Retrospector registra um Candidato
+    Então o Jira tem o Card do Candidato de Retro com o tipo configurado, o componente da rota e as labels
+    E a CLI mostra a Retro concluída com o Candidato e o link do Card
+    Então a CLI mostra o Pedido de Triagem do Card do Candidato em investigação
+    Quando o Triador registra um Parecer com o desfecho "pronto para agente"
+    Então a CLI mostra um Trabalho em execução para o Card do Candidato
+
+  Cenário: O Card recusado pelo Jira fica no Relatório da Retro com o código
+    Dado a Retro está ligada
+    E um repositório cuja Ticket source é um projeto do Jira
+    E um Trabalho difícil Entregue
+    E que o Jira recusa a criação do Card do Candidato com um campo obrigatório
+    Então a CLI mostra a Retro em investigação
+    Quando o Retrospector registra um Candidato
+    Então a CLI mostra a Retro concluída com o Relatório da Retro
+    E o Relatório da Retro traz o Candidato não publicado com o código "JIRA_REQUEST_REJECTED"
+    E o Jira não tem o Card do Candidato de Retro

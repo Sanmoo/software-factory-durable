@@ -6,10 +6,11 @@ import { retroDayMs } from '../../src/control/rules/retro-schedule.js';
 import { call } from './triage-investigation-fixture.js';
 import { retroWorld } from './retro-investigation-fixture.js';
 import { seedRetroWorks, type SeededWork } from './retro-fixture.js';
+import { card, jiraDoubles, type JiraRemote } from './jira-doubles.js';
 
-// The publication of the repository Candidates of a Retro as GitHub issues with a Triage request: the ceiling, the retry of a transient
-// failure, a restart without a duplicate and the repository output off or unavailable. Real Control, storage, Retrospector session and
-// clone; the tracker is the in-memory double.
+// The publication of the repository Candidates of a Retro as GitHub issues or Jira Cards with a Triage request: the ceiling, the retry of a
+// transient failure, a restart without a duplicate, a definitive refusal left in the report and the repository output off or unavailable.
+// Real Control, storage, Retrospector session and clone; the trackers are the in-memory doubles.
 const difficult: SeededWork = {
   number: 1,
   patch: {
@@ -500,4 +501,203 @@ test('with retro.repository off, or with no GitHub Ticket source with Triage, no
     assert.equal(retroIssues(w).length, 0, `${name}: no issue is created`);
     assert.equal(w.github.calls.filter(item => item.method === 'createRetroIssue').length, 0, name);
   }
+});
+
+const jiraOutput = [
+  {
+    tracker: 'jira' as const,
+    repository: 'acme/project',
+    siteId: 'site-A',
+    url: 'https://equipe.atlassian.net',
+    projectId: '10010',
+    retroLabel: 'factory:retro',
+    triageRequestLabel: 'needs-triage',
+    issueTypeId: '10101',
+    componentId: '10022',
+  },
+];
+const jiraMemory = [
+  {
+    tracker: 'jira' as const,
+    repository: 'acme/project',
+    siteId: 'site-A',
+    url: 'https://equipe.atlassian.net',
+    projectId: '10010',
+    retroLabel: 'factory:retro',
+  },
+];
+const jiraDifficult = (key: string, issueId: string, number = 1): SeededWork => ({
+  number,
+  jira: { key, issueId },
+  patch: {
+    result: 'delivered',
+    corrections: [{ correctionId: 'c-1' } as never],
+    pullRequest: { number: 7, url: 'https://github.com/acme/project/pull/7' },
+  },
+});
+const jiraSite = () => {
+  const remote: JiraRemote = { cards: [card('81042', 'PAG-42')] };
+  return { remote, jira: jiraDoubles(remote) };
+};
+const retroCards = (remote: JiraRemote) => remote.cards.filter(item => item.labels.includes('factory:retro'));
+
+test('a repository Candidate becomes a Card in the Jira project with the type, the route component, the labels and the evidence links', async t => {
+  let workId = '';
+  const site = jiraSite();
+  const w = await retroWorld(t, {
+    works: [jiraDifficult('PAG-42', '81042')],
+    repositoryOutputs: jiraOutput,
+    issueSources: jiraMemory,
+    jira: site.jira.tracker,
+    script: [
+      () =>
+        call('concluir_retro', {
+          works: [{ work_id: workId, state: 'investigated' }],
+          candidates: [{ ...candidate('Um check para o total do carrinho'), evidence: [{ work_id: workId, moment: 'Correção c-1' }] }],
+        }),
+    ],
+  });
+  workId = w.ids[0]!;
+  const registered = await w.firstRetro();
+  const retro = await w.settled(registered.retro_id, 'completed');
+  const published = retro.candidates[0]!.publication;
+  assert.equal(published?.state, 'published', JSON.stringify(published));
+  const cards = retroCards(site.remote);
+  assert.equal(cards.length, 1, 'one Card for the Candidate');
+  const created = cards[0]!;
+  assert.equal(created.projectId, '10010', 'the project of the source');
+  assert.equal(created.issueTypeId, '10101', 'the configured `issueTypeId`');
+  assert.deepEqual(created.components, ['10022'], 'the component of the route to the repository, with no manual edit');
+  assert.deepEqual(created.labels, ['factory:retro', 'needs-triage'], 'the Retro label and the Triage request label');
+  assert.equal(created.summary, 'Um check para o total do carrinho', 'the summary is the title of the Candidate');
+  assert.equal(published?.state === 'published' && published.issue.url, `https://equipe.atlassian.net/browse/${created.key}`);
+  assert.equal(published?.state === 'published' && 'tracker' in published.issue && published.issue.tracker, 'jira');
+  const body = created.description ?? '';
+  assert.match(
+    body.split('\n')[0]!,
+    /^<!-- software-factory:retro-candidate:[0-9a-f-]{36} -->$/,
+    'the marker is the first line, for the search before creating',
+  );
+  assert.ok(body.includes('**Candidato de Retro, gerado por IA**'), 'the fixed header of the Factory');
+  assert.ok(body.includes(registered.retro_id), 'the header names the Retro');
+  assert.ok(body.includes('O Work corrigiu o mesmo erro duas vezes: um teste do total evitaria a Correção.'));
+  assert.ok(body.includes('[PAG-42](https://equipe.atlassian.net/browse/PAG-42)'), 'the evidence links the Card of the cited Work');
+  assert.ok(body.includes('[PR #7](https://github.com/acme/project/pull/7)'), 'the evidence links the pull request of the cited Work');
+  for (const hostPath of [w.dir, w.root, '/workspace/checkout', '/artifacts'])
+    assert.ok(!body.includes(hostPath), `the description carries no host path (${hostPath})`);
+  const creation = site.jira.calls.find(item => item.method === 'createRetroCard');
+  assert.equal((creation?.args as { markdown?: true } | undefined)?.markdown, true, 'the description goes through the Markdown conversion');
+});
+
+test('a restart in the middle of the Jira publication finds the marker and never creates the same Card twice', async t => {
+  let workId = '';
+  const site = jiraSite();
+  site.remote.retroCardOutcomes = ['unknown-created'];
+  const w = await retroWorld(t, {
+    works: [jiraDifficult('PAG-42', '81042')],
+    repositoryOutputs: jiraOutput,
+    issueSources: jiraMemory,
+    jira: site.jira.tracker,
+    script: [
+      () =>
+        call('concluir_retro', {
+          works: [{ work_id: workId, state: 'investigated' }],
+          candidates: [{ ...candidate('Um check'), evidence: [{ work_id: workId, moment: 'Correção c-1' }] }],
+        }),
+    ],
+  });
+  workId = w.ids[0]!;
+  const registered = await w.firstRetro();
+  const publishing = await w.settled(registered.retro_id, 'publishing');
+  assert.equal(publishing.candidates[0]!.publication?.state, 'pending');
+  await untilHolds(
+    () => 'the Card created with a lost answer to appear in the Jira world',
+    async () => {
+      if (retroCards(site.remote).length > 0) return true;
+      await w.poll();
+      return retroCards(site.remote).length > 0;
+    },
+  );
+  assert.equal(retroCards(site.remote).length, 1, 'the Card already exists when the Factory restarts');
+  assert.equal((await w.retro(registered.retro_id))?.state, 'publishing', 'the lost answer keeps the Retro publishing');
+  await w.restart();
+  const retro = await w.settled(registered.retro_id, 'completed');
+  assert.equal(retro.candidates[0]!.publication?.state, 'published');
+  assert.equal(retroCards(site.remote).length, 1, 'the restart found the marker and did not create another Card');
+  assert.equal(site.jira.calls.filter(item => item.method === 'createRetroCard').length, 1, 'no second creation after the restart');
+});
+
+test('a transient failure of Jira is tried again on the next pass, and the Retro only concludes after the Card exists', async t => {
+  let workId = '';
+  const site = jiraSite();
+  site.remote.retroCardOutcomes = ['rate-limited'];
+  const w = await retroWorld(t, {
+    works: [jiraDifficult('PAG-42', '81042')],
+    repositoryOutputs: jiraOutput,
+    issueSources: jiraMemory,
+    jira: site.jira.tracker,
+    script: [
+      () =>
+        call('concluir_retro', {
+          works: [{ work_id: workId, state: 'investigated' }],
+          candidates: [{ ...candidate('Um check'), evidence: [{ work_id: workId, moment: 'Correção c-1' }] }],
+        }),
+    ],
+  });
+  workId = w.ids[0]!;
+  const registered = await w.firstRetro();
+  const publishing = await w.settled(registered.retro_id, 'publishing');
+  assert.equal(publishing.candidates[0]!.publication?.state, 'pending', 'the transient refusal keeps the Candidate pending');
+  assert.equal(retroCards(site.remote).length, 0, 'the rate-limited attempt created nothing');
+  const retro = await w.settled(registered.retro_id, 'completed');
+  assert.equal(retro.candidates[0]!.publication?.state, 'published');
+  assert.equal(retroCards(site.remote).length, 1, 'the retry created the Card once');
+  assert.equal(site.jira.calls.filter(item => item.method === 'createRetroCard').length, 2, 'the transient failure was tried again');
+});
+
+test('a definitive refusal of Jira leaves the Candidate in the report with the code, and the next Retro proposes it again as a leftover', async t => {
+  let firstId = '';
+  let secondId = '';
+  const site = jiraSite();
+  site.remote.retroCardOutcomes = ['failed'];
+  const w = await retroWorld(t, {
+    works: [jiraDifficult('PAG-42', '81042')],
+    repositoryOutputs: jiraOutput,
+    issueSources: jiraMemory,
+    jira: site.jira.tracker,
+    script: [
+      () =>
+        call('concluir_retro', {
+          works: [{ work_id: firstId, state: 'investigated' }],
+          candidates: [{ ...candidate('Um check para o total do carrinho'), evidence: [{ work_id: firstId, moment: 'Correção c-1' }] }],
+        }),
+      () =>
+        call('concluir_retro', {
+          works: [{ work_id: secondId, state: 'not-reached' }],
+          candidates: [{ ...candidate('Um check para o total do carrinho'), evidence: [{ work_id: firstId, moment: 'Correção c-1' }] }],
+        }),
+    ],
+  });
+  firstId = w.ids[0]!;
+  const registered = await w.firstRetro();
+  const first = await w.settled(registered.retro_id, 'completed');
+  const publication = first.candidates[0]!.publication;
+  assert.equal(publication?.state, 'not-published', JSON.stringify(publication));
+  assert.equal(publication?.state === 'not-published' && publication.code, 'JIRA_REQUEST_REJECTED');
+  assert.equal(retroCards(site.remote).length, 0, 'a definitive refusal creates nothing');
+  assert.equal(site.jira.calls.filter(item => item.method === 'createRetroCard').length, 1, 'the same Retro never tries again');
+  const firstReport = await w.retro(registered.retro_id);
+  assert.ok(firstReport?.report?.includes('## Candidatos não publicados'), 'the Candidate is in the report as not published');
+  assert.ok(firstReport?.report?.includes('Um check para o total do carrinho — `JIRA_REQUEST_REJECTED` —'), 'the report carries the code of the refusal');
+
+  await w.stop();
+  const [seeded] = await seedRetroWorks(w.root, [jiraDifficult('PAG-43', '81043', 2)]);
+  secondId = seeded!;
+  await w.start();
+  const next = await w.runRetro();
+  const second = await w.settled(next.retro_id, 'completed');
+  assert.equal(second.code, null, JSON.stringify(second));
+  assert.equal(second.candidates[0]!.publication?.state, 'published', JSON.stringify(second.candidates[0]!.publication));
+  assert.equal(retroCards(site.remote).length, 1, 'the leftover proposed again in the next Retro became the Card');
+  assert.equal(site.jira.calls.filter(item => item.method === 'createRetroCard').length, 2, 'one refused creation and one accepted');
 });

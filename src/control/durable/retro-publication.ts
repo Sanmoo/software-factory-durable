@@ -1,5 +1,14 @@
-import type { RetroIssueRef } from '../../issue-tracker/index.js';
-import type { AccessDependencies, ConfiguredRepository, RetroCandidateView, RetroOptions, RetroRepositoryOutput, RetroRecord } from '../types.js';
+import type { JiraTicketRef, JiraTrackerScope, RetroIssueRef } from '../../issue-tracker/index.js';
+import type {
+  AccessDependencies,
+  ConfiguredRepository,
+  JiraOriginTracker,
+  RetroCandidatePublication,
+  RetroCandidateView,
+  RetroOptions,
+  RetroRepositoryOutput,
+  RetroRecord,
+} from '../types.js';
 import {
   retroCandidateIssueBody,
   retroCandidateTitle,
@@ -19,11 +28,12 @@ import { codeOf } from '../rules/effect-failures.js';
 import { readWorks, type WorkRecord } from './work-record.js';
 import type { Session } from './store.js';
 
-// The publication of the repository Candidates of a Retro result as GitHub issues with a Triage request: in the result order, up to
-// retro.tickets (the ceiling is already recorded in each Candidate's publication). Before creating, the Factory finds the Candidate's
-// marker, so a restart or a lost answer never creates the same issue twice; a transient failure holds and is tried again after a growing
-// spacing, up to a ceiling: once the ceiling is spent the still pending Candidates stay not published and the Retro concludes. A rate
-// limit holds until GitHub's window ends and spends no attempt of the ceiling.
+// The publication of the repository Candidates of a Retro result: a GitHub issue or a Jira Card with a Triage request, in the result order,
+// up to retro.tickets (the ceiling is already recorded in each Candidate's publication). Before creating, the Factory finds the Candidate's
+// marker, so a restart or a lost answer never creates the same issue or Card twice; a transient failure holds and is tried again after a
+// growing spacing, up to a ceiling: once the ceiling is spent the still pending Candidates stay not published and the Retro concludes. A
+// definitive refusal leaves the Candidate not published with the code, and a rate limit holds until the tracker's window ends and spends no
+// attempt of the ceiling.
 
 /** The codes a pending Candidate is left with when the configured access cannot publish it. */
 const retroPublicationUnavailable = {
@@ -37,18 +47,18 @@ const retroPublicationFailed = 'RETRO_PUBLICATION_FAILED';
 const retroPublicationExhausted = 'RETRO_PUBLICATION_ATTEMPTS_EXHAUSTED';
 const exhaustedReason = `The Retro spent its ceiling of ${retroPublicationAttemptLimit} publication attempts; this Candidate is not published.`;
 
-const outputUnavailableReason = 'The repository output is off or no GitHub Ticket source with Triage serves this repository; no issue is created.';
-const accessUnavailableReason = 'The installation composed no GitHub access to publish the issue of a Candidate.';
+const outputUnavailableReason = 'The repository output is off or no Ticket source with Triage serves this repository; no issue is created.';
+const accessUnavailableReason = 'The installation composed no access to publish the issue of a Candidate.';
+const jiraAccessUnavailableReason = 'The installation composed no Jira access to publish the Card of a Candidate.';
 
 type RetroIssueTracker = AccessDependencies['tracker'] & Required<Pick<AccessDependencies['tracker'], 'findRetroIssue' | 'createRetroIssue'>>;
-/** What the pass of one Retro needs to write its pending Candidates: the target, its configured scope, the tracker and the cited Works. */
-type Publication = {
-  scope: ConfiguredRepository;
-  target: RetroRepositoryOutput;
-  tracker: RetroIssueTracker;
-  works: ReadonlyMap<string, WorkRecord>;
-};
-/** What stopped a pass: the code and, for a rate limit, GitHub's wait in seconds. */
+type GitHubTarget = Extract<RetroRepositoryOutput, { tracker: 'github' }>;
+type JiraTarget = Extract<RetroRepositoryOutput, { tracker: 'jira' }>;
+/** What a pass needs to write the pending Candidates of one tracker: the target, its configured scope, the client and the cited Works. */
+type Publication =
+  | { kind: 'github'; target: GitHubTarget; scope: ConfiguredRepository; tracker: RetroIssueTracker; works: ReadonlyMap<string, WorkRecord> }
+  | { kind: 'jira'; target: JiraTarget; scope: JiraTrackerScope; tracker: JiraOriginTracker; works: ReadonlyMap<string, WorkRecord> };
+/** What stopped a pass: the code and, for a rate limit, the tracker's wait in seconds. */
 type Held = { held: string; waitSeconds?: number | undefined };
 /** The outcome of one Candidate of the pass: the next one, or what stopped the pass. */
 type Step = 'next' | Held;
@@ -77,7 +87,7 @@ export function createRetroPublications(deps: {
     }
   }
 
-  /** The issue body of one Candidate: its marker, the header with the Retro, its text and the links of the Works it cites. */
+  /** The body of one Candidate: its marker, the header with the Retro, its text and the links of the Works it cites. */
   function issueBody(retro: RetroRecord, candidate: RetroCandidateView, works: Publication['works']): string {
     const evidence: RetroIssueEvidence[] = candidate.works.map(cited => {
       const work = works.get(cited.work_id);
@@ -96,6 +106,38 @@ export function createRetroPublications(deps: {
     });
   }
 
+  /** The GitHub publication of one Retro, or null after recording why its pending Candidates stay not published. */
+  async function githubPublication(
+    retro: RetroRecord,
+    pending: readonly RetroCandidateView[],
+    target: GitHubTarget,
+    works: Publication['works'],
+  ): Promise<Publication | null> {
+    const scope = deps.access?.repositories.find(item => same(item.repository, target.repository));
+    const tracker = deps.access?.tracker;
+    if (!scope || !tracker?.findRetroIssue || !tracker.createRetroIssue) {
+      await notPublished(retro.retro_id, pending, retroPublicationUnavailable.access, accessUnavailableReason);
+      return null;
+    }
+    return { kind: 'github', target, scope, tracker: tracker as RetroIssueTracker, works };
+  }
+
+  /** The Jira publication of one Retro, or null after recording why its pending Candidates stay not published. */
+  async function jiraPublication(
+    retro: RetroRecord,
+    pending: readonly RetroCandidateView[],
+    target: JiraTarget,
+    works: Publication['works'],
+  ): Promise<Publication | null> {
+    const tracker = deps.access?.trackers?.jira;
+    if (!tracker?.findRetroCard || !tracker.createRetroCard) {
+      await notPublished(retro.retro_id, pending, retroPublicationUnavailable.access, jiraAccessUnavailableReason);
+      return null;
+    }
+    const scope: JiraTrackerScope = { tracker: 'jira', siteId: target.siteId, url: target.url, projectId: target.projectId, label: target.retroLabel };
+    return { kind: 'jira', target, scope, tracker, works };
+  }
+
   /** Where the publication can write, or null after recording why its pending Candidates stay not published. */
   async function publicationOf(retro: RetroRecord, pending: readonly RetroCandidateView[]): Promise<Publication | null> {
     const target = retroRepositoryTarget(deps.options, retro.repository);
@@ -103,21 +145,18 @@ export function createRetroPublications(deps: {
       await notPublished(retro.retro_id, pending, retroPublicationUnavailable.output, outputUnavailableReason);
       return null;
     }
-    const scope = deps.access?.repositories.find(item => same(item.repository, target.repository));
-    const tracker = deps.access?.tracker;
-    if (!scope || !tracker?.findRetroIssue || !tracker.createRetroIssue) {
-      await notPublished(retro.retro_id, pending, retroPublicationUnavailable.access, accessUnavailableReason);
-      return null;
-    }
     const works = new Map((await readWorks(session)).map(work => [work.work_id, work]));
-    return { scope, target, tracker: tracker as RetroIssueTracker, works };
+    return target.tracker === 'github' ? githubPublication(retro, pending, target, works) : jiraPublication(retro, pending, target, works);
   }
 
   /**
    * The issue the Candidate already has, found by its marker: the lowest-numbered match when a duplicate exists, `{ held }` when the
    * search did not conclude, `create` when none exists.
    */
-  async function existingIssue(publication: Publication, candidate: RetroCandidateView): Promise<RetroIssueRef | Held | 'create'> {
+  async function existingIssue(
+    publication: Extract<Publication, { kind: 'github' }>,
+    candidate: RetroCandidateView,
+  ): Promise<RetroIssueRef | Held | 'create'> {
     const found = await publication.tracker.findRetroIssue(publication.scope, publication.target.retroLabel, candidate.candidate_id).catch(() => null);
     if (!found) return { held: retroPublicationUnavailable.search };
     if (found.kind !== 'observed') return { held: found.code, waitSeconds: found.waitSeconds };
@@ -126,18 +165,40 @@ export function createRetroPublications(deps: {
   }
 
   /**
-   * One pending Candidate: the issue it already has (published), or its creation (published, not published when the tracker refuses it,
-   * or held when the outcome is unknown or rate-limited).
+   * The Card the Candidate already has, found by its marker: the lowest-numbered match when a duplicate exists, `{ held }` when the
+   * search did not conclude, `create` when none exists.
    */
-  async function publishCandidate(retro: RetroRecord, publication: Publication, candidate: RetroCandidateView): Promise<Step> {
+  async function existingCard(
+    publication: Extract<Publication, { kind: 'jira' }>,
+    candidate: RetroCandidateView,
+  ): Promise<JiraTicketRef | Held | 'create'> {
+    const found = await publication.tracker.findRetroCard(publication.scope, candidate.candidate_id).catch(() => null);
+    if (!found) return { held: retroPublicationUnavailable.search };
+    if (found.kind !== 'observed') return { held: found.code, waitSeconds: found.waitSeconds };
+    if (!found.cards.length) return 'create';
+    return [...found.cards].sort((a, b) => Number(a.issueId) - Number(b.issueId))[0]!;
+  }
+
+  const githubPublished = (issue: RetroIssueRef): RetroCandidatePublication => ({
+    state: 'published',
+    issue: { repository: issue.repository, number: issue.number, url: issue.url },
+  });
+  const cardPublished = (card: JiraTicketRef): RetroCandidatePublication => ({
+    state: 'published',
+    issue: { tracker: 'jira', siteId: card.siteId, issueId: card.issueId, key: card.key, url: card.url },
+  });
+
+  /** One pending Candidate on GitHub: the issue it already has, its creation, a refusal or a hold for the next attempt. */
+  async function publishGitHub(
+    retro: RetroRecord,
+    publication: Extract<Publication, { kind: 'github' }>,
+    candidate: RetroCandidateView,
+  ): Promise<Step> {
     const retro_id = retro.retro_id;
     const existing = await existingIssue(publication, candidate);
     if (typeof existing === 'object' && 'held' in existing) return existing;
     if (existing !== 'create') {
-      await recordRetroCandidatePublication(session, retro_id, candidate.candidate_id, {
-        state: 'published',
-        issue: { repository: existing.repository, number: existing.number, url: existing.url },
-      });
+      await recordRetroCandidatePublication(session, retro_id, candidate.candidate_id, githubPublished(existing));
       return 'next';
     }
     const created = await publication.tracker.createRetroIssue(publication.scope, {
@@ -147,10 +208,43 @@ export function createRetroPublications(deps: {
       labels: [publication.target.retroLabel, publication.target.triageRequestLabel],
     });
     if (created.kind === 'created') {
-      await recordRetroCandidatePublication(session, retro_id, candidate.candidate_id, {
-        state: 'published',
-        issue: { repository: created.issue.repository, number: created.issue.number, url: created.issue.url },
-      });
+      await recordRetroCandidatePublication(session, retro_id, candidate.candidate_id, githubPublished(created.issue));
+      return 'next';
+    }
+    if (created.kind === 'unknown') return { held: created.code };
+    if (created.waitSeconds !== undefined) return { held: created.code, waitSeconds: created.waitSeconds };
+    await recordRetroCandidatePublication(session, retro_id, candidate.candidate_id, {
+      state: 'not-published',
+      code: created.code,
+      reason: created.nextStep,
+    });
+    return 'next';
+  }
+
+  /** One pending Candidate on Jira: the Card it already has, its creation, a refusal or a hold for the next attempt. */
+  async function publishJira(
+    retro: RetroRecord,
+    publication: Extract<Publication, { kind: 'jira' }>,
+    candidate: RetroCandidateView,
+  ): Promise<Step> {
+    const retro_id = retro.retro_id;
+    const existing = await existingCard(publication, candidate);
+    if (typeof existing === 'object' && 'held' in existing) return existing;
+    if (existing !== 'create') {
+      await recordRetroCandidatePublication(session, retro_id, candidate.candidate_id, cardPublished(existing));
+      return 'next';
+    }
+    const created = await publication.tracker.createRetroCard(publication.scope, {
+      candidateId: candidate.candidate_id,
+      title: retroCandidateTitle(candidate.title),
+      body: issueBody(retro, candidate, publication.works),
+      markdown: true,
+      labels: [publication.target.retroLabel, publication.target.triageRequestLabel],
+      issueTypeId: publication.target.issueTypeId,
+      componentId: publication.target.componentId,
+    });
+    if (created.kind === 'created') {
+      await recordRetroCandidatePublication(session, retro_id, candidate.candidate_id, cardPublished(created.card));
       return 'next';
     }
     if (created.kind === 'unknown') return { held: created.code };
@@ -176,15 +270,15 @@ export function createRetroPublications(deps: {
     if (!publication) return null;
     for (const candidate of pending) {
       if (deps.stopped()) return null;
-      const step = await publishCandidate(retro, publication, candidate);
+      const step = publication.kind === 'github' ? await publishGitHub(retro, publication, candidate) : await publishJira(retro, publication, candidate);
       if (step !== 'next') return step;
     }
     return null;
   }
 
   /**
-   * A held attempt (`attempts` already counts it): a rate limit spends no attempt and waits GitHub's whole window; otherwise the next
-   * attempt waits further away, or the ceiling spent leaves the pending Candidates not published.
+   * A held attempt (`attempts` already counts it): a rate limit spends no attempt and waits the tracker's whole window; otherwise the
+   * next attempt waits further away, or the ceiling spent leaves the pending Candidates not published.
    */
   async function holdAfterAttempt(retro_id: string, { held, waitSeconds }: Held, attempts: number) {
     if (waitSeconds !== undefined) {

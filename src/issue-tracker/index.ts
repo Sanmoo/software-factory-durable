@@ -651,6 +651,7 @@ export function createIssueTracker(options: {
             title: item.title ?? null,
             state: item.state,
             stateReason: item.state_reason ?? null,
+            order: item.number,
           });
         }
         return found;

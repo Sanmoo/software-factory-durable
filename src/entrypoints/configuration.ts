@@ -77,9 +77,10 @@ export function triageSources<Source extends { triage?: unknown }>(effective: {
 }
 
 /**
- * The available repository outputs of the Retro: for each repository with a GitHub Ticket source with Triage on, the first such source in
- * `ticketSources` order, with its `retro.label` (default `factory:retro`) and its Triage request label (`triage.needsTriage`). A repository
- * with no such source has no repository output and behaves as if `retro.repository` were off.
+ * The available repository outputs of the Retro, per repository, in `ticketSources` order: the first Ticket source with Triage on that
+ * serves it wins. A GitHub source serves its repository with its `retro.label` (default `factory:retro`) and Triage request label
+ * (`triage.needsTriage`); a Jira source serves each repository of its routes, and only with `retro.issueTypeId`, with the component of the
+ * route and its `retro.label`. A repository with no such source has no repository output and behaves as if `retro.repository` were off.
  */
 export function retroRepositoryOutputs(effective: {
   triage: TriageAvailability;
@@ -87,31 +88,63 @@ export function retroRepositoryOutputs(effective: {
 }): RetroRepositoryOutput[] {
   const on = new Set<unknown>(triageSources(effective));
   const outputs = new Map<string, RetroRepositoryOutput>();
+  const add = (output: RetroRepositoryOutput) => {
+    const key = output.repository.toLowerCase();
+    if (!outputs.has(key)) outputs.set(key, output);
+  };
   for (const source of effective.ticketSources) {
-    if (source.tracker !== 'github' || !source.triage || !on.has(source)) continue;
-    const key = source.repository.toLowerCase();
-    if (outputs.has(key)) continue;
-    outputs.set(key, {
-      repository: source.repository,
-      retroLabel: source.retro?.label ?? 'factory:retro',
-      triageRequestLabel: source.triage.needsTriage,
-    });
+    if (!source.triage || !on.has(source)) continue;
+    if (source.tracker === 'github') {
+      add({
+        tracker: 'github',
+        repository: source.repository,
+        retroLabel: source.retro?.label ?? 'factory:retro',
+        triageRequestLabel: source.triage.needsTriage,
+      });
+      continue;
+    }
+    if (!source.retro?.issueTypeId) continue;
+    for (const route of source.routes)
+      add({
+        tracker: 'jira',
+        repository: route.repository,
+        siteId: source.siteId,
+        url: source.url,
+        projectId: source.projectId,
+        retroLabel: source.retro.label,
+        triageRequestLabel: source.triage.needsTriage,
+        issueTypeId: source.retro.issueTypeId,
+        componentId: route.componentId,
+      });
   }
   return [...outputs.values()];
 }
 
 /**
- * The GitHub Ticket source of each repository, with the label of its Retro issues: the memory of earlier Retros the Retrospector reads,
- * whatever the repository output is on or off. A repository with no GitHub source has no Retro issue in its memory (the Jira source is
- * not read by the memory yet).
+ * The Ticket source of each repository, in `ticketSources` order, with the label of its Retro issues: the memory of earlier Retros the
+ * Retrospector reads, whatever the repository output is on or off. A GitHub source names its repository; a Jira source each repository of
+ * its routes. A repository with no source has no Retro issue in its memory.
  */
 export function retroIssueSources(effective: { ticketSources: readonly TicketSourceConfiguration[] }): RetroIssueSource[] {
   const sources = new Map<string, RetroIssueSource>();
-  for (const source of effective.ticketSources) {
-    if (source.tracker !== 'github') continue;
+  const add = (source: RetroIssueSource) => {
     const key = source.repository.toLowerCase();
-    if (sources.has(key)) continue;
-    sources.set(key, { repository: source.repository, retroLabel: source.retro?.label ?? 'factory:retro' });
+    if (!sources.has(key)) sources.set(key, source);
+  };
+  for (const source of effective.ticketSources) {
+    if (source.tracker === 'github') {
+      add({ tracker: 'github', repository: source.repository, retroLabel: source.retro?.label ?? 'factory:retro' });
+      continue;
+    }
+    for (const route of source.routes)
+      add({
+        tracker: 'jira',
+        repository: route.repository,
+        siteId: source.siteId,
+        url: source.url,
+        projectId: source.projectId,
+        retroLabel: source.retro?.label ?? 'factory:retro',
+      });
   }
   return [...sources.values()];
 }

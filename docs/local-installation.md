@@ -708,24 +708,14 @@ retro:
   Capacidade de Triagem. `factory pause` segura a fila: nenhuma Retro começa, e ao retomar ela anda. A retenção não espera a
   Retro: um Work cujos detalhes foram limpos deixa de ser elegível e não é entregue a nenhuma Retro.
 - Quando a fila dá a vez a uma Retro com pelo menos um Work difícil, ela registra a investigação e lança o Retrospector no
-  Ambiente de Investigação, com o índice de cada Work entregue, as sessões preservadas do Builder e dos Revisores de cada Execution
-  dele, a memória das Retros anteriores do repositório e o clone do repositório na ponta da `base`, só para leitura, sem rede e sem
-  credencial de tracker. As sessões vêm das cópias preservadas na área de registros do Work ou, sem cópia, das que a árvore de
-  runtime do host ainda guarda. O índice aponta cada sessão pelo papel, pela Execution, pelo formato em que o Harness a gravou (Pi ou
-  Claude Code) e pelo caminho que os comandos veem; uma sessão que não passa na leitura confinada ou que já não existe não é montada,
-  e o índice diz que está indisponível, com o código. Nada mais da árvore de runtime entra no ambiente, e as sessões de Triagem não
-  entram. A **memória** são os 50 Tickets de retro mais recentes da Ticket source do GitHub do repositório, abertos e fechados, de
-  cada um o título, o estado, o motivo do fechamento e o texto do Parecer quando a fábrica ainda o guarda; o último Relatório da
-  Retro do repositório; e as sobras dele, os Candidatos que o último relatório deixou não publicados, com o código, o motivo e os
-  Works e momentos que já citavam. A fábrica lê o tracker com a credencial só de leitura dela; o Retrospector continua sem tracker e sem rede, e o
-  pedido de ativação marca a memória como dado não confiável. Sem Retro anterior, a memória vem vazia (os arquivos dizem que não há
-  nada) e a Retro roda. A fábrica confere o resultado inteiro: um resultado fora do formato, um Work entregue
-  sem estado ou um estado para Work que não foi entregue, mais Works `investigated` que `retro.investigatedWorks`, um `addressed`
-  cuja referência não é um commit do clone nem uma issue da memória (`#<número>` ou o endereço dela), ou categoria fora da lista
-  fixa e `audience` fora da regra do destino gera um Pedido de reenvio na mesma sessão, com o mesmo limite de 2 dos Revisores.
-  Esgotado o limite de reenvios, a tentativa falha com o código da validação e a Retro termina como falha com esse código, sem outra
-  tentativa; o fim da sessão sem resultado é uma falha passageira (ver `retro.attempts`) e os Works continuam elegíveis; um tracker
-  que não consegue listar as issues da memória falha a Retro com `RETRO_MEMORY_UNAVAILABLE` e os Works continuam elegíveis. Um
+- A saída de repositório depende de `retro.repository` e de uma Ticket source com Triagem ligada para o repositório: no GitHub,
+  uma fonte GitHub; no Jira, uma fonte Jira cujas rotas contêm o repositório e com `retro.issueTypeId` (com mais de uma fonte
+  disponível para o mesmo repositório, vale a primeira na ordem de `ticketSources`). Sem ela, a saída se comporta como desligada e
+  os Candidatos de destino `repository` são descartados; uma fonte Jira sem Triagem ou sem `issueTypeId` não deixa a saída
+  disponível. Ligada, cada Candidato de destino `repository` vira uma issue no repositório da fonte GitHub ou um Card no projeto
+  da fonte Jira, na ordem do resultado, até `retro.tickets`; os que passam do teto ficam registrados como não publicados por teto e
+  esperam a Retro seguinte, na memória dela como sobra. A Retro fica `publishing` até a publicação ficar resolvida; a parada da
+  publicação aparece em `factory retro <id>` e no `status`.
   Candidato inválido (evidência que cita um Work que não foi entregue nem é citado por uma sobra da memória, segredo conhecido,
   caracteres de controle ou tamanho acima dos limites da Nota do Builder) cai sozinho e fica registrado com o motivo, sem mostrar o
   segredo. Um Work `investigated` ou `addressed` passa e não volta na Retro seguinte; um `not-reached` continua elegível. As sobras
@@ -787,12 +777,25 @@ retro:
 - Com `retro.repository: false` ou `retro.factory: false`, a fábrica descarta os Candidatos daquele destino: eles não
   aparecem no relatório, e os de destino `repository` não viram issue. Um repositório com as duas saídas desligadas ou
   indisponíveis não tem Retro, e `factory retro run` é recusado com `RETRO_NOT_ENABLED`.
-- A saída de repositório depende de `retro.repository` e de uma Ticket source do GitHub com Triagem ligada para o repositório
-  (com mais de uma, vale a primeira na ordem de `ticketSources`). Sem ela, a saída se comporta como desligada e os Candidatos de
-  destino `repository` são descartados. Ligada, cada Candidato de destino `repository` vira uma issue no repositório da Ticket
-  source, na ordem do resultado, até `retro.tickets`; os que passam do teto ficam registrados como não publicados por teto e
-  esperam a Retro seguinte, na memória dela como sobra. A Retro fica `publishing` até a publicação ficar resolvida; a parada da
-  publicação aparece em `factory retro <id>` e no `status`.
+  Ambiente de Investigação, com o índice de cada Work entregue, as sessões preservadas do Builder e dos Revisores de cada Execution
+  dele, a memória das Retros anteriores do repositório e o clone do repositório na ponta da `base`, só para leitura, sem rede e sem
+  credencial de tracker. As sessões vêm das cópias preservadas na área de registros do Work ou, sem cópia, das que a árvore de
+  runtime do host ainda guarda. O índice aponta cada sessão pelo papel, pela Execution, pelo formato em que o Harness a gravou (Pi ou
+  Claude Code) e pelo caminho que os comandos veem; uma sessão que não passa na leitura confinada ou que já não existe não é montada,
+  e o índice diz que está indisponível, com o código. Nada mais da árvore de runtime entra no ambiente, e as sessões de Triagem não
+  entram. A **memória** são os 50 Tickets de retro mais recentes da Ticket source do repositório (no GitHub, as issues com a label de
+  retro; no Jira, os Cards do projeto com a label de retro), abertos e fechados, de cada um o título, o estado, o motivo do
+  fechamento (no Jira, a resolução) e o texto do Parecer quando a fábrica ainda o guarda; o último Relatório da Retro do repositório;
+  e as sobras dele, os Candidatos que o último relatório deixou não publicados, com o código, o motivo e os Works e momentos que já
+  citavam. A fábrica lê o tracker com a credencial só de leitura dela; o Retrospector continua sem tracker e sem rede, e o pedido de
+  ativação marca a memória como dado não confiável. Sem Retro anterior, a memória vem vazia (os arquivos dizem que não há nada) e a
+  Retro roda. A fábrica confere o resultado inteiro: um resultado fora do formato, um Work entregue sem estado ou um estado para Work
+  que não foi entregue, mais Works `investigated` que `retro.investigatedWorks`, um `addressed` cuja referência não é um commit do
+  clone nem uma issue da memória (`#<número>` ou o endereço dela), ou categoria fora da lista fixa e `audience` fora da regra do
+  destino gera um Pedido de reenvio na mesma sessão, com o mesmo limite de 2 dos Revisores. Esgotado o limite de reenvios, a tentativa
+  falha com o código da validação e a Retro termina como falha com esse código, sem outra tentativa; o fim da sessão sem resultado é
+  uma falha passageira (ver `retro.attempts`) e os Works continuam elegíveis; um tracker que não consegue listar as issues da memória
+  falha a Retro com `RETRO_MEMORY_UNAVAILABLE` e os Works continuam elegíveis. Um
 - A issue tem o título do Candidato; no corpo, o marcador do Candidato na primeira linha, o cabeçalho fixo
   "Candidato de Retro, gerado por IA" com a Retro, o texto do Candidato e a evidência como links para os Tickets e os PRs dos
   Works citados — nunca um caminho do host. As labels são a label de retro da fonte e a label do Pedido de Triagem
@@ -804,10 +807,19 @@ retro:
   espera a janela inteira que o GitHub informa. Daí em diante a issue não tem
   tratamento especial: ela vira um Pedido de Triagem como o de um desenvolvedor, e um Parecer "pronto para agente" leva a um
   Work.
-- Cada Ticket source aceita um bloco `retro:` com `label` (padrão `factory:retro`), a label de retro das issues que a fábrica
-  cria a partir dos Candidatos; na fonte Jira o bloco tem também `issueTypeId`, sem padrão, o tipo de Card que ela cria — a
-  publicação no Jira ainda não existe. Declarar o bloco não liga nada: os campos valem quando a publicação dos Candidatos
-  acontece.
+- O Card do Jira nasce no projeto da fonte com o tipo de `retro.issueTypeId`, o componente da rota do repositório, o resumo
+  igual ao título do Candidato, a descrição com o marcador na primeira linha, o cabeçalho fixo da fábrica, o texto do Candidato e
+  a evidência como links para os Cards e os PRs dos Works — nunca um caminho do host — e as labels `retro.label` e
+  `triage.needsTriage`. A descrição passa pela conversão de Markdown do adaptador do Jira, com o marcador como primeira linha
+  literal. Antes de criar, a fábrica procura o marcador no projeto, então um reinício ou uma resposta perdida não cria o mesmo
+  Card duas vezes. Uma recusa definitiva do Jira (um campo obrigatório do projeto, por exemplo) deixa o Candidato no relatório
+  como não publicado, com o código, sem nova tentativa na mesma Retro, e ele volta como sobra na Retro seguinte; a fábrica não
+  preenche campo customizado. Uma falha passageira é tentada de novo nas passadas seguintes. Daí em diante o Card não tem
+  tratamento especial: ele vira um Pedido de Triagem como o de um desenvolvedor, e um Parecer "pronto para agente" leva a um Work
+  no repositório da rota, sem ajuste manual do componente.
+- Cada Ticket source aceita um bloco `retro:` com `label` (padrão `factory:retro`), a label de retro das issues ou Cards que a
+  fábrica cria a partir dos Candidatos; na fonte Jira o bloco tem também `issueTypeId`, sem padrão, o tipo de Card que ela cria.
+  Declarar o bloco não liga nada: os campos valem quando a publicação dos Candidatos acontece.
 - Um repositório que não está entre os `repositories` é recusado com `RETRO_REPOSITORY_NOT_SERVED`; sem o bloco, com
   `RETRO_NOT_ENABLED`. Com as duas saídas desligadas, nenhum repositório tem Retro.
 - Um Work é **elegível** quando está Entregue ou Cancelado, os detalhes dele ainda existem e nenhuma Retro concluída já o

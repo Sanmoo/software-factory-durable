@@ -9,7 +9,16 @@ import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { openControl, openStore } from './flow-storage.js';
-import type { Control, ControlStatus, RetroOptions, RetroPorts, RetroSettings, RetroSummaryView, RetrosView } from '../../src/control/types.js';
+import type {
+  Control,
+  ControlStatus,
+  JiraOriginTracker,
+  RetroOptions,
+  RetroPorts,
+  RetroSettings,
+  RetroSummaryView,
+  RetrosView,
+} from '../../src/control/types.js';
 import { works, type WorkRecord } from '../../src/control/durable/work-record.js';
 import type { RetroReports } from '../../src/control/durable/retro-report.js';
 import { createInvestigationClones, investigationEnvironmentRoot, retroOccupantKind, type InvestigationAgent } from '../../src/sandbox/index.js';
@@ -133,6 +142,8 @@ export async function retroWorld(
     issueSources?: RetroOptions['issueSources'] | null;
     /** Consumed one per listRetroIssues: the read answers unavailable with this code; absent = the issues carrying the Retro label. */
     retroIssueListings?: Remote['retroIssueListings'];
+    /** The Jira tracker composed beside GitHub, for the Jira memory and the publication of Retro Cards. */
+    jira?: JiraOriginTracker;
     /** Writes more of the storage under `root` before the Control starts (a Triage request with a Verdict text, for the memory). */
     seed?: (root: string) => Promise<void>;
   },
@@ -249,6 +260,7 @@ export async function retroWorld(
         repository: github.repository,
         repositories: repositories.map(name => ({ ...scope, repository: name })),
         sources: [{ tracker: 'github', repository: repositories[0]!, discover: false }],
+        ...(options.jira ? { trackers: { jira: options.jira } } : {}),
       },
       polling: { intervalSeconds: 60, clock: polling.clock },
       retro: {
@@ -257,9 +269,12 @@ export async function retroWorld(
         repositoryOutputs:
           options.repositoryOutputs === null
             ? []
-            : (options.repositoryOutputs ?? repositories.map(repository => ({ repository, retroLabel: 'factory:retro', triageRequestLabel: 'needs-triage' }))),
+            : (options.repositoryOutputs ??
+              repositories.map(repository => ({ tracker: 'github' as const, repository, retroLabel: 'factory:retro', triageRequestLabel: 'needs-triage' }))),
         issueSources:
-          options.issueSources === null ? [] : (options.issueSources ?? repositories.map(repository => ({ repository, retroLabel: 'factory:retro' }))),
+          options.issueSources === null
+            ? []
+            : (options.issueSources ?? repositories.map(repository => ({ tracker: 'github' as const, repository, retroLabel: 'factory:retro' }))),
       },
       retroInvestigation: ports,
     });

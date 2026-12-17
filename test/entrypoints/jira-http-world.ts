@@ -15,10 +15,20 @@ export type HttpCard = {
   labels: string[];
   components: string[];
   summary: string;
+  /** The Card's description as plain text (one ADF paragraph per line); a Card the Factory creates keeps its ADF document. */
   description?: string;
+  descriptionDocument?: unknown;
+  /** The Card type the Factory created it with (`issueTypeId`); null for a Card a scenario planted. */
+  issueTypeId?: string | null;
+  /** The closing resolution's name (`Done`, `Won't Do`, ...): the reason of a closed Card. */
+  resolution?: string | null;
+  /** When Jira created the Card, ISO: the order of the memory listing. */
+  created?: string;
   blockedBy?: string[];
   done?: boolean;
 };
+/** One refused or lost answer to POST /rest/api/3/issue: `created` says whether the Card exists anyway. */
+export type HttpIssueFault = { status: number; created?: boolean };
 export type HttpComment = { id: string; accountId: string; text: string; created: string; updated: string };
 type ChangelogItem = { field: string; fieldId: string; from: string | null; fromString: string | null; to: string | null; toString: string | null };
 /** One changelog entry as Jira lists it; `author` and `historyMetadata` are absent when the edit carried none. */
@@ -45,9 +55,12 @@ export function jiraHttpWorld(cards: HttpCard[]) {
   const editFaults: number[] = [];
   /** HTTP status of every comment POST while set: a known refusal, nothing is created. Absent = created, `201`. */
   const commentFault: { status?: number } = {};
+  /** HTTP statuses of the next issue creations (`POST /rest/api/3/issue`), one each; `created` says whether the Card exists anyway. */
+  const issueFaults: HttpIssueFault[] = [];
   let commentSequence = 10040;
   let linkSequence = 20000;
   let changeSequence = 60000;
+  let issueSequence = 0;
   /** One edit of a Card's labels and components by relative operations, with the changelog entry Jira would keep for it. */
   const edit = (card: HttpCard, update: IssueUpdate, origin: { accountId?: string; historyMetadata?: unknown } = { accountId: 'acc-person' }) => {
     const before = [...card.labels];
@@ -82,6 +95,50 @@ export function jiraHttpWorld(cards: HttpCard[]) {
   const find = (id: string) => cards.find(item => item.id === id);
   const statusOf = (card: HttpCard) => ({ statusCategory: { key: card.done ? 'done' : 'new' } });
   const blocksType = { id: '10000', name: 'Blocks', inward: 'is blocked by', outward: 'blocks' };
+  const linksOf = (card: HttpCard) =>
+    (card.blockedBy ?? []).map((id, index) => ({ id: String(30000 + index), type: blocksType, inwardIssue: { id, key: find(id)!.key } }));
+  /** The fields an enhanced JQL search returns, only the ones the request names. */
+  const searchFields = (card: HttpCard, requested: readonly string[]) => {
+    const fields: Record<string, unknown> = {};
+    for (const name of requested) {
+      if (name === 'project') fields['project'] = { id: card.projectId };
+      if (name === 'issuelinks') fields['issuelinks'] = linksOf(card);
+      if (name === 'description') fields['description'] = card.descriptionDocument ?? (card.description ? adf(card.description) : null);
+      if (name === 'summary') fields['summary'] = card.summary;
+      if (name === 'status') fields['status'] = statusOf(card);
+      if (name === 'resolution') fields['resolution'] = card.resolution ? { name: card.resolution } : null;
+      if (name === 'created') fields['created'] = card.created ?? '2026-12-13T12:00:00.000Z';
+    }
+    return fields;
+  };
+  /** One Card the Factory creates from the fields of POST /rest/api/3/issue, with the next identity of its project. */
+  const createCard = (fields: {
+    project?: { id?: string };
+    issuetype?: { id?: string };
+    summary?: string;
+    description?: unknown;
+    labels?: string[];
+    components?: { id?: string }[];
+  }): HttpCard => {
+    const projectId = String(fields.project?.id ?? '');
+    const prefix = cards.find(item => item.projectId === projectId)?.key.split('-')[0] ?? 'PAG';
+    const sequence = Math.max(0, ...cards.map(item => Number(item.key.split('-')[1] ?? 0))) + 1;
+    issueSequence += 1;
+    const id = String(81050 + issueSequence);
+    const created: HttpCard = {
+      id,
+      key: `${prefix}-${sequence}`,
+      projectId,
+      labels: [...(fields.labels ?? [])],
+      components: (fields.components ?? []).flatMap(component => (component.id ? [component.id] : [])),
+      summary: String(fields.summary ?? ''),
+      descriptionDocument: fields.description,
+      issueTypeId: typeof fields.issuetype?.id === 'string' ? fields.issuetype.id : null,
+      created: new Date().toISOString(),
+    };
+    cards.push(created);
+    return created;
+  };
   const send = async (exchange: JiraHttpExchange): Promise<JiraHttpResult> => {
     exchanges.push(exchange);
     const url = new URL(exchange.url);
@@ -94,7 +151,21 @@ export function jiraHttpWorld(cards: HttpCard[]) {
     if (exchange.method === 'POST' && path === '/rest/api/3/search/jql') {
       const jql = String(body.jql);
       const listed = cards.filter(item => jql.includes(`project = ${item.projectId} `) && item.labels.some(label => jql.includes(`labels = "${label}"`)));
-      return json({ issues: listed.map(item => ({ id: item.id, key: item.key, fields: { project: { id: item.projectId } } })), isLast: true });
+      const requested = Array.isArray(body.fields) ? body.fields.map(String) : ['project', 'issuelinks'];
+      return json({ issues: listed.map(item => ({ id: item.id, key: item.key, fields: searchFields(item, requested) })), isLast: true });
+    }
+    if (exchange.method === 'POST' && path === '/rest/api/3/issue') {
+      const fault = issueFaults.shift();
+      if (fault && !fault.created) return json({ errorMessages: ['synthetic refusal'] }, fault.status);
+      const fields = (body.fields ?? {}) as Parameters<typeof createCard>[0];
+      const missing = fields.project?.id && fields.issuetype?.id && fields.summary && fields.description;
+      if (!missing) {
+        unexpected.push(`${exchange.method} ${exchange.url} ${exchange.body}`);
+        return json({ errorMessages: ['synthetic: missing required field'] }, 400);
+      }
+      const created = createCard(fields);
+      if (fault) return json({ errorMessages: ['synthetic refusal'] }, fault.status);
+      return json({ id: created.id, key: created.key, self: `${jiraOrigin}/rest/api/3/issue/${created.id}` }, 201);
     }
     if (exchange.method === 'GET' && path === '/rest/api/3/issueLinkType') return json({ issueLinkTypes: [blocksType] });
     if (exchange.method === 'GET' && path === '/rest/api/3/myself') return json({ accountId: 'acc-factory' });
@@ -126,7 +197,11 @@ export function jiraHttpWorld(cards: HttpCard[]) {
     if (issue && card && !issue[2] && exchange.method === 'GET') {
       const fields = url.searchParams.get('fields');
       if (fields === 'summary,description')
-        return json({ id: card.id, key: card.key, fields: { summary: card.summary, description: card.description ? adf(card.description) : null } });
+        return json({
+          id: card.id,
+          key: card.key,
+          fields: { summary: card.summary, description: card.descriptionDocument ?? (card.description ? adf(card.description) : null) },
+        });
       if (fields === 'status') return json({ id: card.id, key: card.key, fields: { status: statusOf(card) } });
       return json({
         id: card.id,
@@ -134,11 +209,7 @@ export function jiraHttpWorld(cards: HttpCard[]) {
         fields: {
           labels: card.labels,
           components: card.components.map(id => ({ id, name: `c${id}` })),
-          issuelinks: (card.blockedBy ?? []).map((id, index) => ({
-            id: String(30000 + index),
-            type: blocksType,
-            inwardIssue: { id, key: find(id)!.key },
-          })),
+          issuelinks: linksOf(card),
           summary: card.summary,
           project: { id: card.projectId },
           status: statusOf(card),
@@ -179,7 +250,7 @@ export function jiraHttpWorld(cards: HttpCard[]) {
   };
   const posted = (issueId: string) => (comments[issueId] ?? []).filter(item => item.text.startsWith('[Software Factory · ')).map(item => item.text);
   const requests = () => exchanges.map(exchange => `${exchange.method} ${new URL(exchange.url).pathname}`);
-  return { send, exchanges, unexpected, comments, links, changelog, editFaults, commentFault, edit, write, posted, requests };
+  return { send, exchanges, unexpected, cards, comments, links, changelog, editFaults, commentFault, issueFaults, edit, write, posted, requests };
 }
 
 /**

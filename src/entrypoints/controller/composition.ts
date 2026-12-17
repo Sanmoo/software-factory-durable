@@ -312,9 +312,10 @@ export function composeProductionAccess(input: {
   const transport = input.jira?.transport ?? ((site: JiraSiteAccess) => createJiraHttpTransport(site, send ? { send } : {}));
   const jira = jiraSources.length
     ? createJiraTracker({
-        // Each source lists by its entry label and, with a `triage` block, by its needs-triage label too.
+        // Each source lists by its entry label, by its needs-triage label with a `triage` block, and by its Retro label for the memory
+        // and the publication of Retro Candidates.
         scopes: jiraSources.flatMap(source =>
-          [source.label, ...(source.triage ? [source.triage.needsTriage] : [])].map(label => ({
+          [...new Set([source.label, ...(source.triage ? [source.triage.needsTriage] : []), source.retro?.label ?? 'factory:retro'])].map(label => ({
             tracker: 'jira' as const,
             siteId: source.siteId,
             url: source.url,

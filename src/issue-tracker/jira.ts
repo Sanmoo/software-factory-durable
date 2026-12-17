@@ -1,6 +1,6 @@
 // Jira Cloud adapter of the issue tracker (spec §1-§5), re-exported by the module's index.
 import { z } from 'zod';
-import { jiraInputOrder } from '../contracts/index.js';
+import { jiraInputOrder, retroCandidateMarker } from '../contracts/index.js';
 import type { DependencyReads, DependencySummary, IssueTracker, TriageWriteResult } from './tracker-types.js';
 import { readJiraDependencies } from './jira-dependencies.js';
 import type {
@@ -15,6 +15,10 @@ import type {
   JiraInputsObservation,
   JiraLabelEvent,
   JiraRemoteLinks,
+  JiraRetro,
+  JiraRetroCardMemoryFact,
+  JiraRetroCardResult,
+  JiraRetroCardWrite,
   JiraTicketRef,
   JiraTrackerScope,
   JiraTriageWrite,
@@ -96,13 +100,30 @@ const jiraContentSchema = z.object({
 /** Bound of the description handed to the Builder (characters of plain text); beyond it the text says it was cut. */
 const maxDescriptionChars = 64000;
 const jiraLinkTypesSchema = z.object({ issueLinkTypes: z.array(jiraLinkTypeSchema).max(500) });
+const jiraSearchIssueSchema = z.object({
+  id: jiraId,
+  key: jiraKey,
+  fields: z.object({ project: z.object({ id: jiraId }) }).passthrough(),
+});
+type JiraSearchIssue = z.infer<typeof jiraSearchIssueSchema>;
 const jiraSearchPageSchema = z.object({
-  issues: z
-    .array(z.object({ id: jiraId, key: jiraKey, fields: z.object({ project: z.object({ id: jiraId }), issuelinks: z.unknown().optional() }) }))
-    .max(5000),
+  issues: z.array(jiraSearchIssueSchema).max(5000),
   nextPageToken: z.string().min(1).max(4096).optional(),
   isLast: z.boolean(),
 });
+const jiraRetroCardFieldsSchema = z.object({
+  project: z.object({ id: jiraId }),
+  summary: z.string().max(4096).nullable().optional(),
+  created: z.string().min(1).max(64).optional(),
+  status: z.object({ statusCategory: z.object({ key: z.enum(jiraStatusCategories) }) }),
+  resolution: z
+    .object({ name: z.string().max(255) })
+    .nullable()
+    .optional(),
+});
+const jiraCreatedIssueSchema = z.object({ id: jiraId, key: jiraKey });
+const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const jiraLabelPattern = /^\S{1,255}$/;
 /** Bound of one listing: beyond it the listing is unavailable, never truncated. */
 const maxSearchPages = 50;
 const visibleOnly = 'Only what the configured account can see; the last page ends this query, it is neither global completeness nor an atomic snapshot.';
@@ -221,6 +242,17 @@ function notApplied(response: RefusedResponse, doubt: string): JiraWriteNotAppli
   const wait = response.waitSeconds !== undefined ? { waitSeconds: response.waitSeconds } : {};
   return { kind: 'failed', observedAt: response.observedAt, code: response.code, ...wait, nextStep: response.nextStep };
 }
+/** The creation refusal: a 400 is Jira refusing the Card (nothing created, never retried in the same Retro); the rest as a write. */
+function cardNotCreated(response: RefusedResponse): JiraRetroCardResult {
+  const outcome = notApplied(response, 'The Card may have been created; the Candidate marker is searched before any new creation.');
+  return outcome.kind === 'failed' && outcome.code === 'JIRA_REQUEST_REJECTED'
+    ? {
+        ...outcome,
+        nextStep:
+          'Jira refused the Card creation; nothing was created. Check the required fields of the project and the configured `retro.issueTypeId` and route component; the Candidate stays in the report as not published.',
+      }
+    : outcome;
+}
 const siteNotWritten = () => ({
   kind: 'failed' as const,
   observedAt: new Date().toISOString(),
@@ -244,9 +276,9 @@ const jqlString = (value: string) => `"${value.replace(/[\\"]/g, character => `\
 /** The listing's scope is exactly the configured one (site, project and label). */
 const configuredAs = (configured: JiraTrackerScope | undefined, scope: JiraTrackerScope): configured is JiraTrackerScope =>
   configured !== undefined && configured.projectId === scope.projectId && configured.label === scope.label;
-const searchBody = (jql: string, token: string | undefined) => ({
+const searchBody = (jql: string, token: string | undefined, fields: readonly string[] = ['project', 'issuelinks']) => ({
   jql,
-  fields: ['project', 'issuelinks'],
+  fields,
   maxResults: 100,
   ...(token === undefined ? {} : { nextPageToken: token }),
 });
@@ -256,18 +288,29 @@ function searchPageOf(body: unknown, projectId: string) {
   if (!parsed.success || parsed.data.issues.some(item => item.fields.project.id !== projectId)) return null;
   return parsed.data;
 }
-/** First sighting wins: an issue repeated on a later page is listed once, with the links of that sighting. */
-function addCandidates(
-  seen: Map<string, JiraTicketRef>,
-  summaries: Record<string, DependencySummary>,
-  issues: readonly { id: string; key: string; fields: { issuelinks?: unknown } }[],
-  configured: JiraTrackerScope,
-) {
-  for (const item of issues)
-    if (!seen.has(item.id)) {
-      seen.set(item.id, { tracker: 'jira', siteId: configured.siteId, issueId: item.id, key: item.key, url: `${configured.url}/browse/${item.key}` });
-      summaries[item.id] = listedLinkSummary(item.fields.issuelinks);
-    }
+/** The card identity of a listed issue of a configured scope: (site, issue) with the key and URL as presentation. */
+const retroCardRef = (scope: JiraTrackerScope, issueId: string, key: string): JiraTicketRef => ({
+  tracker: 'jira',
+  siteId: scope.siteId,
+  issueId,
+  key,
+  url: `${scope.url}/browse/${key}`,
+});
+/** Whether a Retro Card write carries what the creation names: the Candidate marker, a Card type, a route component and labels. */
+function validRetroCard(write: JiraRetroCardWrite): boolean {
+  const marker = retroCandidateMarker(write.candidateId);
+  return (
+    uuidPattern.test(write.candidateId) &&
+    write.body.split('\n')[0] === marker &&
+    jiraId.safeParse(write.issueTypeId).success &&
+    jiraId.safeParse(write.componentId).success &&
+    write.labels.every(label => jiraLabelPattern.test(label))
+  );
+}
+/** Recency order of a listed Retro Card: its creation instant in ms, or the sequence of its key when the answer has no instant. */
+function retroCardOrder(created: string | undefined, key: string): number {
+  const at = created ? Date.parse(created) : Number.NaN;
+  return Number.isFinite(at) ? at : Number(key.slice(key.lastIndexOf('-') + 1));
 }
 /**
  * What a listed Card's links say of its Dependencies, for the Control to notice a change without reading them: every link (type, end,
@@ -319,7 +362,7 @@ function visibleComment(item: z.infer<typeof jiraCommentSchema>): JiraVisibleCom
 export function createJiraTracker(options: {
   scopes: JiraTrackerScope[];
   transport: (scope: JiraTrackerScope) => JiraTransport;
-}): IssueTracker<'jira'> & DependencyReads<'jira'> & JiraRemoteLinks & JiraBlockerReads & JiraContentReads & JiraComments {
+}): IssueTracker<'jira'> & DependencyReads<'jira'> & JiraRemoteLinks & JiraBlockerReads & JiraContentReads & JiraComments & JiraRetro {
   const transports = new Map<string, JiraTransport>();
   const site = (siteId: string) => options.scopes.find(scope => scope.siteId === siteId);
   const transportOf = (scope: JiraTrackerScope) => {
@@ -341,6 +384,49 @@ export function createJiraTracker(options: {
     nextStep,
   });
   const linkTypesOf = (siteId: string) => site(siteId)?.linkTypes ?? [];
+  /** The configured listing of a scope (site, project and label): the adapter lists only what was configured. */
+  const listingScope = (scope: JiraTrackerScope) => options.scopes.find(candidate => candidate.siteId === scope.siteId && configuredAs(candidate, scope));
+  /**
+   * One bounded JQL listing of a configured scope: every page, in the order Jira gives them; the issues of the project, or the fact that
+   * concludes nothing. A page missing its end, repeating a token or naming another project is never a shorter list.
+   */
+  async function jqlListing(scope: JiraTrackerScope, jql: string, fields: readonly string[]) {
+    const tokens = new Set<string>();
+    let token: string | undefined;
+    let observedAt = '';
+    const issues: JiraSearchIssue[] = [];
+    for (let pages = 0; ; pages += 1) {
+      if (pages >= maxSearchPages)
+        return {
+          ok: false as const,
+          fact: unavailable(
+            scope.siteId,
+            'JIRA_SEARCH_TOO_LARGE',
+            `More than ${maxSearchPages} result pages; narrow the project/label. Nothing is concluded.`,
+            observedAt,
+          ),
+        };
+      const answer = await read(scope.siteId, { method: 'POST', path: '/rest/api/3/search/jql', body: searchBody(jql, token, fields) });
+      if (!answer.ok) return { ok: false as const, fact: answer.fact };
+      observedAt ||= answer.observedAt;
+      const page = searchPageOf(answer.body, scope.projectId);
+      if (!page) return { ok: false as const, fact: invalid(scope.siteId, answer.observedAt) };
+      issues.push(...page.issues);
+      if (page.isLast) return { ok: true as const, issues, observedAt };
+      token = page.nextPageToken;
+      if (!freshToken(token, tokens))
+        return {
+          ok: false as const,
+          fact: unavailable(
+            scope.siteId,
+            'JIRA_SEARCH_INCOMPLETE',
+            'The JQL pages did not reach their end; nothing is concluded, the next poll lists again.',
+            answer.observedAt,
+          ),
+        };
+      tokens.add(token);
+    }
+  }
   const notConfigured = (siteId: string) => unavailable(siteId, 'JIRA_SITE_NOT_CONFIGURED', 'Only explicitly configured Jira sites are read.');
   const notAvailable = (siteId: string) =>
     unavailable(siteId, 'JIRA_CAPABILITY_NOT_AVAILABLE', 'This release does not read it from Jira yet; nothing is concluded.');
@@ -441,47 +527,22 @@ export function createJiraTracker(options: {
     },
     async listCandidates(scope) {
       // A site may carry several configured listings (other projects; the needs-triage label of a source with Triage).
-      const configured = options.scopes.find(candidate => candidate.siteId === scope.siteId && configuredAs(candidate, scope));
+      const configured = listingScope(scope);
       if (!configured) return notConfigured(scope.siteId);
       const jql = `project = ${scope.projectId} AND labels = ${jqlString(scope.label)}`;
+      const listed = await jqlListing(scope, jql, ['project', 'issuelinks']);
+      if (!listed.ok) return listed.fact;
       const seen = new Map<string, JiraTicketRef>();
       const dependencySummaries: Record<string, DependencySummary> = {};
-      const tokens = new Set<string>();
-      let token: string | undefined;
-      let observedAt = '';
-      for (let pages = 0; ; pages += 1) {
-        if (pages >= maxSearchPages)
-          return unavailable(
-            scope.siteId,
-            'JIRA_SEARCH_TOO_LARGE',
-            `More than ${maxSearchPages} result pages; narrow the project/label. Nothing is concluded.`,
-            observedAt,
-          );
-        const answer = await read(scope.siteId, {
-          method: 'POST',
-          path: '/rest/api/3/search/jql',
-          body: searchBody(jql, token),
-        });
-        if (!answer.ok) return answer.fact;
-        observedAt ||= answer.observedAt;
-        const page = searchPageOf(answer.body, scope.projectId);
-        if (!page) return invalid(scope.siteId, answer.observedAt);
-        addCandidates(seen, dependencySummaries, page.issues, configured);
-        if (page.isLast) break;
-        token = page.nextPageToken;
-        if (!freshToken(token, tokens))
-          return unavailable(
-            scope.siteId,
-            'JIRA_SEARCH_INCOMPLETE',
-            'The JQL pages did not reach their end; nothing is concluded, the next poll lists again.',
-            answer.observedAt,
-          );
-        tokens.add(token);
+      for (const item of listed.issues) {
+        if (seen.has(item.id)) continue;
+        seen.set(item.id, retroCardRef(configured, item.id, item.key));
+        dependencySummaries[item.id] = listedLinkSummary(item.fields.issuelinks);
       }
       return {
         kind: 'observed',
         source: 'jira-rest',
-        observedAt,
+        observedAt: listed.observedAt,
         siteId: scope.siteId,
         projectId: scope.projectId,
         label: scope.label,
@@ -526,6 +587,103 @@ export function createJiraTracker(options: {
             })
           : null,
       };
+    },
+    async findRetroCard(scope, candidateId) {
+      const configured = listingScope(scope);
+      if (!configured) return notConfigured(scope.siteId);
+      if (!uuidPattern.test(candidateId)) throw new Error('INVALID_CANDIDATE_ID');
+      const marker = retroCandidateMarker(candidateId);
+      const jql = `project = ${scope.projectId} AND labels = ${jqlString(scope.label)}`;
+      const listed = await jqlListing(scope, jql, ['project', 'description']);
+      if (!listed.ok) return listed.fact;
+      const cards: JiraTicketRef[] = [];
+      for (const item of listed.issues) {
+        const description = item.fields.description;
+        if (description === undefined || description === null) continue;
+        const parsed = adfDocSchema.safeParse(description);
+        if (!parsed.success) return invalid(scope.siteId, listed.observedAt);
+        if (adfProjection(parsed.data).split('\n')[0] !== marker) continue;
+        cards.push(retroCardRef(configured, item.id, item.key));
+      }
+      return {
+        kind: 'observed' as const,
+        source: 'jira-rest' as const,
+        observedAt: listed.observedAt,
+        completeness: 'complete' as const,
+        cards,
+        limitations: [visibleOnly, 'Only Cards carrying the Retro label whose description starts with the Candidate marker count.'],
+      };
+    },
+    async listRetroCards(scope) {
+      const configured = listingScope(scope);
+      if (!configured) return notConfigured(scope.siteId);
+      const jql = `project = ${scope.projectId} AND labels = ${jqlString(scope.label)} ORDER BY created DESC`;
+      const listed = await jqlListing(scope, jql, ['project', 'summary', 'status', 'resolution', 'created']);
+      if (!listed.ok) return listed.fact;
+      const cards: JiraRetroCardMemoryFact[] = [];
+      for (const item of listed.issues) {
+        const parsed = jiraRetroCardFieldsSchema.safeParse(item.fields);
+        if (!parsed.success) return invalid(scope.siteId, listed.observedAt);
+        const state = parsed.data.status.statusCategory.key === 'done' ? ('closed' as const) : ('open' as const);
+        cards.push({
+          ticket: retroCardRef(configured, item.id, item.key),
+          title: parsed.data.summary ?? null,
+          state,
+          stateReason: state === 'closed' ? (parsed.data.resolution?.name ?? null) : null,
+          order: retroCardOrder(parsed.data.created, item.key),
+        });
+      }
+      return {
+        kind: 'observed' as const,
+        source: 'jira-rest' as const,
+        observedAt: listed.observedAt,
+        completeness: 'complete' as const,
+        cards,
+        limitations: [visibleOnly, 'One bounded listing of the most recent Cards carrying the Retro label is not an atomic snapshot.'],
+      };
+    },
+    async createRetroCard(scope, write) {
+      const observedAt = new Date().toISOString();
+      const configured = listingScope(scope);
+      if (!configured)
+        return {
+          kind: 'failed' as const,
+          observedAt,
+          code: 'JIRA_SITE_NOT_CONFIGURED',
+          nextStep: 'Only configured Jira projects receive the Cards of Retro Candidates; nothing was sent.',
+        };
+      if (!validRetroCard(write))
+        return {
+          kind: 'failed' as const,
+          observedAt,
+          code: 'INVALID_RETRO_CARD',
+          nextStep: 'The Card needs the Candidate marker on the first line, a Card type, a route component and valid labels; nothing was sent.',
+        };
+      const description = jiraCommentBody({ lines: write.body.split('\n'), ...(write.markdown ? { markdown: true } : {}) });
+      const response = await transportOf(configured).request({
+        method: 'POST',
+        path: '/rest/api/3/issue',
+        body: {
+          fields: {
+            project: { id: configured.projectId },
+            issuetype: { id: write.issueTypeId },
+            summary: write.title,
+            description,
+            labels: [...write.labels],
+            components: [{ id: write.componentId }],
+          },
+        },
+      });
+      if (!response.ok) return cardNotCreated(response);
+      const created = jiraCreatedIssueSchema.safeParse(response.body);
+      if (!created.success || (response.status !== 200 && response.status !== 201))
+        return {
+          kind: 'unknown' as const,
+          observedAt: response.observedAt,
+          code: 'JIRA_CREATE_RESPONSE_INVALID',
+          nextStep: 'Jira accepted the creation with an unreadable answer; the Candidate marker is searched before any new creation.',
+        };
+      return { kind: 'created' as const, observedAt: response.observedAt, card: retroCardRef(configured, created.data.id, created.data.key) };
     },
     async readLabelHistory(ticket) {
       // By entry id: an entry repeated on a later page (a concurrent change) is read once, at its first position (a Map keeps it).
