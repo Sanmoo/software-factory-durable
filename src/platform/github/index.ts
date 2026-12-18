@@ -210,6 +210,18 @@ class TokenIssuanceFailure extends AccessFailure {
     );
   }
 }
+/**
+ * The failure of a token issuance: a complete 4xx answer is a known rejection, with the code of the error, the HTTP status and GitHub's
+ * `message`; anything else (no answer, an incomplete one, a success that could not be used) leaves the outcome unknown.
+ */
+function issuanceFailure(error: unknown, answer: { status: number; body: string } | undefined): TokenIssuanceFailure {
+  if (answer === undefined || answer.status < 400 || answer.status >= 500) return new TokenIssuanceFailure('unknown', 'GITHUB_TOKEN_ISSUANCE_UNKNOWN');
+  const typed = error instanceof AccessFailure ? error : undefined;
+  return new TokenIssuanceFailure('known-rejected', typed?.code ?? 'GITHUB_TOKEN_ISSUANCE_UNKNOWN', typed?.waitSeconds, {
+    status: answer.status,
+    githubMessage: githubMessageOf(answer.body),
+  });
+}
 /** An access check that could not verify the capability it exists for: reported blocked/incomplete, never ok. */
 export class UnverifiedGitHubAccess extends AccessFailure {
   constructor(code: string, nextStep: string) {
@@ -644,9 +656,8 @@ export function createGitHubAccess(options: { root: string; appId: number; priva
     async function appRequest(operation: 'identity' | 'installation' | 'issue', input?: unknown): Promise<{ body: unknown; next?: string }> {
       const issuing = operation === 'issue';
       const endpoint = operation === 'identity' ? '/app' : `/app/installations/${scope.installationId}${issuing ? '/access_tokens' : ''}`;
-      let knownRejected = false;
-      // The answer that refused the issuance: its status and body, kept for the cause the failure carries.
-      let refusal: { status: number; body: string } | undefined;
+      // The complete answer GitHub gave, kept for the failure of an issuance it refused.
+      let answer: { status: number; body: string } | undefined;
       try {
         const output = await new Promise<{ stdout: string; failed: boolean }>((resolve, reject) => {
           let settled = false;
@@ -714,8 +725,7 @@ export function createGitHubAccess(options: { root: string; appId: number; priva
                   fail();
                   return;
                 }
-                knownRejected = response.statusCode >= 400 && response.statusCode < 500;
-                if (knownRejected) refusal = { status: response.statusCode, body: Buffer.concat(chunks).toString('utf8') };
+                answer = { status: response.statusCode, body: Buffer.concat(chunks).toString('utf8') };
                 settled = true;
                 clearTimeout(timer);
                 resolve({
@@ -736,13 +746,7 @@ export function createGitHubAccess(options: { root: string; appId: number; priva
         if (status >= 200 && status < 300 && status !== (issuing ? 201 : 200)) throw new AccessFailure('GITHUB_QUERY_FAILED');
         return parseResponse(scope, output, endpoint);
       } catch (error) {
-        if (issuing)
-          throw new TokenIssuanceFailure(
-            knownRejected ? 'known-rejected' : 'unknown',
-            knownRejected && error instanceof AccessFailure ? error.code : 'GITHUB_TOKEN_ISSUANCE_UNKNOWN',
-            knownRejected && error instanceof AccessFailure ? error.waitSeconds : undefined,
-            refusal && { status: refusal.status, githubMessage: githubMessageOf(refusal.body) },
-          );
+        if (issuing) throw issuanceFailure(error, answer);
         throw error instanceof AccessFailure ? error : new AccessFailure('GITHUB_TRANSPORT_UNAVAILABLE');
       }
     }
