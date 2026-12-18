@@ -142,6 +142,12 @@ matters is that your declaration is TRUE and USEFUL to whoever reviews the pull 
 - `not-run` — you did not run it (no documented command, impossible in this guest, or a failure you could not resolve). Always give the
   reason, and say what a human should do about it.
 
+**Capabilities this guest lacks.** When the report of a test gate (for example `npm run test:ci`) has a line
+`excluded, this host lacks <capability> (not coverage): <files>`, the files it names did not run here. Besides the test gate itself, declare
+one more gate `not-run` for EACH capability that line names, never two capabilities under one id: its `id` names the gate and the capability
+(for example `test-ci-systemd-user-tier`), its `command` and `cwd` are those of the test gate, and its `reason` quotes that line of the report
+and says that those files did not run in this guest. When the report has no such line, declare no extra gate.
+
 A gate you declare `failed` or `not-run` never blocks anything: the delivery and the publication go on, and the pull request lists that gate
 and your reason in its own section, for the person who reviews and merges. Never declare a gate you did not run as `passed`, and never
 declare a gate only to say that none exists: that is what `not-run` with its reason is for. When a declared gate corresponds to a GitHub

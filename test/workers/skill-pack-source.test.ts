@@ -279,6 +279,19 @@ test('the Builder hands off for review, treats every listed finding, and declare
   assert.match(prompt, /`review-rounds=multi` you hand off again/);
 });
 
+test('the Builder declares one Validation not run per capability the test report says the guest lacks, and none without that line', async () => {
+  assertRules(await text('skills/implement/SKILL.md'), [
+    '**Capabilities this guest lacks.**',
+    'a line `excluded, this host lacks <capability> (not coverage): <files>`',
+    'one more gate `not-run` for EACH capability that line names',
+    'never two capabilities under one id',
+    'its `id` names the gate and the capability (for example `test-ci-systemd-user-tier`)',
+    'its `command` and `cwd` are those of the test gate',
+    'its `reason` quotes that line of the report and says that those files did not run in this guest',
+    'When the report has no such line, declare no extra gate',
+  ]);
+});
+
 test('the Builder registers a Nota do Builder on the Ticket only when a record is asked for, never as progress news, at most three per Execution', async () => {
   assertRules(await text('skills/implement/SKILL.md'), [
     '`ticket_note` is how you register something on the Ticket',

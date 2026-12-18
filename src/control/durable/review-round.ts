@@ -177,6 +177,7 @@ export function createReviewRound(deps: {
           handoff: event.summary,
           incorporatedChanges: await incorporatedChangesOf(work.work_id, execution),
           developerRequests: await developerRequestsOf(work.work_id),
+          gates: event.declarations?.gates ?? [],
         });
         ownerStop.check();
         return scope.wait(ports.workers.writeReviewContext(handle.worker, { round, attempt, content }));

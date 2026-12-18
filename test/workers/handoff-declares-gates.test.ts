@@ -66,3 +66,11 @@ test('an invalid declaration still uses no round, and the corrected one is accep
   assert.deepEqual([gate.round(), gate.suspended()], [0, false]);
   assert.equal((await call(gate, { gates: [declaration()] })).terminate, true);
 });
+
+test('the handoff tells the Builder to declare one more Validation not run for each capability the test report says this guest lacks', () => {
+  const { description } = builderHandoff({ first: 1, max: 4 }).tool;
+  assert.match(description, /`excluded, this host lacks <capability> \(not coverage\): <files>`/);
+  assert.match(description, /one more gate `not-run` for EACH capability/);
+  assert.match(description, /the `reason` quotes that line of the report/);
+  assert.match(description, /without that line, no extra gate/);
+});
