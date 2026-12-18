@@ -157,7 +157,7 @@ test(
       (await claudeCode.observe({ workId: 'continue-work', executionId: 'exec-1', invocationId: 'builder-1', session: ref, next: planned })).session,
       { state: 'incompatible', code: 'SESSION_PROFILE_CHANGED', differences: ['harness', 'sdkProfile', 'providerId', 'modelId'] },
     );
-    // finding 2: the PACK decides whether it defines the continue protocol; an explicit pack is required.
+    // The PACK decides whether it defines the continue protocol; an explicit pack is required.
     assert.equal(await skillPackContinues(productionPack), true);
     // A session recorded with a pack the release no longer carries goes on in a substitute session on the pack of the release.
     const olderPackSession = { ...ref, profile: { ...ref.profile, skillPack: 'factory-skills-v38' } };

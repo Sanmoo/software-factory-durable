@@ -78,6 +78,20 @@ export function observedSessionPolicies(policies: ExecutionView['request']['poli
   };
 }
 /** Whether the configuration in force has Visual evidence on for the repository (a repository no longer configured has it off). */
+const skillPackSeedPrefix = 'factory/skill-pack/';
+/**
+ * Guest directory of the Builder pack of an Execution: the pack its policies name, or else the pack seeded into its boot. Control never
+ * picks a pack of its own: the composition passes the production pack, the one pack of the release, and the boot seeds that same pack.
+ */
+export function executionSkillDirectory(
+  execution: Pick<ExecutionView, 'request'>,
+  seededPack: ExecutionView['request']['skillPack'] = execution.request.skillPack,
+): string {
+  const seeded = seededPack?.name.slice(skillPackSeedPrefix.length);
+  const id = execution.request.policies.skillPack ?? seeded;
+  return id ? `/artifacts/factory/skill-pack/${id}` : '/artifacts/factory/skill-pack';
+}
+
 export const visualEvidenceOf = (configured: ConfiguredRepository | undefined) => Boolean(configured) && usesVisualEvidence(configured?.visualEvidence);
 
 /**
@@ -224,7 +238,7 @@ export function createActivationPlan(deps: {
       .filter(update => (execution.request.scopeUpdateIds ?? []).includes(update.scopeUpdateId))
       .map(update => ({ scopeUpdateId: update.scopeUpdateId, reason: update.reason }));
     if ((execution.request.scopeUpdateIds ?? []).length !== updates.length) return { kind: 'insufficient', reasons: ['SCOPE_UPDATE_CONTENT_MISSING'] };
-    const skillDirectory = `/artifacts/factory/skill-pack/${execution.request.policies.skillPack ?? 'factory-skills-v2'}`;
+    const skillDirectory = executionSkillDirectory(execution, pack);
     const basis = execution.interruption ?? null;
     // Ticket 22: the effective impediments travel with the first prompt of the repair (and of its continuation after a Question).
     const repairRequest = execution.request.repair ?? null;

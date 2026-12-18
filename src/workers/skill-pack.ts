@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
 import { skillPackGuestDirectory, skillPackIdPattern } from '../contracts/index.js';
 
-/** The Factory's own skill pack (spec §6.3): distributed with the Factory, never a personal profile or registry. Its id comes from the
+/** The Factory's own skill pack: distributed with the Factory, never a personal profile or registry. Its id comes from the
  * content of its source (`factory-skills-<12 hex>`, scripts/skill-pack/materialize.ts): a change of content is another pack, so a pack
  * is never edited in place. A release carries one pack, the production pack of every role (docs/adr/0030-skill-pack-id-from-content.md). */
 const packsDirectory = fileURLToPath(new URL('../../../assets/skill-pack', import.meta.url));

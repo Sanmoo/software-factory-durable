@@ -34,7 +34,8 @@ function executionDoubles(world: Remote, control: () => Control, scripts: Script
   const calendar = { offsetMs: 0 };
   const ports: AdapterExecutionPorts = {
     calendar: { now: () => Date.now() + calendar.offsetMs },
-    builder: { skillPack: 'factory-skills-v2', modelBudget: 'builder-v1', copyOutput: true, editSourceMaxBytes: 8192 },
+    // No pack in the policies: the Execution's pack is the one seeded into its boot.
+    builder: { modelBudget: 'builder-v1', copyOutput: true, editSourceMaxBytes: 8192 },
     sandboxes: [
       {
         adapter: 'sandbox',
@@ -47,7 +48,7 @@ function executionDoubles(world: Remote, control: () => Control, scripts: Script
             return {
               status: 'success',
               environment: `env-${'c'.repeat(64)}` as never,
-              seeds: [{ name: 'factory/skill-pack/factory-skills-v2', manifestSha256: 'f'.repeat(64), reused: false }],
+              seeds: [{ name: 'factory/skill-pack/factory-skills-0123456789ab', manifestSha256: 'f'.repeat(64), reused: false }],
               checkout: {
                 path: '/workspace/checkout',
                 repository: input.checkout.repository,
@@ -276,7 +277,10 @@ test('AC1/AC2/AC3/AC6: ask -> Question+impediment+intent committed before the AC
   const recovery = h.activations()[2]!.detail as { prompt: string; context: { executionId: string } };
   assert.match(recovery.prompt, /^Factory recovery instruction for Ticket https:\/\/github\.com\/acme\/project\/issues\/3\./m);
   assert.ok(recovery.prompt.includes('Use docs/factory-smoke.md') && recovery.prompt.includes('Which file name should the doc use?'));
-  assert.ok(recovery.prompt.includes('/artifacts/factory/skill-pack/factory-skills-v2/skills/implement/SKILL.md'), 'the pack of THIS Execution');
+  assert.ok(
+    recovery.prompt.includes('/artifacts/factory/skill-pack/factory-skills-0123456789ab/skills/implement/SKILL.md'),
+    'the pack seeded into THIS Execution',
+  );
   await h.settle(async () => (await h.byNumber())[3]!.execution!.state === 'ended');
   const resumed = (await h.byNumber())[3]!;
   assert.equal(resumed.execution!.mode, 'recovery');

@@ -10,7 +10,7 @@ import { piProfileId } from '../../src/contracts/index.js';
 
 // I-local: real Pi SDK session + real owner Read binding/Records/Protocol; only the provider HTTP boundary and the VM are doubled. The VM
 // double reproduces the guest program's own Builder rule (exact path in the Host-selected list, no symlink resolution difference) and serves
-// the real seeded pack bytes. Real-run finding (q10 ask v1): the Builder could not read the SKILL.md of its pack under /artifacts/factory/skill-pack.
+// the real seeded pack bytes.
 const context: ToolContext = {
   workId: 'work-pack',
   executionId: 'exec-pack',
@@ -112,7 +112,7 @@ async function run(t: { after(fn: () => Promise<void>): void }, paths: string[])
   return { result, bodies, guestCalls, files };
 }
 
-test('real-run fix: a Builder reads exactly the seeded files of its pack (SKILL.md included); another pack and other /artifacts paths stay denied', async t => {
+test('a Builder reads exactly the seeded files of its pack (SKILL.md included); another pack and other /artifacts paths stay denied', async t => {
   const own = `${production.guestDirectory}/skills/implement/SKILL.md`;
   const { result, bodies, guestCalls, files } = await run(t, [
     own,

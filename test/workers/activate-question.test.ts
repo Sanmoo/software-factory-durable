@@ -114,7 +114,7 @@ test('AC5: without a confirmed commit there is NO recorded ACK (handler failure 
   handle.close();
 });
 
-test("real-run fix: the launch payload carries the exact seeded file list of the Execution's pack (Host-derived)", async t => {
+test("the launch payload carries the exact seeded file list of the Execution's pack (Host-derived)", async t => {
   const { skillPackGuestFiles } = await import('../../src/workers/skill-pack.js');
   for (const pack of [productionPack]) {
     const o = await owner(t);
