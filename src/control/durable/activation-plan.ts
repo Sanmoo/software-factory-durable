@@ -6,7 +6,7 @@ import { preservedReviewContext } from '../rules/review-recovery.js';
 import { answerAuthorLabel, recoveryPrompt, type KnownContext } from '../rules/questions.js';
 import { withNotice, type RecreatedContext } from '../rules/boot-notice.js';
 import { continuationPrompt, initialPrompt, recoveryContext, scopeSection, sessionDecision, ticketBriefSection } from '../rules/continuation.js';
-import { publicationFindings, publicationPrompt, publicationReviewerNotes, usesVisualEvidence } from '../rules/publication.js';
+import { publicationFindings, publicationPrompt, publicationRepair, publicationReviewerNotes, usesVisualEvidence } from '../rules/publication.js';
 import { lostCommit, reconciliationDivergence, reconciliationInForce } from '../rules/reconciliation.js';
 import { reconciliationNotice, reconciliationPrompt, reconciliationTip } from '../rules/divergence.js';
 import {
@@ -680,6 +680,7 @@ export function createActivationPlan(deps: {
       findings: publicationFindings(current, requested.verified.executionId),
       notes: publicationReviewerNotes(current, requested.verified.executionId),
       visualEvidence: visualEvidenceOf(scopeFor(prepared, work)),
+      repair: publicationRepair(current, requested.verified.executionId),
     };
     const prompt: BuilderPrompt = push => publicationPrompt({ ...facts, push });
     return { kind: 'ready', prompt, resume, decision, continuation: null };

@@ -340,6 +340,11 @@ test('the Builder publishes only inside a Factory-requested activation, one draf
     'publish ONLY inside a publication activation requested by the Factory',
     'for a Jira Card the readable reference the publication request gives (`Jira Card <KEY>: <link>`), never a GitHub closing keyword',
     '`Jira Card <KEY>: <link>` and no closing keyword for a Jira Card',
+    'After a Repair (the request gives "Repair facts")',
+    'write the Summary from the code at the verified commit and from what changed since the head published before',
+    'never copy the earlier description of the pull request',
+    'write the Validation only with the declared Validations the request lists',
+    'the Factory never knows on which commit a gate ran',
   ]);
   assertRules(pr, [
     '## Observações dos Revisores',
