@@ -8,6 +8,7 @@ import {
   type SubstitutePackageInput,
 } from '../../src/control/rules/substitute.js';
 import type { IndeterminateEffectRecord, LossRecord } from '../../src/control/types.js';
+import { wipPush } from '../../src/control/rules/builder-activation.js';
 
 // v2 ticket 13 (V2-18, V2-19; the proof failed the absence of the conduct: P2): the package of the substitute session is an explicit
 // recovery instruction built ONLY from what Control recorded. No transcript and no summary of the lost session exists in its input.
@@ -48,6 +49,7 @@ const input = (overrides: Partial<SubstitutePackageInput> = {}): SubstitutePacka
   branch,
   checkout: '/workspace/checkout',
   remote: 'https://github.com/acme/project.git',
+  push: wipPush({ branch, head: confirmed, remote: 'https://github.com/acme/project.git' }),
   skillDirectory: '/artifacts/factory/skill-pack/factory-skills-v6',
   loss: loss({ ref: `refs/factory/lost/${workId}/boot-1`, state: 'present', commit: lost, observedAt: '2026-11-21T10:00:01.000Z' }),
   startCommit: confirmed,

@@ -9,12 +9,12 @@ import {
   unfetchableCommits,
   unincorporableLostCommit,
   publicationMarker,
-  publicationPrompt,
   publicationStep,
   publishableContent,
   type CandidateFacts,
   type DiscoveryObservation,
 } from '../../src/control/rules/publication.js';
+import { publicationRequest as publicationPrompt } from './publication-request.js';
 import {
   blockLostCommit,
   failingReconciliation,

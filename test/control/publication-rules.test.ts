@@ -17,7 +17,6 @@ import {
   publicationMarker,
   publicationNoteLimit,
   publicationReviewerNotes,
-  publicationPrompt,
   publicationResumes,
   publicationStep,
   publishableContent,
@@ -25,6 +24,7 @@ import {
   type CandidateFacts,
   descriptionVisualEvidenceOf,
 } from '../../src/control/rules/publication.js';
+import { publicationRequest as publicationPrompt } from './publication-request.js';
 import type { ExecutionView, PublicationView, VerificationReviewerNote, VerificationTreatment } from '../../src/control/types.js';
 import { gateNotPassedLabel, visualEvidenceCommand } from '../../src/contracts/index.js';
 

@@ -14,6 +14,7 @@ import { interruptionRecoveryPrompt, interruptionResumptionPrompt } from '../rul
 import { stateSummary, type AnsweredQuestion, type SummaryInput } from '../rules/budget-continuation.js';
 import { repairSection, trunkMoveSection } from '../rules/repair.js';
 import type { TrunkMove } from '../rules/base-merge.js';
+import { fixedPrompt, type BuilderPrompt } from '../rules/builder-activation.js';
 import { readWork, type WorkRecord } from './work-record.js';
 import { ticketBriefOf } from './ticket-comments.js';
 import { readQuestion, readQuestions } from './questions.js';
@@ -123,12 +124,13 @@ export function createActivationPlan(deps: {
   type Plan =
     | {
         kind: 'ready';
-        prompt: string;
+        /** The first prompt, written for the push its activation receives (the conductor chooses that push and calls it). */
+        prompt: BuilderPrompt;
         resume: ExecutionView['request']['resume'];
         decision: ExecutionView['request']['session'];
         continuation: SessionRef | null;
         /** A recovery that resumes the preserved session: the new-session plan used when the Workers refuse that session. */
-        fallback?: { prompt: string; decision: NonNullable<ExecutionView['request']['session']> };
+        fallback?: { prompt: BuilderPrompt; decision: NonNullable<ExecutionView['request']['session']> };
       }
     | { kind: 'refused'; reasons: string[] }
     | { kind: 'insufficient'; reasons: string[] };
@@ -267,36 +269,37 @@ export function createActivationPlan(deps: {
       // The reconciliation notice, the authorized scope changes and the repair surround either instruction.
       const framed = (instruction: string) =>
         [...(reconciling ? [reconciling, ''] : []), instruction, ...(updates.length ? ['', ...scopeSection(updates)] : []), ...(repair ?? [])].join('\n');
-      const prompt = framed(
-        packaged
-          ? withNotice(recreated, [packaged, ...ticketBriefSection(ticketBriefOf(work.ticket, execution.request)), ...(summary ? ['', summary] : [])]).join(
-              '\n',
-            )
-          : interruptionRecoveryPrompt({
-              ticketUrl: work.ticket.url,
-              repository: work.repository.repository,
-              base: execution.request.base,
-              baseCommit: prepared.checkout.baseCommit,
-              branch: execution.request.branch,
-              checkout: prepared.checkout.path,
-              workId: work.work_id,
-              executionId: execution.executionId,
-              skillDirectory,
-              previousExecutionId: basis.previousExecutionId,
-              reason: basis.reason,
-              code: basis.code,
-              reviews: Boolean(ports.reviews),
-              summary,
-              recreated,
-              ticket: ticketBriefOf(work.ticket, execution.request),
-              cause: endCause(previous),
-            }),
-      );
+      const brief = ticketBriefSection(ticketBriefOf(work.ticket, execution.request));
+      const prompt: BuilderPrompt = packaged
+        ? push => framed(withNotice(recreated, [packaged(push), ...brief, ...(summary ? ['', summary] : [])]).join('\n'))
+        : fixedPrompt(
+            framed(
+              interruptionRecoveryPrompt({
+                ticketUrl: work.ticket.url,
+                repository: work.repository.repository,
+                base: execution.request.base,
+                baseCommit: prepared.checkout.baseCommit,
+                branch: execution.request.branch,
+                checkout: prepared.checkout.path,
+                workId: work.work_id,
+                executionId: execution.executionId,
+                skillDirectory,
+                previousExecutionId: basis.previousExecutionId,
+                reason: basis.reason,
+                code: basis.code,
+                reviews: Boolean(ports.reviews),
+                summary,
+                recreated,
+                ticket: ticketBriefOf(work.ticket, execution.request),
+                cause: endCause(previous),
+              }),
+            ),
+          );
       // The preserved review state of the interrupted Execution, context only (a delivery to the old session is not proof it was consumed);
       // its valid opinions are carried at the next handoff when the proposal is unchanged. It always goes in.
       // (A substitute after a loss gets none: the captures those opinions were about died with the environment.)
       const review = ports.reviews?.partialRecovery && !packaged ? preservedReviewContext(previous.review?.rounds ?? [], 6000, { carry: true }) : null;
-      const withReview = (text: string) => (review ? `${text}\n\n${review}` : text);
+      const withReview = (text: BuilderPrompt): BuilderPrompt => (review ? push => `${text(push)}\n\n${review}` : text);
       // A preserved environment resumes the session the interrupted Execution recorded; a loss or a diverged `origin` replaces it.
       const decision = await decideSession(work, execution, previous, current, prepared, pack);
       if (decision.mode !== 'continue') return { kind: 'ready', prompt: withReview(prompt), resume: null, decision, continuation: null };
@@ -304,16 +307,18 @@ export function createActivationPlan(deps: {
       return {
         kind: 'ready',
         prompt: withReview(
-          framed(
-            interruptionResumptionPrompt({
-              executionId: execution.executionId,
-              previousExecutionId: basis.previousExecutionId,
-              skillDirectory,
-              reason: basis.reason,
-              code: basis.code,
-              recreated,
-              cause: endCause(previous),
-            }),
+          fixedPrompt(
+            framed(
+              interruptionResumptionPrompt({
+                executionId: execution.executionId,
+                previousExecutionId: basis.previousExecutionId,
+                skillDirectory,
+                reason: basis.reason,
+                code: basis.code,
+                recreated,
+                cause: endCause(previous),
+              }),
+            ),
           ),
         ),
         resume: null,
@@ -339,7 +344,7 @@ export function createActivationPlan(deps: {
         ticket: ticketBriefOf(work.ticket, execution.request),
         visualEvidence: visualEvidenceOf(scopeFor(prepared, work)),
       });
-      return { kind: 'ready', prompt: withNotice(recreated, [initial, ...moved]).join('\n'), resume: null, decision: null, continuation: null };
+      return { kind: 'ready', prompt: fixedPrompt(withNotice(recreated, [initial, ...moved]).join('\n')), resume: null, decision: null, continuation: null };
     }
     if (resume.reason === 'PUBLICATION_REQUESTED') return publicationPlan(work, execution, prepared, pack, current ?? null, skillDirectory);
     if (resume.reason === 'HUMAN_CHANGE_INCORPORATION') return reconciliationPlan(work, execution, prepared, current ?? null, skillDirectory);
@@ -384,7 +389,7 @@ export function createActivationPlan(deps: {
         recreated,
       });
       if (continued.kind === 'insufficient') return { kind: 'insufficient', reasons: continued.reasons };
-      return { kind: 'ready', prompt: continued.prompt, resume, decision, continuation: recorded };
+      return { kind: 'ready', prompt: fixedPrompt(continued.prompt), resume, decision, continuation: recorded };
     }
     const allAnswered = await answeredOf(current);
     const lastRound =
@@ -444,7 +449,7 @@ export function createActivationPlan(deps: {
           })
         : null,
     });
-    return { kind: 'ready', prompt: recovered, resume, decision, continuation: null };
+    return { kind: 'ready', prompt: fixedPrompt(recovered), resume, decision, continuation: null };
   }
   /**
    * What the boots of each environment consumed, each read from the adapter its Execution ran on (the same Work's environment may exist
@@ -473,7 +478,7 @@ export function createActivationPlan(deps: {
     prepared: Prepared,
     loss: NonNullable<WorkRecord['losses']>[number],
     skillDirectory: string,
-  ): Promise<string> {
+  ): Promise<BuilderPrompt> {
     // Final review, standards 4: a report that cannot be read or recorded is never taken for "no uncertain effect". The package says so.
     const effectsUnread = loss.environment
       ? await readChannelReport(
@@ -511,7 +516,7 @@ export function createActivationPlan(deps: {
       .map(item => (item.timing?.duration?.kind === 'measured' ? item.timing.duration.elapsedMs : null))
       .filter((item): item is number => item !== null);
     const recoveries = fresh.budget?.recoveries ?? null;
-    return substitutePackage({
+    const facts = {
       workId: current.work_id,
       executionId: execution.executionId,
       ticketUrl: current.ticket.url,
@@ -538,7 +543,8 @@ export function createActivationPlan(deps: {
       versions: substituteVersions(earlier),
       artifactsLost: prepared.recreated?.artifactsLost === true,
       reviews: Boolean(ports.reviews),
-    });
+    };
+    return push => substitutePackage({ ...facts, push });
   }
 
   /**
@@ -591,7 +597,7 @@ export function createActivationPlan(deps: {
       previous: previous.end?.session ?? null,
       decidedAt: new Date().toISOString(),
     };
-    const prompt = publicationPrompt({
+    const facts = {
       reason: decision.reason,
       executionId: execution.executionId,
       previousExecutionId: previous.executionId,
@@ -612,7 +618,8 @@ export function createActivationPlan(deps: {
       findings: publicationFindings(current, requested.verified.executionId),
       notes: publicationReviewerNotes(current, requested.verified.executionId),
       visualEvidence: visualEvidenceOf(scopeFor(prepared, work)),
-    });
+    };
+    const prompt: BuilderPrompt = push => publicationPrompt({ ...facts, push });
     return { kind: 'ready', prompt, resume, decision, continuation: null };
   }
 
@@ -691,7 +698,7 @@ export function createActivationPlan(deps: {
       recreated: prepared.recreated?.notice ?? null,
       ticket: ticketBriefOf(work.ticket, execution.request),
     });
-    return { kind: 'ready', prompt, resume, decision, continuation: null };
+    return { kind: 'ready', prompt: fixedPrompt(prompt), resume, decision, continuation: null };
   }
 
   return { activationPlan };

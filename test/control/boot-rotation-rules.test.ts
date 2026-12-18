@@ -15,6 +15,8 @@ import {
   swapNoticePrompt,
   type BootLedgerEntry,
 } from '../../src/control/rules/boot-rotation.js';
+import { wipPush } from '../../src/control/rules/builder-activation.js';
+import { pushCommand } from '../../src/contracts/index.js';
 
 // v2 ticket 09 (V2-10, V2-12, V2-13, V2-14): pure rules of the planned boot swap and of the limit against loops. The boot clock comes
 // from the sandbox's boot duration only; "published" is the Work branch tip as Control itself read it on `origin`.
@@ -22,6 +24,9 @@ const a = 'a'.repeat(40),
   b = 'b'.repeat(40),
   c = 'c'.repeat(40);
 const tip = (sha: string) => ({ state: 'present' as const, sha });
+/** The push of work in progress the swap notice of an ordinary Execution receives, and the Publication push of a Publication Execution. */
+const wip = wipPush({ branch: 'factory/3-note', head: a, remote: 'https://github.com/acme/project.git' });
+const publicationOf = (expected: string | null) => ({ branch: 'factory/3-note', head: b, expected, remote: 'https://github.com/acme/project.git' });
 const boot = (
   n: number,
   end: BootLedgerEntry['end'],
@@ -121,7 +126,7 @@ test('the block names the diagnostic, the two boots and the commit that did not 
 test('the swap notice asks the SAME session for the work in progress, names the one push and the time left, and forbids everything else', () => {
   const prompt = swapNoticePrompt({
     branch: 'factory/3-note',
-    push: 'git -C /workspace/checkout push https://github.com/acme/project.git HEAD:refs/heads/factory/3-note',
+    push: wip,
     secondsLeft: 540,
     interrupted: false,
     pullRequest: false,
@@ -136,7 +141,7 @@ test('the swap notice asks the SAME session for the work in progress, names the 
 });
 
 test('a call the sandbox interrupted at half the margin is told to the session, with the shorter time left', () => {
-  const prompt = swapNoticePrompt({ branch: 'factory/3-note', push: 'git push', secondsLeft: 280, interrupted: true, pullRequest: true });
+  const prompt = swapNoticePrompt({ branch: 'factory/3-note', push: wip, secondsLeft: 280, interrupted: true, pullRequest: true });
   assert.match(prompt, /The call that was running was interrupted/);
   assert.ok(prompt.includes('about 280 seconds'));
   assert.match(prompt, /Do not open, close or edit pull requests/);
@@ -181,7 +186,7 @@ test('the swap notice is exactly this text', () => {
     'You have about 12 seconds. Publish your work in progress NOW, in /workspace/checkout, and end your turn; the Factory checks by itself. ' +
       'It accepts only: no uncommitted change, no untracked file that is not ignored, no stash, and HEAD equal to the tip of the Work branch on origin.',
     '- Commit what belongs to the work as work in progress (a WIP commit is fine), delete or ignore what is disposable, and apply or drop every stash.',
-    '- Then publish with exactly this command, ALONE as its own bash call (any other push is refused): PUSH',
+    `- Then publish with exactly this command, ALONE as its own bash call (any other push is refused): ${pushCommand(wip)}`,
     '- If origin moved (the push is rejected as non-fast-forward), fetch and integrate the remote tip first, then push again with the same command.',
     '- If nothing is pending and HEAD is already the tip on origin, just end your turn.',
     '- Do not open, close or edit pull requests here.',
@@ -191,16 +196,13 @@ test('the swap notice is exactly this text', () => {
       'Ignored files, installed packages, caches and Docker data will not exist in the new environment.',
   ];
   for (const interrupted of [false, true])
-    assert.equal(
-      swapNoticePrompt({ branch: 'factory/3-note', push: 'PUSH', secondsLeft: 12.9, interrupted, pullRequest: true }),
-      lines(interrupted).join('\n'),
-    );
+    assert.equal(swapNoticePrompt({ branch: 'factory/3-note', push: wip, secondsLeft: 12.9, interrupted, pullRequest: true }), lines(interrupted).join('\n'));
 });
 
 test('the swap notice of a Publication Execution asks for the verified head with the Publication push and its lease, never a commit', () => {
-  const publication = { head: b, expected: c, command: 'PUBLICATION PUSH' };
+  const publication = publicationOf(c);
   const prompt = (interrupted: boolean) =>
-    swapNoticePrompt({ branch: 'factory/3-note', push: 'WIP PUSH', secondsLeft: 12.9, interrupted, pullRequest: false, publication });
+    swapNoticePrompt({ branch: 'factory/3-note', push: publication, secondsLeft: 12.9, interrupted, pullRequest: false });
   assert.equal(
     prompt(false),
     [
@@ -210,7 +212,7 @@ test('the swap notice of a Publication Execution asks for the verified head with
         'It accepts only: no uncommitted change, no untracked file that is not ignored, no stash, and HEAD equal to the tip of the Work branch on origin.',
       `- This Execution only publishes the verified commit ${b}: do not commit, amend, rebase or reset anything, and keep HEAD at ${b}. ` +
         'Restore every modified file, remove every untracked file that is not ignored and drop every stash.',
-      `- If the Work branch on origin is not at ${b} yet, publish it with exactly this command, ALONE as its own bash call (any other push is refused): PUBLICATION PUSH`,
+      `- If the Work branch on origin is not at ${b} yet, publish it with exactly this command, ALONE as its own bash call (any other push is refused): ${pushCommand(publication)}`,
       `- That push replaces the Work branch only while origin is still at ${c}, the tip the Factory recorded for this publication. ` +
         'If it is rejected, never fetch to retry with another lease: end your turn; the Factory decides.',
       '- Do not open, close or edit pull requests here.',
@@ -223,11 +225,10 @@ test('the swap notice of a Publication Execution asks for the verified head with
   assert.match(
     swapNoticePrompt({
       branch: 'factory/3-note',
-      push: 'WIP PUSH',
+      push: { ...publication, expected: null },
       secondsLeft: 12,
       interrupted: false,
       pullRequest: false,
-      publication: { ...publication, expected: null },
     }),
     /replaces the Work branch only while the Work branch does not exist on origin,/,
   );
@@ -339,7 +340,6 @@ function rotationOver(world: RotationWorld = {}) {
     schedule: bootSchedule({ maxSeconds: 100, rotationMarginSeconds: 20 }),
     executionId: 'exec-1',
     branch: 'factory/work-1',
-    remote: 'https://github.com/o/r.git',
     checkoutPath: '/workspace/checkout',
     scope: scope.signal,
     effects,
@@ -396,7 +396,8 @@ function swapOver(over: ReturnType<typeof rotationOver>, world: SwapWorld = {}) 
     interrupted: () => world.interrupted ?? false,
     activateNotice: async input => {
       log.push(`activate notice ${input.boot as unknown as string} ${input.invocationId} ${(input.session as unknown as { ref: string }).ref}`);
-      prompts.push(input.prompt);
+      // Written for the push the notice of an ordinary Execution receives.
+      prompts.push(input.prompt(wipPush({ branch: 'factory/work-1', head: a, remote: 'https://github.com/o/r.git' })));
       world.onNotice?.();
       if (world.notice instanceof Error) throw world.notice;
       return handle('notice-worker', world.notice ?? ({ status: 'success', session: sessionOf('after-notice', 'notice') } as Completion));

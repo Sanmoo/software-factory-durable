@@ -1,5 +1,18 @@
+import type { PushPolicy } from '../../contracts/index.js';
+
 // The policies of each activation of the Builder in an Execution, decided in one table: what the conductor gives every activation it
 // launches. Pure: the caller supplies the kind, whether the Execution is a Publication one, and the facts of the working phase.
+
+/**
+ * The prompt of an activation, written for the push it receives: the function that activates the Builder chooses that push by the table
+ * and the Execution and calls the prompt with it, so a prompt never names a push its Builder Host refuses.
+ */
+export type BuilderPrompt = (push: PushPolicy) => string;
+/** A prompt that names no push: the same text whatever push its activation receives. */
+export const fixedPrompt =
+  (text: string): BuilderPrompt =>
+  () =>
+    text;
 
 /** Every activation of the Builder an Execution launches. */
 export type BuilderActivationKind =
