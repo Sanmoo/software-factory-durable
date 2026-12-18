@@ -53,7 +53,14 @@ const pullRequestRule = { type: 'pull_request', ruleset_id: 1, ruleset_source_ty
 const model = { provider: productionProfile.model.providerId, model: productionProfile.model.modelId };
 const repository = { ...worldScope, correctionLimit: 3, recoveryLimit: 3 };
 /** What a scenario changes in the configured repository: its correction limit, its cost ceiling, its Execution timeout, its stacked pull requests. */
-export type RepositoryChange = { correctionLimit?: number; costLimitUsd?: number; timeoutSeconds?: number; stackedPullRequests?: boolean };
+export type RepositoryChange = {
+  correctionLimit?: number;
+  costLimitUsd?: number;
+  timeoutSeconds?: number;
+  stackedPullRequests?: boolean;
+  /** Whether the repository lets the factory change workflows (`workflows`; the fixture's repository does not). */
+  workflows?: boolean;
+};
 export const effective = {
   models: { builder: model, standards: model, spec: model },
   repositories: [repository],

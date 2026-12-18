@@ -60,7 +60,7 @@ import { daytonaAccountFake } from '../sandbox/daytona-service-fake.js';
 import { lizardAccountFake } from '../sandbox/lizard-service-fake.js';
 import type { SandboxAdapter } from '../../src/sandbox/index.js';
 import { sandboxAdapters } from '../../src/sandbox/index.js';
-import { incorporatedHead, narratedAgents, proposalHead } from './agents.js';
+import { incorporatedHead, incorporatedPatchHead, narratedAgents, proposalHead, workflowPatchCommit } from './agents.js';
 
 // The world of one scenario: the production composition in this process with the `lambda` adapter, over the fake AWS account and guest (or,
 // when a "Dado" says so, the `daytona` adapter over the fake Daytona organization, the `lizard` one over the fake Lizard account, or the
@@ -1114,6 +1114,17 @@ export class FactoryWorld {
     return comments;
   }
 
+  /** The comments on the Work's PR, in its conversation on GitHub. */
+  async pullRequestComments(): Promise<string[]> {
+    const { world } = await this.factory();
+    const { number } = await this.pullRequest();
+    let comments: string[] = [];
+    await world.update(state => {
+      comments = (state.comments ?? []).filter(comment => comment.issue === number).map(comment => comment.body ?? '');
+    });
+    return comments;
+  }
+
   /** A person answers the Question of the Work on the Ticket, with the answer syntax of its Ticket source. */
   async answersOnTicket(text: string, who: 'developer' | 'other person') {
     const { world, jira, jiraCard } = await this.factory();
@@ -1157,6 +1168,53 @@ export class FactoryWorld {
     const result = await cli('grant', work.work_id, `--${counter}`, String(amount));
     if (result.code !== 0) throw new Error(`factory grant saiu com ${result.code}: ${result.stdout}${result.stderr}`);
     if ((result.json as { outcome?: string }).outcome !== 'accepted') throw new Error(`factory grant não aplicou: ${result.stdout}`);
+  }
+
+  /**
+   * The developer applies the Workflow patch with a commit of theirs, pushed to the branch of the Work's PR: GitHub moves the PR with the
+   * branch, records the push in the branch's activity and compares the commit with the factory's head and with the head that incorporates
+   * it; `origin` has the commit from then on, so a later boot clones it.
+   */
+  async developerPushesWorkflowPatch() {
+    const { world, guests } = await this.factory();
+    await world.update(state => {
+      const pull = (state.pulls as WorldPull[]).find(item => item.state === 'open');
+      if (!pull) throw new Error('o Trabalho não tem PR aberto');
+      const branch = pull.head.ref;
+      const before = state.refs?.[branch] ?? pull.head.sha;
+      if (!before) throw new Error('a branch do Trabalho não tem head');
+      (state.refs ??= {})[branch] = workflowPatchCommit;
+      const activity = ((state as { activity?: Record<string, object[]> }).activity ??= {});
+      activity[`refs/heads/${branch}`] = [
+        { before, after: workflowPatchCommit, activity_type: 'push', timestamp: new Date().toISOString(), actor: { login: developer.login, id: developer.id } },
+        ...(activity[`refs/heads/${branch}`] ?? []),
+      ];
+      const commit = (sha: string, parent: string, message: string, author: { login: string; id: number }) => ({
+        sha,
+        author,
+        commit: { author: { name: author.login }, message },
+        parents: [{ sha: parent }],
+      });
+      const applied = commit(workflowPatchCommit, before, 'Apply the Workflow patch', developer);
+      state.checks!.compare![`${before}...${workflowPatchCommit}`] = {
+        status: 'ahead',
+        ahead_by: 1,
+        behind_by: 0,
+        total_commits: 1,
+        commits: [applied],
+        files: [{ filename: '.github/workflows/ci.yml' }],
+      };
+      state.checks!.compare![`${workflowPatchCommit}...${incorporatedPatchHead}`] = {
+        status: 'ahead',
+        ahead_by: 1,
+        behind_by: 0,
+        total_commits: 1,
+        commits: [commit(incorporatedPatchHead, workflowPatchCommit, 'Incorporate the Workflow patch', { login: 'factory-app', id: 1 })],
+        files: [],
+      };
+      this.follow(state);
+    });
+    for (const origin of Object.values(guests.world.origins)) if (!origin.commits.includes(workflowPatchCommit)) origin.commits.push(workflowPatchCommit);
   }
 
   /** `factory cancel`: the operator cancels the Work. */
