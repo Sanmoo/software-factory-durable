@@ -209,6 +209,11 @@ ticketSources: # sempre explícito; [] é válido e não admite Ticket nenhum
   - { tracker: github, repository: owner/repo, discover: true }
 ```
 
+`repositories[].workflows` decide se a fábrica pode publicar mudanças em `.github/workflows/` naquele repositório. Com `true`,
+o grant de publicação do Builder (o mesmo com que o Checkpoint publica) sai com `workflows: write`, e o App precisa ter essa
+permissão: sem ela, a emissão é recusada com `WORKFLOWS_PERMISSION_MISSING`. Com `false`, nenhum token da fábrica recebe
+`workflows`. Os outros grants (leitura, fetch, diagnóstico, emissões do controlador) nunca recebem `workflows`.
+
 `models.<papel>.thinkingLevel` (opcional) é o nível de raciocínio do modelo naquele papel:
 `low`, `medium`, `high`, `xhigh` ou `max`. Ausente, o papel roda em `max`. Não existe `off`:
 todo papel exige raciocínio, e um valor fora da lista invalida a configuração inteira. Uma sessão

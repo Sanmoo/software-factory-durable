@@ -208,3 +208,51 @@ test('in a private repository, the Builder grants read the Ticket and its commen
   for (const endpoint of ['/repos/acme/project/issues/7', '/repos/acme/project/issues/7/comments?per_page=100'])
     assert.equal((await builderGh(world.executable, fetch.token, endpoint)).status, 403, endpoint);
 });
+
+test('with workflows: true, only the publication grant (the one the Checkpoint pushes with) asks for and receives Workflows W', async t => {
+  const world = await githubWorld(t, { repositories, issues: [], pulls: [], workflows: 'write' });
+  const github = createGitHubAccess({ root: world.root, executable: world.executable, appId: 1, privateKeyFile: 'credentials/app.pem' });
+  const declared = { ...project, workflows: true };
+  const credentials = createBuilderCredentials({ github, repositories: [declared] });
+  const publish = await credentials.issue({ workId: 'w', executionId: 'e', repository: declared, purpose: 'builder-publish' });
+  assert.deepEqual(publish.metadata.permissions, { metadata: 'read', contents: 'write', pull_requests: 'write', issues: 'read', workflows: 'write' });
+  const start = await credentials.issue({ workId: 'w', executionId: 'e', repository: declared });
+  assert.deepEqual(start.metadata.permissions, { metadata: 'read', contents: 'read', issues: 'read' });
+  await createRepositoryFetchCredentials({ github, repositories: [declared] }).fetch(declared);
+  const read = await github.read(declared, 'publication-read', async () => 'read');
+  assert.equal(read.ok, true);
+  assert.deepEqual(
+    (await world.trace()).filter(entry => entry.method === 'POST' && entry.endpoint.includes('access_tokens')).map(entry => entry.permissions),
+    [
+      { metadata: 'read', contents: 'write', pull_requests: 'write', issues: 'read', workflows: 'write' },
+      { metadata: 'read', contents: 'read', issues: 'read' },
+      { metadata: 'read', contents: 'read' },
+      { metadata: 'read', contents: 'read', pull_requests: 'read', administration: 'read' },
+    ],
+    'Workflows W is asked for the publication grant only',
+  );
+});
+
+test('with workflows: false, the publication grant has no Workflows even when the App holds it', async t => {
+  const world = await githubWorld(t, { repositories, issues: [], pulls: [], workflows: 'write' });
+  const github = createGitHubAccess({ root: world.root, executable: world.executable, appId: 1, privateKeyFile: 'credentials/app.pem' });
+  const credentials = createBuilderCredentials({ github, repositories: [project] });
+  const publish = await credentials.issue({ workId: 'w', executionId: 'e', repository: project, purpose: 'builder-publish' });
+  assert.deepEqual(publish.metadata.permissions, { metadata: 'read', contents: 'write', pull_requests: 'write', issues: 'read' });
+  assert.deepEqual(
+    (await world.trace()).filter(entry => entry.method === 'POST' && entry.endpoint.includes('access_tokens')).map(entry => entry.permissions),
+    [{ metadata: 'read', contents: 'write', pull_requests: 'write', issues: 'read' }],
+  );
+});
+
+test('with workflows: true and an App without the Workflows permission, the publication grant is refused with WORKFLOWS_PERMISSION_MISSING', async t => {
+  const world = await githubWorld(t, { repositories, issues: [], pulls: [] });
+  const github = createGitHubAccess({ root: world.root, executable: world.executable, appId: 1, privateKeyFile: 'credentials/app.pem' });
+  const declared = { ...project, workflows: true };
+  const credentials = createBuilderCredentials({ github, repositories: [declared] });
+  await assert.rejects(
+    credentials.issue({ workId: 'w', executionId: 'e', repository: declared, purpose: 'builder-publish' }),
+    (error: Error & { outcome?: string }) => error.message === 'WORKFLOWS_PERMISSION_MISSING' && error.outcome === 'known-rejected',
+  );
+  assert.equal((await world.trace()).filter(entry => entry.method === 'POST').length, 0, 'nothing is issued');
+});

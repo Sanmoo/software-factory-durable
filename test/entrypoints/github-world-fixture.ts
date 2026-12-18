@@ -161,6 +161,8 @@ export type World = {
   /** Ticket 16: POST graphql (draft mutations): answer with this status / GraphQL `errors`; `applied` decides whether the flag changed anyway;
    * `nodeId` reports another node in a success payload. */
   graphqlFault?: { status: number; errors?: object[]; applied: boolean; nodeId?: string };
+  /** The installation's Workflows permission (default: none, as the App of most repositories). */
+  workflows?: 'read' | 'write';
 };
 /**
  * Ticket 15 (read-only): `GET /pulls/{n}` (the `pulls` entry + `details`), `GET /branches/{b}` (`branches`), `GET /branches/{b}/protection/
@@ -364,7 +366,7 @@ exit "\${response%%"
   appendFileSync(${JSON.stringify(traceFile)}, JSON.stringify({ method, endpoint, credential: 'installation', status: 401 }) + '\\n');
   process.exit(1);
   }
-  const ceiling = { metadata: 'read', issues: 'write', contents: 'write', pull_requests: 'write', checks: 'read', statuses: 'read', actions: 'read', administration: 'read' };
+  const ceiling = { metadata: 'read', issues: 'write', contents: 'write', pull_requests: 'write', checks: 'read', statuses: 'read', actions: 'read', administration: 'read', ...(world.workflows ? { workflows: world.workflows } : {}) };
   const repositories = world.repositories ?? [{ name: 'acme/project', id: 3, installation: 2 }];
   const repoByName = name => repositories.find(r => r.name.toLowerCase() === String(name).toLowerCase());
   let body, raw, status = 200, headers = '';
