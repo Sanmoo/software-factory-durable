@@ -32,6 +32,7 @@ async function run(t: { after(fn: () => Promise<void>): void }, paths: string[])
       exec(argv) {
         const [path, role, selected] = [argv[5]!, argv[6], JSON.parse(argv[7] ?? '[]') as string[]];
         guestCalls.push(path);
+        assert.deepEqual([role, selected], ['builder', [path]], 'the guest program gets Builder mode and exactly this path');
         const allowed = role === 'builder' && selected.includes(path);
         const local = path.startsWith(`${production.guestDirectory}/`) ? production : undefined;
         return {
@@ -120,6 +121,7 @@ test('a Builder reads exactly the seeded files of its pack (SKILL.md included); 
     '/artifacts/spec/v1/ticket.json',
   ]);
   assert.equal(result.status, 'completed');
+  assert.match(bodies[0]!, /"name":"read"/, 'the Builder has the read tool for its pack even without copy output');
   assert.ok(files.includes(own) && files.every(path => path.startsWith(`${production.guestDirectory}/`)));
   assert.match(bodies[1]!, /## 4\. Resume in a NEW session/, 'the SKILL.md of the pack reached the model');
   assert.match(bodies[2]!, /READ_PATH_DENIED/, 'the Builder cannot read another pack');
