@@ -1,7 +1,12 @@
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import test from 'node:test';
+import { CredentialIssuanceError } from '../../src/contracts/index.js';
+import { createSandbox, type BootRef, type EnvironmentRef } from '../../src/sandbox/index.js';
 import { createLizardSdkService } from '../../src/sandbox/lizard/sdk-service.js';
 
 // The production service against a local stand-in of the Lizard API (`LIZARD_API_URL`): what the SDK puts on the wire for the slice the
@@ -117,4 +122,55 @@ test('a key the API refuses and an API that does not answer are told apart, with
   });
   const down = await createLizardSdkService({ apiKey: key, projectId: 'proj_down' }).projects();
   assert.equal(down.ok ? null : down.failure.kind, 'unreachable');
+});
+
+test('a fetch credential that does not come fails the start and the preservation gate with their codes and the cause, never the token', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'factory-lizard-credential-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const token = 'ghs_' + 'syntheticFetchTokenInAMessage';
+  const sandboxFailingWith = (error: unknown) =>
+    createSandbox({
+      root,
+      adapter: 'lizard',
+      repositoryFetch: {
+        fetch: async () => {
+          throw error;
+        },
+        revoke: async () => ({ kind: 'revoked' as const, nextStep: 'synthetic' }),
+      },
+    });
+  const environment = `env-${'a'.repeat(64)}` as EnvironmentRef;
+  const configuration = {
+    adapter: 'lizard',
+    schemaVersion: 1,
+    installation: 'acme',
+    apiKeyFile: 'credentials/lizard-api-key',
+    projectId: 'proj_acme',
+    region: 'us-east-1',
+    size: 'small',
+  };
+  const attempt = async (error: unknown) => {
+    const sandbox = sandboxFailingWith(error);
+    return [
+      await sandbox.start({ environment, configuration, checkout: { repository: 'acme/shop', commit: '1'.repeat(40), installationId: 2 } }),
+      await sandbox.preservationGate({ environment, boot: 'boot-1' as BootRef, repository: 'acme/shop', installationId: 2, branch: 'factory/work-1' }),
+    ];
+  };
+  const github = await attempt(new CredentialIssuanceError('GITHUB_ACCESS_DENIED', 'known-rejected', token, 403, 'Resource not accessible by integration'));
+  const cause = 'GITHUB_ACCESS_DENIED HTTP 403: Resource not accessible by integration';
+  assert.deepEqual(github, [
+    { status: 'failure', code: 'CHECKOUT_CREDENTIAL_UNAVAILABLE', detail: cause },
+    { status: 'unavailable', code: 'CHECKOUT_CREDENTIAL_UNAVAILABLE', detail: cause },
+  ]);
+  // Neither a status nor a message when GitHub did not answer: the code alone.
+  assert.deepEqual(
+    (await attempt(new CredentialIssuanceError('GITHUB_TOKEN_ISSUANCE_UNKNOWN', 'unknown', token))).map(result => 'detail' in result && result.detail),
+    ['GITHUB_TOKEN_ISSUANCE_UNKNOWN', 'GITHUB_TOKEN_ISSUANCE_UNKNOWN'],
+  );
+  const other = await attempt(new RangeError(`bad ${token}`));
+  assert.deepEqual(
+    other.map(result => 'detail' in result && result.detail),
+    ['RangeError', 'RangeError'],
+  );
+  assert.doesNotMatch(JSON.stringify([github, other]), new RegExp(token));
 });

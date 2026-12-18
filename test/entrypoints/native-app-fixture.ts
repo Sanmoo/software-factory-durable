@@ -47,6 +47,18 @@ export function installNativeAppFixture(gh: string | GhPort, scenario: string) {
           request.emit('error', new Error('synthetic-secret'));
           return;
         }
+        const refusedWith = { 'post-refused-422': 422, 'post-refused-429': 429 }[scenario];
+        if (refusedWith !== undefined && options.method === 'POST') {
+          // GitHub refuses the issuance with its own JSON error: the status and the `message` are what the Operator needs to see.
+          const refused = new EventEmitter() as IncomingMessage;
+          refused.statusCode = refusedWith;
+          refused.complete = true;
+          refused.rawHeaders = ['x-github-api-version-selected', '2026-03-10', 'content-type', 'application/json', 'retry-after', '37'];
+          callback(refused);
+          refused.emit('data', Buffer.from(JSON.stringify({ message: `synthetic refusal ${refusedWith}\n  of the issuance`, status: String(refusedWith) })));
+          refused.emit('end');
+          return;
+        }
         const argv = [
           'api',
           '--hostname',

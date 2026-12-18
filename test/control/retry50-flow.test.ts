@@ -235,6 +235,17 @@ test('a MicroVM start the service refused blocks at once with the Slot freed, an
   assert.ok(impediment.nextStep.includes(detail) && impediment.nextStep.includes('--retry-blocked-start'), impediment.nextStep);
 });
 
+test('a start refused for its checkout credential shows the cause in the blocked start, the block and status, and its retry still matches the code', async t => {
+  const code = 'START_CHECKOUT_CREDENTIAL_UNAVAILABLE';
+  const detail = 'GITHUB_RATE_LIMITED HTTP 429: API rate limit exceeded';
+  const h = await harness(t, { start: [{ status: 'failure', code: 'CHECKOUT_CREDENTIAL_UNAVAILABLE', detail }] });
+  const work = await h.blocked();
+  assert.deepEqual([work.execution!.blockedStart!.code, work.execution!.blockedStart!.detail], [code, detail]);
+  const impediment = (await h.show(work.work_id)).work.impediments.find(item => item.code === 'RECOVERY_BLOCKED')!;
+  assert.ok(impediment.nextStep.includes(`${code} (${detail})`) && impediment.nextStep.includes(`--retry-blocked-start ${code}`), impediment.nextStep);
+  assert.deepEqual(outcome(await h.retry(work.work_id, code, 'r50-credential')), ['accepted', null]);
+});
+
 test('AC2: an indeterminate refusal is never settled live (host evidence first): the hold keeps its Slot and no retry is accepted', async t => {
   const h = await harness(t, { prepare: [{ status: 'indeterminate', code: 'ENVIRONMENT_PREPARATION_INCOMPLETE' }] });
   await h.until(async () => (await h.work())?.execution?.state === 'held', 'held');

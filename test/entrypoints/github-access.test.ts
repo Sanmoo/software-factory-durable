@@ -5,6 +5,7 @@ import { readFile, rm, chmod, symlink } from 'node:fs/promises';
 import { spawnSync } from 'node:child_process';
 import { join } from 'node:path';
 import { createGitHubAccess } from '../../src/platform/github/index.js';
+import { CredentialIssuanceError } from '../../src/contracts/index.js';
 import { createIssueTracker } from '../../src/issue-tracker/index.js';
 import { createCodeRepository } from '../../src/code-repository/index.js';
 import { remainingMs } from '../runner/budget.js';
@@ -153,6 +154,37 @@ for (const scenario of ['post-rate-limit-429', 'post-rate-limit-403']) {
     t.diagnostic(JSON.stringify({ ...options.native, operationalGhCalls: 0 }));
   });
 }
+
+for (const [scenario, refusal] of [
+  ['post-refused-422', { code: 'GITHUB_QUERY_FAILED', status: 422, githubMessage: 'synthetic refusal 422\n  of the issuance' }],
+  ['post-refused-429', { code: 'GITHUB_RATE_LIMITED', status: 429, githubMessage: 'synthetic refusal 429\n  of the issuance' }],
+] as const)
+  test(`a refused issuance keeps GitHub's HTTP status and message, never the token: ${scenario}`, async t => {
+    const options = await fixture(t, scenario);
+    const github = createGitHubAccess({ ...options, appId: 1, privateKeyFile: 'credentials/app.pem' });
+    const error = await github.transient(scope, 'repository-fetch').then(
+      () => null,
+      (failure: unknown) => failure,
+    );
+    assert.ok(error instanceof CredentialIssuanceError);
+    assert.deepEqual(
+      { code: error.code, outcome: error.outcome, status: error.status, githubMessage: error.githubMessage },
+      { ...refusal, outcome: 'known-rejected' },
+    );
+    assert.doesNotMatch(JSON.stringify({ ...error, message: error.message }), /synthetic-installation-secret|PRIVATE KEY|eyJ/);
+  });
+
+test('an issuance without an answer keeps neither a status nor a message', async t => {
+  const options = await fixture(t, 'uncertain-post');
+  const error = await createGitHubAccess({ ...options, appId: 1, privateKeyFile: 'credentials/app.pem' })
+    .transient(scope, 'repository-fetch')
+    .then(
+      () => null,
+      (failure: unknown) => failure,
+    );
+  assert.ok(error instanceof CredentialIssuanceError);
+  assert.deepEqual([error.code, error.status, error.githubMessage], ['GITHUB_TOKEN_ISSUANCE_UNKNOWN', undefined, undefined]);
+});
 
 for (const [scenario, code] of [
   ['uncertain-post', 'GITHUB_TOKEN_ISSUANCE_UNKNOWN'],

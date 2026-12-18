@@ -1,4 +1,5 @@
 import type { ChannelReport, CheckpointOutcome, PreservationObservation, ProposalIdentity, RepositoryFetchCredentials } from '../../contracts/index.js';
+import { credentialFailureDetail } from '../../contracts/index.js';
 import type { WorkerLaunch } from '../../platform/host/index.js';
 import type { ArtifactSeed } from '../artifact-seeds.js';
 import type { HostToolProbe } from '../host-tools.js';
@@ -246,8 +247,8 @@ export function createBootSandbox<A extends BootAdapter>({
       let credential: { readonly token: string };
       try {
         credential = await repositoryFetch.fetch({ repository, installationId, workflows: false });
-      } catch {
-        return { status: 'unavailable', code: 'CHECKOUT_CREDENTIAL_UNAVAILABLE' };
+      } catch (error) {
+        return { status: 'unavailable', code: 'CHECKOUT_CREDENTIAL_UNAVAILABLE', detail: credentialFailureDetail(error) };
       }
       try {
         const opened = await openBootChannel(boots(), { environment, boot });
@@ -378,8 +379,8 @@ export function createBootSandbox<A extends BootAdapter>({
         if (!repositoryFetch || checkout.installationId === undefined) return { status: 'failure', code: 'CHECKOUT_NOT_COMPOSED' };
         try {
           fetched = await repositoryFetch.fetch({ repository: checkout.repository, installationId: checkout.installationId, workflows: false });
-        } catch {
-          return { status: 'failure', code: 'CHECKOUT_CREDENTIAL_UNAVAILABLE' };
+        } catch (error) {
+          return { status: 'failure', code: 'CHECKOUT_CREDENTIAL_UNAVAILABLE', detail: credentialFailureDetail(error) };
         }
       }
       let started: Awaited<ReturnType<typeof startBoot>>;

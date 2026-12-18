@@ -82,7 +82,10 @@ function gateDecision({
   branch: string | null;
 }): GateDecision {
   if (observation.status !== 'observed')
-    return refusedDecision('GATE_OBSERVATION_UNAVAILABLE', `the guest workspace could not be observed (${observation.code})`);
+    return refusedDecision(
+      'GATE_OBSERVATION_UNAVAILABLE',
+      `the guest workspace could not be observed (${observation.code}${observation.detail ? `: ${observation.detail}` : ''})`,
+    );
   const local = localRefusal(observation, branch);
   if (local) return refusedFrom(local);
   const remote = remoteRefusal(observation, origin);

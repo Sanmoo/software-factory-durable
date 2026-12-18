@@ -15,7 +15,7 @@ import type {
   RepositoryFetchCredentials,
   RevocationResult,
 } from '../../contracts/index.js';
-import { branchNamePattern, githubScratchPrefix, lostMarkerPattern } from '../../contracts/index.js';
+import { branchNamePattern, CredentialIssuanceError, githubScratchPrefix, lostMarkerPattern } from '../../contracts/index.js';
 import {
   AccessFailure,
   grantOf,
@@ -23,6 +23,7 @@ import {
   InvalidGitHubObservation,
   knownWriteFailure,
   answeredStatus,
+  githubMessageOf,
   mutationOutcome,
   nextPage,
   permissionSchema,
@@ -190,11 +191,13 @@ export const readPermissions: Readonly<Record<ReadOnlyPurpose, Readonly<Record<s
   'environment-read': permissions['environment-read'],
   'definition-read': permissions['definition-read'],
 };
+/** A token issuance that failed; a known rejection keeps the HTTP status and GitHub's own `message` of the answer that refused it. */
 class TokenIssuanceFailure extends AccessFailure {
   constructor(
     readonly outcome: 'known-rejected' | 'unknown',
     code: string,
     waitSeconds?: number,
+    answer?: { status: number; githubMessage: string | undefined },
   ) {
     super(
       code,
@@ -202,6 +205,8 @@ class TokenIssuanceFailure extends AccessFailure {
       outcome === 'unknown'
         ? 'Token issuance outcome is unknown. Do not repeat POST automatically; operator must reconcile the possible live grant and expiry before a deliberate new issuance.'
         : undefined,
+      answer?.status,
+      answer?.githubMessage,
     );
   }
 }
@@ -350,16 +355,6 @@ export type GitHubWrite =
     };
 export type TransientPurpose = 'builder-start' | 'builder-publish' | 'repository-fetch';
 export type TransientGrant = { token: string; expiresAt: string; repositoryId: number; permissions: Readonly<Record<string, 'read' | 'write'>> };
-/** Coded failure of a transient issuance; message is the code only (never a token or key). */
-export class CredentialIssuanceError extends Error {
-  constructor(
-    readonly code: string,
-    readonly outcome: 'known-rejected' | 'unknown',
-    readonly nextStep: string,
-  ) {
-    super(code);
-  }
-}
 
 /** The `per_page` a listing asks for: the caller's size (1..100), 100 by default; any other is INVALID_ENDPOINT. */
 function pageSizeOf(options?: { perPage?: number }): string {
@@ -645,6 +640,8 @@ export function createGitHubAccess(options: { root: string; appId: number; priva
       const issuing = operation === 'issue';
       const endpoint = operation === 'identity' ? '/app' : `/app/installations/${scope.installationId}${issuing ? '/access_tokens' : ''}`;
       let knownRejected = false;
+      // The answer that refused the issuance: its status and body, kept for the cause the failure carries.
+      let refusal: { status: number; body: string } | undefined;
       try {
         const output = await new Promise<{ stdout: string; failed: boolean }>((resolve, reject) => {
           let settled = false;
@@ -713,6 +710,7 @@ export function createGitHubAccess(options: { root: string; appId: number; priva
                   return;
                 }
                 knownRejected = response.statusCode >= 400 && response.statusCode < 500;
+                if (knownRejected) refusal = { status: response.statusCode, body: Buffer.concat(chunks).toString('utf8') };
                 settled = true;
                 clearTimeout(timer);
                 resolve({
@@ -738,6 +736,7 @@ export function createGitHubAccess(options: { root: string; appId: number; priva
             knownRejected ? 'known-rejected' : 'unknown',
             knownRejected && error instanceof AccessFailure ? error.code : 'GITHUB_TOKEN_ISSUANCE_UNKNOWN',
             knownRejected && error instanceof AccessFailure ? error.waitSeconds : undefined,
+            refusal && { status: refusal.status, githubMessage: githubMessageOf(refusal.body) },
           );
         throw error instanceof AccessFailure ? error : new AccessFailure('GITHUB_TRANSPORT_UNAVAILABLE');
       }
@@ -1557,6 +1556,8 @@ export function createGitHubAccess(options: { root: string; appId: number; priva
           error instanceof TokenIssuanceFailure && error.outcome === 'unknown' ? 'GITHUB_TOKEN_ISSUANCE_UNKNOWN' : typed.code,
           error instanceof TokenIssuanceFailure && error.outcome === 'unknown' ? 'unknown' : 'known-rejected',
           filter(typed.nextStep),
+          error instanceof AccessFailure ? error.status : undefined,
+          error instanceof AccessFailure && error.githubMessage !== undefined ? filter(error.githubMessage) : undefined,
         );
       }
     },

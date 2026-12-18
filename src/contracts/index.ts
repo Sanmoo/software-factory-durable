@@ -66,7 +66,9 @@ export interface BuilderCredentials {
   issue(context: BuilderCredentialContext): Promise<BuilderGrant>;
   revoke(grant: BuilderGrant): Promise<RevocationResult>;
 }
-/** Host-side Contents:read credential for the Factory-exclusive bare cache fetch (spec §7.3/§8). In memory only. */
+export { CredentialIssuanceError, credentialFailureDetail, credentialFailureDetailMaxChars } from './credential-issuance.js';
+/** Host-side Contents:read credential for the Factory-exclusive bare cache fetch. In memory only. A failed
+ * `fetch` throws a `CredentialIssuanceError` when GitHub refused or did not answer the issuance. */
 export interface RepositoryFetchCredentials {
   fetch(repository: GitHubScope): Promise<{ readonly token: string; expiresAt: string }>;
   /** One self-revocation attempt right after the fetch (ticket 20 review); never retried, never claims cessation. */
@@ -417,7 +419,8 @@ export type PreservationObservation =
       stashes: number;
       remote: { state: 'present'; sha: string } | { state: 'absent' } | { state: 'unavailable' };
     }
-  | { status: 'unavailable'; code: string };
+  /** `detail`: the cause, one line of at most 256 characters, when the code alone does not tell it (e.g. the credential failure). */
+  | { status: 'unavailable'; code: string; detail?: string };
 /** The subject of every commit the Factory makes itself to save the work of an environment that is still alive: it marks the commit as an automatic checkpoint. */
 export const checkpointCommitSubject = 'WIP: automatic Factory checkpoint';
 /**

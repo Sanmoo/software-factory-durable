@@ -5,6 +5,7 @@ import { lstat, mkdir, mkdtemp, readdir, readFile, rm, writeFile, access } from 
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { createCheckouts, gitEnvironment } from '../../src/sandbox/checkout.js';
+import { CredentialIssuanceError } from '../../src/contracts/index.js';
 
 // Real git on temporary local fixture repositories; GitHub is substituted by a file:// upstream and a credential double.
 // Proves the host bare cache and its copies, NOT the real GitHub fetch or guest use.
@@ -254,4 +255,39 @@ test('ticket 20 review: the host fetch credential is self-revoked right after th
   const other = await w.directory('s');
   assert.notEqual((await broken.investigationClone(request(other, 'acme/missing', 9))).status, 'success');
   assert.deepEqual(revoked, ['synthetic-fetch-token-0', 'synthetic-fetch-token-1'], 'a failed fetch still revokes its credential');
+});
+
+test('a fetch credential that does not come leaves the cause of the issuance in the detail, from its fields only and never the token', async t => {
+  const w = await world(t);
+  const token = 'ghs_' + 'syntheticFetchTokenInAMessage';
+  const failing = (error: unknown) =>
+    createCheckouts({
+      root: w.root,
+      remoteUrl: () => `file://${join(w.dir, 'never-fetched')}`,
+      fetch: {
+        revoke: async () => ({ kind: 'revoked' as const, nextStep: 'synthetic' }),
+        fetch: async () => {
+          throw error;
+        },
+      },
+    });
+  const refused = new CredentialIssuanceError('GITHUB_RATE_LIMITED', 'known-rejected', `retry ${token}`, 429, 'API rate limit\n exceeded');
+  assert.deepEqual(await failing(refused).investigationClone(request(await w.directory('g'), 'acme/project', 3)), {
+    status: 'failure',
+    code: 'CHECKOUT_FETCH_CREDENTIAL_UNAVAILABLE',
+    detail: 'GITHUB_RATE_LIMITED HTTP 429: API rate limit exceeded',
+  });
+  // An error that is not GitHub's issuance keeps only its class: its free message may carry anything, the token included.
+  assert.deepEqual(await failing(new TypeError(`bad ${token}`)).investigationClone(request(await w.directory('o'), 'acme/project', 3)), {
+    status: 'failure',
+    code: 'CHECKOUT_FETCH_CREDENTIAL_UNAVAILABLE',
+    detail: 'TypeError',
+  });
+  const long = new CredentialIssuanceError('GITHUB_QUERY_FAILED', 'known-rejected', 'x', 422, 'm'.repeat(600));
+  const bounded = await failing(long).investigationClone(request(await w.directory('l'), 'acme/project', 3));
+  assert.deepEqual(
+    [bounded.status === 'success' ? null : bounded.detail?.length, JSON.stringify(bounded).includes('GITHUB_QUERY_FAILED HTTP 422: mmm')],
+    [256, true],
+  );
+  await assert.rejects(access(join(w.root, 'cache', 'git', '3.state.json')), 'a credential that did not come leaves the cache untouched');
 });
