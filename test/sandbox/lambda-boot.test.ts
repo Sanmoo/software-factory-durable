@@ -485,6 +485,12 @@ test('a proposal identity that cannot be read on the current boot says why: no c
     throw new Error(`the connection dropped\n${'x'.repeat(300)}`);
   };
   assert.deepEqual(await sandbox.observeProposal({ environment, round: 1 }), unavailable(`the connection dropped ${'x'.repeat(233)}`));
+  // The channel drops while the program runs: the exec answers lost, never an exception, and the identity says so.
+  guest.world.programs['proposal-identity'] = () => {
+    guest.drop();
+    return new Promise(() => {});
+  };
+  assert.deepEqual(await sandbox.observeProposal({ environment, round: 1 }), unavailable('lost'));
   assert.equal((await sandbox.stop({ environment, boot, reason: 'question' })).status, 'success');
   assert.deepEqual(await sandbox.observeProposal({ environment, round: 1 }), unavailable('BOOT_NOT_ACTIVE'));
 });
