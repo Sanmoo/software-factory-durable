@@ -57,7 +57,7 @@ export function cessationRecheckWait(attempt: number, sinceBootMs: number, sched
 }
 
 /**
- * V2-13: the swap notice, delivered as its own activation of the SAME Builder session before the boot ends. It asks only for the work
+ * The swap notice, delivered as its own activation of the SAME Builder session before the boot ends. It asks only for the work
  * in progress on `origin`; the preservation gate decides afterwards, and only then is the boot replaced. Its text follows the family of
  * the push its activation receives: under the push of work in progress it asks to commit that work and push it; under the Publication
  * push (a Publication Execution has no work in progress) it asks for the verified head on `origin`, never a commit.
