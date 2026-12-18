@@ -48,7 +48,6 @@ export async function opencodeGoUsage(key: string, signal: AbortSignal, fetchUsa
   }
 }
 
-export { providerMessageLimit } from '../contracts/index.js';
 /**
  * A failed request of the opencode-go model, by the provider's answer as the Pi reports it (`<status>: <body>` or `<status> <text>`): a
  * refused key or subscription (401, 403), a 429 (a used-up quota when the body's `error.type` says the plan's limit ran out, else a rate
