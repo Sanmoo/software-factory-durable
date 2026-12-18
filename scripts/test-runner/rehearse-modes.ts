@@ -99,7 +99,7 @@ function scenario(name: string, body: (expect: (condition: boolean, what: string
 }
 {
   const copy = repository('budget', fixture => {
-    fixture.edit('scripts/test-runner/policy.json', text => text.replace('"budgetSeconds": 480', '"budgetSeconds": 150'));
+    fixture.edit('scripts/test-runner/policy.json', text => text.replace('"budgetSeconds": 720', '"budgetSeconds": 150'));
     // Times that a run under heavy load left behind, far above what the tests cost now: the estimate is over the budget and the run fits.
     const cache = join(fixture.dir, 'node_modules/.cache/software-factory-test-runner');
     mkdirSync(cache, { recursive: true });
