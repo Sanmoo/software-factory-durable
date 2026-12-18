@@ -11,6 +11,7 @@ import { admitExecution, holdExecution } from '../../src/control/durable/executi
 import { createConductor, openExecution, type ConductorDependencies } from '../../src/control/durable/conductor.js';
 import { createOwnerStop } from '../../src/control/durable/owner-stop.js';
 import type { PhaseEvent } from '../../src/control/rules/execution-phases.js';
+import { fixedPrompt, wipPush } from '../../src/control/rules/builder-activation.js';
 import { ticketOf } from '../../src/control/durable/ticket-comments.js';
 import { workBranchName } from '../../src/control/rules/admission.js';
 import type { AccessDependencies, DependencyEvaluation, ExecutionView } from '../../src/control/types.js';
@@ -414,8 +415,11 @@ const resumePreserved = (opened: Awaited<ReturnType<Awaited<ReturnType<typeof ha
     previous: sessionRef(1),
     decidedAt: new Date().toISOString(),
   };
-  Object.assign(plan, { decision, continuation: sessionRef(1), fallback: { prompt: `${plan.prompt}\nfallback`, decision: { ...decision, mode: 'replace' } } });
-  return plan;
+  // The plan's prompts are written for the push their activation receives; the initial one names none, so any push writes the same text.
+  const fallback = `${plan.prompt(wipPush({ branch: 'factory/any', head: 'HEAD', remote: 'origin' }))}\nfallback`;
+  Object.assign(plan, { decision, continuation: sessionRef(1), fallback: { prompt: fixedPrompt(fallback), decision: { ...decision, mode: 'replace' } } });
+  // The plan as the Builder reads it: its fallback is the text the new session receives.
+  return { ...plan, fallback: { ...plan.fallback!, prompt: fallback } };
 };
 /** The Workers refuse every activation that continues a preserved session. */
 const refuseContinuations = (h: Awaited<ReturnType<typeof harness>>) => {
