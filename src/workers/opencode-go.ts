@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { opencodeGoCredentialFile } from '../contracts/index.js';
+import { opencodeGoCredentialFile, type UsageQueryResult } from '../contracts/index.js';
 import { readCredentialFile, saveCredentialFile } from './credential-file.js';
 
 /** The shape of an OpenCode API key, checked offline: every key of the OpenCode console starts with `oc_sk_`. */
@@ -27,33 +27,27 @@ const usageSchema = z.looseObject({
   usage: z.looseObject({ rolling: meter.optional(), weekly: meter.optional(), monthly: meter.optional() }),
 });
 
-/**
- * What the usage endpoint says of the credential's quota: a meter `rate-limited` (with the latest `resetsAt` among them, null when none gives
- * one), no meter `rate-limited`, or a request that failed (not-ok status, invalid body, timeout or exception). Bounded by its own short
- * timeout.
- */
-export type OpencodeGoUsage = { kind: 'exhausted'; resetsAt: string | null } | { kind: 'not-exhausted' } | { kind: 'failed' };
+/** What the OpenCode Go usage endpoint says, bounded by its own short timeout (see `UsageQueryResult`). */
+export type OpencodeGoUsage = UsageQueryResult;
 export async function opencodeGoUsage(key: string, signal: AbortSignal, fetchUsage: typeof fetch = fetch): Promise<OpencodeGoUsage> {
   try {
     const response = await fetchUsage(opencodeGoUsageUrl, {
       headers: { authorization: `Bearer ${key}`, accept: 'application/json' },
       signal: AbortSignal.any([signal, AbortSignal.timeout(10_000)]),
     });
-    if (!response.ok) return { kind: 'failed' };
+    if (!response.ok) return { kind: 'failed', reason: `status ${response.status}` };
     const parsed = usageSchema.safeParse(await response.json().catch(() => null));
-    if (!parsed.success) return { kind: 'failed' };
+    if (!parsed.success) return { kind: 'failed', reason: 'invalid body' };
     const { rolling, weekly, monthly } = parsed.data.usage;
     const limited = [rolling, weekly, monthly].filter(item => item?.status === 'rate-limited');
     if (!limited.length) return { kind: 'not-exhausted' };
     const resets = limited.map(item => Date.parse(item?.resetsAt ?? '')).filter(Number.isFinite);
     return { kind: 'exhausted', resetsAt: resets.length ? new Date(Math.max(...resets)).toISOString() : null };
-  } catch {
-    return { kind: 'failed' };
+  } catch (error) {
+    return { kind: 'failed', reason: error instanceof Error && error.name === 'TimeoutError' ? 'timeout' : 'exception' };
   }
 }
 
-/** The longest API message a refusal keeps: enough for the provider's sentence, never a whole response. */
-export const providerMessageLimit = 512;
 /**
  * A failed request of the opencode-go model, by the provider's answer as the Pi reports it (`<status>: <body>` or `<status> <text>`): a
  * refused key or subscription (401, 403), a 429 (a used-up quota when the body's `error.type` says the plan's limit ran out, else a rate
@@ -66,7 +60,7 @@ export function providerFailureOf(errorMessage: string | undefined): ProviderFai
   const match = /^([1-5][0-9]{2}):?\s+([\s\S]*)$/.exec(errorMessage ?? '');
   const status = match ? Number(match[1]) : null;
   if (status === null || status < 400 || status >= 500 || status === 408) return { kind: 'transient' };
-  const message = apiMessage(match![2]!).slice(0, providerMessageLimit);
+  const message = apiMessage(match![2]!);
   if (status === 401 || status === 403) return { kind: 'credential-refused', status, message };
   return { kind: status === 429 ? tooManyRequests(match![2]!) : 'provider-refused', status, message };
 }

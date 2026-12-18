@@ -1,9 +1,11 @@
 import { availableOf, counterOf, exhaustionCodes, exhaustionImpediment, initialBudget } from '../rules/budget.js';
+import { providerMessageLimit, type UsageQueryResult } from '../../contracts/index.js';
 import {
   bootCapacityWait,
   harnessRateCode,
   harnessQuotaWait,
   harnessRateWait,
+  harnessRateWaitsSeconds,
   harnessRetryAfterMaxSeconds,
   harnessRetryAfterWait,
   isHarnessWait,
@@ -155,34 +157,55 @@ export function applyBootDeferral(work: WorkRecord, input: { executionId: string
   work.queue = { ...work.queue, pending: true };
 }
 
+/** Where the wait's deadline came from, as the wait's history event names it. */
+type HarnessWaitSource = 'retry-after' | 'usage-reset' | 'rate-backoff' | 'fixed-interval';
 /**
- * The wait of a Harness limit at `atMs` and where it came from: the provider's `Retry-After` (bounded), else the reset the Harness gave,
- * else the fixed interval (quota) or the rate wait of its run.
+ * The wait of a Harness limit at `atMs` and where its deadline came from: the provider's `Retry-After` (bounded), else the reset the
+ * usage endpoint gave, else the fixed interval (quota) or the rate wait of its run (fixed interval once its run outgrows the schedule).
  */
 function harnessWaitOf(code: string, quota: HarnessWait | undefined, atMs: number) {
   if (quota?.retryAfterSeconds !== undefined) return { ...harnessRetryAfterWait(quota.retryAfterSeconds, atMs), source: 'retry-after' as const };
   const reset = resetAhead(quota, atMs);
-  if (reset !== null) return { ...harnessQuotaWait(reset, atMs), source: 'reset' as const };
-  if (code !== harnessRateCode) return { ...harnessQuotaWait(null, atMs), source: 'fixed' as const };
-  return { ...harnessRateWait(quota?.streak ?? 0, atMs), source: 'rate' as const };
+  if (reset !== null) return { ...harnessQuotaWait(reset, atMs), source: 'usage-reset' as const };
+  const streak = quota?.streak ?? 0;
+  if (code !== harnessRateCode) return { ...harnessQuotaWait(null, atMs), source: 'fixed-interval' as const };
+  const source = streak < harnessRateWaitsSeconds.length ? ('rate-backoff' as const) : ('fixed-interval' as const);
+  return { ...harnessRateWait(streak, atMs), source };
 }
 /** The reset the Harness gave, when it is still ahead of `atMs`; else null. */
 function resetAhead(quota: HarnessWait | undefined, atMs: number) {
   const reset = quota?.resetsAt ? Date.parse(quota.resetsAt) : Number.NaN;
   return Number.isFinite(reset) && reset > atMs ? reset : null;
 }
-/** Why the wait lasts that long, as its event says it (nothing for a reset the Harness gave). */
-function harnessWaitWhy(source: ReturnType<typeof harnessWaitOf>['source'], quota: HarnessWait | undefined, waitSeconds: number, streak: number) {
+/** Why the wait lasts that long, as its event says it (nothing for a reset the usage endpoint gave). */
+function harnessWaitWhy(source: HarnessWaitSource, quota: HarnessWait | undefined, waitSeconds: number, streak: number) {
   if (source === 'retry-after')
-    return (quota?.retryAfterSeconds ?? 0) > harnessRetryAfterMaxSeconds ? ` (Retry-After cut to ${waitSeconds} s)` : ` (Retry-After: ${waitSeconds} s)`;
-  if (source === 'rate') return ` (${waitSeconds} s, rate limit ${streak + 1} in a row)`;
-  return source === 'fixed' ? ' (no reset given: fixed interval)' : '';
+    return (quota?.retryAfterSeconds ?? 0) > harnessRetryAfterMaxSeconds ? `Retry-After cut to ${waitSeconds} s` : `Retry-After: ${waitSeconds} s`;
+  if (source === 'rate-backoff' || (source === 'fixed-interval' && quota?.streak !== undefined)) return `${waitSeconds} s, rate limit ${streak + 1} in a row`;
+  return source === 'fixed-interval' ? 'no reset given: fixed interval' : '';
 }
-/** What the event of a Harness wait says of it: whose limit, until when and why that long. */
-function harnessWaitDetail(code: string, credential: string | null, notBefore: string, why: string) {
+/** The provider's 429 as the wait's event keeps it: its HTTP status and its message (already filtered, bounded to `providerMessageLimit`). */
+function harnessAnswerDetail(quota: HarnessWait | undefined) {
+  const refusal = quota?.providerRefusal;
+  return refusal ? `; provider status ${refusal.status}, message ${JSON.stringify(refusal.message.slice(0, providerMessageLimit))}` : '';
+}
+/** The usage endpoint's answer as the wait's event keeps it. */
+function harnessUsageDetail(usage: UsageQueryResult | undefined) {
+  if (!usage) return '';
+  if (usage.kind === 'exhausted') return `; usage query ${usage.resetsAt ? `medidor esgotado até ${usage.resetsAt}` : 'medidor esgotado sem reset'}`;
+  if (usage.kind === 'not-exhausted') return '; usage query sem medidor esgotado';
+  return `; usage query consulta falhou: ${usage.reason}`;
+}
+/** What the event of a Harness wait says of it: whose limit, until when, where its deadline came from, the 429's answer, the usage query. */
+function harnessWaitDetail(code: string, quota: HarnessWait | undefined, notBefore: string, source: HarnessWaitSource, why: string) {
+  const credential = quota?.credential ?? null;
   const whose = credential ?? 'the Builder credential';
   const what = code === harnessRateCode ? `the provider's rate limit of ${whose}` : `the Harness quota of ${whose}`;
-  return `${code}; ${what} waits until ${notBefore}${why}; nothing charged`;
+  const reason = why ? ` (${why})` : '';
+  return (
+    `${code}; ${what} waits until ${notBefore}; source ${source}${reason}` +
+    `${harnessAnswerDetail(quota)}${harnessUsageDetail(quota?.usageQuery)}; nothing charged`
+  );
 }
 
 /**
@@ -204,7 +227,7 @@ export function applyHarnessWait(work: WorkRecord, input: { executionId: string;
     event: rate ? 'harness-rate-wait' : 'harness-quota-wait',
     origin: 'controller-recovery',
     executionId: input.executionId,
-    detail: harnessWaitDetail(input.code, credential, notBefore, why),
+    detail: harnessWaitDetail(input.code, input.quota, notBefore, source, why),
   });
   work.queue = { ...work.queue, pending: true };
 }

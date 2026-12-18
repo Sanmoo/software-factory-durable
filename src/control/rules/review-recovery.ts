@@ -1,5 +1,12 @@
 // Pure partial review recovery rules. No I/O, clock or randomness: callers supply every fact.
-import { reviewerRetriesPerRound, type ProposalHandoff, type ProposalIdentity, type ReviewerRole, type ReviewOpinion } from '../../contracts/index.js';
+import {
+  reviewerRetriesPerRound,
+  type ProposalHandoff,
+  type ProposalIdentity,
+  type ReviewerRole,
+  type ReviewOpinion,
+  type UsageQueryResult,
+} from '../../contracts/index.js';
 import type { CarriedOpinionView, ExecutionView, HarnessWait, ReviewerFailure, ReviewerView, ReviewRoundView, WorkView } from '../types.js';
 import { isGitHubWait } from './github-wait.js';
 import {
@@ -68,20 +75,30 @@ export function providerRefusals(rounds: readonly ReviewRoundView[], code: 'WORK
     return refusal ? [{ role, ...refusal }] : [];
   });
 }
+/** The wait facts an opinion of a 429 carries: its reset, the provider's wait, the 429's answer and the usage endpoint's result. */
+const opinionQuota = (opinion: ReviewOpinion | null | undefined) => ({
+  resetsAt: opinion?.quotaResetsAt ?? null,
+  ...(opinion?.retryAfterSeconds === undefined ? {} : { retryAfterSeconds: opinion.retryAfterSeconds }),
+  ...(opinion?.providerRefusal ? { providerRefusal: opinion.providerRefusal } : {}),
+  ...(opinion?.usageQuery ? { usageQuery: opinion.usageQuery } : {}),
+});
 /**
- * The first reviewer of the last round the Harness quota stopped, else the first one its provider's rate limit stopped: its code, the reset
- * its Harness gave (null: none) and the wait its provider asked for (`Retry-After`), when it asked; null when none.
+ * The first reviewer of the last round the Harness quota stopped, else the first one its provider's rate limit stopped: its code and the wait
+ * facts its opinion recorded (its reset, the wait its provider asked for, the 429's answer and the usage endpoint's result); null when none.
  * shortcut: one wait per stop; when both roles ran out on different credentials, the other's waits at its next round (its round barrier).
  */
-export function harnessLimitedReview(
-  rounds: readonly ReviewRoundView[],
-): { role: ReviewerRole; code: string; resetsAt: string | null; retryAfterSeconds?: number } | null {
+export function harnessLimitedReview(rounds: readonly ReviewRoundView[]): {
+  role: ReviewerRole;
+  code: string;
+  resetsAt: string | null;
+  retryAfterSeconds?: number;
+  providerRefusal?: { status: number; message: string };
+  usageQuery?: UsageQueryResult;
+} | null {
   const code = [harnessQuotaCode, harnessRateCode].find(item => failedRoles(rounds, item).length);
   const role = code ? failedRoles(rounds, code)[0]! : null;
   if (!role) return null;
-  const opinion = rounds.at(-1)!.reviewers[role].opinion;
-  const asked = opinion?.retryAfterSeconds;
-  return { role, code: code!, resetsAt: opinion?.quotaResetsAt ?? null, ...(asked === undefined ? {} : { retryAfterSeconds: asked }) };
+  return { role, code: code!, ...opinionQuota(rounds.at(-1)!.reviewers[role].opinion) };
 }
 
 /** The Harness credential of a reviewer role (null: the unnamed one). */
@@ -142,6 +159,8 @@ export function roundStopOf(rounds: readonly ReviewRoundView[], retryLimited: bo
       resetsAt: quota.resetsAt,
       credential: credentialOf(quota.role),
       ...(quota.retryAfterSeconds === undefined ? {} : { retryAfterSeconds: quota.retryAfterSeconds }),
+      ...(quota.providerRefusal ? { providerRefusal: quota.providerRefusal } : {}),
+      ...(quota.usageQuery ? { usageQuery: quota.usageQuery } : {}),
     });
   // Operator decision 2026-11-15: two failed retries of the same role in this round hold the Execution, whatever budget remains.
   if (!retryLimited) return null;

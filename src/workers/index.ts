@@ -10,6 +10,7 @@ import {
   mcpCallsSchema,
   overageSchema,
   retryAfterSecondsSchema,
+  usageQueryResultSchema,
   readPreservedSession,
   reviewContextWriteSchema,
   reviewContextWriteTimeoutMs,
@@ -51,6 +52,7 @@ import {
   type InterruptionCause,
   type ReviewOpinion,
   type StartProfile,
+  type UsageQueryResult,
 } from '../contracts/index.js';
 import type { BuilderDirective, HandoffEvent, ReviewContextWrite } from './builder-handoff.js';
 export type { ReviewerProfile, Invocation } from './worker-start.js';
@@ -156,7 +158,7 @@ import type { SessionObservation, WorkerSessionRef } from './session-ref.js';
  * `session`: the session it left, when observed; `sessionAbsent`: its worker ended before the session file existed. Neither: unknown.
  * `mcpCalls`: calls per MCP server of a Builder with active MCP Profiles, as its worker counted them (names and counts only). `overage`: a
  * request of the Builder's Harness ran in the subscription's paid overage. A quota failure's `quotaResetsAt`: the reset the Harness gave. A quota or rate failure's
- * `retryAfterSeconds`: the wait its provider asked for (`Retry-After`).
+ * `retryAfterSeconds`: the wait its provider asked for (`Retry-After`). A quota or rate failure's `usageQuery`: the usage endpoint's answer.
  */
 export type WorkerCompletion = (
   | { status: 'success'; receipt: { workId: string; id: string }; opinion?: ReviewOpinion; session?: WorkerSessionRef }
@@ -168,6 +170,7 @@ export type WorkerCompletion = (
       sessionAbsent?: true;
       quotaResetsAt?: string;
       retryAfterSeconds?: number;
+      usageQuery?: UsageQueryResult;
     }
   | { status: 'question'; receipt: { workId: string; id: string }; question: WorkerQuestion & { acknowledged: boolean }; session?: WorkerSessionRef }
   /** v2 ticket 09 (V2-13): the Builder yielded at a call boundary after a `boot-swap` directive; nothing of its work is concluded.
@@ -209,7 +212,8 @@ const saysBuilderFacts = (completion: z.infer<typeof completionSchema>) =>
     completion.session ||
     completion.mcpCalls ||
     completion.overage ||
-    (completion.status === 'failure' && (completion.sessionAbsent || completion.quotaResetsAt || completion.retryAfterSeconds !== undefined)),
+    (completion.status === 'failure' &&
+      (completion.sessionAbsent || completion.quotaResetsAt || completion.retryAfterSeconds !== undefined || completion.usageQuery !== undefined)),
   );
 const startSchema = z.strictObject({ receipt: reference, invocation: z.strictObject({ executionId: z.string(), invocationId: z.string() }) });
 type Started = z.infer<typeof startSchema> & { harness: Harness; profile: StartProfile };
@@ -236,6 +240,7 @@ const completionSchema = z.discriminatedUnion('status', [
     sessionAbsent: z.literal(true).optional(),
     quotaResetsAt: z.iso.datetime().optional(),
     retryAfterSeconds: retryAfterSecondsSchema,
+    usageQuery: usageQueryResultSchema.optional(),
     mcpCalls,
     overage,
   }),

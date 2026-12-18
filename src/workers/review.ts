@@ -13,6 +13,7 @@ import {
   type ReviewerNote,
   type ReviewOpinion,
   type ReviewResubmission,
+  type UsageQueryResult,
   type VerdictFieldOverLimit,
   type VerdictRefusalCode,
 } from '../contracts/index.js';
@@ -404,11 +405,12 @@ const quotaReset = ({ closedBy, quotaResetsAt }: { closedBy?: string | undefined
 /** The wait the provider asked for with the quota or rate limit that closed the session. */
 const retryAfter = ({ closedBy, retryAfterSeconds }: { closedBy?: string | undefined; retryAfterSeconds?: number | undefined }) =>
   (closedBy === 'quota' || closedBy === 'rate') && retryAfterSeconds !== undefined ? { retryAfterSeconds } : {};
-/** The provider's status and message of a refusal that closed the session (a quota keeps only its reset). */
-const refusal = ({ closedBy, providerRefusal }: { closedBy?: string | undefined; providerRefusal?: InterruptionCause | undefined }) =>
-  (closedBy === 'credential' || closedBy === 'refused') && providerRefusal?.kind === 'provider-refusal'
-    ? { providerRefusal: { status: providerRefusal.status, message: providerRefusal.message } }
-    : {};
+/** The provider's status and message of the refusal that closed the session (its 429 too, for the wait's history). */
+const refusal = ({ providerRefusal }: { providerRefusal?: InterruptionCause | undefined }) =>
+  providerRefusal?.kind === 'provider-refusal' ? { providerRefusal: { status: providerRefusal.status, message: providerRefusal.message } } : {};
+/** The usage endpoint's answer that classified the quota or rate limit that closed the session. */
+const usageQueryOf = ({ closedBy, usageQuery }: { closedBy?: string | undefined; usageQuery?: UsageQueryResult | undefined }) =>
+  (closedBy === 'quota' || closedBy === 'rate') && usageQuery ? { usageQuery } : {};
 
 /** The resubmission requests as the record keeps them (absent: the attempt's final messages were all Opinions). */
 const recordedResubmissions = (resubmissions: readonly ReviewResubmission[] | undefined) =>
@@ -430,6 +432,8 @@ export function composeOpinion(input: {
   quotaResetsAt?: string | undefined;
   /** The seconds the provider's 429 asked to wait (`Retry-After`), when it asked. */
   retryAfterSeconds?: number | undefined;
+  /** What the usage endpoint answered at the 429 that closed the session with a quota or rate limit. */
+  usageQuery?: UsageQueryResult | undefined;
   /** The refusal of the model's provider that closed it, with its own message. */
   providerRefusal?: InterruptionCause | undefined;
   /** The resubmission requests this attempt made, oldest first (empty or absent: all its final messages were Opinions). */
@@ -460,7 +464,7 @@ export function composeOpinion(input: {
   });
   if (input.status !== 'completed') {
     const [conclusion, code] = closedOpinion(input.closedBy);
-    return { ...failed(conclusion, code), ...quotaReset(input), ...retryAfter(input), ...refusal(input) };
+    return { ...failed(conclusion, code), ...quotaReset(input), ...retryAfter(input), ...usageQueryOf(input), ...refusal(input) };
   }
   const check = checkVerdict(input.finalText);
   if (!check.success) return { ...failed('failure', 'REVIEW_VERDICT_INVALID'), ...overLimit(check.issues) };
@@ -514,6 +518,12 @@ export async function recordOpinion(
 }
 
 const count = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER);
+/** The usage endpoint's answer carried by an opinion (same bounds as the host IPC). */
+const usageQueryResultSchema = z.discriminatedUnion('kind', [
+  z.strictObject({ kind: z.literal('exhausted'), resetsAt: z.iso.datetime().nullable() }),
+  z.strictObject({ kind: z.literal('not-exhausted') }),
+  z.strictObject({ kind: z.literal('failed'), reason: z.string().min(1).max(128) }),
+]);
 /** Facade validation of a forwarded opinion (the Host never trusts the hop); same bounds as composition. */
 export const opinionSchema = z.strictObject({
   version: z.literal(1),
@@ -581,6 +591,7 @@ export const opinionSchema = z.strictObject({
     .optional(),
   quotaResetsAt: z.iso.datetime().optional(),
   retryAfterSeconds: count.optional(),
+  usageQuery: usageQueryResultSchema.optional(),
   providerRefusal: z.strictObject({ status: z.number().int().min(400).max(499), message: z.string().max(effectDescriptionLimit) }).optional(),
   recordedAt: z.iso.datetime(),
 });

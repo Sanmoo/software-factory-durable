@@ -15,6 +15,7 @@ import {
   reviewerBudgetV1,
   sessionFormats,
   type InterruptionCause,
+  type UsageQueryResult,
 } from '../../contracts/index.js';
 import {
   createOwnerSecretReceiver,
@@ -23,6 +24,7 @@ import {
   mcpCallsSchema,
   overageSchema,
   retryAfterSecondsSchema,
+  usageQueryResultSchema,
   reviewContextResultSchema,
   reviewContextWriteSchema,
   reviewContextWriteTimeoutMs,
@@ -189,13 +191,14 @@ function builderInterruptedCode(result: {
   if (result.providerUnavailable) return 'WORKER_PROVIDER_UNAVAILABLE';
   return result.limitExceeded ? limitCodes[result.limitExceeded] : 'WORKER_INTERRUPTED';
 }
-/** The failure of an own interrupted Builder keeps its code and carries the cause its worker knew, if any, the quota's reset and the wait the
- * provider asked for with a quota or rate limit. */
+/** The failure of an own interrupted Builder keeps its code and carries the cause its worker knew, if any, the quota's reset, the wait the
+ * provider asked for and the usage endpoint's answer with a quota or rate limit. */
 function builderInterrupted(
   result: Parameters<typeof builderInterruptedCode>[0] & {
     cause?: InterruptionCause | undefined;
     quotaResetsAt?: string | undefined;
     retryAfterSeconds?: number | undefined;
+    usageQuery?: UsageQueryResult | undefined;
   },
 ) {
   const limited = result.harnessFailure === 'quota-limit' || result.harnessFailure === 'rate-limit';
@@ -204,6 +207,7 @@ function builderInterrupted(
     ...(result.cause ? { cause: result.cause } : {}),
     ...(result.harnessFailure === 'quota-limit' && result.quotaResetsAt ? { quotaResetsAt: result.quotaResetsAt } : {}),
     ...(limited && result.retryAfterSeconds !== undefined ? { retryAfterSeconds: result.retryAfterSeconds } : {}),
+    ...(limited && result.usageQuery ? { usageQuery: result.usageQuery } : {}),
   };
 }
 /** The MCP calls per server an own Builder's result reported, and whether it ran in paid overage, whatever the result is (none for any other). */
@@ -252,6 +256,7 @@ const completedSchema = z.discriminatedUnion('status', [
     sessionAbsent: z.literal(true).optional(),
     quotaResetsAt: z.iso.datetime().optional(),
     retryAfterSeconds: retryAfterSecondsSchema,
+    usageQuery: usageQueryResultSchema.optional(),
     mcpCalls: mcpCallsSchema.optional(),
     overage: overageSchema,
   }),
@@ -500,6 +505,7 @@ function superviseWorker(
             harnessFailure: z.enum(harnessFailures).optional(),
             quotaResetsAt: z.iso.datetime().optional(),
             retryAfterSeconds: retryAfterSecondsSchema,
+            usageQuery: usageQueryResultSchema.optional(),
             limitExceeded: z.enum(['tool-bytes', 'context', 'provider-bytes']).optional(),
             cause: interruptionCauseField,
             mcpCalls: mcpCallsSchema.optional(),

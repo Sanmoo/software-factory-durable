@@ -7,7 +7,14 @@ import { openControl } from './flow-storage.js';
 import type { Control, AdapterExecutionPorts, ExecutionView, ListView, ReviewerView, WorkView } from '../../src/control/types.js';
 import { pendingReviewerReservations, settleReviewerReservations } from '../../src/control/durable/review-recovery.js';
 import type { WorkRecord } from '../../src/control/durable/work-record.js';
-import type { CheckpointOutcome, PreservationObservation, ProposalHandoff, ProposalIdentity, ReviewOpinion } from '../../src/contracts/index.js';
+import type {
+  CheckpointOutcome,
+  PreservationObservation,
+  ProposalHandoff,
+  ProposalIdentity,
+  ReviewOpinion,
+  UsageQueryResult,
+} from '../../src/contracts/index.js';
 import type { BuilderDirective, HandoffEvent, Invocation, OpinionObservation } from '../../src/workers/index.js';
 import { lambdaSandbox, comment, foreignPull, githubDoubles, manualClock, remoteIssue, scope, type Remote, writtenContext } from './doubles.js';
 import { until } from '../runner/budget.js';
@@ -107,6 +114,10 @@ function doubles(
     quotaResetsAt?: string;
     /** The wait a reviewer's provider asks for (`Retry-After`) with a `rate` behaviour. */
     retryAfterSeconds?: number;
+    /** The 429's provider refusal a `quota` or `rate` behaviour carries. */
+    providerRefusal?: { status: number; message: string };
+    /** The usage endpoint's answer a `quota` or `rate` behaviour carries. */
+    usageQuery?: UsageQueryResult;
     credentials?: Pick<AdapterExecutionPorts, 'builderCredential' | 'reviewerCredentials'>;
     /**
      * The guest workspace the preservation gate observes, and the Factory's checkpoint of it: the Work branch is absent on `origin` until
@@ -356,7 +367,12 @@ function doubles(
             return {
               status: 'success' as const,
               receipt: receipt(invocation).receipt,
-              opinion: { ...opinionOf(invocation, [], 'failure', 'WORKER_HARNESS_QUOTA_LIMIT'), quotaResetsAt: script.quotaResetsAt! },
+              opinion: {
+                ...opinionOf(invocation, [], 'failure', 'WORKER_HARNESS_QUOTA_LIMIT'),
+                quotaResetsAt: script.quotaResetsAt!,
+                providerRefusal: script.providerRefusal ?? { status: 429, message: 'Usage limit reached' },
+                usageQuery: script.usageQuery ?? { kind: 'exhausted', resetsAt: script.quotaResetsAt! },
+              },
             };
           if (behaviour === 'rate')
             return {
@@ -365,6 +381,11 @@ function doubles(
               opinion: {
                 ...opinionOf(invocation, [], 'failure', 'WORKER_HARNESS_RATE_LIMIT'),
                 ...(script.retryAfterSeconds === undefined ? {} : { retryAfterSeconds: script.retryAfterSeconds }),
+                providerRefusal: script.providerRefusal ?? {
+                  status: 429,
+                  message: '[rate_limit_exceeded] Rate limit exceeded. Please retry after a brief wait.',
+                },
+                usageQuery: script.usageQuery ?? { kind: 'not-exhausted' },
               },
             };
           if (behaviour === 'invalid' || behaviour === 'credential')
@@ -1056,6 +1077,12 @@ test('the Harness quota of a reviewer makes the Work wait for its reset, charges
     'neither a Blocker nor a recovery',
   );
   assert.deepEqual(work.bootDeferral && [work.bootDeferral.code, work.bootDeferral.notBefore], ['WORKER_HARNESS_QUOTA_LIMIT', resetsAt]);
+  const quotaDetail = work.history.flatMap(item => (item.event === 'harness-quota-wait' ? [item.detail] : []))[0]!;
+  assert.equal(
+    quotaDetail,
+    `WORKER_HARNESS_QUOTA_LIMIT; the Harness quota of credentials/spec.json waits until ${resetsAt}; ` +
+      `source usage-reset; provider status 429, message "Usage limit reached"; usage query medidor esgotado até ${resetsAt}; nothing charged`,
+  );
   const shown = await h.control.inspect({ kind: 'show', work_id: work.work_id });
   assert.ok('work' in shown && shown.work.dispatch.reasons.includes('HARNESS_QUOTA_WAIT'), JSON.stringify('work' in shown && shown.work.dispatch));
   assert.deepEqual(
@@ -1086,6 +1113,26 @@ test('the Harness quota of a reviewer makes the Work wait for its reset, charges
   assert.deepEqual([round.reviewers.standards.source, round.reviewers.spec.opinion?.conclusion], ['carried', 'clean']);
 });
 
+test("a reviewer's failed usage query is recorded as such in the wait's history, never as no meter exhausted", async t => {
+  const resetsAt = new Date(Date.now() + 2 * 3600_000).toISOString();
+  const h = await harness(t, {
+    captures: [capture(1, '1', true)],
+    capturesOf: activation => [capture(activation, '1', true)],
+    behaviour: (role, round) => (role === 'spec' && round === 1 ? 'quota' : 'clean'),
+    quotaResetsAt: resetsAt,
+    usageQuery: { kind: 'failed', reason: 'invalid body' },
+    credentials: { builderCredential: 'credentials/builder.json', reviewerCredentials: { spec: 'credentials/spec.json' } },
+  });
+  const work = await h.settle('quota wait settled', value => value.execution?.state === 'ended' && value.execution.slot.held === false);
+  const detail = work.history.flatMap(item => (item.event === 'harness-quota-wait' ? [item.detail] : []))[0]!;
+  assert.equal(
+    detail,
+    `WORKER_HARNESS_QUOTA_LIMIT; the Harness quota of credentials/spec.json waits until ${resetsAt}; ` +
+      'source usage-reset; provider status 429, message "Usage limit reached"; usage query consulta falhou: invalid body; nothing charged',
+  );
+  assert.doesNotMatch(detail, /sem medidor esgotado/);
+});
+
 test("a reviewer's rate limit stops the round with the same wait: 60 s of its credential, nothing charged, then only the missing role reviews again", async t => {
   const h = await harness(t, {
     captures: [capture(1, '1', true)],
@@ -1102,6 +1149,13 @@ test("a reviewer's rate limit stops the round with the same wait: 60 s of its cr
   );
   const deferral = work.bootDeferral!;
   assert.deepEqual([deferral.code, deferral.waitSeconds, deferral.credential], ['WORKER_HARNESS_RATE_LIMIT', 60, 'credentials/spec.json']);
+  const rateDetail = work.history.flatMap(item => (item.event === 'harness-rate-wait' ? [item.detail] : []))[0]!;
+  assert.equal(
+    rateDetail,
+    `WORKER_HARNESS_RATE_LIMIT; the provider's rate limit of credentials/spec.json waits until ${deferral.notBefore}; ` +
+      'source rate-backoff (60 s, rate limit 1 in a row); provider status 429, message "[rate_limit_exceeded] Rate limit exceeded. ' +
+      'Please retry after a brief wait."; usage query sem medidor esgotado; nothing charged',
+  );
   const shown = await h.control.inspect({ kind: 'show', work_id: work.work_id });
   assert.ok('work' in shown && shown.work.dispatch.reasons.includes('HARNESS_RATE_WAIT'), JSON.stringify('work' in shown && shown.work.dispatch));
   assert.deepEqual(
@@ -1133,7 +1187,13 @@ test("a reviewer's rate limit with the provider's Retry-After waits that long, n
   const deferral = work.bootDeferral!;
   assert.deepEqual([deferral.code, deferral.waitSeconds, deferral.credential], ['WORKER_HARNESS_RATE_LIMIT', 200, 'credentials/spec.json']);
   assert.match(work.execution!.held!.nextStep, /redone by itself after the wait its provider asked for, charging nothing/);
-  assert.ok(work.history.some(item => item.event === 'harness-rate-wait' && /\(Retry-After: 200 s\)/.test(item.detail)));
+  const retryDetail = work.history.flatMap(item => (item.event === 'harness-rate-wait' ? [item.detail] : []))[0]!;
+  assert.equal(
+    retryDetail,
+    `WORKER_HARNESS_RATE_LIMIT; the provider's rate limit of credentials/spec.json waits until ${deferral.notBefore}; ` +
+      'source retry-after (Retry-After: 200 s); provider status 429, message "[rate_limit_exceeded] Rate limit exceeded. ' +
+      'Please retry after a brief wait."; usage query sem medidor esgotado; nothing charged',
+  );
 });
 
 const notPublishable = (h: Awaited<ReturnType<typeof harness>>) =>

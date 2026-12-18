@@ -406,7 +406,18 @@ for (const [code, fix] of [
 test('the Harness quota limit waits for its reset, charges nothing, holds every Builder of the credential and lets them return by themselves', async t => {
   const h = await harness(t, { issues: [3, 4] });
   const resetsAt = new Date(Date.now() + 2 * 3600_000).toISOString();
-  await h.start([{ kind: 'fail', code: 'WORKER_HARNESS_QUOTA_LIMIT', quotaResetsAt: resetsAt }, { kind: 'complete', overage: true }, { kind: 'complete' }]);
+  const message = 'Usage limit reached';
+  await h.start([
+    {
+      kind: 'fail',
+      code: 'WORKER_HARNESS_QUOTA_LIMIT',
+      cause: { kind: 'provider-refusal', status: 429, message },
+      quotaResetsAt: resetsAt,
+      usageQuery: { kind: 'exhausted', resetsAt },
+    },
+    { kind: 'complete', overage: true },
+    { kind: 'complete' },
+  ]);
   await idle(h, 1);
   h.current().doubles.jumpCalendar(3600_000);
   await h.rounds(3);
@@ -417,6 +428,12 @@ test('the Harness quota limit waits for its reset, charges nothing, holds every 
     'neither a recovery nor a Blocker',
   );
   assert.deepEqual(first.bootDeferral && [first.bootDeferral.code, first.bootDeferral.notBefore], ['WORKER_HARNESS_QUOTA_LIMIT', resetsAt]);
+  const quotaWait = first.history.flatMap(item => (item.event === 'harness-quota-wait' ? [item.detail] : []))[0]!;
+  assert.equal(
+    quotaWait,
+    `WORKER_HARNESS_QUOTA_LIMIT; the Harness quota of the Builder credential waits until ${resetsAt}; ` +
+      `source usage-reset; provider status 429, message "Usage limit reached"; usage query medidor esgotado até ${resetsAt}; nothing charged`,
+  );
   // The wait is the credential's: the other Work does not start either, and both say until when.
   assert.equal(h.current().doubles.calls('activate').length, 1, 'no Builder of the credential started');
   for (const work of [first, second]) {
@@ -446,7 +463,12 @@ const rateWaits = (work: WorkView) => work.history.flatMap(item => (item.event =
 
 test("the provider's rate limit waits 60 s, charges nothing, holds every Builder of the credential and lets them return by themselves", async t => {
   const h = await harness(t, { issues: [3, 4] });
-  await h.start([{ kind: 'fail', code: rateCode }, { kind: 'complete' }, { kind: 'complete' }]);
+  const message = '[rate_limit_exceeded] Rate limit exceeded. Please retry after a brief wait.';
+  await h.start([
+    { kind: 'fail', code: rateCode, cause: { kind: 'provider-refusal', status: 429, message }, usageQuery: { kind: 'not-exhausted' } },
+    { kind: 'complete' },
+    { kind: 'complete' },
+  ]);
   await idle(h, 1);
   await h.rounds(3);
   let [first, second] = [await h.work(3), await h.work(4)];
@@ -460,7 +482,11 @@ test("the provider's rate limit waits 60 s, charges nothing, holds every Builder
   assert.equal(rateWaits(first).length, 1);
   assert.match(
     rateWaits(first)[0]!.detail,
-    /WORKER_HARNESS_RATE_LIMIT; the provider's rate limit of the Builder credential waits until .* \(60 s, rate limit 1 in a row\); nothing charged/,
+    new RegExp(
+      `^WORKER_HARNESS_RATE_LIMIT; the provider's rate limit of the Builder credential waits until \\S+; ` +
+        `source rate-backoff \\(60 s, rate limit 1 in a row\\); provider status 429, message "\\[rate_limit_exceeded\\] Rate limit exceeded\\. ` +
+        `Please retry after a brief wait\\."; usage query sem medidor esgotado; nothing charged$`,
+    ),
   );
   // The wait is the credential's: the other Work does not start either, and both say until when and whose credential.
   assert.equal(h.current().doubles.calls('activate').length, 1, 'no Builder of the credential started');
@@ -493,6 +519,10 @@ test('rate limits in a row of the credential wait 60, 120, 240, 480 and 960 s, t
     h.current().doubles.jumpCalendar((await waits()).at(-1)! * 1000 + 1000);
   }
   assert.deepEqual(await waits(), [60, 120, 240, 480, 960, 3600]);
+  const sources = [...rateWaits(await h.work(3)), ...rateWaits(await h.work(4))]
+    .sort((a, b) => a.at.localeCompare(b.at))
+    .map(item => /source (\S+)/.exec(item.detail)?.[1]);
+  assert.deepEqual(sources, ['rate-backoff', 'rate-backoff', 'rate-backoff', 'rate-backoff', 'rate-backoff', 'fixed-interval']);
   // The next Execution of the credential completes: the next rate limit waits the shortest wait again.
   await h.until(async () => (await waits()).length === 7, 'a rate limit after a completed Execution');
   assert.equal((await waits()).at(-1), 60);
@@ -507,15 +537,15 @@ test("the provider's Retry-After sets the wait of a quota or rate limit, before 
       'WORKER_HARNESS_QUOTA_LIMIT',
       300,
       300,
-      /^WORKER_HARNESS_QUOTA_LIMIT; the Harness quota of the Builder credential waits until \S+ \(Retry-After: 300 s\); nothing charged$/,
+      /^WORKER_HARNESS_QUOTA_LIMIT; the Harness quota of the Builder credential waits until \S+; source retry-after \(Retry-After: 300 s\); nothing charged$/,
     ],
     [
       rateCode,
       90,
       90,
-      /^WORKER_HARNESS_RATE_LIMIT; the provider's rate limit of the Builder credential waits until \S+ \(Retry-After: 90 s\); nothing charged$/,
+      /^WORKER_HARNESS_RATE_LIMIT; the provider's rate limit of the Builder credential waits until \S+; source retry-after \(Retry-After: 90 s\); nothing charged$/,
     ],
-    ['WORKER_HARNESS_QUOTA_LIMIT', 30 * 86400, 7 * 86400, /\(Retry-After cut to 604800 s\); nothing charged$/],
+    ['WORKER_HARNESS_QUOTA_LIMIT', 30 * 86400, 7 * 86400, /source retry-after \(Retry-After cut to 604800 s\); nothing charged$/],
   ];
   for (const [code, asked, waitSeconds, detail] of cases) {
     const h = await harness(t, { issues: [3] });
@@ -533,6 +563,29 @@ test("the provider's Retry-After sets the wait of a quota or rate limit, before 
     assert.match(waits[0]!, detail);
     await h.halt();
   }
+});
+
+test("a failed usage query stays in the wait's history with its reason, never as no meter exhausted", async t => {
+  const h = await harness(t, { issues: [3] });
+  const message = 'Usage limit reached';
+  await h.start([
+    {
+      kind: 'fail',
+      code: 'WORKER_HARNESS_QUOTA_LIMIT',
+      cause: { kind: 'provider-refusal', status: 429, message },
+      usageQuery: { kind: 'failed', reason: 'status 503' },
+    },
+    { kind: 'complete' },
+  ]);
+  await h.until(async () => (await h.work(3)).bootDeferral?.code === 'WORKER_HARNESS_QUOTA_LIMIT', 'quota wait');
+  const work = await h.work(3);
+  const detail = work.history.flatMap(item => (item.event === 'harness-quota-wait' ? [item.detail] : []))[0]!;
+  assert.match(detail, /source fixed-interval \(no reset given: fixed interval\)/);
+  assert.match(detail, /provider status 429, message "Usage limit reached"/);
+  assert.match(detail, /usage query consulta falhou: status 503/);
+  assert.doesNotMatch(detail, /sem medidor esgotado/);
+  assert.match(detail, /nothing charged$/);
+  await h.halt();
 });
 
 test('AC7: an administrative stop is clean only after confirmed cessation and persistence; it continues in a new Execution without a recovery charge', async t => {
