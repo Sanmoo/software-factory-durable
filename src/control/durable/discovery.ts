@@ -275,10 +275,15 @@ export function createDiscovery(deps: {
     });
   };
 
-  /** A base change that is GitHub's rebase after the Base's merge is adopted, never a block: the next discovery reads on the trunk. */
+  /**
+   * A base change that is GitHub's rebase or retarget after the Base's merge, also around the Factory's own push, is adopted, never a block:
+   * the next discovery reads on the trunk.
+   */
   async function adoptedBaseMerge(work: WorkRecord, decision: DiscoveryDecision, listing: readonly WorkRecord[], configured?: ConfiguredRepository) {
     if (decision.outcome !== 'base-changed' || !configured) return false;
-    const adopted = await observeBaseMerge({ session, repository: deps.access.repository, repo: configured, work, works: listing, pull: decision.pullRequest });
+    const repository = deps.access.repository;
+    const ownHead = decision.ownHead === true;
+    const adopted = await observeBaseMerge({ session, repository, repo: configured, work, works: listing, pull: decision.pullRequest, ownHead });
     return adopted?.outcome === 'adopted';
   }
 

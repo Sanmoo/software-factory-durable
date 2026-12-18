@@ -144,6 +144,48 @@ test('GitHub only retargeting the pull request, at the same head, is a candidate
     assert.deepEqual(baseMergeReasons(retargeted, observed({ events, before: unknown, after: unknown })), reasons, events.join(','));
 });
 
+// The Factory's own push of the stacked pull request over the Base's branch, during GitHub's retarget after the Base's merge (#1124).
+const ownPush = baseMergeCandidate(stacked, [base], pull, true)!;
+const contains = (overrides: Partial<Extract<BaseMergeFacts, { kind: 'observed' }>> = {}): BaseMergeFacts => ({
+  kind: 'observed',
+  events: ['automatic_base_change_succeeded'],
+  before: patch(baseHead),
+  after: patch('5'.repeat(40)),
+  ...overrides,
+});
+
+test("the Factory's own new head on the trunk is a candidate whose comparison is the Base's merged head with that new head", () => {
+  assert.deepEqual(ownPush, { ...adoption, ownPush: true });
+  assert.deepEqual(baseMergeQuery(ownPush, 8), { number: 8, before: { from: baseHead, to: newHead }, after: { from: mergeCommit, to: newHead } });
+  assert.equal(baseMergeCandidate(stacked, [base], { ...pull, headSha: oldHead }, true)?.ownPush, undefined, 'the same head is only a retarget');
+});
+
+test("the Factory's own push is adopted on GitHub's retarget and the Base's merged head in it, whatever the order of the push", () => {
+  for (const events of [
+    ['automatic_base_change_succeeded'],
+    ['automatic_base_change_succeeded', 'head_ref_force_pushed'],
+    ['head_ref_force_pushed', 'automatic_base_change_succeeded'],
+    ['labeled', 'automatic_base_change_succeeded', 'labeled'],
+  ])
+    assert.deepEqual(baseMergeReasons(ownPush, contains({ events })), [], events.join(','));
+});
+
+test("each missing condition of the Factory's own push is its reason", () => {
+  for (const [label, facts, reasons] of [
+    ['no retarget by GitHub', contains({ events: ['base_ref_changed'] }), ['AUTOMATIC_BASE_CHANGE_ABSENT']],
+    ['a person changed the base after it', contains({ events: ['automatic_base_change_succeeded', 'base_ref_changed'] }), ['BASE_CHANGED_BY_PERSON']],
+    ["the Base's merged head is not in the new head", contains({ before: patch('9'.repeat(40)) }), ['NEW_HEAD_WITHOUT_BASE_HEAD']],
+    ['the new head not compared', contains({ before: { state: 'unknown', code: 'GITHUB_QUERY_FAILED' } }), ['NEW_HEAD_NOT_COMPARED:GITHUB_QUERY_FAILED']],
+    [
+      'both',
+      contains({ events: ['automatic_base_change_succeeded', 'base_ref_changed'], before: patch('9'.repeat(40)) }),
+      ['BASE_CHANGED_BY_PERSON', 'NEW_HEAD_WITHOUT_BASE_HEAD'],
+    ],
+    ['not read', { kind: 'unavailable', code: 'GITHUB_QUERY_FAILED' }, ['BASE_MERGE_NOT_READ:GITHUB_QUERY_FAILED']],
+  ] as const)
+    assert.deepEqual(baseMergeReasons(ownPush, facts), reasons, label);
+});
+
 // The delivery of the Base before the Stacked Work's own pull request exists: the Work leaves the stack and is rebased onto the trunk.
 const verifiedHead = '6'.repeat(40);
 const reviewedBase = '7'.repeat(40);
@@ -426,6 +468,25 @@ test("a pull request GitHub only retargeted is repaired onto the trunk from the 
     observedAt: at,
     evidence: ['base-work:w-base', `merge-commit:${mergeCommit}`, `upstream:${baseHead}`],
   });
+});
+
+test("the Factory's own push adopted on the trunk is repaired onto the merge commit from the Base's merge head, at the head it pushed", () => {
+  const pushed = 'c'.repeat(40);
+  const own = {
+    ...retargeted,
+    publication: {
+      ...retargeted.publication,
+      pullRequest: { headSha: pushed },
+      verified: { head: pushed },
+      baseMerge: { ...retargeted.publication.baseMerge, to: { branch: 'main', head: pushed }, ownPush: true as const },
+    },
+  };
+  assert.deepEqual(
+    [baseMergedReason(own, [deliveredBase], at)?.headSha, baseMergedReason(own, [deliveredBase], at)?.baseTip, baseMergedReason(own, [deliveredBase], at)?.upstream],
+    [pushed, mergeCommit, baseHead],
+  );
+  const moved = { ...own, publication: { ...own.publication, pullRequest: { headSha: 'b'.repeat(40) } } };
+  assert.equal(baseMergedReason(moved, [deliveredBase], at), null, 'the pull request moved past the adopted head');
 });
 
 test('no Repair onto the trunk without a retarget standing at its head or a Base that says where it was merged', () => {

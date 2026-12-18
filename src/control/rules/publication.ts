@@ -335,7 +335,17 @@ export type DiscoveryDecision =
    * The linked own PR now targets another base (changed outside the Factory): nothing continues until it is restored.
    * `fromAbsent`: the complete refs snapshot has no branch `from`, so the base cannot be restored.
    */
-  | { outcome: 'base-changed'; reasons: string[]; pullRequest: CandidateFacts; from: string; to: string; fromAbsent?: true; candidates: Summary }
+  | {
+      outcome: 'base-changed';
+      reasons: string[];
+      pullRequest: CandidateFacts;
+      from: string;
+      to: string;
+      fromAbsent?: true;
+      /** The pull request's head is the Factory's own ({@link ownHeadOf}): the adoption after the Base's merge may take its own push. */
+      ownHead?: true;
+      candidates: Summary;
+    }
   /** The attempt left no pull request because the delivery of the Base deleted the branch it targeted: the Repair onto the trunk follows. */
   | { outcome: 'base-delivered'; reasons: string[]; candidates: Summary };
 
@@ -889,8 +899,11 @@ function retargetedOwn<T extends { candidate: CandidateFacts; own: boolean; reas
 }
 /** Whether a complete refs snapshot has no branch `branch`; an unknown one concludes nothing. */
 const branchAbsent = (refs: RefsFacts, branch: string) => refs.state === 'complete' && refs.refs[`refs/heads/${branch}`] === undefined;
-/** The own PR retargeted from the Work's base `from`, which the complete refs snapshot may show is gone from the repository. */
-function baseChanged(from: string, pullRequest: CandidateFacts, refs: RefsFacts, candidates: Summary): DiscoveryDecision {
+/**
+ * The own PR retargeted from the Work's base `from`, which the complete refs snapshot may show is gone from the repository; `ownHead`: its
+ * head is the Factory's own.
+ */
+function baseChanged(from: string, pullRequest: CandidateFacts, refs: RefsFacts, candidates: Summary, ownHead: boolean): DiscoveryDecision {
   return {
     outcome: 'base-changed',
     reasons: [`BASE_TARGET_CHANGED:${from}->${pullRequest.baseRef}`],
@@ -898,8 +911,22 @@ function baseChanged(from: string, pullRequest: CandidateFacts, refs: RefsFacts,
     from,
     to: pullRequest.baseRef,
     ...(branchAbsent(refs, from) ? { fromAbsent: true as const } : {}),
+    ...(ownHead ? { ownHead: true as const } : {}),
     candidates,
   };
+}
+/**
+ * Whether `sha` is the Factory's own head, never a person's change: the verified head, a head it linked, pushed, confirmed or preserved, and,
+ * where the Builder publishes work in progress, a tip GitHub's push activity shows the Factory App moved the branch to.
+ */
+function ownHeadOf(
+  input: Pick<Parameters<typeof decideDiscovery>[0], 'known' | 'previousHeads' | 'wipPushes'>,
+  observation: Extract<DiscoveryObservation, { kind: 'observed' }>,
+  expect: ExpectWithApp,
+  sha: string,
+): boolean {
+  if (sha === expect.head || input.known?.heads.includes(sha) || input.previousHeads?.includes(sha)) return true;
+  return ownWipPush(input.wipPushes, observation.activity, sha, expect.app);
 }
 
 /**
@@ -954,7 +981,7 @@ export function decideDiscovery(input: {
   }));
   const rebased = retargetedOwn(classified, input.known?.pullRequestId ?? null);
   if (rebased && rebased.candidate.state === 'open' && !rebased.candidate.merged)
-    return baseChanged(expect.base, rebased.candidate, observation.refs, candidates);
+    return baseChanged(expect.base, rebased.candidate, observation.refs, candidates, ownHeadOf(input, observation, expect, rebased.candidate.headSha));
   const own = classified.filter(item => item.own).map(item => item.candidate);
   // The own PR of another Work of this installation (associated to this Ticket only because someone mentioned it there) is not unknown.
   const sibling = (candidate: CandidateFacts) =>
@@ -1004,10 +1031,9 @@ export function decideDiscovery(input: {
     const known = input.known ?? null;
     const live = pull.state === 'open' && !pull.merged;
     const heads = new Set([...(known?.heads ?? []), ...(input.previousHeads ?? [])]);
-    // The Factory's own pushes are never a human change: the heads it linked, pushed or confirmed, and, where the Builder publishes work in
-    // progress, a tip GitHub's push activity shows the Factory App moved the branch to (also on top of a human tip it incorporates).
+    // The Factory's own pushes are never a human change (also on top of a human tip it incorporates).
     const appPushed = (sha: string) => ownWipPush(input.wipPushes, observation.activity, sha, expect.app);
-    const attributable = (sha: string) => sha === expect.head || heads.has(sha) || appPushed(sha);
+    const attributable = (sha: string) => ownHeadOf(input, observation, expect, sha);
     // The remote tip of the own branch (its ref when read, else the PR head).
     const current = tip.state === 'present' ? tip.sha : pull.headSha;
     const authorized = known?.authorized ?? null;

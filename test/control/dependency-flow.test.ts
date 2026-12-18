@@ -13,7 +13,7 @@ import type { PullRequestObservation } from '../../src/code-repository/index.js'
 import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context';
 import type { GitHubConsumption } from '../../src/contracts/index.js';
 import { basisExecution, observedPull, readyPublication, seedReady } from './readiness-seed.js';
-import { app, executionDoubles, facts, ownPull, type Activation, type Script } from './publication-doubles.js';
+import { app, executionDoubles, facts, ownPull, pushAs, type Activation, type Script } from './publication-doubles.js';
 import {
   closeIssue,
   countedConsumption,
@@ -486,6 +486,8 @@ async function publishedPair(
     /** The head of each Work's pull request by Ticket number (default: the fixtures' head for all). */
     heads?: Record<number, string>;
     configured?: { correctionLimit?: number; repairUpdate?: RepairUpdate };
+    /** The Factory App's identity is known: the publication's discovery recognizes the Factory's own pull requests and pushes. */
+    app?: boolean;
   } = {},
 ) {
   const over = options.over ?? 2;
@@ -509,7 +511,7 @@ async function publishedPair(
       ...(options.overTrunk ? { 12: pull(12, 'factory/6-f', 'factory/5-e', options.heads?.[6]) } : {}),
     },
   };
-  const h = await harness(t, remote, { ...scope, stackedPullRequests: true, ...options.configured }, options.execution?.(remote));
+  const h = await harness(t, remote, { ...scope, stackedPullRequests: true, ...options.configured }, options.execution?.(remote), options.app ? app : undefined);
   await (await h.start()).time.sleeping();
   const ids = Object.fromEntries(Object.entries(await h.byNumber()).map(([number, work]) => [number, work.work_id]));
   await h.stop();
@@ -668,10 +670,12 @@ async function mergedBase(
     stacked?: (work: WorkRecord) => void;
     /** The own pull requests are read for their delivery, as the controller reads them. */
     deliveryReads?: boolean;
+    app?: boolean;
   } = {},
 ) {
   let shared: Remote | undefined;
   const { h, ids } = await publishedPair(t, {
+    ...(rebased.app ? { app: true } : {}),
     ...(rebased.heads ? { heads: rebased.heads } : {}),
     ...(rebased.top ? { top: rebased.top } : {}),
     ...(rebased.configured ? { configured: rebased.configured } : {}),
@@ -3447,4 +3451,151 @@ test('conflicts deferred on earlier tips while a Repair waits for its answer go 
   for (const tip of [baseBranchTip, older, old]) assert.ok(!builder.prompt.includes(tip), `${tip.slice(0, 1)}: no earlier tip in the Repair`);
   assert.deepEqual(work.impediments, [], 'no block');
   await h.stop();
+});
+
+// #1124: an Execution of #2 running while a person merges #1 ends and pushes its own head to #8 over #1's old branch, while GitHub only
+// retargets #8 to the trunk. The push is the Factory's own: adopted, and the Repair onto the trunk moves the Work's commits.
+const pushedHead = '3'.repeat(40);
+/**
+ * What the Execution `pushed` of #2 leaves: its verified head `head`, pushed to its branch and to #8 as the Factory App, its publication
+ * awaiting discovery; #8 still linked at #2's earlier head, over #1's branch, in Control's record.
+ */
+function pushedByExecution(work: WorkRecord, head = pushedHead) {
+  const execution = basisExecution('pushed', head);
+  execution.request.base = 'factory/1-a';
+  work.previousExecutions = [...work.previousExecutions, work.execution!];
+  work.execution = execution;
+  Object.assign(work.publication!, {
+    state: 'awaiting-discovery',
+    basisExecutionId: 'pushed',
+    verified: { ...work.publication!.verified!, executionId: 'pushed', head },
+  });
+}
+/** #8 as GitHub serves it after the merge of #1: retargeted to the trunk, at the head the Execution pushed as the Factory App (or `author`). */
+const pushedPull = (remote: Remote, workId: string, head = pushedHead, author: { id: number; login: string; type: string } = { ...app, type: 'Bot' }) => {
+  pushAs(remote, 'factory/2-b', head, author);
+  const own = ownPull(workId, 'factory/2-b', head, { number: 8, pullRequestId: 9008, nodeId: 'PR_node8', url: 'https://github.com/acme/project/pull/8' });
+  remote.pulls[2] = [{ ...own, body: own.body!.replace('Closes #3', 'Closes #2') }];
+};
+/** GitHub's retarget of #8 around the Execution's push, as the timeline and the comparison of #1's merged head with the pushed head show. */
+const retargetAroundPush = {
+  events: ['head_ref_force_pushed', 'automatic_base_change_succeeded'],
+  before: samePatch('d'.repeat(40), pushedHead, 'd'.repeat(40)),
+  after: { ...samePatch(mergeCommit, pushedHead, 'd'.repeat(40)), behindBy: 1 },
+};
+/** #1 merged while #2's Execution ran; that Execution pushed `head` to #8 (by `author`), which GitHub retargeted to the trunk. */
+async function pushedDuringMerge(
+  t: { after(fn: () => Promise<void>): void },
+  facts: Parameters<typeof mergedBase>[1] = retargetAroundPush,
+  options: { author?: { id: number; login: string; type: string }; stacked?: (work: WorkRecord) => void } = {},
+) {
+  let workId = '';
+  const flow = await mergedBase(t, facts, {
+    app: true,
+    head: pushedHead,
+    configured: { correctionLimit: 0 },
+    stacked: work => {
+      workId = work.work_id;
+      pushedByExecution(work);
+      options.stacked?.(work);
+    },
+    meanwhile: remote => pushedPull(remote, workId, pushedHead, options.author),
+  });
+  return { ...flow, work: await showOf(flow.h, flow.ids[2]!) };
+}
+const refusals = (work: Awaited<ReturnType<typeof showOf>>) =>
+  work.history.flatMap(item => (item.event === 'publication-base-merge-refused' ? [item.detail] : []));
+
+test("#959: the stacked Work's own push during its Base's merge is adopted on the trunk and its commits move onto the merge commit by a free Repair", async t => {
+  const { h, work } = await pushedDuringMerge(t);
+  assert.deepEqual([work.publication?.base, work.publication?.pullRequest?.number, work.publication?.pullRequest?.headSha], ['main', 8, pushedHead]);
+  assert.deepEqual(work.publication?.baseMerge && [work.publication.baseMerge.from.head, work.publication.baseMerge.to.head], ['d'.repeat(40), pushedHead]);
+  assert.ok(!work.impediments.some(item => item.code === 'BASE_TARGET_CHANGED'), 'no BASE_TARGET_CHANGED');
+  assert.ok(!work.history.some(item => item.event === 'publication-base-changed'), 'never recorded as a change by a person');
+  assert.deepEqual(
+    work.correction?.reasons?.map(item => [item.code, item.subject, item.headSha, item.baseTip, item.upstream]),
+    [['BASE_MERGED', 'main', pushedHead, mergeCommit, 'd'.repeat(40)]],
+    "the Work's own commits, over the Base's merged head, onto the merge commit",
+  );
+  const repair = [...work.previousExecutions, ...(work.execution ? [work.execution] : [])].at(-1)!;
+  assert.deepEqual([repair.request.base, repair.charge?.counter, repair.charge?.correctionId], ['main', null, work.correction?.correctionId], 'free');
+  assert.equal(work.budget?.corrections.consumed ?? 0, 0);
+  assert.deepEqual(
+    h.github.calls.filter(call => call.method === 'readBaseMerge').map(call => call.args),
+    [{ number: 8, before: { from: 'd'.repeat(40), to: pushedHead }, after: { from: mergeCommit, to: pushedHead } }],
+    "the Base's merged head compared with the pushed head, once",
+  );
+});
+
+test("the Execution's push is adopted whether it came before or after GitHub's retarget", async t => {
+  for (const events of [['automatic_base_change_succeeded'], ['automatic_base_change_succeeded', 'head_ref_force_pushed']]) {
+    const { h, work } = await pushedDuringMerge(t, { ...retargetAroundPush, events });
+    assert.deepEqual([work.publication?.base, work.correction?.reasons?.map(item => item.code)], ['main', ['BASE_MERGED']], events.join(','));
+    await h.stop();
+  }
+});
+
+test('the own push is not adopted when a person changed the base after the retarget, the head is not the Factory\'s, or it lacks the Base\'s merged head', async t => {
+  const cases: [string, Parameters<typeof pushedDuringMerge>[1], Parameters<typeof pushedDuringMerge>[2], string[]][] = [
+    ['a person changed the base', { ...retargetAroundPush, events: ['automatic_base_change_succeeded', 'base_ref_changed'] }, {}, ['BASE_CHANGED_BY_PERSON']],
+    // A person's push: neither the verified head nor a push of the Factory App.
+    [
+      'a head not of the Factory',
+      retargetAroundPush,
+      { author: { id: 5, login: 'operator-one', type: 'User' }, stacked: work => void (work.publication!.verified!.head = '2'.repeat(40)) },
+      ['FORCE_PUSH_AFTER_BASE_CHANGE_ABSENT', 'NEW_HEAD_NOT_ON_BASE_MERGE'],
+    ],
+    // The Base was rebased during the Execution: the pushed head stands on an older head of it.
+    ["the Base's merged head not in it", { ...retargetAroundPush, before: samePatch('d'.repeat(40), pushedHead, 'a'.repeat(40)) }, {}, ['NEW_HEAD_WITHOUT_BASE_HEAD']],
+  ];
+  for (const [label, facts, options, reasons] of cases) {
+    const { h, work } = await pushedDuringMerge(t, facts, options);
+    assert.ok(
+      work.impediments.some(item => item.code === 'BASE_TARGET_CHANGED'),
+      `${label}: BASE_TARGET_CHANGED`,
+    );
+    assert.deepEqual([work.publication?.base, work.publication?.state], ['factory/1-a', 'base-changed'], label);
+    assert.ok(!work.history.some(item => item.event === 'publication-base-merge-adopted'), label);
+    assert.ok(!(work.correction?.reasons ?? []).some(item => item.code === 'BASE_MERGED'), `${label}: no Repair onto the trunk`);
+    assert.deepEqual(refusals(work), [reasons.join(',')], `${label}: the reasons in the history, once over the cycles`);
+    await h.stop();
+  }
+});
+
+test('a refusal is in the history once while it repeats, and again when its reasons change', async t => {
+  const { h, remote, ids, work } = await pushedDuringMerge(t, { ...retargetAroundPush, before: samePatch('d'.repeat(40), pushedHead, 'a'.repeat(40)) });
+  assert.deepEqual(refusals(work), ['NEW_HEAD_WITHOUT_BASE_HEAD']);
+  remote.baseMerges = { 8: { ...retargetAroundPush, events: ['automatic_base_change_succeeded', 'base_ref_changed'] } };
+  for (let round = 0; round < 3; round++) await h.cycle();
+  assert.deepEqual(refusals(await showOf(h, ids[2]!)), ['NEW_HEAD_WITHOUT_BASE_HEAD', 'BASE_CHANGED_BY_PERSON']);
+});
+
+test('a Work already stopped in BASE_TARGET_CHANGED by its own push over the delivered Base is released on the next cycle, with no migration', async t => {
+  const at = new Date().toISOString();
+  const update = { code: 'BASE_UPDATE_REQUIRED' as const, subject: 'factory/1-a', headSha: 'd'.repeat(40), baseTip: 'd'.repeat(40), observedAt: at, evidence: [] };
+  // As the Factory before #1124 left #959: the publication in `base-changed`, the Repair closed by it.
+  const { h, ids, work } = await pushedDuringMerge(t, retargetAroundPush, {
+    stacked: blocked => {
+      const publication = blocked.publication!;
+      publication.state = 'base-changed';
+      publication.baseChange = { from: 'factory/1-a', to: 'main', observedAt: at, pullRequest: 8, fromAbsent: true };
+      blocked.corrections = [
+        {
+          ...{ correctionId: 'c-old', sequence: 1, openedAt: at, closedAt: at, charged: false, outcome: 'publication-base-changed' as const },
+          ...{ reasons: [update], head: 'd'.repeat(40), basisExecutionId: 'pushed' },
+        },
+      ];
+      blocked.impediments = [{ code: 'BASE_TARGET_CHANGED', scope: 'work', owner: 'developer', since: at, nextStep: 'Restore the base of #8.' }];
+    },
+  });
+  assert.ok(!work.impediments.some(item => item.code === 'BASE_TARGET_CHANGED'), 'released');
+  assert.equal(work.publication?.base, 'main');
+  assert.deepEqual(
+    work.correction?.reasons?.map(item => item.code),
+    ['BASE_MERGED'],
+    'a new Correction',
+  );
+  assert.notEqual(work.correction?.correctionId, 'c-old');
+  const closed = (await showOf(h, ids[2]!)).corrections?.find(item => item.correctionId === 'c-old');
+  assert.equal(closed?.outcome, 'publication-base-changed', 'the closed Correction stays as it is');
 });

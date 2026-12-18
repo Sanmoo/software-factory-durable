@@ -1248,6 +1248,14 @@ tronco (`CHECKS_BASE_NOT_WORK_BASE` deixa de valer) e a fábrica abre o Reparo `
 o mesmo PR, que termina sem conflito contra o tronco, sem intervenção do operador. Um `REPAIR_EVENT_ALREADY_TREATED` de um
 conflito antigo contra a branch da Base não segura esse Reparo, porque o alvo mudou. Com `base_ref_changed` depois do evento
 automático, a mudança segue tratada como de uma pessoa.
+Uma Execução do Trabalho empilhado em curso durante o merge da Base não é interrompida e pode fazer push no PR sobre a
+branch antiga da Base, antes ou depois da troca de base do GitHub. Com a Base entregue, o commit de merge da Base, o PR aberto
+com base no tronco, `automatic_base_change_succeeded` sem `base_ref_changed` depois dele, o head reconhecido como da fábrica
+pela regra da Descoberta e o head mergeado da Base contido nele, esse push também é adotado, e o Reparo `BASE_MERGED` leva os
+commits do Trabalho para o commit de merge, como no retarget sem rebase. Um head da fábrica sem o head mergeado da Base é
+recusado com `NEW_HEAD_WITHOUT_BASE_HEAD`. Toda adoção recusada grava o evento `publication-base-merge-refused` no history do
+Trabalho, com os códigos dos motivos, só quando eles mudam desde a última recusa. Um Trabalho já parado em
+`BASE_TARGET_CHANGED` assim é relido a cada ciclo e sai sozinho quando a adoção passa, sem migração.
 Os Trabalhos acima seguem pelo Reparo de atualização sobre o head da Base, descrito mais abaixo, quando este volta a ficar Pronto.
 Depois do merge da Base, o Trabalho empilhado não espera o Done dela, com ou sem PR: a entrega da Base o libera sem
 satisfazer a Dependência ([ADR 0020](adr/0020-base-delivery-releases-stacked-work-without-satisfying-dependency.md)).
