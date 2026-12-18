@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
 import { createConnection } from 'node:net';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { join } from 'node:path';
 import { test } from 'node:test';
 import { prepareController } from './controller-configuration.js';
+import { controllerInProcess } from './controller-in-process.fixture.js';
 import { connect, protocolVersion, type Envelope } from '../../src/protocol/index.js';
 import { remainingMs, until } from '../runner/budget.js';
 
@@ -26,40 +26,11 @@ function request(kind: string, payload: Envelope['payload'], id: string, run: st
 test('lost ACK is queryable and concurrent identical ingress commits only once; conflicting content is refused', { timeout: remainingMs() }, async t => {
   const root = await mkdtemp(join(tmpdir(), 'factory-ingress-'));
   await prepareController(root);
-  const owner = spawn(process.execPath, [resolve('dist/src/entrypoints/cli.js'), 'run', '--root', root], { stdio: 'ignore' });
-  let spawnFailed = false;
-  owner.once('error', () => {
-    spawnFailed = true;
-  });
-  const ended = new Promise(resolve => {
-    owner.once('exit', resolve);
-    owner.once('error', resolve);
-  });
-  t.after(async () => {
-    owner.kill('SIGTERM');
-    await ended;
-    await rm(root, { recursive: true, force: true });
-  });
+  // The controller in this process, on its own socket: every request below goes through the raw protocol.
+  const { run } = await controllerInProcess(t, root);
+  // `after` hooks run in the order they were added: the directory goes once the controller writing in it has stopped.
+  t.after(() => rm(root, { recursive: true, force: true }));
   const endpoint = join(root, 'run/control.sock');
-  let attempts = 0;
-  // No fixed 5 s readiness deadline: the socket's first answer, bounded by the runner budget (the stage names the attempts).
-  const status: Envelope | undefined = await until(
-    () => `controller socket readiness; attempts=${attempts}, exit=${owner.exitCode}, signal=${owner.signalCode}`,
-    async () => {
-      assert.equal(spawnFailed, false, 'controller process could not be spawned');
-      assert.equal(owner.exitCode, null, 'controller exited before socket readiness');
-      assert.equal(owner.signalCode, null, 'controller was signalled before socket readiness');
-      attempts++;
-      try {
-        return await exchange(endpoint, request('inspect', { kind: 'status' }, 'status', null));
-      } catch {
-        return undefined;
-      }
-    },
-    10,
-  );
-  assert.ok(status?.controller_run_id, `controller readiness deadline exceeded; attempts=${attempts}, exit=${owner.exitCode}, signal=${owner.signalCode}`);
-  const run = status.controller_run_id;
   const mutation = request('accept', { request_id: 'lost', operation: 'pause', origin: 'local-cli' }, 'lost', run);
   // Only delivery is observed here; no ACK is read or inferred from write's callback.
   const raw = createConnection(endpoint);

@@ -1,41 +1,19 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { spawn } from 'node:child_process';
 import { readFile } from 'node:fs/promises';
-import { join, resolve } from 'node:path';
+import { join } from 'node:path';
+import { runMain } from './cli-main.fixture.js';
 import { controllerConfiguration, prepareController } from './controller-configuration.js';
+import { controllerInProcess } from './controller-in-process.fixture.js';
 import { writeMigratedConfiguration } from './configuration.fixture.js';
 import { githubWorld, issue } from './github-world-fixture.js';
 import { remainingMs, untilHolds } from '../runner/budget.js';
 import type { ControlStatus, ListView, ShowView, WorkView } from '../../src/control/index.js';
 
-// Composition: real CLI, controller owner under flock, protocol socket, Pi Durable/SQLite, IssueTracker/CodeRepository adapters, issuer and gh
-// transport. Only gh/GitHub (and the App HTTPS endpoints) are substituted by the local world fixture: NOT evidence of the real GitHub boundary.
-function invoke(root: string, args: string[]) {
-  const child = spawn(
-    process.execPath,
-    ['--import', join(root, 'native-fixture.mjs'), resolve('dist/src/entrypoints/cli.js'), ...args, '--root', root, '--json'],
-    {
-      env: { PATH: `${root}:${process.env.PATH ?? ''}`, GH_TOKEN: 'synthetic-personal-not-authorized', HOME: '/forbidden-personal-profile' },
-      stdio: ['ignore', 'pipe', 'pipe'],
-    },
-  );
-  let stdout = '',
-    stderr = '';
-  child.stdout.on('data', data => {
-    stdout += String(data);
-  });
-  child.stderr.on('data', data => {
-    stderr += String(data);
-  });
-  return {
-    child,
-    result: new Promise<{ code: number | null; stdout: string; stderr: string }>((resolve, reject) => {
-      child.once('error', reject);
-      child.once('close', code => resolve({ code, stdout, stderr }));
-    }),
-  };
-}
+// The CLI's `main` in this process against the installation's controller, also in this process: the Control the owner opens from the
+// installation's files, on its protocol socket, with Pi Durable/SQLite, the IssueTracker/CodeRepository adapters and the issuer. Only
+// GitHub (and the App HTTPS endpoints) is substituted, by the in-process port of the local world fixture: NOT evidence of the real GitHub
+// boundary.
 /** The `--json` view each CLI command prints (the Control's inspection views). */
 type Views = { list: ListView; status: ControlStatus; show: ShowView };
 const remote = (repository: string, id: number, number: number, overrides: Parameters<typeof issue>[1] = {}) =>
@@ -45,7 +23,7 @@ test(
   'CLI list/show/status expose native dependency gating across executable, dependency-only and unconfigured repositories',
   { timeout: remainingMs() },
   async t => {
-    const world = await githubWorld(t, {
+    const initial: Parameters<typeof githubWorld>[1] = {
       pageSize: 1,
       pulls: [],
       repositories: [
@@ -61,7 +39,8 @@ test(
         remote('acme/deps', 8005, 5, { state: 'closed', state_reason: 'completed' }),
         remote('other/lib', 9007, 7, { state: 'closed', state_reason: 'completed' }),
       ],
-    });
+    };
+    const world = await githubWorld(t, initial, 'world', { inProcess: true });
     const root = world.root;
     await prepareController(root);
     await writeMigratedConfiguration(
@@ -76,17 +55,10 @@ test(
         .replace('ticketSources: []', 'ticketSources: [{tracker: github, repository: acme/project, discover: true}]'),
     );
     const cli = async <Command extends keyof Views>(...args: [Command, ...string[]]) => {
-      const result = await invoke(root, args).result;
+      const result = await runMain([...args, '--root', root, '--json']);
       return { ...result, json: result.stdout ? (JSON.parse(result.stdout) as Views[Command]) : undefined };
     };
-    const owner = invoke(root, ['run']);
-    let stopped = false;
-    t.after(async () => {
-      if (!stopped) {
-        owner.child.kill('SIGTERM');
-        await owner.result;
-      }
-    });
+    const controller = await controllerInProcess(t, root, world.gh);
     let status: ControlStatus | undefined;
     await untilHolds(
       'controller completed a polling round',
@@ -140,9 +112,7 @@ test(
     const current = (await cli('status')).json!;
     assert.deepEqual(current.dependencies, { satisfied: 2, pending: 1, inconclusive: 1, notEvaluated: 0 });
     assert.equal(current.selection.next, works[2]!.work_id);
-    stopped = true;
-    owner.child.kill('SIGTERM');
-    assert.equal((await owner.result).code, 0);
+    assert.deepEqual(await controller.stop(), { kind: 'clean' });
 
     // The Claim of each admitted Work is the admission's own write, with its own grant: everything else only reads.
     const traced = await world.trace();
