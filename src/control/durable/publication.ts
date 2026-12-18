@@ -31,6 +31,7 @@ import {
   publicationAttempted,
   basisMarker,
   publicationMarkerOf,
+  workMarker,
   markerCorrection,
   publicationStep,
   headMovedByOthers,
@@ -198,8 +199,7 @@ const readingLimitStep = (reasons: readonly string[]) => {
     : '';
 };
 /** The marker the own pull request's body must start with: the one of the reviewed head, also for a publication recorded before it was named. */
-const ownMarker = (workId: string, publication: Pick<Publication, 'verified' | 'marker'>) =>
-  publication.verified ? publicationMarkerOf(workId, publication.verified) : publication.marker;
+const ownMarker = (workId: string, publication: Pick<Publication, 'verified' | 'marker'>) => workMarker(workId, publication) ?? publication.marker;
 /** Who corrects a block and how; where a new read may decide differently (another Work's own publication, a corrected marker) the command is named. */
 function blockedNextStep(
   reasons: readonly string[],

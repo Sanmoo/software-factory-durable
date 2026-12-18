@@ -474,7 +474,11 @@ test('a publication session that fails after its push with the body of the earli
   assert.deepEqual(attemptsOf(h.executionsOf(work).at(-1)), [], 'the gate does not run after a session without success');
   assert.equal(h.activations().filter(item => item.prompt.startsWith('Factory Description gate')).length, 0);
   assert.ok(work.publication!.nextStep!.includes(`its first line must be exactly \`${marker}\``), work.publication!.nextStep!);
-  for (let i = 0; i < 5 && (await h.questions()).length === 0; i++) await h.cycles(1);
+  await untilHolds('the Question of the block', async () => {
+    if ((await h.questions()).length) return true;
+    await h.cycles(1);
+    return false;
+  });
   const [question] = await h.questions();
   assert.equal(question!.stop!.code, 'PUBLICATION_BLOCKED');
   const posted = h.remote.comments![3]!.find(item => item.body.includes(`software-factory:question:${question!.questionId}`))!.body;
