@@ -8,7 +8,7 @@ import type { WorkRecord } from '../../src/control/durable/work-record.js';
 import type { ConfiguredRepository, Control, ExecutionView, ListView, ShowView, UsageView, WorkView } from '../../src/control/types.js';
 import { githubDoubles, manualClock, remoteIssue, scope, type Remote } from './doubles.js';
 import { head, seedReady } from './readiness-seed.js';
-import { correctBody, executionDoubles, publishOwnWithBody, sessionRef, type Activation, type Script } from './publication-doubles.js';
+import { correctBody, executionDoubles, publishOwnWithBody, sessionRef, usageDouble, type Activation, type Script } from './publication-doubles.js';
 import { untilHolds } from '../runner/budget.js';
 
 // Flow level: real Control + Pi Durable + temporary SQLite. Doubled: GitHub, the clock, the Sandbox, the Workers (scripted Builder
@@ -276,22 +276,10 @@ test('the correction spends no unit of the Budget, and the count of refusals bel
 test('with the continuation refused by the Host, the fresh session that answers a refusal in the publication Execution is a `descriptionCorrection` activity in the usage and the cost of the Work', async t => {
   const scripts: Script[] = [];
   const h = await harness(t, scripts, { ...scope, costLimitUsd: 10 });
-  const sessions: Record<string, { sessionId: string; cost: number }> = {
-    [sessionRef(1).ref]: { sessionId: sessionRef(1).sessionId, cost: 0.2 },
-    [sessionRef(3).ref]: { sessionId: sessionRef(3).sessionId, cost: 0.05 },
-  };
-  h.workers.observeUsage = async ({ session }) => {
-    const found = 'ref' in session ? sessions[session.ref] : undefined;
-    if (!found) return { state: 'unavailable', code: 'SESSION_NOT_DOUBLED' };
-    const tokens = { input: 10, output: 5, cacheRead: 0, cacheWrite: 0, total: 15 };
-    return {
-      state: 'read',
-      sessionId: found.sessionId,
-      entries: [{ id: 'e1', provider: 'p', model: 'm', outcome: 'ok', tokens, cost: found.cost }],
-      malformed: 0,
-      integrity: 'verified',
-    };
-  };
+  h.workers.observeUsage = usageDouble({
+    [sessionRef(1).ref]: { sessionId: sessionRef(1).sessionId, costs: { e1: 0.2 } },
+    [sessionRef(3).ref]: { sessionId: sessionRef(3).sessionId, costs: { e1: 0.05 } },
+  });
   await h.requested();
   // Activations: 1 publishes, 2 continues it (refused by the Host), 3 corrects in a fresh session.
   scripts.push(

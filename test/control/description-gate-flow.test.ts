@@ -7,7 +7,7 @@ import { openControl } from './flow-storage.js';
 import type { ConfiguredRepository, Control, ExecutionView, ListView, ShowView, UsageView, WorkView } from '../../src/control/types.js';
 import { githubDoubles, manualClock, remoteIssue, scope, type Remote } from './doubles.js';
 import { observedPull } from './readiness-seed.js';
-import { correctBody, executionDoubles, publishOwnWithBody, sessionRef, type Activation, type Script } from './publication-doubles.js';
+import { correctBody, executionDoubles, publishOwnWithBody, sessionRef, usageDouble, type Activation, type Script } from './publication-doubles.js';
 import { untilHolds } from '../runner/budget.js';
 
 // Flow level: real Control + Pi Durable + temporary SQLite with the real review rounds and end-of-Execution verification. Doubled: GitHub,
@@ -333,16 +333,6 @@ test('the session that published in the boot, as the correction of its descripti
   assert.equal((await h.show()).work.limits.cost?.spentUsd, 1.92);
 });
 
-/** The usage port of the double over the sessions a test doubles: each by its ref or file, with the costs of its entries. */
-const doubledUsage =
-  (sessions: Record<string, { sessionId: string; costs: Record<string, number> }>): ObserveUsage =>
-  async ({ session }) => {
-    const key = 'ref' in session ? session.ref : 'file' in session ? session.file : JSON.stringify(session);
-    const found = sessions[key];
-    if (!found) return { state: 'unavailable', code: 'SESSION_NOT_DOUBLED' };
-    return { state: 'read', sessionId: found.sessionId, entries: entries(found.costs), malformed: 0, integrity: 'verified' };
-  };
-
 test('with the continuation refused by the Host, each fresh session that answers a refusal of the description is a `descriptionCorrection` activity in the usage and the cost of the Work', async t => {
   // Activations: 1 implements, 2 publishes, 3 continues the publication (refused by the Host), 4 corrects in a fresh session (still
   // refused), 5 continues the publication again (refused), 6 corrects in another fresh session.
@@ -350,7 +340,7 @@ test('with the continuation refused by the Host, each fresh session that answers
     published = sessionRef(2),
     first = sessionRef(4),
     second = sessionRef(6);
-  const observeUsage = doubledUsage({
+  const observeUsage = usageDouble({
     [working.ref]: { sessionId: working.sessionId, costs: { w1: 1.5 } },
     [published.ref]: { sessionId: published.sessionId, costs: { p1: 0.18 } },
     [first.ref]: { sessionId: first.sessionId, costs: { f1: 0.05 } },
