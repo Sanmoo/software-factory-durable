@@ -135,7 +135,8 @@ import { recordBuilderNotes } from './builder-notes.js';
 import { createReviewRound } from './review-round.js';
 import { reviewBase } from '../rules/repair.js';
 import { deliveredBaseOf, deliveredBaseUnreadOf, trunkMove, type TrunkMove } from '../rules/base-merge.js';
-import { createActivationPlan, executionSkillDirectory, observedSessionPolicies, visualEvidenceOf } from './activation-plan.js';
+import { createActivationPlan, observedSessionPolicies, visualEvidenceOf } from './activation-plan.js';
+import { executionSkillDirectory } from '../rules/skill-directory.js';
 import { codeOf } from '../rules/effect-failures.js';
 import {
   builderActivationPolicies,

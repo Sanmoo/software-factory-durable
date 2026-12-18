@@ -4,7 +4,7 @@ import { lstat, readdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
-import { skillPackGuestDirectory, skillPackIdPattern, skillPackSeedPrefix } from '../contracts/index.js';
+import { singleSkillPackId, skillPackGuestDirectory, skillPackIdPattern, skillPackSeedPrefix } from '../contracts/index.js';
 
 /** The Factory's own skill pack: distributed with the Factory, never a personal profile or registry. Its id comes from the
  * content of its source (`factory-skills-<12 hex>`, scripts/skill-pack/materialize.ts): a change of content is another pack, so a pack
@@ -30,8 +30,8 @@ export function productionSkillPack(directory: string = packsDirectory): SkillPa
   } catch {
     throw new Error('PRODUCTION_SKILL_PACK_UNAVAILABLE');
   }
-  const [id, ...others] = entries;
-  if (id === undefined || others.length || !skillPackIdPattern.test(id)) throw new Error('PRODUCTION_SKILL_PACK_UNAVAILABLE');
+  const id = singleSkillPackId(entries);
+  if (id === undefined) throw new Error('PRODUCTION_SKILL_PACK_UNAVAILABLE');
   return located(id, join(directory, id));
 }
 
