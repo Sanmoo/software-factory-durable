@@ -26,8 +26,13 @@ import { recordTicketDocument } from '../../src/workers/read-ticket.js';
 export type HarnessTurn = ScriptedTurn | { retry: string } | { waitMs: number } | { announce: string[] | null };
 type SdkTool = { name: string; handler(args: unknown, extra: unknown): Promise<{ content: unknown[]; isError?: boolean }> };
 
-/** What the doubled Harness saw: the session options, each request to the model, and each tool call with its result. */
-export type HarnessLog = { options: Options[]; requests: number; calls: { name: string; result: { content: unknown[]; isError?: boolean } }[] };
+/** What the doubled Harness saw: the session options, each user turn it was asked, each request to the model, and each tool call with its result. */
+export type HarnessLog = {
+  options: Options[];
+  asked: string[];
+  requests: number;
+  calls: { name: string; result: { content: unknown[]; isError?: boolean } }[];
+};
 
 const message = (value: Record<string, unknown>) => value as unknown as SDKMessage;
 const event = (value: Record<string, unknown>) => message({ type: 'stream_event', parent_tool_use_id: null, event: value });
@@ -53,6 +58,7 @@ function doubledQuery(turns: HarnessTurn[], log: HarnessLog) {
       // As the binary does: each later user message runs one turn, and the session stays open for the next one until the script ends.
       let cost = 0;
       for (let asked = await input.next(); !asked.done; asked = await input.next()) {
+        log.asked.push(String(asked.value.message.content));
         for (let turn = turns.shift(); turn; turn = turns.shift()) {
           if (signal.aborted) return;
           assert.ok(!('announce' in turn), 'only the first turn announces');
@@ -101,7 +107,7 @@ function doubledQuery(turns: HarnessTurn[], log: HarnessLog) {
   };
 }
 
-const log: HarnessLog = { options: [], requests: 0, calls: [] };
+const log: HarnessLog = { options: [], asked: [], requests: 0, calls: [] };
 /** What the doubled Harness saw in the last session, also when that session failed. */
 export const lastHarness = (): HarnessLog => ({ ...log });
 const script: HarnessTurn[] = [];
@@ -204,7 +210,7 @@ async function investigationInProcess<Attempt extends DoubledAttempt, Options>(
   run: (bootstrap: string, temporary: string) => Promise<void>,
 ) {
   const attempt = await make(t, options);
-  Object.assign(log, { options: [], requests: 0, calls: [] });
+  Object.assign(log, { options: [], asked: [], requests: 0, calls: [] });
   script.splice(0, script.length, ...(typeof turns === 'function' ? turns(attempt) : turns));
   await run(attempt.bootstrap, attempt.temporary);
   return { ...attempt, completion: await attempt.activation.completed, harness: { ...log } };
@@ -253,7 +259,7 @@ async function inProcess(
   binding: Parameters<typeof nativeOwner>[2],
   policies: Omit<SessionPolicies, 'deadlineMs' | 'onBash'> = {},
 ) {
-  Object.assign(log, { options: [], requests: 0, calls: [] });
+  Object.assign(log, { options: [], asked: [], requests: 0, calls: [] });
   script.splice(0, script.length, ...turns);
   const disk = guestDisk(owner.onBash ?? (async () => {}), async () => {}, owner.lostBash ?? []);
   for (const [path, content] of Object.entries(owner.files ?? {})) disk.files.set(path, typeof content === 'string' ? Buffer.from(content) : content);

@@ -14,7 +14,8 @@ import { claudeCodeProcesses } from './claude-code-worker.fixture.js';
 
 // The active MCP Profiles of a Triager attempt on the Claude Code Harness, at the boundary of its agent process: the real agent, the pinned
 // binary and the attempt's channel. The Anthropic API (scripted on loopback) and the MCP servers (local doubles) are the only doubles.
-// What the MCP client does with a result or with a source that did not answer is proved by import in claude-code-triager-session.test.ts.
+// What the MCP client does with a result or with a source that did not answer is proved by import in claude-code-triager-session.test.ts;
+// that a secret a source gives back reaches neither the API nor the transcript the binary writes is proved here.
 const call = (name: string, input: Record<string, unknown>): ScriptedTurn => ({ toolUse: { name: `mcp__factory__${name}`, input } });
 const sourceToken = 'mcp_' + 'TRIAGERccSOURCEcanary';
 const registration = (url: string): McpRegistration => ({
@@ -100,5 +101,21 @@ test(
       assert.ok(!run.api.requests.some(request => request.body.includes(secret)), `a request carries ${secret}`);
       assert.ok(!transcript.includes(secret), `the transcript carries ${secret}`);
     }
+  },
+);
+
+test(
+  'a registered secret a source gives back reaches no request to the API and no transcript of a Triager on Claude Code',
+  { timeout: remainingMs() },
+  async t => {
+    const source = await mcpSource(t, { token: sourceToken, echo: sourceToken });
+    const run = await started(t, source, () => [call('mcp__fonte__buscar_erros', { consulta: 'cart' }), call('concluir_triagem', validVerdict)]);
+    const completion = await run.attempt.activation.completed;
+    assert.ok(completion.status === 'completed' && completion.concluded, JSON.stringify(completion));
+    assert.deepEqual(completion.toolCalls, { mcp__fonte__buscar_erros: 1, concluir_triagem: 1 });
+    assert.equal(source.calls.length, 1);
+    assert.match(lastResult(run.api.messages()[1]!), /TOOL_OUTPUT_WITHHELD/);
+    assert.ok(!run.api.requests.some(request => request.body.includes(sourceToken)), 'no request carries the token');
+    assert.ok(!(await readFile(join(run.attempt.root, completion.transcript!), 'utf8')).includes(sourceToken), 'the transcript carries no token');
   },
 );
