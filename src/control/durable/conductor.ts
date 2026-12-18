@@ -206,7 +206,7 @@ export async function observePreservation(
     boot: BootRef;
     branch: string;
     adapter: string | undefined;
-    /** Ticket #1155: the Execution's base commit, when the repository does not let the Factory change workflows. */
+    /** The Execution's base commit, when the repository does not let the Factory change workflows. */
     workflowsBase?: string | undefined;
   },
 ): Promise<PreservationObservation> {
@@ -2008,7 +2008,7 @@ function conductorOf(deps: ConductorDependencies) {
       base: execution.request.base,
       remote: publicationRemote(work.repository.repository),
       publication: Boolean(execution.request.publication),
-      // Ticket #1155: with `workflows: false`, a commit to send that changes `.github/workflows/` is refused (GitHub would refuse its push).
+      // With `workflows: false`, a commit to send that changes `.github/workflows/` is refused (GitHub would refuse its push).
       workflows: configured.workflows,
       effects: {
         observe: () =>

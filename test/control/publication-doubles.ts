@@ -173,7 +173,7 @@ export type GuestWorkspace = {
   untracked: number;
   stashes: number;
   remoteDown: boolean;
-  /** Ticket #1155: how many `.github/workflows/` paths the commits to send change, as the program lists them when asked (none when absent). */
+  /** How many `.github/workflows/` paths the commits to send change, as the program lists them when asked (none when absent). */
   workflowsChanged?: number;
   /** What the guest's checkpoint program answers instead of publishing the workspace (a secret, a stash that does not apply, a branch that refuses). */
   checkpointAnswer?: Exclude<CheckpointOutcome, { status: 'pushed' }>;

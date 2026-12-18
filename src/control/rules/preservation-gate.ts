@@ -61,7 +61,7 @@ function localRefusal(observation: Extract<PreservationObservation, { status: 'o
   return null;
 }
 /**
- * Ticket #1155: what a repository that does not let the Factory change workflows refuses, before anything of the remote is looked at: a
+ * What a repository that does not let the Factory change workflows refuses, before anything of the remote is looked at: a
  * commit to send (one the Work branch on origin does not hold yet) that changes `.github/workflows/`. With `workflows` true, or a listing the
  * guest did not make, no path is checked.
  */
@@ -301,7 +301,7 @@ export function gateCorrectionPrompt(input: {
 }
 
 /**
- * Ticket #1155: the steps of a correction of commits to send that change `.github/workflows/`: keep the change as a patch, take it out of the
+ * The steps of a correction of commits to send that change `.github/workflows/`: keep the change as a patch, take it out of the
  * Builder's own commits, never touch a commit that is someone else's, and leave the change to the Question of the workflow instruction.
  */
 function workflowsCorrectionLines(since: string | null): string[] {
@@ -493,7 +493,7 @@ export function preservationGate<Grant>({
   /** A Publication Execution, which only publishes the verified head. */
   publication?: boolean;
   /**
-   * Ticket #1155: whether the repository lets the Factory change workflows (`workflows` of its configuration). False: a commit to send that
+   * Whether the repository lets the Factory change workflows (`workflows` of its configuration). False: a commit to send that
    * changes `.github/workflows/` is refused; true: no path is checked.
    */
   workflows?: boolean;

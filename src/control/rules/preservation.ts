@@ -17,7 +17,7 @@ export const mergeCommitDetail = (head: string, merges: readonly string[], base:
   `${head} holds the merge commit(s) ${merges.join(', ')} in the Work's own range over ${base}: the repository accepts only rebase, ` +
   'and a rebase-merge drops a merge commit';
 /**
- * Ticket #1155: the refusal of commits to send that change `.github/workflows/` in a repository that does not let the Factory change
+ * The refusal of commits to send that change `.github/workflows/` in a repository that does not let the Factory change
  * workflows (`workflows: false`): GitHub would refuse their push. It counts toward the loss like the other refusals.
  */
 export const workflowsRefusalCode = 'WORKFLOWS_CHANGE_NOT_PERMITTED';

@@ -1052,7 +1052,7 @@ test('the merge commits of the own range come from the comparison of exactly the
   assert.deepEqual(ownMergesOf(comparison([commit(merged, true)]), other, wip), notRead, 'another branch tip');
 });
 
-// Ticket #1155: the workflow barrier. With `workflows: false` the guest lists the `.github/workflows/` paths changed in the commits the
+// The workflow barrier. With `workflows: false` the guest lists the `.github/workflows/` paths changed in the commits the
 // push would send, and a commit to send that changes one is refused before the gate reads origin.
 const workflowCommits = (changed: number, since = other) => ({ workflows: { state: 'listed' as const, changed, since } });
 const workflowDetail = (changed: number) =>

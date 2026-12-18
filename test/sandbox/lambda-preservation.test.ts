@@ -134,7 +134,7 @@ test('the preservation program carries no secret in its text, and a value the ho
   );
 });
 
-// Ticket #1155: asked with the Execution's base commit (the repository does not let the Factory change workflows), the program also lists
+// Asked with the Execution's base commit (the repository does not let the Factory change workflows), the program also lists
 // the `.github/workflows/` paths changed in the commits the push would send: those the Work branch on origin does not hold yet, or those
 // since the base when the branch does not exist there.
 test('asked with the base commit, the program counts the workflow paths of the commits the push would send, never of those already on origin', async t => {

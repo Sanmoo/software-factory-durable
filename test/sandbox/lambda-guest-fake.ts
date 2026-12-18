@@ -72,7 +72,7 @@ export type FakeGuest = {
   /** v2 ticket 07: what `git status` and `git stash list` would count in the checkout (tests set it; a fresh clone is clean). */
   worktree: { modified: number; untracked: number; stashes: number };
   /**
-   * Ticket #1155: the commits of the checkout's history that change paths under `.github/workflows/`, with those paths (tests set it; a
+   * The commits of the checkout's history that change paths under `.github/workflows/`, with those paths (tests set it; a
    * fresh clone has none). The preservation program counts the paths of those `origin` does not hold yet.
    */
   workflowChanges: { commit: string; paths: string[] }[];
@@ -367,7 +367,7 @@ export function guestFake(host: FakeGuestHost) {
         }
       }
       const { modified, untracked, stashes } = guest.worktree;
-      // Ticket #1155: asked with the base commit, the workflow paths of the commits origin does not hold, counted from the tip origin answered
+      // Asked with the base commit, the workflow paths of the commits origin does not hold, counted from the tip origin answered
       // (from the base when the branch is absent; unknown when origin did not answer). The guest is taken to hold every tip origin answers.
       const base = /^base='([0-9a-f]+)'$/m.exec(request.script)?.[1];
       const since = remote === 'unavailable' ? null : remote === 'absent' ? base : remote;

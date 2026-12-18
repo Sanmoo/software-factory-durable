@@ -475,7 +475,7 @@ test('the issue section of a Builder prompt: reference, title, the beginning of 
   assert.equal(ticketSummaryChars, 1000);
 });
 
-// Ticket #1155: the workflow instruction of the Builder in a repository that does not let the Factory change workflows.
+// The workflow instruction of the Builder in a repository that does not let the Factory change workflows.
 test('with workflows false, every first prompt of a Builder session forbids committing workflow changes and asks for the Question with the cause, the patch and the two ways out', () => {
   const forbidden = promptsOf(issue, { workflows: false });
   for (const prompt of [forbidden.initial, forbidden.recovery, forbidden.interruption]) {
@@ -494,10 +494,14 @@ test('with workflows false, every first prompt of a Builder session forbids comm
     assert.ok(prompt.includes('Do not check or state the current permission of the App or the current configuration.'));
   }
   assert.deepEqual(workflowsSection(false), ['', ...forbidden.initial.split('\n').slice(-6)], 'the section closes the initial prompt');
+  // The reconciliation incorporates a human change and never asks a Question: it gets the prohibition alone.
+  assert.ok(forbidden.reconciliation.includes(workflowsSection(false, { question: false }).join('\n')));
+  assert.ok(forbidden.reconciliation.includes('Never commit a change under .github/workflows/'));
+  assert.ok(!/Question|two ways out/.test(forbidden.reconciliation));
   // Allowed, or a configuration the Factory does not know: nothing is said about workflows.
   for (const workflows of [true, undefined]) {
     const allowed = promptsOf(issue, { workflows });
-    for (const prompt of [allowed.initial, allowed.recovery, allowed.interruption]) assert.ok(!prompt.includes('.github/workflows'));
+    for (const prompt of [allowed.initial, allowed.recovery, allowed.interruption, allowed.reconciliation]) assert.ok(!prompt.includes('.github/workflows'));
   }
 });
 

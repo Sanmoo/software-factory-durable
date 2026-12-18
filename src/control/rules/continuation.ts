@@ -270,17 +270,22 @@ export function ticketBriefSection(brief: TicketBrief | null | undefined): strin
 }
 
 /**
- * Ticket #1155: the workflow instruction of a Builder session in a repository that does not let the Factory change workflows (`workflows`
+ * The workflow instruction of a Builder session in a repository that does not let the Factory change workflows (`workflows`
  * false in its configuration): no commit under `.github/workflows/`, and a Ticket that asks for such a change gets, at the start, ONE
  * Question with the cause, the change as a patch and the two ways out. It never reads nor states the current state of the App or of the
- * configuration. Nothing when the repository lets the Factory change workflows (or its configuration is unknown).
+ * configuration. Nothing when the repository lets the Factory change workflows (or its configuration is unknown). `question` false: the
+ * prohibition only, for a session that incorporates a human change and never asks a Question.
  */
-export function workflowsSection(workflows: boolean | undefined): string[] {
+export function workflowsSection(workflows: boolean | undefined, { question = true }: { question?: boolean } = {}): string[] {
   if (workflows !== false) return [];
-  return [
+  const prohibition = [
     '',
     'Workflows: this repository does not let the Factory change GitHub Actions workflows (workflows: false). Never commit a change under ' +
       '.github/workflows/: GitHub refuses to publish it, and the preservation gate refuses it (WORKFLOWS_CHANGE_NOT_PERMITTED).',
+  ];
+  if (!question) return prohibition;
+  return [
+    ...prohibition,
     'If the Ticket asks for a change under .github/workflows/ (alone or with other changes), ask ONE Question with ask_user at the start, ' +
       'before implementing anything else, that states:',
     '- the cause: this repository does not allow the Factory to change workflows;',
