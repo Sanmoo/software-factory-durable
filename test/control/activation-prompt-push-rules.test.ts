@@ -73,6 +73,7 @@ const substitute: BuilderPrompt = push =>
     versions: null,
     artifactsLost: false,
     reviews: true,
+    lostCommits: { state: 'read', commits: [], omitted: 0 },
   });
 /** The publication request: the working activation of a Publication Execution and the publication in the boot that verified the content. */
 const publication: BuilderPrompt = push =>

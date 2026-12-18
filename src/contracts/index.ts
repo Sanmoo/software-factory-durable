@@ -184,6 +184,20 @@ export type RetroSessionExecution = {
   /** The copies its retention recorded, in the order it recorded them. */
   copies: readonly RetroSessionCopy[];
 };
+/**
+ * The Builder session of one Execution of a substitute's window, as Control knows where it is: the hash of its copy in the Records area
+ * (null: none preserved), the session the Execution recorded, and the boot and invocation whose launch record names the one it never returned.
+ */
+export type LostSessionRequest = {
+  workId: string;
+  executionId: string;
+  invocationId: string | null;
+  boot: string | null;
+  recorded: { ref: string; sha256: string; format: SessionFormat } | null;
+  copy: { sha256: string } | null;
+};
+/** That session read confined in its Harness's format, or the code that kept it out (absent, altered, of no certain owner, unreadable). */
+export type LostSessionRead = { state: 'read'; format: SessionFormat; data: string } | { state: 'unread'; code: string };
 /** What the Retro hands to the session reader: the Work id and its Executions, oldest first. */
 export type RetroSessionsRequest = { workId: string; executions: readonly RetroSessionExecution[] };
 /** One session of a handed Work, read confined in the format its Harness wrote, or the code that kept it out. */

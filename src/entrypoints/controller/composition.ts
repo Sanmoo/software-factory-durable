@@ -76,6 +76,7 @@ import {
   createRetrospector,
   createRetrospectorDetails,
   createRetroSessions,
+  readLostSession,
   builderSessionCopyName,
   reviewerSessionCopyName,
   createTriager,
@@ -372,6 +373,8 @@ export function detailPorts(root: string): DetailPorts {
       const read = await readSessionFile(canonical, found.ref);
       return read.state === 'read' ? { ref: found.ref, sha256: read.sha256, bytes: read.data.length } : null;
     },
+    // The lost commits of a substitute come from these sessions: the same confined reads as the preservation and the Retro's.
+    lostSessionContent: async request => readLostSession(await realpath(root), request),
     async preserveSession({ workId, executionId, name, session }) {
       // A session found in the boot (a Reviewer's, named copy without a format) is opaque bytes; a recorded Builder session (the working
       // one, or another its Execution recorded, named by its invocation) is read in its format.

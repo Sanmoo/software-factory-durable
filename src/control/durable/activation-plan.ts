@@ -1,4 +1,4 @@
-import type { ChannelReport } from '../../contracts/index.js';
+import { sessionFormats, type ChannelReport, type LostSessionRequest, type SessionFormat } from '../../contracts/index.js';
 import type { BootRef, EnvironmentRef } from '../../sandbox/index.js';
 import type { AdapterExecutionPorts, ConfiguredRepository, ExecutionView, SessionRef } from '../types.js';
 import { preservedReviewContext } from '../rules/review-recovery.js';
@@ -8,7 +8,16 @@ import { continuationPrompt, initialPrompt, recoveryContext, scopeSection, sessi
 import { publicationFindings, publicationPrompt, publicationReviewerNotes, usesVisualEvidence } from '../rules/publication.js';
 import { lostCommit, reconciliationDivergence, reconciliationInForce } from '../rules/reconciliation.js';
 import { reconciliationNotice, reconciliationPrompt, reconciliationTip } from '../rules/divergence.js';
-import { substituteEffects, substitutePackage, substituteVersions, type SubstituteBoot } from '../rules/substitute.js';
+import {
+  lostCommits,
+  substituteEffects,
+  substitutePackage,
+  substituteVersions,
+  substituteWindow,
+  type LostCommits,
+  type LostSession,
+  type SubstituteBoot,
+} from '../rules/substitute.js';
 import { bootConsumption } from '../rules/inspection.js';
 import { interruptionRecoveryPrompt, interruptionResumptionPrompt } from '../rules/recovery.js';
 import { stateSummary, type AnsweredQuestion, type SummaryInput } from '../rules/budget-continuation.js';
@@ -38,6 +47,28 @@ const environmentLostOf = (previous: ExecutionView, work: WorkRecord | null | un
 /** v2 ticket 13 (Operator decision 8): a branch that no longer continues what the recorded session knew. */
 const originChangeOf = (continuity: string | undefined) =>
   continuity === 'rewritten' ? 'ORIGIN_HISTORY_REWRITTEN' : continuity === 'restarted' ? 'ORIGIN_BRANCH_ABSENT' : null;
+
+/** The format a recorded Builder session names; a record that names none is the Pi's (it predates the Harness). */
+const recordedFormat = (format: unknown): SessionFormat =>
+  typeof format === 'string' && (Object.values(sessionFormats) as string[]).includes(format) ? (format as SessionFormat) : sessionFormats.pi;
+/**
+ * Where the Builder session of one Execution of a substitute's window is: its working copy the retention preserved, the session it
+ * recorded, and the boot it was lost in (else the one it ran on) with its invocation, whose launch record names the one it never returned.
+ */
+function lostSessionRequest(work: WorkRecord, execution: ExecutionView): LostSessionRequest {
+  const copy = work.retention?.sessions.find(
+    item => item.id === `session:${execution.executionId}` && item.role === 'builder' && !item.invocationId && item.state === 'preserved',
+  );
+  const recorded = execution.end?.session;
+  return {
+    workId: work.work_id,
+    executionId: execution.executionId,
+    invocationId: execution.invocationId ?? null,
+    boot: (work.losses ?? []).findLast(loss => loss.executionId === execution.executionId)?.boot ?? execution.dispatch.boot ?? null,
+    recorded: recorded ? { ref: recorded.ref, sha256: recorded.sha256, format: recordedFormat(recorded.format) } : null,
+    copy: copy ? { sha256: copy.sha256 } : null,
+  };
+}
 
 /** The policies of the next session a recorded session is checked against (only those the request sets). */
 export function observedSessionPolicies(policies: ExecutionView['request']['policies']) {
@@ -468,9 +499,26 @@ export function createActivationPlan(deps: {
     return ports.sandboxes.some(item => item.sandbox.usage) ? bootConsumption(reports, 1000) : null;
   }
   /**
+   * The lost commits of a substitute's window, each Builder session read on the host by the trusted details port. A session that port
+   * cannot read, or no port at all, is a code: the package then says the list is unknown, never empty.
+   */
+  async function substituteLostCommits(work: WorkRecord, earlier: readonly ExecutionView[], lostExecutionId: string): Promise<LostCommits> {
+    const window = substituteWindow(earlier, lostExecutionId);
+    if (!window.length) return { state: 'unread', executionId: lostExecutionId, code: 'LOST_EXECUTION_UNKNOWN' };
+    const read = ports.cleanup?.details?.lostSessionContent;
+    const sessions: LostSession[] = [];
+    for (const execution of window) {
+      const result = read
+        ? await read(lostSessionRequest(work, execution)).catch(() => ({ state: 'unread' as const, code: 'LOST_SESSION_READ_FAILED' }))
+        : { state: 'unread' as const, code: 'LOST_SESSION_READER_ABSENT' };
+      sessions.push({ executionId: execution.executionId, ...result });
+    }
+    return lostCommits(sessions);
+  }
+  /**
    * v2 ticket 13 (V2-18): the package of the substitute session, from Control's records. The channel report of the LOST boot is read and
    * recorded first (only the live dispatch path reads it otherwise: a loss settled by a restarted controller never did); then the boots
-   * with their reasons and the accumulated consumption as the sandbox reports them. Nothing here comes from the lost session.
+   * with their reasons and the accumulated consumption as the sandbox reports them. Of the lost session, only its lost commits come here.
    */
   async function substituteInstruction(
     current: WorkRecord,
@@ -543,6 +591,7 @@ export function createActivationPlan(deps: {
       versions: substituteVersions(earlier),
       artifactsLost: prepared.recreated?.artifactsLost === true,
       reviews: Boolean(ports.reviews),
+      lostCommits: await substituteLostCommits(fresh, earlier, loss.executionId),
     };
     return push => substitutePackage({ ...facts, push });
   }

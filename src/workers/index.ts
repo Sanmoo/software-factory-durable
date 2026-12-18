@@ -954,5 +954,6 @@ export { triagerActivationFields, type TriagerActivation } from './skill-pack.js
 export { createRetrospector, retrospectorAttemptDirectory, runRetrospectorAgent } from './retrospector.js';
 export { createRetrospectorDetails } from './retrospector-details.js';
 export { createRetroSessions } from './retro-sessions.js';
+export { readLostSession } from './lost-session.js';
 export { builderSessionCopyName, reviewerSessionCopyName } from './session-copy.js';
 export type { RetrospectorConfiguration, RetrospectorHost } from './retrospector.js';

@@ -70,6 +70,9 @@ Checagem que a fábrica faz da descrição do PR do Work logo depois de o Builde
 **Loss** (Perda):
 Fim de um Sandbox sem que a fábrica tenha confirmado no repositório todo o trabalho do Builder; o que não estava confirmado é dado como perdido e fica registrado no Work. Não é um Impediment.
 
+**Lost commit** (Commit perdido):
+Commit que a sessão perdida de uma Perda fez e que não chegou ao `origin`; a Sessão substituta o recebe como dado, para refazer ou declarar por que não refaz.
+
 **Cessation** (Cessação):
 Confirmação de que o Builder de uma Execution parou e não escreve mais; só ela libera o Slot de uma Execution que começou.
 
@@ -153,7 +156,7 @@ Dono das sessões de agente que implementam e revisam um Work.
 Agente principal que implementa e decide se acata cada Achado dos Reviewers: as revisões ajudam a decidir, mas não impedem a publicação.
 
 **Substitute session** (Sessão substituta):
-Sessão nova do Builder que continua um Work depois de uma Perda; recebe da fábrica o que se perdeu e os Efeitos incertos, e não recebe a conversa da sessão anterior.
+Sessão nova do Builder que continua um Work depois de uma Perda; recebe da fábrica o que se perdeu, os Commits perdidos e os Efeitos incertos, e não recebe a conversa da sessão anterior.
 
 **Reviewers** (Revisores):
 Subagentes paralelos de Standards e Spec, sem escrita na worktree do Builder. Têm `read` e, num adapter que declara, `bash` como um usuário que só lê.

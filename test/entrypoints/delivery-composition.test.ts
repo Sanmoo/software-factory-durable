@@ -257,3 +257,36 @@ test('a usage record that cannot be read confined fails the preservation of its 
     code: 'USAGE_RECORD_SESSION_PATH_UNSAFE',
   });
 });
+
+test('the lost session of a substitute is read by the trusted details port: the Records copy, else the recorded session, else the one its launch record names, each confined and verified', async t => {
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'factory-lost-session-composition-')));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const composed = await composeProductionExecution({ root, effective, github });
+  assert.equal(composed.status, 'composed');
+  if (composed.status !== 'composed') return;
+  const read = composed.ports.cleanup!.details!.lostSessionContent!;
+  const pi = `${JSON.stringify({ type: 'session', version: 3, id: 's-1', cwd: '/workspace' })}\n`;
+  const claude = `${JSON.stringify({ type: 'user', message: { role: 'user', content: 'x' } })}\n`;
+  const sha = (text: string) => createHash('sha256').update(text).digest('hex');
+  const boot = 'boot-11111111-2222-4333-8444-555555555555';
+  const runtime = join(root, 'r', Buffer.from(boot.slice(5).replaceAll('-', ''), 'hex').toString('base64url'));
+  const request = { workId: 'work-l', executionId: 'e-lost', invocationId: 'builder-lost', boot, recorded: null, copy: null };
+  // Without a tree, or without a launch record of that invocation, the session has no certain owner: a code, never an empty session.
+  assert.deepEqual(await read(request), { state: 'unread', code: 'SESSION_FILE_MISSING' });
+  await mkdir(join(runtime, 'w-bld', 'profile', 'sessions'), { recursive: true, mode: 0o700 });
+  await writeFile(join(runtime, 'w-bld', 'profile', 'sessions', 'c.jsonl'), claude, { mode: 0o600 });
+  assert.deepEqual(await read(request), { state: 'unread', code: 'SESSION_NOT_RECORDED' });
+  await recordWorkerLaunch(join(runtime, 'w-bld'), { workId: 'work-l', executionId: 'e-lost', invocationId: 'builder-lost', role: 'builder' });
+  assert.deepEqual(await read(request), { state: 'read', format: 'claude-code-native', data: claude });
+  assert.deepEqual(await read({ ...request, boot: null }), { state: 'unread', code: 'SESSION_NOT_RECORDED' });
+  // The session the Execution recorded is read in its format and must keep its recorded hash.
+  const ref = relative(root, join(runtime, 'w-bld', 'profile', 'sessions', 'c.jsonl'));
+  const recorded = { ref, sha256: sha(claude), format: 'claude-code-native' as const };
+  assert.deepEqual(await read({ ...request, recorded }), { state: 'read', format: 'claude-code-native', data: claude });
+  assert.deepEqual(await read({ ...request, recorded: { ...recorded, sha256: 'f'.repeat(64) } }), { state: 'unread', code: 'SESSION_ALTERED' });
+  // The copy the retention preserved in the Records area comes first, verified against its recorded hash.
+  await mkdir(join(root, 'work-l', 'sessions'), { recursive: true, mode: 0o700 });
+  await writeFile(join(root, 'work-l', 'sessions', 'e-lost.jsonl'), pi, { mode: 0o600 });
+  assert.deepEqual(await read({ ...request, copy: { sha256: sha(pi) } }), { state: 'read', format: 'pi-session-jsonl-v3', data: pi });
+  assert.deepEqual(await read({ ...request, copy: { sha256: sha(claude) } }), { state: 'unread', code: 'SESSION_COPY_HASH_MISMATCH' });
+});

@@ -34,6 +34,8 @@ import type {
   ReviewOpinion,
   ReviewerNote,
   RevocationResult,
+  LostSessionRead,
+  LostSessionRequest,
   RetroSessionRead,
   RetroSessionsRequest,
   StartProfile,
@@ -3602,6 +3604,9 @@ export type DetailPorts = {
     executionId: string;
     invocationId: string;
   }): Promise<{ ref: string; sha256: string; bytes: number } | null>;
+  /** The content of the Builder session one Execution of a substitute's window left, for its lost commits: its copy in the Records area,
+   * else the session it recorded, else the one the launch record of its invocation names in its boot; read confined and verified. */
+  lostSessionContent?(input: LostSessionRequest): Promise<LostSessionRead>;
   /** The name of the preserved copy of a Reviewer's session of `executionId` born in the runtime tree at `ref`: one tag per ref, the
    * same rule the preservation and the Retro's handover use. */
   reviewerSessionName(input: { executionId: string; ref: string }): string;
