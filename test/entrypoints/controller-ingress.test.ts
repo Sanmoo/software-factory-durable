@@ -1,11 +1,9 @@
 import assert from 'node:assert/strict';
 import { createConnection } from 'node:net';
-import { mkdtemp, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { prepareController } from './controller-configuration.js';
-import { controllerInProcess } from './controller-in-process.fixture.js';
+import { lambdaWorld, runComposedControl } from './composed-fixture.js';
+import { inProcessOperator } from './triage-cli-fixture.js';
 import { connect, protocolVersion, type Envelope } from '../../src/protocol/index.js';
 import { remainingMs, until } from '../runner/budget.js';
 
@@ -24,13 +22,23 @@ function request(kind: string, payload: Envelope['payload'], id: string, run: st
 }
 
 test('lost ACK is queryable and concurrent identical ingress commits only once; conflicting content is refused', { timeout: remainingMs() }, async t => {
-  const root = await mkdtemp(join(tmpdir(), 'factory-ingress-'));
-  await prepareController(root);
-  // The controller in this process, on its own socket: every request below goes through the raw protocol.
-  const { run } = await controllerInProcess(t, root);
-  // `after` hooks run in the order they were added: the directory goes once the controller writing in it has stopped.
-  t.after(() => rm(root, { recursive: true, force: true }));
-  const endpoint = join(root, 'run/control.sock');
+  // `after` hooks run in the order they were added: this one, before the world's, stops the Control and closes its socket while the
+  // world's directory, where both live, still exists.
+  const closers: (() => Promise<void> | void)[] = [];
+  t.after(async () => {
+    for (const close of closers) await close();
+  });
+  const before = { after: (fn: () => Promise<void> | void) => void closers.push(fn) };
+  // The production composition in this process, served on the installation's operator socket: every request below goes through the raw
+  // protocol. Its one Ticket lacks the admission label: no Work, so no worker is ever launched.
+  const lambda = await lambdaWorld(t, { body: 'Not admitted.', labels: [] });
+  const { control } = await runComposedControl(before, lambda, {
+    launcher: () => assert.fail('no Work is dispatched'),
+    describe: value => value,
+  });
+  await inProcessOperator(before, { root: lambda.world.root, control: () => control });
+  const run = ((await control.inspect({ kind: 'status' })) as { controller_run_id: string }).controller_run_id;
+  const endpoint = join(lambda.world.root, 'run/control.sock');
   const mutation = request('accept', { request_id: 'lost', operation: 'pause', origin: 'local-cli' }, 'lost', run);
   // Only delivery is observed here; no ACK is read or inferred from write's callback.
   const raw = createConnection(endpoint);

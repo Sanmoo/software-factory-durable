@@ -1,20 +1,34 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { join } from 'node:path';
+import { spawn } from 'node:child_process';
+import { join, resolve } from 'node:path';
 import { chmod, realpath } from 'node:fs/promises';
-import { remainingMs } from '../runner/budget.js';
+import { remainingMs, untilHolds } from '../runner/budget.js';
 import { runMain } from './cli-main.fixture.js';
 import { prepareController } from './controller-configuration.js';
-import { controllerInProcess } from './controller-in-process.fixture.js';
 import { githubWorld } from './github-world-fixture.js';
 import { seedInspectedWork } from '../control/inspection-fixture.js';
 
-// The CLI's `main` in this process against the installation's controller, also in this process: the Control the owner opens from the
-// installation's files, on its protocol socket, over Pi Durable/SQLite seeded with a Work of four Executions. GitHub is the local world
-// fixture, with no repositories: every identified command below names a Work, Question or Ticket that does not exist. Which arguments
-// form each command and the request it sends: cli-arguments.test.ts. Where an accepted command lands on a real Work: the Control flows.
-// A development checkout composes no execution: Records and usage observation are honestly unavailable (exit 3), never an empty list or
-// a zero. The owner as a process (flock, signals, exit codes): controller-ownership.test.ts.
+// Composition: the CLI's `main` in this process against one real controller owner under flock, its protocol socket and Pi Durable/SQLite
+// seeded with a Work of four Executions. The owner is a process because nothing but `factory run` opens the Control a development checkout
+// composes from the installation's files: no execution, so Records and usage observation are honestly unavailable (exit 3), never an empty
+// list or a zero. GitHub is the local world fixture, with no repositories: every identified command below names a Work, Question or Ticket
+// that does not exist. Which arguments form each command and the request it sends: cli-arguments.test.ts. Where an accepted command lands
+// on a real Work: the Control flows.
+function owner(root: string) {
+  const child = spawn(process.execPath, [resolve('dist/src/entrypoints/cli.js'), 'run', '--root', root], {
+    env: { PATH: `${root}:${process.env.PATH ?? ''}`, HOME: '/forbidden-personal-profile' },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  for (const stream of [child.stdout, child.stderr]) stream.resume();
+  return {
+    child,
+    result: new Promise<{ code: number | null }>((resolve, reject) => {
+      child.once('error', reject);
+      child.once('close', code => resolve({ code }));
+    }),
+  };
+}
 const parsed = (result: { code: number | null; stdout: string; stderr: string }) => ({
   ...result,
   json: result.stdout ? JSON.parse(result.stdout) : undefined,
@@ -109,6 +123,9 @@ test(
   'operational commands over the socket: identified first, durable and idempotent by identity, read-only queries, offline never assumed',
   { timeout: remainingMs() },
   async t => {
+    // `after` hooks run in the order they were added: the owner stops before the world's directory, where it writes, goes.
+    let stopOwner = async () => {};
+    t.after(() => stopOwner());
     const world = await githubWorld(t, { issues: [], pulls: [] });
     const root = world.root;
     await prepareController(root);
@@ -128,7 +145,12 @@ test(
     assert.equal(unavailable.code, 3);
     assert.deepEqual([unavailable.error.code, unavailable.error.scope, unavailable.error.outcome], ['CONTROLLER_UNAVAILABLE', 'installation', 'unavailable']);
     assert.match(unavailable.error.nextStep, /not an empty result/);
-    const controller = await controllerInProcess(t, root, world.gh);
+    const controller = owner(root);
+    stopOwner = async () => {
+      controller.child.kill('SIGTERM');
+      await controller.result;
+    };
+    await untilHolds('controller available', async () => (await cli('status')).code === 0, 50);
 
     for (const [index, { args, conflicting, receipt }] of identified.entries()) {
       const id = `request-${index}`;
@@ -204,6 +226,7 @@ test(
     }
     const missing = await cli('history', '00000000-0000-4000-8000-000000000000');
     assert.deepEqual([missing.code, missing.json.kind], [2, 'work-not-found']);
-    assert.deepEqual(await controller.stop(), { kind: 'clean' });
+    controller.child.kill('SIGTERM');
+    assert.equal((await controller.result).code, 0);
   },
 );
