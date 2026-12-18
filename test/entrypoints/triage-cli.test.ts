@@ -121,7 +121,12 @@ test('`triages`, `triage` and `status` show each request by metadata only; the c
   );
 
   // No surface carries the content, in `--json` either; only the explicit transcript command does.
-  const usage = await cli('usage');
+  // The open request's attempt is measured once its session file exists, which the hanging Triager writes on its own time: `usage` is
+  // read after that, so the two readings of the total compared below are of the same measurement.
+  const usage = await until('the open request to be measured', async () => {
+    const read = await cli('usage');
+    return (read.json as { triage: TriageUsageView }).triage.total.unavailable === 0 ? read : undefined;
+  });
   const surfaces = [listed, shown, byTicket, status, usage, await cli('triage', second.triage_request_id), await cli('list')];
   for (const surface of surfaces) for (const canary of canaries) assert.ok(!(surface.stdout + surface.stderr).includes(canary), `${canary} leaked`);
   const transcript = await cli('triage', 'transcript', first.triage_request_id);
