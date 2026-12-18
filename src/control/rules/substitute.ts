@@ -1,8 +1,7 @@
 import { pushCommand, sessionFormats, type PushPolicy, type SessionFormat } from '../../contracts/index.js';
 import type { IndeterminateEffectRecord, LossRecord } from '../types.js';
 
-// Pure rules of v2 ticket 13 (V2-18, V2-19; the continuity proof failed the absence of the conduct: P2). After a LOSS on a sandbox without
-// a persistent disk the Work comes back through the queue as a new Execution with a NEW session: the substitute. What it receives is an
+// Pure rules of the substitute session. After a LOSS on a sandbox without a persistent disk the Work comes back through the queue as a new Execution with a NEW session: the substitute. What it receives is an
 // explicit recovery instruction built only from what Control recorded (the loss, the boots, the last confirmed commit, the tool calls of
 // uncertain result, the consumption, the marker ref), the lost commits extracted from the lost session kept on the host, and the fixed
 // conduct. No transcript and no summary of the lost session is in it: only the commits it made and did not push, as data. No I/O, clock or
@@ -210,8 +209,8 @@ export function substituteVersions(
 }
 
 /**
- * V2-19, the fixed conduct. Point 4 is enforced by Control (the preservation gate precedes the end of every activation of the substitute,
- * V2-05); points 1 to 3 and 5 are instruction: Control supplies the record of the effects, the lost commits, the ordinary Question and the
+ * The fixed conduct. Point 4 is enforced by Control (the preservation gate precedes the end of every activation of the substitute);
+ * points 1 to 3 and 5 are instruction: Control supplies the record of the effects, the lost commits, the ordinary Question and the
  * Builder note, and cannot observe intent.
  */
 export function substituteConduct(input: {

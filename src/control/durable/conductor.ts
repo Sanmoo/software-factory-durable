@@ -1705,7 +1705,7 @@ function conductorOf(deps: ConductorDependencies) {
     }
     return { report, unread };
   }
-  const { activationPlan } = createActivationPlan({ session, ports, readChannelReport, configuredScope });
+  const { activationPlan } = createActivationPlan({ session, ports, readChannelReport, configuredScope, observe });
   /**
    * The declaration an Execution prepares its guest from, read again before every preparation at the base its checkout is built on
    * (`environmentCommit`; null: the tip of the Execution's base branch, a Stacked Work's Base branch included) and recorded on the Work, so that the declaration and the checkout never differ. A legacy Work keeps its generic
