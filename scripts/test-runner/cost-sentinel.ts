@@ -8,7 +8,7 @@
 // periodic family) fails over the limit with tonight's time; the files over it at adoption are tolerated one by one, each with the
 // ticket that will reduce it, in scripts/test-runner/test-file-cost-tolerated.json, and an entry that fits again must go.
 // The budget pre-check of validation by change (estimatedSeconds) estimates its own plan over the same lanes, before any test starts.
-import { concurrencyFor, planLanes, type LanePlan, type Manifest, type StepResult } from './lib.ts';
+import { batchGroupOf, concurrencyFor, planBatches, planLanes, type LanePlan, type Manifest, type StepResult } from './lib.ts';
 import { matchesAny, planValidation, type Graph, type Level, type Policy, type ValidationPlan } from './selection.ts';
 
 export interface SentinelInput {
@@ -91,10 +91,19 @@ export function judgeTestFileCost(input: {
 
 /**
  * Estimated wall clock of the lanes: the longest unit first to the least loaded parallel lane, as the lanes take them, `units` (the
- * in-process scenarios) among the parallel files; the serial lane runs after the parallel one.
+ * in-process scenarios) and the batches of the unit files (the sum of their files each, batched by `timings` as the run batches them)
+ * among the parallel files; the serial lane runs after the parallel one.
  */
-function lanesMs(plan: LanePlan, costOf: (file: string) => number, units: readonly number[]): number {
-  const costs = [...plan.parallel.map(costOf), ...units].sort((a, b) => b - a);
+function lanesMs(
+  plan: LanePlan,
+  costOf: (file: string) => number,
+  units: readonly number[],
+  levelOf: (file: string) => Level,
+  timings: Readonly<Record<string, number>>,
+): number {
+  const { batches, alone } = planBatches(plan.parallel, batchGroupOf(levelOf), plan.concurrency, timings);
+  const sum = (files: readonly string[]) => files.reduce((total, file) => total + costOf(file), 0);
+  const costs = [...batches.map(sum), ...alone.map(costOf), ...units].sort((a, b) => b - a);
   const load = Array.from({ length: plan.concurrency }, () => 0);
   for (const ms of costs) load[load.indexOf(Math.min(...load))]! += ms;
   return Math.max(...load) + plan.serial.reduce((sum, file) => sum + costOf(file), 0);
@@ -133,7 +142,7 @@ export function estimatedSeconds(plan: ValidationPlan, tests: readonly string[],
     else if (entry.check.id === 'vulnerabilities' || entry.check.id === 'go-tests') serialMs += declaredMs;
   }
   const lanes = planLanes('ci', [...declared.keys()], input.manifest, input.cpus, timings);
-  return (input.staticMs + serialMs + lanesMs(lanes, file => timings[file] ?? declared.get(file)!, units)) / 1000;
+  return (input.staticMs + serialMs + lanesMs(lanes, file => timings[file] ?? declared.get(file)!, units, levelOf, timings)) / 1000;
 }
 
 /** How many of each canonical change's selected test files the report lists, costliest first. */
@@ -157,7 +166,7 @@ export function judgeCanonicalChanges(input: SentinelInput): { findings: { rule:
       : input.staticMs;
     const scenarios = ids.has('e2e-tests');
     const lanes = planLanes('ci', selected, input.manifest, input.cpus, measured);
-    const testsMs = lanesMs(lanes, file => measured[file] ?? 0, scenarios ? input.scenariosMs : []);
+    const testsMs = lanesMs(lanes, file => measured[file] ?? 0, scenarios ? input.scenariosMs : [], input.levelOf ?? (() => 'integration'), measured);
     const totalMs = staticMs + testsMs;
     const over = totalMs > canonical.limitSeconds * 1000;
     if (over && canonical.judged)

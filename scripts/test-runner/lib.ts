@@ -1,6 +1,6 @@
 // Pure test-runner rules: tiers, the exceptions manifest, lane planning, budgets and the report.
 // Runs directly under Node type stripping (no compilation step), so only erasable TypeScript syntax.
-import type { CompositionDeferral, CompositionTrigger, Graph, ValidationPlan } from './selection.ts';
+import type { CompositionDeferral, CompositionTrigger, Graph, Level, ValidationPlan } from './selection.ts';
 
 export type Tier = 'fast' | 'ci' | 'full';
 export const tierNames: readonly Tier[] = ['fast', 'ci', 'full'];
@@ -191,6 +191,51 @@ export function planLanes(
   return plan;
 }
 
+/** The group of files that share processes: the unit level. */
+export const batchGroupOf =
+  (levelOf: (file: string) => Level) =>
+  (file: string): string | undefined =>
+    levelOf(file) === 'unit' ? 'unit' : undefined;
+
+/** The parallel lane's files that share processes: each group's batches (one process each), and the files that run alone, one process each. */
+export interface BatchPlan {
+  batches: string[][];
+  alone: string[];
+}
+
+/**
+ * A file of a group (`groupOf`, the unit level) shares a process with other files of its group: the group splits into as many batches as
+ * `lanes`, the longest known time first (a file without one keeps the lane order), each into the least loaded batch; a file without a
+ * known time weighs the mean of its group's known times (all weigh the same when none is known). Groups never mix. `parallel` is the
+ * parallel lane only, so a serial, full, quarantined or unsupported file keeps its own process. A batch that would hold one file runs it
+ * alone, as a group of one file.
+ */
+export function planBatches(
+  parallel: readonly string[],
+  groupOf: (file: string) => string | undefined,
+  lanes: number,
+  timings: Readonly<Record<string, number>>,
+): BatchPlan {
+  const groups = new Map<string, string[]>();
+  for (const file of [...parallel].sort((a, b) => (timings[b] ?? -1) - (timings[a] ?? -1))) {
+    const group = groupOf(file);
+    if (group !== undefined) groups.set(group, [...(groups.get(group) ?? []), file]);
+  }
+  const batches = [...groups.values()].flatMap(files => {
+    const known = files.flatMap(file => timings[file] ?? []);
+    const unknownMs = known.length ? known.reduce((sum, ms) => sum + ms, 0) / known.length : 1;
+    const loads = Array.from({ length: lanes }, () => ({ files: [] as string[], ms: 0 }));
+    for (const file of files) {
+      const least = loads.reduce((min, batch) => (batch.ms < min.ms ? batch : min));
+      least.files.push(file);
+      least.ms += timings[file] ?? unknownMs;
+    }
+    return loads.map(batch => batch.files).filter(batch => batch.length > 1);
+  });
+  const batched = new Set(batches.flat());
+  return { batches, alone: parallel.filter(file => !batched.has(file)) };
+}
+
 const seconds = (ms: number) => (ms / 1000).toFixed(1);
 
 export function budgetExceeded(tier: Tier, elapsedMs: number, budgetMs: number | undefined): string | undefined {
@@ -235,6 +280,10 @@ export interface FileResult {
   output?: string;
   /** Stopped at its per-file deadline (fileDeadlineMs): its time is not a measurement. */
   pastDeadline?: boolean;
+  /** Its batch's process ended before reporting it: it has no time. */
+  noResult?: boolean;
+  /** The report's failure line for this file, when the plain "failed" does not say why (a batch that gave it no result, for one). */
+  failure?: string;
 }
 /** A static step: the policy check it realizes, the findings that failed it (rule and location) and, for the cruise, the graph. */
 export interface StepResult {
@@ -284,7 +333,7 @@ export interface RunSummary {
   validation?: ValidationSummary;
 }
 
-const emptyCounts = (): Counts => ({ tests: 0, pass: 0, fail: 0, cancelled: 0, skipped: 0, todo: 0 });
+export const emptyCounts = (): Counts => ({ tests: 0, pass: 0, fail: 0, cancelled: 0, skipped: 0, todo: 0 });
 
 /** Totals from the trailer of node:test's TAP reporter. */
 export function parseTapCounts(output: string): Counts {

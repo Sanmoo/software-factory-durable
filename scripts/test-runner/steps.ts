@@ -2,7 +2,7 @@ import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { existsSync, statSync } from 'node:fs';
 import { mkdir, mkdtemp, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises';
 import { availableParallelism, homedir, loadavg, tmpdir } from 'node:os';
-import { delimiter, dirname, isAbsolute, join, relative } from 'node:path';
+import { delimiter, dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import ts from 'typescript';
 import { cruiseUnreadable, impureUnits, readCruise } from './architecture.ts';
 import { changedSet, comparisonBase, gitIn } from './changes.ts';
@@ -14,7 +14,7 @@ import { checkInstalledDependencies } from './deps.ts';
 import { e2eResult } from './e2e.ts';
 import { excludedLines, parseManifest, parseTapCounts, type Capability, type FileResult, type StepResult, type Tier } from './lib.ts';
 import { acquireMachineLock, machineLockPath } from './lock.ts';
-import type { E2ECheck, FileRun, Steps } from './runner.ts';
+import type { BatchRun, E2ECheck, FileRun, Steps } from './runner.ts';
 import { matchSecrets, parseTolerance as parseSecretsTolerance, readGitleaks, scannedRecord, unscanned, type SecretFinding } from './secrets.ts';
 import { scanCache } from './scan-cache.ts';
 import { parsePolicy, type IntegralRecord } from './selection.ts';
@@ -30,8 +30,8 @@ export function childEnvironment(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
 }
 
 /**
- * The environment of one test file: the child environment plus what its run gives it (see FileRun). With a run directory, the file and the
- * processes that inherit its environment keep V8's compile cache there: every file is a process that loads the same modules again, and
+ * The environment of one test file or batch: the child environment plus what its run gives it (see FileRun). With a run directory, the file
+ * and the processes that inherit its environment keep V8's compile cache there: every test process loads the same modules again, and
  * compiling them was a fifth of the lanes' time. Node keys each entry by the module's content, and the directory goes with the run, so
  * no run reads what another compiled.
  */
@@ -547,7 +547,54 @@ export function realSteps(root: string, env: NodeJS.ProcessEnv, log: (line: stri
       if (!result.ok) result.output = signal.aborted ? `${file}: stopped by the tier budget or an interruption` : exit.output;
       return result;
     },
+    runBatch: (files, run, signal) =>
+      runTestBatch(
+        root,
+        fileEnvironment(childEnv, run),
+        signal,
+        files.map(file => ({ file, path: distFile(file) })),
+        run.randomSeed,
+      ),
   };
+}
+
+/**
+ * Several test files in one process of the tree `root` (a batch), each `path` reported as its `file`: node:test imports them all, then
+ * runs their cases one at a time, with batch-reporter.ts reporting each file as it ends to a private file read here.
+ */
+export async function runTestBatch(
+  root: string,
+  env: NodeJS.ProcessEnv,
+  signal: AbortSignal,
+  files: readonly { file: string; path: string }[],
+  randomSeed?: number,
+): Promise<BatchRun> {
+  const directory = await mkdtemp(join(tmpdir(), 'sf-batch-'));
+  try {
+    const path = join(directory, 'results.jsonl');
+    const args = [
+      '--experimental-test-module-mocks',
+      '--test',
+      '--test-isolation=none',
+      // The tree's own source: this module may run compiled from dist/, where the reporter is not the one the runner loads.
+      `--test-reporter=${join(root, 'scripts/test-runner/batch-reporter.ts')}`,
+      '--test-reporter-destination=stdout',
+      ...(randomSeed === undefined ? [] : ['--test-randomize', `--test-random-seed=${randomSeed}`]),
+      ...files.map(item => item.path),
+    ];
+    // Under a node:test run in its own processes, NODE_TEST_CONTEXT would make this run report to its parent instead of to the reporter.
+    const { NODE_TEST_CONTEXT: _, ...own } = env;
+    const exit = await execute(...asAccount(process.execPath, args), root, { ...own, FACTORY_TEST_BATCH_RESULTS: path }, signal);
+    const lines = (await readFile(path, 'utf8').catch(() => ''))
+      .split('\n')
+      .filter(Boolean)
+      .map(line => JSON.parse(line) as (FileResult & { completed?: never }) | { completed: true });
+    const fileOf = new Map(files.map(item => [resolve(root, item.path), item.file]));
+    const results = lines.flatMap(line => ('completed' in line ? [] : [{ ...line, file: fileOf.get(line.file) ?? line.file }]));
+    return { results, completed: lines.some(line => 'completed' in line), ok: exit.code === 0 && !signal.aborted, output: exit.output };
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
 }
 
 /**

@@ -1,8 +1,11 @@
 import {
+  batchGroupOf,
   budgetExceeded,
   budgetsMs,
+  emptyCounts,
   fileDeadlineMs,
   formatReport,
+  planBatches,
   planLanes,
   shuffle,
   type Capability,
@@ -90,6 +93,8 @@ export interface Steps {
   saveTimings(timings: Record<string, number>): Promise<void>;
   runDirectory(): Promise<{ path: string; cleanup(): Promise<void> }>;
   runFile(file: string, run: FileRun, signal: AbortSignal): Promise<FileResult>;
+  /** Several test files of a group in one process (a batch): see BatchRun. */
+  runBatch(files: readonly string[], run: FileRun, signal: AbortSignal): Promise<BatchRun>;
   /** The Dependency vulnerabilities check (npm audit over the lockfile), run when the plan selects it. */
   audit(signal: AbortSignal): Promise<StepResult>;
   /** The Commit messages check over the commits of the branch since its merge base with the policy's base, run when the plan selects it. */
@@ -106,6 +111,18 @@ export interface Steps {
    * release build.
    */
   e2e(check: E2ECheck, run: FileRun, signal: AbortSignal, feature?: string): Promise<StepResult>;
+}
+
+/**
+ * What the process of a batch reported: the result of each file it finished (its time, count and failures, measured inside the process),
+ * whether its test run reached the end (`completed`: a file it did not report ran no case) and whether the process exited 0. A file
+ * left unreported by a process that did not complete has no result.
+ */
+export interface BatchRun {
+  results: FileResult[];
+  completed: boolean;
+  ok: boolean;
+  output: string;
 }
 
 export interface Outcome {
@@ -125,9 +142,52 @@ interface CheckUnit {
   run(): Promise<void>;
 }
 
+/**
+ * A batch runs in one process under the sum of its files' deadlines, never past the tier budget's end. Each file reported keeps its result;
+ * a file without one fails, named in the report; a process that fails with no failing file fails every file of the batch.
+ */
+async function batch(
+  files: readonly string[],
+  run: FileRun,
+  steps: Steps,
+  signal: AbortSignal,
+  timings: Readonly<Record<string, number>>,
+): Promise<FileResult[]> {
+  const remainingMs = run.deadline === undefined ? undefined : run.deadline - steps.now();
+  const ownMs = files.reduce((sum, file) => sum + fileDeadlineMs(timings[file], undefined), 0);
+  const deadlineMs = remainingMs === undefined ? ownMs : Math.min(ownMs, remainingMs);
+  const own = new AbortController();
+  const timer = remainingMs !== undefined && deadlineMs >= remainingMs ? undefined : setTimeout(() => own.abort(), deadlineMs);
+  let outcome: BatchRun;
+  try {
+    outcome = await steps.runBatch(files, run, AbortSignal.any([signal, own.signal]));
+  } finally {
+    clearTimeout(timer);
+  }
+  const byFile = new Map(outcome.results.map(result => [result.file, result]));
+  const unattributed = !outcome.ok && outcome.completed && outcome.results.every(result => result.ok);
+  const missing = (file: string): FileResult => {
+    if (outcome.completed) return { file, ms: 0, ok: true, counts: emptyCounts() };
+    const failure = signal.aborted
+      ? `${file}: stopped by the tier budget or an interruption`
+      : own.signal.aborted
+        ? `${file}: no result, its batch stopped at its deadline of ${seconds(deadlineMs)} s (the sum of its files' deadlines)`
+        : `${file}: no result, the process of its batch ended before reporting it`;
+    return { file, ms: 0, ok: false, counts: emptyCounts(), noResult: true, failure };
+  };
+  // The process's output says why it ended (a crash, an error after a case ended); a failing case is in its own file's output.
+  if (!outcome.ok && outcome.output) steps.log(outcome.output.trimEnd());
+  return files.map(file => {
+    const result = byFile.get(file) ?? missing(file);
+    return unattributed ? { ...result, ok: false, failure: `${file}: the process of its batch failed with no failing case (see its output)` } : result;
+  });
+}
+
+const seconds = (ms: number) => (ms / 1000).toFixed(1);
+
 async function lane(
   name: string,
-  files: readonly (string | CheckUnit)[],
+  files: readonly (string | string[] | CheckUnit)[],
   concurrency: number,
   run: FileRun,
   steps: Steps,
@@ -141,6 +201,17 @@ async function lane(
   progress.stage = `lane ${name}`;
   const worker = async () => {
     for (let file = queue.shift(); file !== undefined && !signal.aborted; file = queue.shift()) {
+      if (Array.isArray(file)) {
+        for (const item of file) progress.running.add(item);
+        for (const result of await batch(file, run, steps, signal, timings)) {
+          progress.running.delete(result.file);
+          results.push(result);
+          steps.log(`${result.ok ? 'ok  ' : 'FAIL'} ${seconds(result.ms).padStart(6)} s ${result.file}`);
+          const detail = result.output ?? result.failure;
+          if (!result.ok && detail) steps.log(detail.trimEnd());
+        }
+        continue;
+      }
       if (typeof file !== 'string') {
         progress.running.add(file.name);
         await file.run();
@@ -344,10 +415,18 @@ export async function runTier(options: RunOptions, steps: Steps): Promise<Outcom
         summary.fullEditedLeftOut = lanePlan.fullEditedLeftOut;
         shared = await steps.runDirectory();
         const run: FileRun = { shared: shared.path, ...(budgetMs === undefined ? {} : { deadline: started + budgetMs }) };
+        // The unit files share a process per batch, one unit of the parallel lane each, placed by the sum of their files' last times.
+        const batchPlan = planBatches(lanePlan.parallel, batchGroupOf(levelOf), lanePlan.concurrency, timings);
+        const cost = (unit: string | string[] | CheckUnit) =>
+          typeof unit === 'string'
+            ? (timings[unit] ?? -1)
+            : Array.isArray(unit)
+              ? unit.reduce((sum, file) => sum + (timings[file] ?? 0), 0)
+              : (timings[unit.name] ?? Infinity);
+        const units = [...batchPlan.batches, ...batchPlan.alone].sort((a, b) => cost(b) - cost(a));
         // Each feature of in-process scenarios is one more unit of the parallel lane, placed by its last time as the costliest files (first
         // without one); its time is saved under its path, beside the test files'.
-        const parallel: (string | CheckUnit)[] = [...lanePlan.parallel];
-        const cost = (unit: string | CheckUnit) => (typeof unit === 'string' ? (timings[unit] ?? -1) : (timings[unit.name] ?? Infinity));
+        const parallel: (string | string[] | CheckUnit)[] = [...units];
         for (const feature of features) {
           const unit: CheckUnit = {
             name: feature,
@@ -382,7 +461,7 @@ export async function runTier(options: RunOptions, steps: Steps): Promise<Outcom
           summary.seed = seed;
           const random = { ...run, randomSeed: seed };
           const second = [
-            await lane('random-parallel', shuffle(lanePlan.parallel, seed), lanePlan.concurrency, random, steps, controller.signal, progress, timings),
+            await lane('random-parallel', shuffle(units, seed), lanePlan.concurrency, random, steps, controller.signal, progress, timings),
             await lane('random-serial', shuffle(lanePlan.serial, seed), 1, random, steps, controller.signal, progress, timings),
           ];
           summary.lanes.push(...second);
@@ -392,10 +471,10 @@ export async function runTier(options: RunOptions, steps: Steps): Promise<Outcom
         const levelCheck = (file: string) => policy.checks.find(check => check.scope === 'affected-tests' && check.level === levelOf(file));
         for (const item of summary.lanes)
           for (const result of item.files) {
-            if (!result.pastDeadline) timings[result.file] = result.ms;
+            if (!result.pastDeadline && !result.noResult) timings[result.file] = result.ms;
             if (result.ok) continue;
             const check = item.name.startsWith('random') ? policy.checks.find(entry => entry.id === 'random-order') : levelCheck(result.file);
-            const failure = (result.pastDeadline && result.output) || `${result.file} failed`;
+            const failure = (result.pastDeadline && result.output) || result.failure || `${result.file} failed`;
             summary.failures.push(check ? `quality gate ${check.gate} (${check.id}): ${failure}` : failure);
           }
         if (!summary.filtered && !controller.signal.aborted) await steps.saveTimings(timings);
