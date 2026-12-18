@@ -586,7 +586,7 @@ test('a copy already preserved blocks the removal of its environment again only 
 });
 
 /**
- * Ticket #1169: the session the publication of the boot left, recorded beside the working session, with model usage the Workers facet measures
+ * The session the publication of the boot left, recorded beside the working session, with model usage the Workers facet measures
  * (a Pi session: its header, then two assistant messages).
  */
 async function withBootPublication(h: Awaited<ReturnType<typeof harness>>) {
@@ -645,7 +645,7 @@ async function measuredActivities(h: Awaited<ReturnType<typeof harness>>) {
 const publicationActivity = async (h: Awaited<ReturnType<typeof harness>>) =>
   (await measuredActivities(h)).find(item => item.role === 'builder' && item.activation === 'bootPublication')!;
 
-test('#1169: the publication session of the boot is preserved as a copy of its own beside the working one, and after the cleanup usage measures it from that copy until retention expires it', async t => {
+test('the publication session of the boot is preserved as a copy of its own beside the working one, and after the cleanup usage measures it from that copy until retention expires it', async t => {
   const h = await harness(t);
   const publication = await withBootPublication(h);
   const merge = await deliver(h);
@@ -678,7 +678,7 @@ test('#1169: the publication session of the boot is preserved as a copy of its o
   assert.deepEqual([expired.measurement, expired.session.state, expired.code], ['unavailable', 'expired', 'SESSION_EXPIRED_BY_RETENTION']);
 });
 
-test('#1169: a publication session copy an explicit cleanup removed reads `removed`', async t => {
+test('a publication session copy an explicit cleanup removed reads `removed`', async t => {
   const h = await harness(t);
   await withBootPublication(h);
   await deliver(h);

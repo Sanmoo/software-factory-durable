@@ -99,7 +99,7 @@ test('the index lists each session with its role, Execution, format and the path
   assert.match(retroWorkIndexText(facts()), /## Sessions\n\n- none/);
 });
 
-test("#1169: the Retro is handed the working and the Reviewers' copies of an Execution, never another Builder session it recorded", () => {
+test("the Retro is handed the working and the Reviewers' copies of an Execution, never another Builder session it recorded", () => {
   const hash = (letter: string) => letter.repeat(64);
   const request = retroSessionRequest({
     work_id: 'w-1',

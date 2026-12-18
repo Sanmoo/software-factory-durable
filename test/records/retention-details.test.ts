@@ -169,7 +169,7 @@ test('a session copy interrupted between link and unlink (nlink 2 + temporary) o
   assert.equal(await exists(join(sessions, '.e-2.11111111-2222-4333-8444-777777777777.tmp')), false);
 });
 
-test('#1169: another Builder session of an Execution is a detail of that Execution beside its working copy, never overwriting it', async t => {
+test('another Builder session of an Execution is a detail of that Execution beside its working copy, never overwriting it', async t => {
   const { root, session } = await area(t);
   const other = Buffer.from('{"type":"session","version":3,"id":"s-pub"}\n');
   assert.equal((await preserveSessionCopy(root, workId, 'e-1', session, sha(session))).status, 'preserved');

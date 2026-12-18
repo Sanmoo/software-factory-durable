@@ -167,10 +167,10 @@ function blocksRemoval(work: WorkRecord, id: string, result: Awaited<ReturnType<
 }
 
 /**
- * Before an environment is removed (spec §12.1 "antes de remover ambiente preservar o que sustenta registros retidos"): every recorded Builder
- * session of the Work's Executions in that environment is copied to the Records area: the working session as `<execution>`, and each other
- * session the Execution recorded (#1169: the publication of the boot) as the copy of its invocation. `lost` (already gone) is recorded and
- * does not block; a failed copy blocks the removal of that environment.
+ * Before an environment is removed, what sustains the retained records is preserved: every recorded Builder session of the Work's Executions
+ * in that environment is copied to the Records area, the working session as `<execution>` and each other session the Execution recorded (the
+ * publication of the boot) as the copy of its invocation. `lost` (already gone) is recorded and does not block; a failed copy blocks the
+ * removal of that environment.
  */
 export async function preserveSessions(session: Session, details: DetailPorts, work: WorkRecord, environment: string): Promise<'preserved' | 'failed'> {
   const executions = [...work.previousExecutions, ...(work.execution ? [work.execution] : [])].filter(item => item.dispatch.environment === environment);
@@ -240,7 +240,7 @@ async function preserveBuilderSessions(details: DetailPorts, work: WorkRecord, e
   return refs;
 }
 
-/** Supervisor decision (ticket 30): the other agent sessions of the same boot (reviewers) are retained details too, copied first as well. */
+/** The other agent sessions of the same boot (the Reviewers') are retained details too, copied before the environment goes as well. */
 async function preserveBootSessions(
   session: Session,
   details: DetailPorts,

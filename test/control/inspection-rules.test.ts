@@ -2140,7 +2140,7 @@ test('a publication recorded without its session is looked up by its invocation 
   assert.deepEqual(usageSubjects(refused)[2]!.missing, { state: 'absent', code: 'NOT_STARTED' });
 });
 
-test('#1169: each Builder session of an Execution reads its own Records copy: the publication the copy of its invocation, the working session the copy without one', () => {
+test('each Builder session of an Execution reads its own Records copy: the publication the copy of its invocation, the working session the copy without one', () => {
   const copy = (id: string, sha256: string, invocationId?: string) => ({
     id,
     executionId: 'e-1',
