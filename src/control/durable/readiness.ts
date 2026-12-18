@@ -72,8 +72,13 @@ const baseHeadIn = (base: WorkRecord | null | undefined) => baseHeadOf(base)?.he
 const baseOf = (work: WorkRecord, listing: readonly WorkRecord[]) => listing.find(item => item.work_id === work.stack?.base);
 const committedBaseHead = async (tx: Tx, work: WorkRecord) => (work.stack ? baseHeadIn(await loadWork(tx, work.stack.base)) : null);
 /** GitHub's message of a conversion that was not applied, as the history shows it: one line, credentials masked, at most 300 characters. */
-const messageDetail = (message: string | undefined) =>
-  message === undefined ? '' : `:message=${maskedFailureDetail(message.replace(/\s+/g, ' ').trim()).slice(0, 300)}`;
+const messageDetail = (effect: ReadinessEffect) => {
+  const message = effect.state === 'not-applied' ? effect.attempt?.message : undefined;
+  return message === undefined ? '' : `:message=${maskedFailureDetail(message.replace(/\s+/g, ' ').trim()).slice(0, 300)}`;
+};
+/** What blocks after a conversion settled: a not-applied one waits for an authorization unless a repetition is still due (readinessAction). */
+const blockedAfter = (view: ReadinessView, effect: ReadinessEffect) =>
+  effect.state === 'not-applied' ? readinessAction({ evaluation: view.latest, view, observed: view.flag.observed }).blocked : [];
 const history = (work: WorkRecord, event: Extract<WorkRecord['history'][number], { origin: 'controller-readiness' }>['event'], at: string, detail: string) =>
   work.history.push({ at, event, origin: 'controller-readiness', detail: detail.slice(0, 512) });
 
@@ -286,11 +291,10 @@ export async function settleConversion(
       effect.state === 'confirmed' ? 'readiness-confirmed' : 'readiness-not-applied',
       at,
       `${effect.action}:${effect.effectId}:draft=${observation.draft}` +
-        `${effect.neverSent ? ':never-sent' : ''}${effect.headMismatch ? `:head-mismatch=${effect.headMismatch.observed}` : ''}` +
-        `${effect.state === 'not-applied' ? messageDetail(effect.attempt?.message) : ''}`,
+        `${effect.neverSent ? ':never-sent' : ''}${effect.headMismatch ? `:head-mismatch=${effect.headMismatch.observed}` : ''}${messageDetail(effect)}`,
     );
     // A transient failure still within its repetitions blocks nothing: the next pass repeats it.
-    present(view, effect.state === 'not-applied' ? readinessAction({ evaluation: view.latest, view, observed: view.flag.observed }).blocked : []);
+    present(view, blockedAfter(view, effect));
     return copy(effect);
   });
 }
