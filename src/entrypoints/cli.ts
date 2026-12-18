@@ -11,7 +11,16 @@ import { isTriageCommand, triageCommand } from './triage-cli.js';
 import { retroUsage } from './retro-cli-arguments.js';
 import { isRetroCommand, retroCommand } from './retro-cli.js';
 import { releaseInstallationRoot, releaseNodeRefusal } from './release.js';
-import { commandPayload, confirmationExitCode, exitCode, isMutable, parseCommand, shouldConfirm, type ParsedCommand } from './cli-arguments.js';
+import {
+  commandPayload,
+  confirmationExitCode,
+  exitCode,
+  isMutable,
+  parseCommand,
+  parseUpgradeCommand,
+  shouldConfirm,
+  type ParsedCommand,
+} from './cli-arguments.js';
 
 const usage =
   'factory <setup|doctor|cleanup-images [<image name>] [--yes]|alert <unit>|definition validate <factory.yaml>|run|web|status|list [--cursor <n> --limit <n>]|show <work> [--cursor <n> --limit <n>]|history <work>|logs <work> [--after <capture>] [--read <capture> [--offset <n>]]|usage [<work>]|question <id>|pause|unpause|answer <question> <text>|grant <work> (--corrections <n>|--recoveries <n>|--continuations <n>|--cost <usd>)|update-scope <work> --reason <text>|authorize-readiness <work> --reason <text>|repair <work> --reason <text>|reevaluate-publication <work> --reason <text>|cancel <work>|resume <work> [--override-blocked-recovery <reference> --request-id <id>|--new-review-round --request-id <id>|--retry-blocked-start <code> [--remedy recreate-artifact-seed] --request-id <id>]|reopen <work>|new <owner/repo#number> [--keep-predecessor-pr]|cleanup <work> --select <logs,sessions,environment,remote-branch> [--yes]|cleanup-confirm <work> <plan>|forget <work> [--yes]|forget-confirm <work> <plan>|request <id>|' +
@@ -197,25 +206,18 @@ export async function main(args: string[]): Promise<number> {
   if (command === 'login') return login(args, installation);
   // Ticket 33: `upgrade <check|apply|status|resume|rollback> [--migrate <id>]`, run by the NEW release under the canonical-storage lock.
   if (command === 'upgrade') {
-    const sub = args[1];
-    const rest = args.slice(2);
-    let upgradeRoot = installation ?? resolve('.');
-    if (rest[0] === '--root' && rest[1]) {
-      upgradeRoot = resolve(rest[1]);
-      rest.splice(0, 2);
-    }
-    const migrate =
-      rest.length === 2 && rest[0] === '--migrate' && /^[a-z0-9-]{1,64}(,[a-z0-9-]{1,64}){0,7}$/.test(rest[1]!) && (sub === 'apply' || sub === 'check');
-    if (!['check', 'apply', 'status', 'resume', 'rollback'].includes(sub ?? '') || (rest.length && !migrate)) {
+    const upgrade = parseUpgradeCommand(args);
+    if (!upgrade) {
       console.error(JSON.stringify({ code: 'INVALID_ARGUMENTS', message: upgradeUsage }));
       return 2;
     }
+    const upgradeRoot = upgrade.root !== undefined ? resolve(upgrade.root) : (installation ?? resolve('.'));
     if (installation !== undefined && (await realpath(upgradeRoot).catch(() => upgradeRoot)) !== installation) {
       console.error(JSON.stringify({ code: 'RELEASE_ROOT_MISMATCH', message: 'This release serves only its own installation root.' }));
       return 2;
     }
     try {
-      const code = await launch(upgradeRoot, [sub!, ...rest]);
+      const code = await launch(upgradeRoot, upgrade.arguments);
       if (code === 73)
         console.error(
           JSON.stringify({ code: 'CONTROLLER_RUNNING', message: 'Stop the controller (paused, clean exit) before upgrading; the lock is never taken over.' }),

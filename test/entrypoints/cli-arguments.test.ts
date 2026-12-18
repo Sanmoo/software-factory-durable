@@ -1,6 +1,15 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { commandPayload, confirmationExitCode, exitCode, inspectionOptions, parseCommand, shouldConfirm } from '../../src/entrypoints/cli-arguments.js';
+import { controlStorageCompatibility } from '../../src/contracts/index.js';
+import {
+  commandPayload,
+  confirmationExitCode,
+  exitCode,
+  inspectionOptions,
+  parseCommand,
+  parseUpgradeCommand,
+  shouldConfirm,
+} from '../../src/entrypoints/cli-arguments.js';
 
 // The `factory` command line decided on the arguments alone: connecting, printing and the process exit are in the *-cli tests.
 const work = '0b9c6a52-3d3e-4c8f-9a51-000000000011';
@@ -340,4 +349,47 @@ test('the exit of a `--yes` confirmation: 4 indeterminate, 2 error, refused or n
   assert.equal(confirmation({ outcome: 'not-applied' }), 2);
   assert.equal(confirmation({ kind: 'refused' }), 2);
   assert.equal(confirmation({ outcome: 'accepted' }), 0);
+});
+
+test('`upgrade` takes the full migration chain the storage contract declares, and one id more is invalid', () => {
+  const chain = controlStorageCompatibility.migrations.join(',');
+  for (const command of ['check', 'apply']) {
+    assert.deepEqual(parseUpgradeCommand(['upgrade', command, '--migrate', chain]), {
+      command,
+      root: undefined,
+      arguments: [command, '--migrate', chain],
+    });
+    assert.deepEqual(parseUpgradeCommand(['upgrade', command, '--root', '/srv/f', '--migrate', chain]), {
+      command,
+      root: '/srv/f',
+      arguments: [command, '--migrate', chain],
+    });
+    assert.equal(parseUpgradeCommand(['upgrade', command, '--migrate', `${chain},factory-storage-next`]), null, 'one id more than the declared chain');
+  }
+  // The limit follows the contract, not a fixed number of ids: a chain of the declared length passes, one longer does not.
+  const ids = (count: number) => Array.from({ length: count }, (_, index) => `factory-storage-${index}`).join(',');
+  assert.ok(parseUpgradeCommand(['upgrade', 'check', '--migrate', ids(controlStorageCompatibility.migrations.length)]));
+  assert.equal(parseUpgradeCommand(['upgrade', 'check', '--migrate', ids(controlStorageCompatibility.migrations.length + 1)]), null);
+});
+
+test('`upgrade` keeps its argument shape: each id [a-z0-9-]{1,64}, comma separated, only check and apply, exactly --migrate <value>', () => {
+  const one = 'factory-storage-1-to-2';
+  const valid = (args: string[]) => parseUpgradeCommand(['upgrade', ...args]) !== null;
+  for (const command of ['status', 'resume', 'rollback']) assert.equal(valid([command, '--migrate', one]), false, command);
+  assert.equal(valid(['check', '--migrate']), false);
+  assert.equal(valid(['check', '--migrate', one, 'extra']), false);
+  assert.equal(valid(['check', '--migrate', one, '--migrate', one]), false);
+  assert.equal(valid(['check', '--migrate', `${one},`]), false);
+  assert.equal(valid(['check', '--migrate', `,${one}`]), false);
+  assert.equal(valid(['check', '--migrate', 'Factory-storage-1-to-2']), false);
+  assert.equal(valid(['check', '--migrate', 'factory_storage_1_to_2']), false);
+  assert.equal(valid(['check', '--migrate', `${one},${'a'.repeat(65)}`]), false);
+  assert.equal(valid(['check', '--migrate', 'a'.repeat(64)]), true);
+  assert.equal(valid(['check']), true);
+  assert.equal(valid(['status']), true);
+  assert.equal(valid(['apply', '--root', '/srv/f']), true);
+  assert.equal(parseUpgradeCommand(['upgrade', '--root', '/srv/f', 'check']), null, 'the subcommand comes first');
+  assert.equal(parseUpgradeCommand(['upgrade', 'status', '--root']), null, 'a --root without a directory');
+  assert.equal(parseUpgradeCommand(['upgrade', 'unknown']), null);
+  assert.equal(parseUpgradeCommand(['status']), null, 'another command is not upgrade');
 });

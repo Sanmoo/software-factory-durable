@@ -4,6 +4,7 @@ import { after, before, test } from 'node:test';
 import { spawn, spawnSync } from 'node:child_process';
 import { chmod, mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { controlStorageCompatibility } from '../../src/contracts/index.js';
 import { inventoryTree } from '../../src/entrypoints/release-build.js';
 import { questionId, storageWithPendingQuestion, writeFormatOne } from '../control/upgrade-fixture.js';
 import { id, releaseBuild } from './release-fixture.js';
@@ -11,7 +12,7 @@ import { remainingMs, until } from '../runner/budget.js';
 import { configuration, fakeRelease } from './upgrade-fixture.js';
 import { writeMigratedConfiguration } from './configuration.fixture.js';
 
-// I-local: the REAL release builder output (emitted JS, manifest declaring storage format 10) extracted NEXT TO a
+// I-local: the REAL release builder output (emitted JS, manifest declaring the current storage format) extracted NEXT TO a
 // release on storage format 1 selected by its pinned launcher (a synthetic tree with a real manifest that still pins guest assets; it carries no code).
 // The host Node runs the new release's `upgrade check/apply` (CLI → flock → upgrade owner), then the switched launcher starts the real
 // controller (paused, no repository configured: no GitHub/network call), the local CLI reads/answers the pending Question over the real
@@ -86,12 +87,7 @@ test('built release: extracted next to the previous one, explicit migration, swi
   // explicit request, the rollback refusal) is in upgrade.test.ts; an older release refusing format 4 is in storage-migration-3-to-4.test.ts.
   assert.equal(sha(await readFile(join(root, 'factory'))), previous.manifest.launcher.sha256);
   await assert.rejects(stat(join(root, 'data', 'upgrade')), { code: 'ENOENT' }, 'check writes nothing');
-  const applied = target([
-    'upgrade',
-    'apply',
-    '--migrate',
-    'factory-storage-1-to-2,factory-storage-2-to-3,factory-storage-3-to-4,factory-storage-4-to-5,factory-storage-5-to-6,factory-storage-6-to-7,factory-storage-7-to-8,factory-storage-8-to-9,factory-storage-9-to-10',
-  ]);
+  const applied = target(['upgrade', 'apply', '--migrate', controlStorageCompatibility.migrations.join(',')]);
   assert.equal(applied.status, 0, applied.stderr + applied.stdout);
   assert.equal(JSON.parse(applied.stdout).code, 'UPGRADE_COMPLETED');
   assert.equal(JSON.stringify(await inventoryTree(join(root, 'releases', 'mvp-32.1'))), releasesBefore, 'previous release preserved');
@@ -118,7 +114,7 @@ test('built release: extracted next to the previous one, explicit migration, swi
       100,
     );
     const view = JSON.parse(status.stdout).payload ?? JSON.parse(status.stdout);
-    assert.deepEqual([view.paused, view.storage.format, view.questions.open], [true, 9, 1]);
+    assert.deepEqual([view.paused, view.storage.format, view.questions.open], [true, controlStorageCompatibility.format, 1]);
     const question = JSON.parse(factory(['question', questionId, '--json']).stdout);
     assert.equal(question.question.state, 'open');
     const answered = factory(['answer', questionId, 'Use docs/factory.md']);
