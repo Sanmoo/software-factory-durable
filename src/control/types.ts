@@ -1414,13 +1414,17 @@ export type PublicationView = {
   reconciliation?: ReconciliationView | null;
   /** The own PR's base observed changed (from the Work's base), until restored. `fromAbsent`: `from` is no longer in the repository. */
   baseChange?: { from: string; to: string; observedAt: string; pullRequest: number; fromAbsent?: true } | null;
-  /** GitHub's rebase after the merge of the Base (`baseWork`) adopted as the own pull request's branch and head. */
+  /**
+   * GitHub's rebase after the merge of the Base (`baseWork`) adopted as the own pull request's branch and head. `ownPush`: the head adopted
+   * is the Factory's own push over the Base's branch, during GitHub's retarget (the Repair onto the trunk follows, as after a retarget).
+   */
   baseMerge?: {
     baseWork: string;
     mergeCommit: string;
     from: { branch: string; head: string };
     to: { branch: string; head: string };
     at: string;
+    ownPush?: true;
   } | null;
   /** The attempted head whose publication the delivery of the Base released: the attempt left no pull request, the Base's branch
    * (`branch`) deleted, and the Repair onto the trunk takes its place. The attempt stays in `attempts`. */
@@ -2671,6 +2675,8 @@ export type WorkView = {
           | 'stack-stopped'
           | 'stack-resumed'
           | 'publication-base-merge-adopted'
+          /** The adoption of the retarget after the Base's merge refused: `<reason>,...`, once per change of reasons. */
+          | 'publication-base-merge-refused'
           /** The attempt left no pull request because the Base was delivered and its branch deleted: the Repair onto the trunk follows. */
           | 'publication-base-delivered'
           | 'incorporation-report-recorded'

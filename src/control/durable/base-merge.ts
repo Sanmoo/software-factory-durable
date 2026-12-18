@@ -27,22 +27,43 @@ export type BaseMergeInput = {
   work: WorkRecord;
   works: readonly WorkRecord[];
   pull: Parameters<typeof baseMergeCandidate>[2] & { number: number };
+  /** The Discovery recognized the pull request's head as the Factory's own (its rule of own heads); the checks never say it. */
+  ownHead?: boolean;
 };
 
 /**
- * When the observed own pull request of a Stacked Work looks like GitHub's rebase after its Base's merge, reads the signals and adopts it
- * if every one holds. Null: not such a case (nothing read); `refused`: a signal is missing, and the rule for a person's change applies.
+ * When the observed own pull request of a Stacked Work looks like GitHub's rebase or retarget after its Base's merge (or that retarget around
+ * the Factory's own push), reads the signals and adopts it if every one holds. Null: not such a case (nothing read); `refused`: a signal is
+ * missing, the reasons are in the Work's history (once per change of reasons), and the rule for a person's change applies.
  */
 export async function observeBaseMerge(input: BaseMergeInput): Promise<{ outcome: 'adopted' } | { outcome: 'refused'; reasons: string[] } | null> {
-  const adoption = baseMergeCandidate(input.work, input.works, input.pull);
+  const adoption = baseMergeCandidate(input.work, input.works, input.pull, input.ownHead === true);
   if (!adoption || !input.repository.readBaseMerge) return null;
   const facts: BaseMergeFacts = await input.repository
     .readBaseMerge(input.repo, baseMergeQuery(adoption, input.pull.number))
     .catch(() => ({ kind: 'unavailable' as const, code: 'BASE_MERGE_READ_FAILED' }));
   const reasons = baseMergeReasons(adoption, facts);
-  if (reasons.length) return { outcome: 'refused', reasons };
-  const adopted = await adoptBaseMerge(input.session, input.work.work_id, adoption, input.pull.number);
-  return adopted === 'adopted' ? { outcome: 'adopted' } : { outcome: 'refused', reasons: ['STALE'] };
+  const adopted = reasons.length ? null : await adoptBaseMerge(input.session, input.work.work_id, adoption, input.pull.number);
+  if (adopted === 'adopted') return { outcome: 'adopted' };
+  const refused = adopted ? ['STALE'] : reasons;
+  await recordRefusal(input.session, input.work.work_id, refused);
+  return { outcome: 'refused', reasons: refused };
+}
+
+/** The reasons of the latest refusal the Work's history holds, as its detail; null when none was recorded. */
+const lastRefusal = (work: WorkRecord) => {
+  const last = work.history.findLast(item => item.event === refusedEvent);
+  return last && 'detail' in last ? last.detail : null;
+};
+const refusedEvent = 'publication-base-merge-refused';
+/** A refused adoption leaves its reasons in the Work's history, only when they changed since the latest refusal recorded there. */
+async function recordRefusal(session: Session, work_id: string, reasons: readonly string[]): Promise<void> {
+  const detail = reasons.join(',');
+  await guardedChange(session, work_id, openCurrentWork, work => {
+    if (lastRefusal(work) === detail.slice(0, 512)) return 'unchanged' as const;
+    publicationHistory(work, refusedEvent, null, detail);
+    return 'recorded' as const;
+  });
 }
 
 export type BaseCompletion = {
@@ -121,10 +142,10 @@ export async function recordBaseMergeWait(
   });
 }
 
-/** The verified content moves to the adopted head; the head the Reviewers verified is kept. */
+/** The verified content moves to GitHub's rebased head; the head the Reviewers verified is kept. The Factory's own push moves nothing. */
 function moveVerified(publication: PublicationView, adoption: BaseMergeAdoption) {
   const verified = publication.verified;
-  if (verified?.head === adoption.from.head && !retargetedOnly(adoption))
+  if (verified?.head === adoption.from.head && !retargetedOnly(adoption) && !adoption.ownPush)
     publication.verified = { ...verified, head: adoption.to.head, basisHead: verified.basisHead ?? adoption.from.head };
 }
 /** A base change the discovery recorded is lifted: the next discovery re-reads with the trunk as the base. */
@@ -142,7 +163,7 @@ function followAdoption(work: WorkRecord) {
 /**
  * GitHub's rebase after the merge of the Base, verified by its signals, becomes the own pull request's branch and head, while that pull
  * request is still at the head and branch it replaces. The verified content moves with it (same patch, no new review round). Only
- * retargeted, the pull request keeps its head on the trunk, and the Repair onto the trunk follows.
+ * retargeted, or at the Factory's own push, the pull request keeps its head on the trunk, and the Repair onto the trunk follows.
  */
 async function adoptBaseMerge(session: Session, work_id: string, adoption: BaseMergeAdoption, pullNumber: number): Promise<'adopted' | 'stale'> {
   return guardedChange(session, work_id, openCurrentWork, work => {
@@ -156,7 +177,8 @@ async function adoptBaseMerge(session: Session, work_id: string, adoption: BaseM
     if (pull) publication.pullRequest = { ...pull, base: adoption.to.branch, headSha: adoption.to.head };
     publication.linkedHeads = [...new Set([...(publication.linkedHeads ?? []), adoption.to.head])].slice(-20);
     moveVerified(publication, adoption);
-    publication.baseMerge = { baseWork: adoption.baseWork, mergeCommit: adoption.mergeCommit, from: adoption.from, to: adoption.to, at };
+    const own = adoption.ownPush ? { ownPush: true as const } : {};
+    publication.baseMerge = { baseWork: adoption.baseWork, mergeCommit: adoption.mergeCommit, from: adoption.from, to: adoption.to, at, ...own };
     liftBaseChange(work, publication);
     publication.updatedAt = at;
     followAdoption(work);
