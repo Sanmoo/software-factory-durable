@@ -28,6 +28,7 @@ import { fixedPrompt, type BuilderPrompt } from '../rules/builder-activation.js'
 import { readWork, type WorkRecord } from './work-record.js';
 import { ticketBriefOf } from './ticket-comments.js';
 import { readQuestion, readQuestions } from './questions.js';
+import { recordLostSessionUnread } from './channel-report.js';
 import { publicationRemote } from './publication.js';
 import { recordedSandbox, unreachableUsage, type RecordedSandbox } from './adapters.js';
 import type { Session } from './store.js';
@@ -508,16 +509,24 @@ export function createActivationPlan(deps: {
     const read = ports.cleanup?.details?.lostSessionContent;
     const sessions: LostSession[] = [];
     for (const execution of window) {
+      let cause: string | null = null;
       const result = read
         ? await read(lostSessionRequest(work, execution)).catch((error: unknown) => {
-            observe(work.work_id, 'lost-session-read-failed', [execution.executionId, String(error).slice(0, 200)]);
+            cause = String(error);
             return { state: 'unread' as const, code: 'LOST_SESSION_READ_FAILED' };
           })
         : { state: 'unread' as const, code: 'LOST_SESSION_READER_ABSENT' };
-      if (result.state === 'unread') observe(work.work_id, 'lost-session-unread', [execution.executionId, result.code]);
+      if (result.state === 'unread') await lostSessionUnread(work.work_id, execution.executionId, cause ? `${result.code}: ${cause}` : result.code);
       sessions.push({ executionId: execution.executionId, ...result });
     }
     return lostCommits(sessions);
+  }
+  /** An unread lost session is on the Work's history (with the error of a read that threw); a history that refuses it is observed. */
+  async function lostSessionUnread(work_id: string, executionId: string, detail: string) {
+    observe(work_id, 'lost-session-unread', [executionId, detail]);
+    await recordLostSessionUnread(session, work_id, executionId, detail).catch(() =>
+      observe(work_id, 'lost-session-unread-not-recorded', [executionId, detail]),
+    );
   }
   /**
    * The package of the substitute session, from Control's records. The channel report of the LOST boot is read and

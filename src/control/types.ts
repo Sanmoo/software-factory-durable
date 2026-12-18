@@ -2580,7 +2580,9 @@ export type WorkView = {
           | /* v2 ticket 12 */ 'loss-recorded'
           | /* finding A9 */ 'recovery-blocked'
           | /* final review */ 'channel-report-unread'
-            /* v2 ticket 13 */
+            /* the Builder session of an Execution a substitute inherits could not be read for its lost commits (`detail`: the code) */
+          | 'lost-session-unread'
+          /* v2 ticket 13 */
           | 'origin-rewrite-followed'
           | 'origin-branch-absent-asked'
           | 'origin-branch-absent-resolved'
