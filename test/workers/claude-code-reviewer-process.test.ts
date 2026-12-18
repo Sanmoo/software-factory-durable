@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { remainingMs, untilHolds } from '../runner/budget.js';
 import { prepareReviewerContinuation } from '../../src/platform/host/index.js';
+import { assertRepeatsCachedPrefix } from './anthropic-api.fixture.js';
 import { context, installation, modelId } from './claude-code-guest.fixture.js';
 import { booted, claudeCodeConfiguration, claudeCodeProcesses, launch } from './claude-code-worker.fixture.js';
 
@@ -109,6 +110,8 @@ test(
     // The first request to the API double carries the earlier round's turns; the session goes on in the copy, the original unchanged.
     const [request] = two.api.messages();
     assert.match(JSON.stringify(request!.messages), /touch \/tmp\/native-ran/);
+    // In another working directory, it repeats the earlier round's last request up to its cache point: the cache serves it.
+    assertRepeatsCachedPrefix(request!, bodies.at(-1)!);
     assert.ok(session.mode === 'continued'); // narrows its type
     assert.equal(continued.sessionFile, session.file);
     assert.deepEqual(continued.opinion.session, { file: session.file, mode: 'continued', from, code: null });
