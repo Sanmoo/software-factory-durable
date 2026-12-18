@@ -79,7 +79,7 @@ const builderOf = (execution: ExecutionView): RetroSessionExecution['builder'] =
 
 /**
  * The copies of one Execution, in the order the Work's retention recorded them: its working Builder session and the Reviewers'. Another
- * Builder session the Execution recorded (the publication of the boot, named by its invocation) is no session the Retro reads.
+ * Builder session the Execution recorded (a publication of the boot, a fresh gate correction, named by its invocation) is no session the Retro reads.
  */
 const copiesOf = (executionId: string, sessions: readonly PreservedSession[]): RetroSessionCopy[] =>
   sessions

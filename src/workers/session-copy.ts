@@ -70,9 +70,17 @@ export function sessionHeader(data: Buffer): { id: string } | null {
   }
 }
 
+/** The 16-hex tag of `value` that names one more session copy of an Execution beside its working Builder copy `<execution>`. */
+const copyTag = (value: string) => createHash('sha256').update(value).digest('hex').slice(0, 16);
+
 /** The name of the preserved copy of a Reviewer's session of `executionId`: it was born in the runtime tree at `ref`, whose 16-hex tag names it. */
-export const reviewerSessionCopyName = (executionId: string, ref: string) =>
-  `${executionId}--rv-${createHash('sha256').update(ref).digest('hex').slice(0, 16)}`;
+export const reviewerSessionCopyName = (executionId: string, ref: string) => `${executionId}--rv-${copyTag(ref)}`;
+
+/**
+ * The name of the preserved copy of a Builder session `executionId` recorded beside its working one (a publication of the boot, a fresh
+ * session a refusal of a gate was returned to): the 16-hex tag of the invocation that left it, so one Execution keeps one copy per invocation.
+ */
+export const builderSessionCopyName = (executionId: string, invocationId: string) => `${executionId}--iv-${copyTag(invocationId)}`;
 
 /** The format of a session file whose record names none: the Pi's when its JSONL v3 header is there, else the Claude Code's own transcript. */
 export const sessionFormatOfFile = (data: Buffer): SessionFormat => (sessionHeader(data) ? sessionFormats.pi : sessionFormats['claude-code']);

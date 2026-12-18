@@ -3590,6 +3590,9 @@ export type DetailPorts = {
   /** The name of the preserved copy of a Reviewer's session of `executionId` born in the runtime tree at `ref`: one tag per ref, the
    * same rule the preservation and the Retro's handover use. */
   reviewerSessionName(input: { executionId: string; ref: string }): string;
+  /** The name of the preserved copy of a Builder session `executionId` recorded beside its working one, by the invocation that left it:
+   * one tag per invocation, beside the Reviewers' names. */
+  builderSessionName(input: { executionId: string; invocationId: string }): string;
   /** Copies a session (verified by its hash) into the Work's Records `sessions/<name ?? executionId>.jsonl` BEFORE its environment is removed;
    * with the usage record its Claude Code worker kept beside it, if any (`usage`: the copy's hash and size). */
   preserveSession(input: {
@@ -3632,7 +3635,7 @@ export type PreservedSessionView = {
   /** The copy of the usage record of the session's Claude Code worker, preserved with it (absent: a Pi session, or recorded before). */
   usage?: { sha256: string; bytes: number };
   /**
-   * The invocation of a Builder session the Execution recorded beside its working session (the publication of the boot): its copy is
+   * The invocation of a Builder session the Execution recorded beside its working session (a publication of the boot, a fresh gate correction): its copy is
    * named by the Execution and this invocation, so one Execution keeps more than one Builder copy. Absent on the working session's copy.
    */
   invocationId?: string;

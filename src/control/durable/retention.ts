@@ -1,4 +1,4 @@
-import { createHash, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context';
 import type {
   ControlInput,
@@ -153,13 +153,6 @@ async function builderSessionOf(
   }
 }
 
-/**
- * The name of the Records copy of a Builder session an Execution recorded beside its working one (`<execution>`): `<execution>--iv-<16 hex>`,
- * the tag of the invocation that left it, so one Execution keeps one copy per Builder invocation.
- */
-export const builderSessionCopyName = (executionId: string, invocationId: string) =>
-  `${executionId}--iv-${createHash('sha256').update(invocationId).digest('hex').slice(0, 16)}`;
-
 /** A failed copy keeps its environment; one already preserved keeps it only when its usage record cannot follow it. */
 function blocksRemoval(work: WorkRecord, id: string, result: Awaited<ReturnType<DetailPorts['preserveSession']>>) {
   if (result.status !== 'failed') return false;
@@ -168,8 +161,8 @@ function blocksRemoval(work: WorkRecord, id: string, result: Awaited<ReturnType<
 
 /**
  * Before an environment is removed, what sustains the retained records is preserved: every recorded Builder session of the Work's Executions
- * in that environment is copied to the Records area, the working session as `<execution>` and each other session the Execution recorded (the
- * publication of the boot) as the copy of its invocation. `lost` (already gone) is recorded and does not block; a failed copy blocks the
+ * in that environment is copied to the Records area, the working session as `<execution>` and each other session the Execution recorded (a
+ * publication of the boot, a fresh gate correction) as the copy of its invocation. `lost` (already gone) is recorded and does not block; a failed copy blocks the
  * removal of that environment.
  */
 export async function preserveSessions(session: Session, details: DetailPorts, work: WorkRecord, environment: string): Promise<'preserved' | 'failed'> {
@@ -233,7 +226,7 @@ async function preserveBuilderSessions(details: DetailPorts, work: WorkRecord, e
   if (recorded && (await preserve(execution, 'builder', execution.executionId, recorded)) === 'failed') return 'failed';
   const refs = new Set(recorded ? [recorded.ref] : []);
   for (const extra of extraBuilderSessions(execution)) {
-    const name = builderSessionCopyName(execution.executionId, extra.invocationId);
+    const name = details.builderSessionName({ executionId: execution.executionId, invocationId: extra.invocationId });
     if ((await preserve(execution, 'builder', name, extra.session, extra.invocationId)) === 'failed') return 'failed';
     refs.add(extra.session.ref);
   }

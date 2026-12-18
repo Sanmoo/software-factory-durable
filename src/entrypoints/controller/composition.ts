@@ -76,6 +76,7 @@ import {
   createRetrospector,
   createRetrospectorDetails,
   createRetroSessions,
+  builderSessionCopyName,
   reviewerSessionCopyName,
   createTriager,
   createTriagerDetails,
@@ -361,6 +362,7 @@ export function detailPorts(root: string): DetailPorts {
   return {
     list: ({ workId }) => listDetails(root, workId),
     reviewerSessionName: ({ executionId, ref }) => reviewerSessionCopyName(executionId, ref),
+    builderSessionName: ({ executionId, invocationId }) => builderSessionCopyName(executionId, invocationId),
     runtimeSessions: async ({ boot }) => bootSessions(await realpath(root), boot),
     // The session of an invocation whose boot was lost, found by the launch record of its agent directory (never guessed).
     async lostSession({ workId, boot, executionId, invocationId }) {
