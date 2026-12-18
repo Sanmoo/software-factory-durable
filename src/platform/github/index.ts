@@ -53,7 +53,7 @@ const permissions = {
   // Initial Builder grant of ticket 09 (spec §8 ceiling Contents W/PR W is NOT needed before publication, ticket 14): read the Ticket and
   // repository sources of ITS repository only. Never Workflows, never another repository.
   'builder-start': { metadata: 'read', contents: 'read', issues: 'read' },
-  // Ticket 14 publication activation (spec §8 Builder ceiling: Contents W, Pull requests W): the Builder pushes ITS branch and opens ITS
+  // Publication activation (the Builder's ceiling: Contents W, Pull requests W): the Builder pushes ITS branch and opens ITS
   // draft PR directly with Git/gh in the guest. Issued only after Control's verification and discovery; never another repository, and
   // Workflows W only when the repository declares `workflows: true` (`workflowPurposes`).
   'builder-publish': { metadata: 'read', contents: 'write', pull_requests: 'write', issues: 'read' },
@@ -120,8 +120,9 @@ export const draftMutations = {
 } as const;
 type Purpose = keyof typeof permissions;
 /**
- * The purposes whose grant also carries Workflows W when the repository declares `workflows: true` ("Workflows W só por configuração
- * explícita do repo"): the Builder's publication grant, the one the Factory's Checkpoint pushes with too. Every other purpose never does.
+ * The purposes whose grant also carries Workflows W when the repository declares `workflows: true`, so that a Work that changes
+ * `.github/workflows/` is published like any other: the Builder's publication grant, the one the Factory's Checkpoint pushes with too.
+ * Every other purpose reads or writes nothing under `.github/workflows/` and never carries it, whatever the repository declares.
  */
 const workflowPurposes: ReadonlySet<Purpose> = new Set<Purpose>(['builder-publish']);
 /** The permissions a grant of `purpose` asks for, and must come back with, in the repository of `scope`. */
