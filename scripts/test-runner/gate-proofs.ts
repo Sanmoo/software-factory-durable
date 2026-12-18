@@ -149,6 +149,16 @@ export const proofs: Proof[] = [
     apply: copy => copy.edit('src/control/rules/budget.ts', append('export const seatLimit = 1;')),
   },
   {
+    id: 'commit-messages',
+    // The violation is a commit, which restore() does not undo: a copy of its own keeps it out of the other proofs.
+    isolated: true,
+    gate: 'Commit messages',
+    tier: 'ci',
+    location: '"WIP: automatic Factory checkpoint"',
+    violation: 'commit on the change branch with the subject of the Factory checkpoint, WIP: automatic Factory checkpoint, which has no type prefix',
+    apply: copy => copy.commit('WIP: automatic Factory checkpoint'),
+  },
+  {
     id: 'unit-tests',
     gate: 'Unit tests',
     tier: 'fast',
