@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { branchNamePattern, branchStateLabel, workflowPatchLimits, type ProposalHandoff } from '../contracts/index.js';
+import { branchNamePattern, branchStateLabel, workflowPatchLimits, workflowPatchPath, workflowsDirectory, type ProposalHandoff } from '../contracts/index.js';
 
 /**
  * GUEST-ONLY constant program (never model-supplied, never run by the Factory on a host tree). The Builder worker HOST runs it through the
@@ -226,9 +226,9 @@ def latest(kind):
 # The Workflow patch the Builder wrote with this delivery (a regular file of the artifact area, never a symlink), and the tree of the
 # workflow directory at HEAD, so Control can tell when the branch received a workflow change after it.
 stage = "workflow-patch"
-workflows_tree = text(git("rev-parse", "-q", "--verify", "HEAD:.github/workflows", ok=(0, 1, 128))).strip() or None
+workflows_tree = text(git("rev-parse", "-q", "--verify", ${JSON.stringify(`HEAD:${workflowsDirectory}`)}, ok=(0, 1, 128))).strip() or None
 workflow_patch = None
-patch_path = os.path.join(artifacts, "workflow.patch")
+patch_path = os.path.join(artifacts, os.path.relpath(${JSON.stringify(workflowPatchPath)}, artifacts_view))
 try:
     patch_info = os.lstat(patch_path)
 except FileNotFoundError:

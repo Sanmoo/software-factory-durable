@@ -1,7 +1,7 @@
 import type { ExecutionView, SessionObservation, SessionRef } from '../types.js';
 import { preservationClaim, recreatedClaim, withNotice, type RecreatedContext } from './boot-notice.js';
 import type { BoundedComments } from './ticket-comments.js';
-import { visualEvidenceDirectory, workflowPatchPath } from '../../contracts/index.js';
+import { visualEvidenceDirectory, workflowPatchPath, workflowsDirectory } from '../../contracts/index.js';
 
 // Pure rules of ticket 11 (spec §5.5/§6.1/§6.2/§11.3): concrete scope updates, the continue/replace session decision, the sufficiency of
 // the recovery context and the `continue` message. No I/O, clock or randomness: callers supply every fact.
@@ -283,21 +283,21 @@ export function workflowsSection(workflows: boolean | undefined, { question = tr
   const prohibition = [
     '',
     'Workflows: this repository does not let the Factory change GitHub Actions workflows (workflows: false). Never commit a change under ' +
-      '.github/workflows/: GitHub refuses to publish it, and the preservation gate refuses it (WORKFLOWS_CHANGE_NOT_PERMITTED).',
+      `${workflowsDirectory}: GitHub refuses to publish it, and the preservation gate refuses it (WORKFLOWS_CHANGE_NOT_PERMITTED).`,
   ];
   if (!question) return prohibition;
   return [
     ...prohibition,
-    'If the Ticket asks for a change under .github/workflows/ together with other changes, implement the other changes as usual and do not ' +
-      `commit the workflow change: write it as the Workflow patch at ${workflowPatchPath}, a unified diff of the files under .github/workflows/ ` +
-      '(make the change in the checkout, stage those files and take git diff --cached -- .github/workflows/, which includes new files, then ' +
+    `If the Ticket asks for a change under ${workflowsDirectory} together with other changes, implement the other changes as usual and do not ` +
+      `commit the workflow change: write it as the Workflow patch at ${workflowPatchPath}, a unified diff of the files under ${workflowsDirectory} ` +
+      `(make the change in the checkout, stage those files and take git diff --cached -- ${workflowsDirectory}, which includes new files, then ` +
       'unstage them and restore them to HEAD, deleting the new ones, so the checkout keeps no workflow change), before you hand off your ' +
       'Proposal. The Factory reads that file with the delivery of your Proposal and publishes it in the pull request, in a section of its own; ' +
       'ask no Question about it.',
-    'If the Ticket asks ONLY for a change under .github/workflows/, ask ONE Question with ask_user at the start, before implementing anything ' +
+    `If the Ticket asks ONLY for a change under ${workflowsDirectory}, ask ONE Question with ask_user at the start, before implementing anything ` +
       'else, that states:',
     '- the cause: this repository does not allow the Factory to change workflows;',
-    '- the workflow change as a patch: a unified diff of the files under .github/workflows/, as git diff prints it (make the change in the ' +
+    `- the workflow change as a patch: a unified diff of the files under ${workflowsDirectory}, as git diff prints it (make the change in the ` +
       'checkout without committing it, take the diff, then restore those files, so the checkout keeps no workflow change; when the patch does ' +
       'not fit the question, put it in the context);',
     '- the two ways out: (1) the developer applies the patch themselves and answers `end`; (2) the operator grants the permission ' +
@@ -315,7 +315,7 @@ const workflowsPermittedLines = (workflows: boolean | undefined) =>
   workflows === true
     ? [
         '',
-        'Workflows: the configuration in force lets the Factory change workflows (workflows: true): commit a change under .github/workflows/ ' +
+        `Workflows: the configuration in force lets the Factory change workflows (workflows: true): commit a change under ${workflowsDirectory} ` +
           'like any other, whatever an earlier instruction of this session said.',
       ]
     : [];

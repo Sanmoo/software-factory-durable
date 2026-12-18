@@ -15,13 +15,7 @@ import {
   ticketBriefSection,
   workflowsSection,
 } from '../rules/continuation.js';
-import {
-  publicationFindings,
-  publicationPrompt,
-  publicationRepair,
-  publicationReviewerNotes,
-  usesVisualEvidence,
-} from '../rules/publication.js';
+import { publicationFindings, publicationPrompt, publicationRepair, publicationReviewerNotes, usesVisualEvidence } from '../rules/publication.js';
 import { pendingWorkflowPatchOf } from '../rules/workflow-patch.js';
 import { lostCommit, reconciliationDivergence, reconciliationInForce } from '../rules/reconciliation.js';
 import { reconciliationNotice, reconciliationPrompt, reconciliationTip } from '../rules/divergence.js';

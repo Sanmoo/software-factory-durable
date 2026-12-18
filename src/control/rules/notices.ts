@@ -1,4 +1,4 @@
-import { factoryDirectoryPath, factoryDockerfilePath } from '../../contracts/index.js';
+import { factoryDirectoryPath, factoryDockerfilePath, workflowsDirectory } from '../../contracts/index.js';
 import type { BaseAbsence, ChecksEvaluation, Impediment, ImpedimentOwner, PublicationView, StackStop, WorkflowPatchView, WorkView } from '../types.js';
 import { fenced } from './continuation.js';
 import { factoryDirectoryGuidance } from './environment.js';
@@ -175,8 +175,8 @@ function workflowPatchNotApplied(work: NoticeFacts): Told | null {
     reasons: [patch.sha256],
     happened: [
       `This repository does not let the Software Factory change workflows (\`workflows: false\`), so the change of this Work under ` +
-        '`.github/workflows/` is not in the commits of this pull request: it is the Workflow patch in the section "Patch de workflow" of its ' +
-        `description. The pull request stays a draft until ${where} receives a change under \`.github/workflows/\`.`,
+        `\`${workflowsDirectory}\` is not in the commits of this pull request: it is the Workflow patch in the section "Patch de workflow" of its ` +
+        `description. The pull request stays a draft until ${where} receives a change under \`${workflowsDirectory}\`.`,
     ],
     act: [
       'Either of these lets it go on:',

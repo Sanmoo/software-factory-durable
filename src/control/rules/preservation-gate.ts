@@ -2,6 +2,7 @@ import {
   branchStateLabel,
   pushCommand,
   workflowPatchPath,
+  workflowsDirectory,
   type CheckpointOutcome,
   type PreservationObservation,
   type PushPolicy,
@@ -315,14 +316,14 @@ export function gateCorrectionPrompt(input: {
 function workflowsCorrectionLines(since: string | null): string[] {
   const from = since ?? '<the Work branch tip on origin, or the base commit>';
   return [
-    '- This repository does not let the Factory change workflows (workflows: false): GitHub refuses to publish a change under .github/workflows/. ' +
-      `The commits that hold it: git -C /workspace/checkout log --name-only --format=%H ${from}..HEAD -- .github/workflows/`,
-    `- First keep the change as a patch outside the checkout: git -C /workspace/checkout diff ${from} HEAD -- .github/workflows/ > ${workflowPatchPath}`,
-    '- Take the change under .github/workflows/ out of YOUR OWN commits among them and keep the rest of your work committed: rewrite them without those ' +
+    `- This repository does not let the Factory change workflows (workflows: false): GitHub refuses to publish a change under ${workflowsDirectory}. ` +
+      `The commits that hold it: git -C /workspace/checkout log --name-only --format=%H ${from}..HEAD -- ${workflowsDirectory}`,
+    `- First keep the change as a patch outside the checkout: git -C /workspace/checkout diff ${from} HEAD -- ${workflowsDirectory} > ${workflowPatchPath}`,
+    `- Take the change under ${workflowsDirectory} out of YOUR OWN commits among them and keep the rest of your work committed: rewrite them without those ` +
       `paths (for example, when every one of them is yours: git -C /workspace/checkout reset --soft ${from}, then ` +
-      `git -C /workspace/checkout restore --source=${from} --staged --worktree -- .github/workflows/, and commit again).`,
+      `git -C /workspace/checkout restore --source=${from} --staged --worktree -- ${workflowsDirectory}, and commit again).`,
     '- Never remove or rewrite a commit that is not yours (one someone else pushed, or one the Factory incorporated into the Work branch): if a commit ' +
-      "that changes .github/workflows/ is someone else's, stop: change nothing, say so in your final message and end your turn.",
+      `that changes ${workflowsDirectory} is someone else's, stop: change nothing, say so in your final message and end your turn.`,
     `- The workflow change is never committed: it reaches the pull request as the Workflow patch at ${workflowPatchPath}, which the Factory ` +
       'reads with the delivery of your Proposal and publishes in a section of its own, as the workflow instruction of your Builder session says.',
   ];
@@ -338,7 +339,7 @@ const wipCorrectionLines = (input: { branch: string; remote: string; push: PushP
   '- Commit what belongs to the work as work in progress (a WIP commit is fine), delete or ignore what is disposable, and apply or drop every stash.',
   ...(input.workflows.permitted
     ? []
-    : ['- This repository does not let the Factory change workflows: never commit a change under .github/workflows/ (GitHub refuses to publish it).']),
+    : [`- This repository does not let the Factory change workflows: never commit a change under ${workflowsDirectory} (GitHub refuses to publish it).`]),
   `- Then publish with exactly this command, ALONE as its own bash call (any other push is refused): ${pushCommand(input.push)}`,
   ...leaseLines({ ...input, lease: leaseOf(input.push) }),
   input.pullRequest ? '- Do not open, close or edit pull requests here.' : '- No pull request is needed to publish work in progress; do not open one here.',
