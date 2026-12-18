@@ -75,7 +75,7 @@ export interface BuilderCredentials {
   issue(context: BuilderCredentialContext): Promise<BuilderGrant>;
   revoke(grant: BuilderGrant): Promise<RevocationResult>;
 }
-export { CredentialIssuanceError, credentialFailureDetail, credentialFailureDetailMaxChars } from './credential-issuance.js';
+export { CredentialIssuanceError, credentialFailureDetail } from './credential-issuance.js';
 /** Host-side Contents:read credential for the Factory-exclusive bare cache fetch. In memory only. A failed
  * `fetch` throws a `CredentialIssuanceError` when GitHub refused or did not answer the issuance. */
 export interface RepositoryFetchCredentials {
@@ -463,16 +463,7 @@ export type CheckpointOutcome =
     }
   | { status: 'refused'; code: CheckpointRefusalCode; detail: string }
   | { status: 'unavailable'; code: string };
-/** The most characters the `detail` of a failure holds: the cause behind its stable code, on one line. */
-export const failureDetailLimit = 256;
-/** The cause of a failure as its `detail`: one line (whitespace and control characters collapsed), cut at `failureDetailLimit`. */
-export const failureDetail = (text: string) =>
-  text
-    .replace(/[\s\p{Cc}]+/gu, ' ')
-    .trim()
-    .slice(0, failureDetailLimit);
-/** Whether a text received from elsewhere already is a `detail`: one line of at most `failureDetailLimit` characters, never cut here. */
-export const isFailureDetail = (text: string) => text.length > 0 && text.length <= failureDetailLimit && !/\p{Cc}/u.test(text);
+export { failureDetail, failureDetailLimit, isFailureDetail } from './failure-detail.js';
 /**
  * The identity of a handed-off proposal, or why it was not observed: the stable `code`, and the cause behind it as `detail` when the read
  * knows one (no current boot, the code of a channel that did not open, the cut message of an exception).
