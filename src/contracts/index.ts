@@ -1,4 +1,5 @@
 import { harnessOf, type Harness } from './harness.js';
+import type { WorkflowPatch } from './workflow-patch.js';
 export interface Diagnostic {
   id: string;
   status: 'ok' | 'blocked' | 'unverified';
@@ -371,6 +372,10 @@ export type ProposalHandoff = {
    * to incorporate is an ancestor of HEAD — the human commits are preserved, never rewritten or dropped. Computed by the capture program.
    */
   preserved?: { commit: string; ancestor: boolean };
+  /** The Workflow patch the Builder wrote at `workflowPatchPath` with this delivery, as the capture read it. Absent when there is none. */
+  workflowPatch?: WorkflowPatch;
+  /** The tree object of `.github/workflows` at HEAD (null: HEAD has no such directory). Absent in earlier captures. */
+  workflowsTree?: string | null;
 };
 /**
  * A concrete PRIOR authorization referenced by a treatment of a finding: an answered Factory Question
@@ -653,6 +658,7 @@ export {
 } from './visual-evidence.js';
 export { builderCheckout, pushCommand, type PushPolicy } from './push-command.js';
 export { isWorkerRefusal, workerRefusalCodes } from './worker-refusal.js';
+export { workflowPatchHeading, workflowPatchLimits, workflowPatchPath, workflowsDirectory, type WorkflowPatch } from './workflow-patch.js';
 export {
   chooseHarness,
   defaultWorkerThinkingLevel,

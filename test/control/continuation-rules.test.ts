@@ -476,12 +476,22 @@ test('the issue section of a Builder prompt: reference, title, the beginning of 
 });
 
 // The workflow instruction of the Builder in a repository that does not let the Factory change workflows.
-test('with workflows false, every first prompt of a Builder session forbids committing workflow changes and asks for the Question with the cause, the patch and the two ways out', () => {
+test('with workflows false, every first prompt of a Builder session forbids committing workflow changes, asks for the Workflow patch with the Proposal and keeps the Question for a Ticket that only changes workflows', () => {
   const forbidden = promptsOf(issue, { workflows: false });
   for (const prompt of [forbidden.initial, forbidden.recovery, forbidden.interruption]) {
     assert.ok(prompt.includes('this repository does not let the Factory change GitHub Actions workflows (workflows: false)'));
     assert.ok(prompt.includes('Never commit a change under .github/workflows/'));
-    assert.ok(prompt.includes('ask ONE Question with ask_user at the start, before implementing anything else'));
+    // Code and workflow: the workflow change goes as the Workflow patch, in the artifact area, with the delivery of the Proposal; no Question.
+    assert.ok(prompt.includes('If the Ticket asks for a change under .github/workflows/ together with other changes, implement the other changes as usual'));
+    assert.ok(prompt.includes('write it as the Workflow patch at /artifacts/workflow.patch'));
+    assert.ok(prompt.includes('before you hand off your Proposal'));
+    assert.ok(prompt.includes('publishes it in the pull request, in a section of its own; ask no Question about it'));
+    // Only workflow: the Question of the previous ticket.
+    assert.ok(
+      prompt.includes(
+        'If the Ticket asks ONLY for a change under .github/workflows/, ask ONE Question with ask_user at the start, before implementing anything else',
+      ),
+    );
     assert.ok(prompt.includes('- the cause: this repository does not allow the Factory to change workflows;'));
     assert.ok(prompt.includes('- the workflow change as a patch: a unified diff of the files under .github/workflows/'));
     assert.ok(prompt.includes('(1) the developer applies the patch themselves and answers `end`'));
@@ -493,11 +503,11 @@ test('with workflows false, every first prompt of a Builder session forbids comm
     );
     assert.ok(prompt.includes('Do not check or state the current permission of the App or the current configuration.'));
   }
-  assert.deepEqual(workflowsSection(false), ['', ...forbidden.initial.split('\n').slice(-6)], 'the section closes the initial prompt');
+  assert.deepEqual(workflowsSection(false), ['', ...forbidden.initial.split('\n').slice(-7)], 'the section closes the initial prompt');
   // The reconciliation incorporates a human change and never asks a Question: it gets the prohibition alone.
   assert.ok(forbidden.reconciliation.includes(workflowsSection(false, { question: false }).join('\n')));
   assert.ok(forbidden.reconciliation.includes('Never commit a change under .github/workflows/'));
-  assert.ok(!/Question|two ways out/.test(forbidden.reconciliation));
+  assert.ok(!/Question|two ways out|Workflow patch/.test(forbidden.reconciliation));
   // Allowed, or a configuration the Factory does not know: nothing is said about workflows.
   for (const workflows of [true, undefined]) {
     const allowed = promptsOf(issue, { workflows });
