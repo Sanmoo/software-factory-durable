@@ -568,11 +568,11 @@ function compositionRefusal(
 }
 
 /**
- * Production composition of the execution ports (ticket 32; deferred to the release by tickets 09/10/12/20): the same public Sandbox,
- * Workers and Builder credential implementations the qualification recipes composed, with the release's single worker profile, the
- * latest registered skill pack with the continuation capability, session observation, parallel multi-round reviews, and configured capacity/sandbox.
- * No broker, scheduler or registry: plain objects handed to `openControl`. A role whose configured provider/model is not exactly the
- * release profile refuses the whole composition (spec §6.1: explicit per role, no default or fallback, no partial application).
+ * Production composition of the execution ports: the same public Sandbox, Workers and Builder credential implementations the
+ * qualification recipes composed, with the release's single worker profile, the one Factory skill pack of the release (the production
+ * pack of every role, docs/adr/0030-skill-pack-id-from-content.md), session observation, parallel multi-round reviews, and configured
+ * capacity/sandbox. No broker, scheduler or registry: plain objects handed to `openControl`. A role whose configured provider/model is
+ * not exactly the release profile refuses the whole composition: explicit per role, no default or fallback, no partial application.
  */
 export async function composeProductionExecution(input: ProductionInput): Promise<
   | {
