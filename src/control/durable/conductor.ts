@@ -71,7 +71,14 @@ import {
   type OriginContinuity,
 } from '../rules/boot-notice.js';
 import { guestCheckoutPath } from '../rules/continuation.js';
-import { publicationAttempted, publicationFindings, publicationReviewerNotes, publicationPrompt, preservedTip } from '../rules/publication.js';
+import {
+  publicationAttempted,
+  publicationFindings,
+  publicationRepair,
+  publicationReviewerNotes,
+  publicationPrompt,
+  preservedTip,
+} from '../rules/publication.js';
 import {
   descriptionCheckOf,
   descriptionCorrectionPrompt,
@@ -2224,6 +2231,7 @@ function conductorOf(deps: ConductorDependencies) {
         findings: publicationFindings(fresh, recorded.verified.executionId),
         notes: publicationReviewerNotes(fresh, recorded.verified.executionId),
         visualEvidence: visualEvidenceOf(configured),
+        repair: publicationRepair({ ...fresh, publication: recorded }, recorded.verified.executionId),
       };
       const prompt: BuilderPrompt = push => publicationPrompt({ ...facts, push });
       const grant = state.lifecycle?.current;
