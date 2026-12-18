@@ -9,11 +9,12 @@ import { test, type TestContext } from 'node:test';
 import { configurationDocument, parseInstallationConfiguration } from '../../src/entrypoints/configuration-schema.js';
 import { productionProfile, releaseManifestName } from '../../src/entrypoints/release.js';
 import { ended } from '../runner/budget.js';
+import { runMain } from './cli-main.fixture.js';
 
 // `factory alert <unit>`, the command the alert unit `setup --service` writes runs when the controller's unit enters `failed`: it reads
-// the webhook the installation declares and the last JSON line of that unit's journal, and posts them. The command is always a process
-// of its own there, so these cases run it as one against a local HTTP server and a `journalctl` first on the PATH.
-const cli = resolve('dist/src/entrypoints/cli.js');
+// the webhook the installation declares and the last JSON line of that unit's journal, and posts them. These cases call the CLI's
+// `main` in this process against a local HTTP server and a `journalctl` first on the PATH; only the release's entry gate, which is not
+// part of `main`, runs the command as a process.
 const unit = 'software-factory-0123456789ab.service';
 /** The part of the webhook URL that must never leave the installation: the whole URL is the secret the credential file holds. */
 const canary = 'CANARY-webhook-7f3a91';
@@ -66,21 +67,20 @@ async function journal(t: TestContext, lines: string[]) {
 
 /**
  * The command as the alert unit runs it: `<root>/factory alert <unit>` with the installation as the working directory. `named` adds the
- * `--root` an operator types by hand; without it the working directory is the installation, as in the unit's own ExecStart.
+ * `--root` an operator types by hand; without it the working directory is the installation, as in the unit's own ExecStart. It is the
+ * CLI's `main` in this process, which for the call takes the PATH and the working directory the unit's process would have.
  */
 async function alertCommand(root: string, { path = process.env.PATH ?? '', named = false } = {}) {
-  const child = spawn(process.execPath, [cli, 'alert', unit, ...(named ? ['--root', root] : [])], {
-    cwd: root,
-    env: { ...process.env, PATH: path },
-    detached: true,
-    stdio: ['ignore', 'pipe', 'pipe'],
-  });
-  const stdout: string[] = [],
-    stderr: string[] = [];
-  child.stdout.on('data', (chunk: Buffer) => stdout.push(chunk.toString('utf8')));
-  child.stderr.on('data', (chunk: Buffer) => stderr.push(chunk.toString('utf8')));
-  const exit = await ended(child, () => 'the alert command');
-  return { code: exit.code, stdout: stdout.join(''), stderr: stderr.join('') };
+  const inherited = { path: process.env.PATH, directory: process.cwd() };
+  process.env.PATH = path;
+  process.chdir(root);
+  try {
+    return await runMain(['alert', unit, ...(named ? ['--root', root] : [])]);
+  } finally {
+    process.chdir(inherited.directory);
+    if (inherited.path === undefined) delete process.env.PATH;
+    else process.env.PATH = inherited.path;
+  }
 }
 
 /** The one JSON line a failed alert writes, parsed, and nothing but it. */

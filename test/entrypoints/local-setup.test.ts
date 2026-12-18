@@ -2,16 +2,14 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, readFile, readdir, stat, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
-import { spawnSync } from 'node:child_process';
-
-const cli = resolve('dist/src/entrypoints/cli.js');
+import { join } from 'node:path';
+import { runMain } from './cli-main.fixture.js';
 
 test('setup is repeatable, starts with no repositories, and preserves existing private material', async () => {
   const root = await mkdtemp(join(tmpdir(), 'factory-setup-'));
   try {
-    const first = spawnSync(process.execPath, [cli, 'setup', '--root', root, '--json'], { encoding: 'utf8' });
-    assert.equal(first.status, 0, first.stderr);
+    const first = await runMain(['setup', '--root', root, '--json']);
+    assert.equal(first.code, 0, first.stderr);
     assert.deepEqual(
       (JSON.parse(first.stdout) as { created: string[] }).created.sort(),
       ['config.yaml', 'credentials', 'data', 'environments', 'factory.yaml', 'releases', 'run'].sort(),
@@ -25,8 +23,8 @@ test('setup is repeatable, starts with no repositories, and preserves existing p
     await writeFile(join(root, 'factory.yaml'), '# existing definition\n');
     await writeFile(join(root, 'credentials', 'key.pem'), 'synthetic-existing-key');
     await mkdir(join(root, 'data', 'unknown'), { mode: 0o755 });
-    const second = spawnSync(process.execPath, [cli, 'setup', '--root', root, '--json'], { encoding: 'utf8' });
-    assert.equal(second.status, 0, second.stderr);
+    const second = await runMain(['setup', '--root', root, '--json']);
+    assert.equal(second.code, 0, second.stderr);
     assert.deepEqual(JSON.parse(second.stdout).created, []);
     assert.equal(await readFile(join(root, 'config.yaml'), 'utf8'), '# existing configuration\n');
     assert.equal(await readFile(join(root, 'factory.yaml'), 'utf8'), '# existing definition\n');
@@ -49,8 +47,8 @@ test('setup refuses preexisting symlinks and incompatible paths before creating 
     await mkdir(root);
     await writeFile(join(outside, 'sentinel'), 'preserve');
     await symlink(outside, join(root, 'credentials'));
-    const result = spawnSync(process.execPath, [cli, 'setup', '--root', root, '--json'], { encoding: 'utf8' });
-    assert.equal(result.status, 2);
+    const result = await runMain(['setup', '--root', root, '--json']);
+    assert.equal(result.code, 2);
     assert.deepEqual(await readdir(root), ['credentials']);
     assert.deepEqual(await readdir(outside), ['sentinel']);
   } finally {
@@ -61,8 +59,8 @@ test('setup refuses preexisting symlinks and incompatible paths before creating 
 test('setup includes prerequisite diagnostics without treating its incomplete initial example as operational', async () => {
   const root = await mkdtemp(join(tmpdir(), 'factory-prepared-'));
   try {
-    const result = spawnSync(process.execPath, [cli, 'setup', '--root', root, '--json'], { encoding: 'utf8' });
-    assert.equal(result.status, 0);
+    const result = await runMain(['setup', '--root', root, '--json']);
+    assert.equal(result.code, 0);
     const report = JSON.parse(result.stdout);
     assert.equal(report.code, 'SETUP_PREPARED');
     assert.equal(report.diagnostics.configuration.valid, false);
@@ -74,14 +72,18 @@ test('setup includes prerequisite diagnostics without treating its incomplete in
 
 test('CLI rejects unknown commands and malformed arguments without filesystem changes', async () => {
   const root = await mkdtemp(join(tmpdir(), 'factory-arguments-'));
+  const checkout = process.cwd();
   try {
+    // Without `--root` the installation is the working directory: a line accepted by mistake would write there.
+    process.chdir(root);
     for (const args of [['unknown'], ['setup', '--unknown'], ['setup', '--root'], ['doctor', '--root', '--json'], ['setup', 'extra']]) {
-      const result = spawnSync(process.execPath, [cli, ...args], { cwd: root, encoding: 'utf8' });
-      assert.equal(result.status, 2, args.join(' '));
+      const result = await runMain(args);
+      assert.equal(result.code, 2, args.join(' '));
       assert.match(result.stderr, /INVALID_ARGUMENTS/);
       assert.deepEqual(await readdir(root), []);
     }
   } finally {
+    process.chdir(checkout);
     await rm(root, { recursive: true, force: true });
   }
 });
@@ -89,8 +91,8 @@ test('CLI rejects unknown commands and malformed arguments without filesystem ch
 test('the configuration setup writes lists only the Lambda Sandbox adapter', async () => {
   const root = await mkdtemp(join(tmpdir(), 'factory-setup-sandboxes-'));
   try {
-    const run = spawnSync(process.execPath, [cli, 'setup', '--root', root, '--json'], { encoding: 'utf8' });
-    assert.equal(run.status, 0, run.stderr);
+    const run = await runMain(['setup', '--root', root, '--json']);
+    assert.equal(run.code, 0, run.stderr);
     const written = await readFile(join(root, 'config.yaml'), 'utf8');
     // An installation starts on the adapter every release runs; another one is the Operator's explicit choice.
     assert.match(written, /^sandboxes:\n {2}- adapter: lambda\n/m);

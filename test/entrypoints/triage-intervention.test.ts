@@ -17,8 +17,7 @@ import { call, hang, trackerWrites, triageWorld } from '../control/triage-invest
 import { until } from '../runner/budget.js';
 import { inProcessOperator as cliOperator, type CliResult, type InProcessOperator } from './triage-cli-fixture.js';
 
-// The operator's interventions on a Triage request, through the CLI's `main` in-process over the real controller socket; the CLI as a
-// process (identity on stderr, exit code, one result on stdout) is in triage-intervention-cli.test.ts.
+// The operator's interventions on a Triage request, through the CLI's `main` in-process over the real controller socket.
 // The Control is the real one (SQLite, Triager session under a scripted provider, the in-process Investigation Environment, whose
 // observations the test sets); the trackers are the doubles.
 const triage: SourceTriage = { needsTriage: 'needs-triage', needsInfo: 'needs-info', readyForHuman: 'ready-for-human', wontfix: 'wontfix', available: true };
@@ -87,7 +86,9 @@ test('`triage cancel` ends a queued, a suspended and an investigating request as
   // Queued, named by its Ticket reference; the same identity and content returns the recorded receipt, other content is a conflict.
   const queued = await cli('triage', 'cancel', 'acme/project#9', '--request-id', 'cancel-9');
   assert.deepEqual(summary(queued), [0, 'accepted', null, 'abandoned', 'CANCELLED_BY_OPERATOR'], queued.stdout + queued.stderr);
-  assert.match(queued.stderr, /REQUEST_IDENTIFIED.*cancel-9/);
+  // What the command prints: its identity alone on stderr, before the answer, and one machine-readable result on stdout.
+  assert.deepEqual(JSON.parse(queued.stderr.trim()), { code: 'REQUEST_IDENTIFIED', request_id: 'cancel-9' });
+  assert.equal(queued.stdout.trim().split('\n').length, 1, 'one machine-readable result');
   assert.deepEqual(
     [receiptOf(queued).triage_request_id, receiptOf(queued).request, receiptOf(queued).effects, receiptOf(queued).attempt],
     [second.triage_request_id, 'acme/project#9', null, null],
@@ -98,6 +99,8 @@ test('`triage cancel` ends a queued, a suspended and an investigating request as
   const conflict = await cli('triage', 'cancel', third.triage_request_id, '--request-id', 'cancel-9');
   assert.deepEqual([conflict.code, conflict.json], [2, { kind: 'refused', code: 'REQUEST_ID_CONFLICT' }]);
   assert.equal((await w.requests())[2]!.state, 'suspended', 'a conflicting identity changes nothing');
+  const malformed = await cli('triage', 'cancel', 'not a reference');
+  assert.deepEqual([malformed.code, malformed.stdout, JSON.parse(malformed.stderr).code], [2, '', 'INVALID_ARGUMENTS']);
 
   const suspended = await cli('triage', 'cancel', third.triage_request_id);
   assert.deepEqual(summary(suspended), [0, 'accepted', null, 'abandoned', 'CANCELLED_BY_OPERATOR']);
