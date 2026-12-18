@@ -4,7 +4,6 @@ Funcionalidade: Patch de workflow
   chega ao PR como Patch de workflow, numa seção própria, e o PR fica rascunho até a branch do Trabalho recebê-la.
 
   Cenário: O push do desenvolvedor aplica o Patch de workflow e o Trabalho fica Pronto para revisão humana
-    Dado um repositório que não deixa a fábrica alterar workflows
     E um Ticket no GitHub
     Quando o desenvolvedor marca o Ticket como pronto para agente
     E o Builder entrega uma proposta com a mudança de workflow como Patch de workflow

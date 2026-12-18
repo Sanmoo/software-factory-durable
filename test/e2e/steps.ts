@@ -1772,9 +1772,6 @@ Then('o Ticket continua com um único Aviso da cessação não confirmada', asyn
   const notices = (await this.ticketComments()).filter(terms['Aviso da cessação não confirmada']);
   assert.equal(notices.length, 1, `o Ticket tem ${notices.length} Avisos da cessação não confirmada`);
 });
-Given('um repositório que não deixa a fábrica alterar workflows', function (this: FactoryWorld) {
-  this.configureRepository({ workflows: false });
-});
 When('o Builder entrega uma proposta com a mudança de workflow como Patch de workflow', async function (this: FactoryWorld) {
   await (await this.factory()).agents.builderProposesWithWorkflowPatch(this.until.bind(this));
 });
