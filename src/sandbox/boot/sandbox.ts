@@ -255,7 +255,7 @@ export function createBootSandbox<A extends BootAdapter>({
       repository: string;
       installationId: number;
       branch: string;
-      /** Ticket #1155: the Execution's base commit, when the repository does not let the Factory change workflows (`PreservationRequest`). */
+      /** The Execution's base commit, when the repository does not let the Factory change workflows (`PreservationRequest`). */
       workflowsBase?: string | undefined;
     }): Promise<PreservationObservation> {
       if (!/^env-[a-f0-9]{64}$/.test(environment)) return { status: 'unavailable', code: 'ENVIRONMENT_REF_INVALID' };

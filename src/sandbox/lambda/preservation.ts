@@ -18,7 +18,7 @@ export type PreservationRequest = {
   token: string;
   directory?: string;
   /**
-   * Ticket #1155: the Execution's base commit, given when the repository does not let the Factory change workflows. The program then also
+   * The Execution's base commit, given when the repository does not let the Factory change workflows. The program then also
    * counts the paths under `.github/workflows/` changed in the commits the push would send: `<tip>..HEAD` when the guest holds the Work
    * branch tip `ls-remote` answered, else `<base>..HEAD` (the branch does not exist on origin, or someone pushed a tip the guest never
    * fetched, so it cannot tell which commits origin already holds); `unknown` when origin did not answer or the guest lacks the base.

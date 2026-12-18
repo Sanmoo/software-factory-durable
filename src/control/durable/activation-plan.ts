@@ -88,7 +88,7 @@ export function observedSessionPolicies(policies: ExecutionView['request']['poli
 }
 /** Whether the configuration in force has Visual evidence on for the repository (a repository no longer configured has it off). */
 export const visualEvidenceOf = (configured: ConfiguredRepository | undefined) => Boolean(configured) && usesVisualEvidence(configured?.visualEvidence);
-/** Ticket #1155: whether the configuration in force lets the Factory change workflows in the repository; unknown when it is no longer configured. */
+/** Whether the configuration in force lets the Factory change workflows in the repository; unknown when it is no longer configured. */
 const workflowsOf = (configured: ConfiguredRepository | undefined) => configured?.workflows;
 
 /**
@@ -783,6 +783,7 @@ export function createActivationPlan(deps: {
       commits,
       recreated: prepared.recreated?.notice ?? null,
       ticket: ticketBriefOf(work.ticket, execution.request),
+      workflows: workflowsOf(scopeFor(prepared, work)),
     });
     return { kind: 'ready', prompt: fixedPrompt(prompt), resume, decision, continuation: null };
   }

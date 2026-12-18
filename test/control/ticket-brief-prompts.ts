@@ -52,6 +52,7 @@ export const promptsOf = (ticket: TicketBrief, { workflows }: { workflows?: bool
     localHead: 'c'.repeat(40),
     commits: [],
     ticket,
+    workflows,
   });
   return {
     initial,
