@@ -1,5 +1,5 @@
 import { factoryDirectoryPath, factoryDockerfilePath } from '../../contracts/index.js';
-import type { BaseAbsence, ChecksEvaluation, Impediment, ImpedimentOwner, PublicationView, StackStop, WorkView } from '../types.js';
+import type { BaseAbsence, ChecksEvaluation, Impediment, ImpedimentOwner, PublicationView, StackStop, WorkflowPatchView, WorkView } from '../types.js';
 import { fenced } from './continuation.js';
 import { factoryDirectoryGuidance } from './environment.js';
 import { newCycleRefusalSteps } from './new-cycle.js';
@@ -28,6 +28,7 @@ export type NoticeFacts = Pick<WorkView, 'result' | 'repository' | 'impediments'
         marker?: string | undefined;
         baseChange?: { from: string; to: string; pullRequest: number; fromAbsent?: true | undefined } | null | undefined;
         branch?: string | undefined;
+        workflowPatch?: Pick<WorkflowPatchView, 'sha256' | 'applied'> | null | undefined;
       } & Partial<Pick<PublicationView, 'divergences' | 'reconciliation'>>)
     | null
     | undefined;
@@ -157,6 +158,36 @@ function unfetchableCommit(work: NoticeFacts): Told | null {
         'cannot fetch it by its SHA to incorporate it again. This Work stopped: nothing is published until that commit is back.',
     ],
     act: `Push the commit ${named} to the branch of this pull request again. ${reread} and incorporates it, keeping it in the pull request.`,
+    onPullRequest: true,
+  };
+}
+
+/**
+ * The Workflow patch the Software Factory could not publish on the branch, told once per patch on the pull request that carries it: the
+ * cause and the two ways out, without reading the current permission of the App or the configuration. Nothing to answer: no Question.
+ */
+function workflowPatchNotApplied(work: NoticeFacts): Told | null {
+  const patch = work.publication?.workflowPatch;
+  if (!patch || patch.applied) return null;
+  const branch = work.publication?.branch;
+  const where = branch ? `the branch ${quoted(branch)}` : 'the branch of this pull request';
+  return {
+    reasons: [patch.sha256],
+    happened: [
+      `This repository does not let the Software Factory change workflows (\`workflows: false\`), so the change of this Work under ` +
+        '`.github/workflows/` is not in the commits of this pull request: it is the Workflow patch in the section "Patch de workflow" of its ' +
+        `description. The pull request stays a draft until ${where} receives a change under \`.github/workflows/\`.`,
+    ],
+    act: [
+      'Either of these lets it go on:',
+      '',
+      `1. apply the patch with a push of yours to ${where}; ${reread}, incorporates the push and continues the Work;`,
+      '2. the operator grants the permission `workflows: write` to the Software Factory GitHub App and declares `workflows: true` for this ' +
+        'repository in the repository of the Factory Definition; then ask for a Repair with the correction command in a comment on this pull ' +
+        'request (`/factory repair apply the Workflow patch`), and the Repair applies the patch.',
+      '',
+      'You may also take this pull request out of draft yourself.',
+    ].join('\n'),
     onPullRequest: true,
   };
 }
@@ -312,6 +343,7 @@ const noticed: Readonly<Record<string, { owner: Actor; told: ToldBy }>> = {
   PUBLICATION_BLOCKED: { owner: 'developer', told: work => unfetchableCommit(work) ?? publicationBlocked(work) },
   STACK_STOPPED: { owner: 'developer', told: stackStopped },
   ORIGIN_BASE_ABSENT: { owner: 'developer', told: baseBranchAbsent },
+  WORKFLOWS_PATCH_NOT_APPLIED: { owner: 'developer', told: workflowPatchNotApplied },
   RECOVERY_BLOCKED: { owner: 'operator', told: recoveryBlocked },
   RECOVERY_CESSATION_UNCONFIRMED: { owner: 'operator', told: cessationUnconfirmed },
 };

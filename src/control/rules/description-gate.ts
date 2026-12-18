@@ -1,4 +1,4 @@
-import type { SessionRef } from '../types.js';
+import type { SessionRef, WorkflowPatchView } from '../types.js';
 import { fenced } from './continuation.js';
 import { correctionEnd, type GateCorrected } from './preservation-gate.js';
 import {
@@ -6,6 +6,7 @@ import {
   descriptionNonconformantReason,
   publicationTicketWording,
   pullRequestBodyEdit,
+  workflowPatchFacts,
   type DiscoveryDecision,
 } from './publication.js';
 
@@ -61,6 +62,8 @@ export type DescriptionFacts = {
   ticket: { tracker?: 'github'; number: number; url: string } | { tracker: 'jira'; key: string; url: string };
   skillDirectory: string;
   checkout: string;
+  /** The Workflow patch the description carries in its own section, while the branch has not received it. */
+  workflowPatch?: Pick<WorkflowPatchView, 'text' | 'bytes' | 'sha256'> | null;
 };
 
 /** What one correction answers: the refusal it is for, and the own pull request whose body it corrects. */
@@ -86,6 +89,7 @@ export function descriptionCorrectionPrompt(input: DescriptionCorrectionRefusal 
     fenced(facts.marker),
     `   The body ${wording.requirement}, keep the sections \`## Summary\`, \`## Validation\` and \`## Risk\`, present no local path (/artifacts/..., ` +
       '/workspace/..., file://) as a link, and hold no transcript or long command output.',
+    ...workflowPatchFacts(facts.workflowPatch),
     '2. Update ONLY the description of the existing pull request, once, with this exact command (never create a pull request):',
     fenced(edit),
     `- Do not change, commit, amend, rebase or reset anything in ${facts.checkout}: HEAD must stay ${facts.head}. Do not push.`,
