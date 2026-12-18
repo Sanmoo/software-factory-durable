@@ -166,7 +166,7 @@ Documento que um agente precisa ler por inteiro: para o Builder, o Ticket e o qu
 _Avoid_: fonte necessária, entrada obrigatória, insumo obrigatório
 
 **Review context** (Contexto da revisão):
-Arquivo que a fábrica escreve em `/artifacts` a cada tentativa de uma rodada de revisão, o mesmo para os dois Revisores: os pedidos dos desenvolvedores, as mudanças incorporadas, os commits e os arquivos alterados, com o texto de terceiros citado como dado. O pedido do Revisor leva só o caminho dele, como Fonte obrigatória, e o sha256 fica registrado no plano do Revisor. Nunca é sobrescrito: uma nova tentativa tem o seu; se não pode ser escrito, o Revisor não é lançado.
+Arquivo que a fábrica escreve em `/artifacts` a cada tentativa de uma rodada de revisão, o mesmo para os dois Revisores: os pedidos dos desenvolvedores, as mudanças incorporadas, as Validações declaradas que não passaram (`failed` ou `not-run`, na ordem da declaração, com id, resultado e motivo), os commits e os arquivos alterados, com o texto de terceiros e o motivo do Builder citados como dado. Uma Validação `passed` não entra. O pedido do Revisor leva só o caminho dele, como Fonte obrigatória, e o sha256 fica registrado no plano do Revisor. Nunca é sobrescrito: uma nova tentativa tem o seu; se não pode ser escrito, o Revisor não é lançado.
 
 **Opinion** (Opinião):
 Resultado que um Revisor registra para uma tentativa de uma rodada de revisão: conclusão, cobertura, Achados e limitações. Uma Opinião fora do formato não conta.
@@ -189,7 +189,7 @@ Ressalva de um Revisor que não o impede de julgar a Proposta, como não ter rod
 Decisão que o Builder declara sobre um Achado (corrigido ou não adotado), com justificativa. É informativa e não bloqueia a publicação: vai para o PR, onde um Achado sem Tratamento aparece como "sem tratamento declarado".
 
 **Declared gate** (Validação):
-O gate do repositório tal como o Builder o declara ao entregar a sua Proposta: o que rodou e o resultado que declara (`passed`), o que rodou e falhou, ou o que não rodou, estes dois com o motivo. É `gate` no identificador e nos textos da fábrica (`DeclaredGate`, os `gates` da entrega, a seção "Gates declarados" do PR) e "Validação" em português. A fábrica confia na declaração e não confere se o comando foi executado: uma Validação `failed` ou `not-run` não impede a publicação nem a prontidão; vai para a sua seção do PR e põe o rótulo de aviso `factory:gate-not-passed` no PR, e quem faz o merge decide. A qualidade é do quality gate do próprio projeto (a CI e os checks do PR) e da revisão humana do PR.
+O gate do repositório tal como o Builder o declara ao entregar a sua Proposta: o que rodou e o resultado que declara (`passed`), o que rodou e falhou, ou o que não rodou, estes dois com o motivo. É `gate` no identificador e nos textos da fábrica (`DeclaredGate`, os `gates` da entrega, a seção "Gates declarados" do PR) e "Validação" em português. A fábrica confia na declaração e não confere se o comando foi executado: uma Validação `failed` ou `not-run` não impede a publicação nem a prontidão; vai para a sua seção do PR, põe o rótulo de aviso `factory:gate-not-passed` no PR e chega aos Revisores no Contexto da revisão, e quem faz o merge decide. A qualidade é do quality gate do próprio projeto (a CI e os checks do PR) e da revisão humana do PR.
 _Avoid_: evidência de gate, prova de execução
 
 **Triager** (Triador):

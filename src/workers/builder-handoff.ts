@@ -111,7 +111,10 @@ export function builderHandoff(policy?: HandoffRounds) {
       'Factory review handoff. Call it alone, when your proposal is complete in /workspace/checkout (committed or not). Arguments: `gates` (every gate ' +
       'the repository or the Ticket documents, as YOUR DECLARATION: id, source document#section, the exact command, its cwd, status passed|failed|not-run, ' +
       'the reason you give when it failed or you did not run it, requiredCheck when it is a GitHub required check; the Factory trusts the declaration and never ' +
-      'verifies that the command ran, and a declared failure or a gate not run never blocks the publication — the PR lists it for the human reviewer) and ' +
+      'verifies that the command ran, and a declared failure or a gate not run never blocks the publication — the PR lists it for the human reviewer; ' +
+      'when a test report has a line `excluded, this host lacks <capability> (not coverage): <files>`, declare one more gate `not-run` for EACH capability, ' +
+      'its id naming the gate and the capability, the command and cwd of the test gate, and the `reason` quotes that line of the report and says those ' +
+      'files did not run in this guest; without that line, no extra gate) and ' +
       '`treatments` (recommended for every finding the delivered results listed: they go to the pull request and never block the publication; ' +
       'not adopting a requirement needs no question; only for listed findings, never a placeholder for a reviewer without findings: round, role, findingId, outcome fixed|not-adopted, justification, ' +
       'optional evidence/authorization) and, only in a Factory reconciliation, `incorporation` (strategy rebase|merge, conflictsResolved: what you decided for each ' +

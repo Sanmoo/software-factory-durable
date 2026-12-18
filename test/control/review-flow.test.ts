@@ -346,6 +346,32 @@ test('the commits and the changed files go to the review context the Builder hos
   }
 });
 
+test('the Validations the Builder declared with its handoff that did not pass reach the review context before any reviewer launches', async t => {
+  const excluded = 'excluded, this host lacks systemd-user (not coverage): test/sandbox/investigation-environment.test.ts';
+  const gate = (id: string, outcome: 'passed' | 'not-run', reason: string | null) => ({
+    id,
+    source: 'AGENTS.md#Testes',
+    command: 'cd /workspace/checkout && TMPDIR=/tmp npm run test:ci',
+    cwd: '/workspace',
+    requiredCheck: null,
+    outcome,
+    reason,
+  });
+  const handoff: HandoffEvent = {
+    round: 1,
+    status: 'captured',
+    summary: summary(),
+    declarations: { treatments: [], gates: [gate('test-ci', 'passed', null), gate('test-ci-systemd-user-tier', 'not-run', excluded)] },
+  };
+  const h = await harness(t, { handoff });
+  await h.until(ended);
+  const [context] = h.execution.contexts;
+  const kinds = h.execution.calls.map(call => call.kind);
+  assert.ok(kinds.indexOf('write-context') < Math.min(kinds.indexOf('activate-standards'), kinds.indexOf('activate-spec')));
+  assert.ok(context!.content.includes(`test-ci-systemd-user-tier not-run:\n\`\`\`\n${excluded}\n\`\`\``), context!.content);
+  assert.ok(!context!.content.includes('test-ci passed'), 'a Validation that passed is not listed');
+});
+
 test("a review context the Builder host could not write launches no reviewer, recorded with its code and the host's, never as zero findings", async t => {
   const h = await harness(t, { context: { status: 'failure', code: 'REVIEW_CONTEXT_EXISTS' } });
   const work = await h.until(ended);
