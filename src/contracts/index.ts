@@ -35,7 +35,7 @@ export type AccessDiagnostic = {
  * Fixed Builder grant purposes (spec §8 table, §2.1): `builder-start` reads the Ticket and sources (implementation, reviews, recovery);
  * `builder-publish` (ticket 14) is the ONLY one with Contents W + Pull requests W, issued only to a publication activation that Control
  * requested after the end-of-Execution verification, for the Builder to push its own branch and open its own draft PR directly (Git/API).
- * Never Workflows, never another repository; the model never chooses it.
+ * Never another repository; Workflows W only on `builder-publish` of a repository that declares `workflows: true`; the model never chooses it.
  */
 export type BuilderGrantPurpose = 'builder-start' | 'builder-publish';
 /** Token-free metadata of one reduced Builder grant (spec §8.1): the ONLY part that may enter durable state. */

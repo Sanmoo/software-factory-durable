@@ -54,7 +54,8 @@ const permissions = {
   // repository sources of ITS repository only. Never Workflows, never another repository.
   'builder-start': { metadata: 'read', contents: 'read', issues: 'read' },
   // Ticket 14 publication activation (spec §8 Builder ceiling: Contents W, Pull requests W): the Builder pushes ITS branch and opens ITS
-  // draft PR directly with Git/gh in the guest. Issued only after Control's verification and discovery; never Workflows/other repository.
+  // draft PR directly with Git/gh in the guest. Issued only after Control's verification and discovery; never another repository, and
+  // Workflows W only when the repository declares `workflows: true` (`workflowPurposes`).
   'builder-publish': { metadata: 'read', contents: 'write', pull_requests: 'write', issues: 'read' },
   // Discovery of the own publication (ticket 14): remote refs of the own branch (Contents R) + pull requests (R).
   'publication-read': { metadata: 'read', contents: 'read', pull_requests: 'read', administration: 'read' },
@@ -118,6 +119,14 @@ export const draftMutations = {
     'mutation($id: ID!, $cid: String) { reopenPullRequest(input: {pullRequestId: $id, clientMutationId: $cid}) { clientMutationId pullRequest { id number isDraft headRefOid state } } }',
 } as const;
 type Purpose = keyof typeof permissions;
+/**
+ * The purposes whose grant also carries Workflows W when the repository declares `workflows: true` ("Workflows W só por configuração
+ * explícita do repo"): the Builder's publication grant, the one the Factory's Checkpoint pushes with too. Every other purpose never does.
+ */
+const workflowPurposes: ReadonlySet<Purpose> = new Set<Purpose>(['builder-publish']);
+/** The permissions a grant of `purpose` asks for, and must come back with, in the repository of `scope`. */
+const permissionsOf = (scope: GitHubScope, purpose: Purpose): Readonly<Record<string, 'read' | 'write'>> =>
+  scope.workflows && workflowPurposes.has(purpose) ? { ...permissions[purpose], workflows: 'write' } : permissions[purpose];
 /** The origin a request is counted under when no pass attributed it: the one its grant purpose serves. */
 const origins: Record<Purpose, GitHubOrigin> = {
   tracker: 'diagnostics',
@@ -755,8 +764,8 @@ export function createGitHubAccess(options: { root: string; appId: number; priva
     const [owner, name] = scope.repository.split('/');
     if (!installation.success || installation.data.account.login.toLowerCase() !== owner!.toLowerCase())
       throw new AccessFailure('INSTALLATION_IDENTITY_MISMATCH');
-    const required = permissions[purpose];
-    const missing = Object.entries(required).filter(([permission, level]) => {
+    // Workflows W is checked by its own code below (WORKFLOWS_PERMISSION_MISSING), never as a missing minimum permission.
+    const missing = Object.entries(permissions[purpose]).filter(([permission, level]) => {
       const installed = installation.data.permissions[permission];
       return !installed || (level === 'write' && installed !== 'write');
     });
@@ -770,6 +779,7 @@ export function createGitHubAccess(options: { root: string; appId: number; priva
     for (const permission of ['checks', 'statuses', 'actions', 'administration', 'secrets', 'environments', 'deployments']) {
       if (installation.data.permissions[permission] === 'write') throw new AccessFailure('UNSAFE_APP_PERMISSIONS');
     }
+    const required = permissionsOf(scope, purpose);
     return grantOf((await appRequest('issue', { repositories: [name], permissions: required })).body, required, scope.repository, Date.now());
   }
 
@@ -1539,7 +1549,7 @@ export function createGitHubAccess(options: { root: string; appId: number; priva
     async transient(scope, purpose) {
       try {
         const grant = await issue(scope, purpose);
-        return { token: grant.token, expiresAt: grant.expiresAt, repositoryId: grant.repositoryId, permissions: permissions[purpose] };
+        return { token: grant.token, expiresAt: grant.expiresAt, repositoryId: grant.repositoryId, permissions: permissionsOf(scope, purpose) };
       } catch (error) {
         const typed = failure(error);
         throw new CredentialIssuanceError(
@@ -1670,7 +1680,8 @@ export function createBuilderCredentials(options: { github: GitHubAccess; reposi
       if (purpose !== 'builder-start' && purpose !== 'builder-publish')
         throw new CredentialIssuanceError('BUILDER_PURPOSE_INVALID', 'known-rejected', 'Only the fixed Builder purposes exist.');
       const issuedAt = new Date().toISOString();
-      const grant = await options.github.transient({ ...configured, workflows: false }, purpose);
+      // The configured `workflows` flag: the publication grant carries Workflows W only when the repository declares it.
+      const grant = await options.github.transient(configured, purpose);
       return {
         delivery: Object.freeze({ token: grant.token }),
         metadata: {
