@@ -366,6 +366,8 @@ for (const [name, source, mime, role] of [
         assert.equal(result.status, contaminated ? 'interrupted' : 'completed');
         assert.equal(requests, contaminated ? 1 : 2);
         assert.equal(executions, 1);
+        const start = JSON.parse(await readFile(join(f.root, 'records', result.receipt.workId, 'evidence', result.receipt.id, 'output'), 'utf8'));
+        assert.equal(start.event.suppliedContext.role, role);
         assert.ok(result.sessionFile);
         const sessionBytes = await readFile(result.sessionFile!);
         assert.equal(sessionBytes.includes(Buffer.from(secret)), false);
