@@ -1,26 +1,18 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { createHash } from 'node:crypto';
-import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { cp, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { factorySkillPackIds } from '../../src/contracts/skill-pack.js';
-import {
-  builderSkillPack,
-  loadSkillPack,
-  skillPackContinues,
-  skillPackForRole,
-  skillPackGuestFiles,
-  skillPacks,
-  triagerActivationPrompt,
-} from '../../src/workers/skill-pack.js';
+import { loadSkillPack, productionSkillPack, skillPack, skillPackContinues, skillPackForRole, skillPackGuestFiles } from '../../src/workers/skill-pack.js';
 import { createWorkerSession } from './pi-session.fixture.js';
 import { piProfileId } from '../../src/contracts/index.js';
 import { createRecords } from '../../src/records/index.js';
 import type { ToolContext } from '../../src/sandbox/index.js';
 
 // Real SDK session (installed Pi package) with an offline provider fetch double; no network, no model, no VM.
-const current = factorySkillPackIds.at(-1)!;
+const production = productionSkillPack();
+const current = production.id;
 const context: ToolContext = {
   workId: 'work-09',
   executionId: 'exec-09',
@@ -31,22 +23,56 @@ const context: ToolContext = {
   phaseId: 'phase-09',
 };
 
-test('without an id the loader takes the Builder default, v2', async () => {
+test('the production pack is the one pack present, with an id by content, and the loader takes it when no pack is named', async () => {
+  assert.match(current, /^factory-skills-[0-9a-f]{12}$/);
+  assert.deepEqual(await readdir(join(production.directory, '..')), [current], 'the release and the checkout hold this one pack');
+  assert.equal(production.guestDirectory, `/artifacts/factory/skill-pack/${current}`);
   const pack = await loadSkillPack();
-  assert.deepEqual([pack.id, pack.version, builderSkillPack.id], ['factory-skills-v2', '2.0.0', 'factory-skills-v2']);
+  assert.deepEqual([pack.id, pack.directory], [current, production.directory]);
+});
+
+test('a pack directory with no pack, two packs or a folder out of the id format has no production pack', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'factory-packs-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  assert.throws(() => productionSkillPack(dir), /PRODUCTION_SKILL_PACK_UNAVAILABLE/, 'no pack');
+  await mkdir(join(dir, 'factory-skills-0123456789ab'));
+  assert.equal(productionSkillPack(dir).id, 'factory-skills-0123456789ab');
+  assert.equal(productionSkillPack(dir).directory, join(dir, 'factory-skills-0123456789ab'));
+  await mkdir(join(dir, 'factory-skills-ba9876543210'));
+  assert.throws(() => productionSkillPack(dir), /PRODUCTION_SKILL_PACK_UNAVAILABLE/, 'two packs');
+  await rm(join(dir, 'factory-skills-ba9876543210'), { recursive: true });
+  await mkdir(join(dir, 'factory-skills-v39'));
+  assert.throws(() => productionSkillPack(dir), /PRODUCTION_SKILL_PACK_UNAVAILABLE/, 'a folder out of the format');
+});
+
+test('the loader accepts an id by content and refuses an id out of the format', async t => {
+  assert.throws(() => skillPack('factory-skills-v38'), /WORKER_SKILL_PACK_ID_INVALID/);
+  assert.throws(() => skillPack('factory-skills-0123456789AB'), /WORKER_SKILL_PACK_ID_INVALID/);
+  assert.equal(skillPack('factory-skills-0123456789ab').guestDirectory, '/artifacts/factory/skill-pack/factory-skills-0123456789ab');
+  const dir = await mkdtemp(join(tmpdir(), 'factory-pack-id-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  await cp(production.directory, dir, { recursive: true });
+  const manifest = JSON.parse(await readFile(join(dir, 'manifest.json'), 'utf8')) as Record<string, unknown>;
+  await writeFile(
+    join(dir, 'manifest.json'),
+    JSON.stringify({ ...manifest, id: 'factory-skills-v38', guestDirectory: '/artifacts/factory/skill-pack/factory-skills-v38' }),
+  );
+  await assert.rejects(loadSkillPack(dir), /WORKER_SKILL_PACK_DRIFT/, 'a manifest with an id out of the format');
+  await writeFile(join(dir, 'manifest.json'), JSON.stringify({ ...manifest, guestDirectory: '/artifacts/factory/skill-pack/factory-skills-0123456789ab' }));
+  await assert.rejects(loadSkillPack(dir), /WORKER_SKILL_PACK_DRIFT/, 'a guest directory of another id');
 });
 
 test('AC4: any drift of the pack (changed or extra file) refuses loading', async t => {
   const dir = await mkdtemp(join(tmpdir(), 'factory-pack-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
-  await cp(builderSkillPack.directory, join(dir, 'a'), { recursive: true });
+  await cp(production.directory, join(dir, 'a'), { recursive: true });
   await writeFile(join(dir, 'a', 'skills', 'tdd', 'SKILL.md'), 'changed');
   await assert.rejects(loadSkillPack(join(dir, 'a')), /WORKER_SKILL_PACK_DRIFT/);
-  await cp(builderSkillPack.directory, join(dir, 'b'), { recursive: true });
+  await cp(production.directory, join(dir, 'b'), { recursive: true });
   await writeFile(join(dir, 'b', 'skills', 'extra.md'), 'unlisted');
   await assert.rejects(loadSkillPack(join(dir, 'b')), /WORKER_SKILL_PACK_DRIFT/);
   await assert.rejects(
-    loadSkillPack(skillPacks['factory-skills-v3'].directory, 'factory-skills-v4'),
+    loadSkillPack(production.directory, 'factory-skills-0123456789ab'),
     /WORKER_SKILL_PACK_DRIFT/,
     'a pack loads only as the version it declares',
   );
@@ -117,7 +143,7 @@ test('AC4/AC6: the Builder starts with /implement resolved by the SDK from the F
     context,
     prompt,
     signal: new AbortController().signal,
-    skillPack: 'factory-skills-v2',
+    skillPack: current,
     copyOutput: true,
   });
   assert.equal(result.status, 'completed');
@@ -129,11 +155,12 @@ test('AC4/AC6: the Builder starts with /implement resolved by the SDK from the F
     'SDK expanded the /implement template with the Ticket link',
   );
   assert.match(body, /repository=acme\/project base=main branch=factory\/w/);
-  assert.ok(body.includes('/artifacts/factory/skill-pack/factory-skills-v2/skills/tdd/SKILL.md'), 'auxiliary skills listed at their known guest paths');
+  assert.ok(body.includes(`/artifacts/factory/skill-pack/${current}/skills/tdd/SKILL.md`), 'auxiliary skills listed at their known guest paths');
   assert.ok(!body.includes('skills/implement/SKILL.md</location>'), 'implement is not model-invocable, only explicit');
   assert.doesNotMatch(body, /personal-canary/);
   const receipt = JSON.parse(await readFile(join(dir, 'records', context.workId, 'evidence', result.receipt.id, 'output'), 'utf8')).event;
-  assert.deepEqual(receipt.skillPack, { id: 'factory-skills-v2', version: '2.0.0', manifestSha256: (await loadSkillPack()).manifestSha256 });
+  const loaded = await loadSkillPack();
+  assert.deepEqual(receipt.skillPack, { id: current, version: loaded.version, manifestSha256: loaded.manifestSha256 });
   assert.equal(receipt.promptSha256, createHash('sha256').update(prompt).digest('hex'));
   assert.equal(receipt.modelBudget, null);
   await assert.rejects(
@@ -141,12 +168,12 @@ test('AC4/AC6: the Builder starts with /implement resolved by the SDK from the F
       context: { ...context, role: 'spec', invocationId: 'spec-09' },
       prompt: 'x',
       signal: new AbortController().signal,
-      skillPack: 'factory-skills-v1',
+      skillPack: current,
     }),
     /WORKER_POLICY_ROLE_DENIED/,
     'reviewers never receive the Builder pack',
   );
-  // A pack with roles: the Builder session lists its own skills and nothing of the Triager.
+  // The Builder session lists its own skills and nothing of the Triager.
   const withRoles = await createWorkerSession({ profile, sandbox, records }).activate({
     context: { ...context, invocationId: 'builder-09b' },
     prompt: '/implement https://github.com/acme/project/issues/3 repository=acme/project',
@@ -170,11 +197,8 @@ test('AC4/AC6: the Builder starts with /implement resolved by the SDK from the F
 
 const names = (entries: readonly { name: string }[]) => entries.map(entry => entry.name).sort();
 const builderSkills = ['code-review', 'codebase-design', 'environment-diagnostics', 'implement', 'pr', 'tdd'];
-// Packs published before the distro-neutral environment named their diagnostics skill after the Alpine guest.
-const alpineBuilderSkills = ['alpine-diagnostics', 'code-review', 'codebase-design', 'implement', 'pr', 'tdd'];
-
 test('a Triager session gets only `triage`, its support document and its prompt; Builder and Reviewers never get it', async () => {
-  const pack = await loadSkillPack(skillPacks[current].directory, current);
+  const pack = await loadSkillPack(production.directory, current);
   const triager = skillPackForRole(pack, 'triager');
   assert.deepEqual([names(triager.skills), names(triager.prompts)], [['triage'], ['triage']]);
   assert.deepEqual(triager.files, ['prompts/triage.md', 'skills/triage/AGENT-BRIEF.md', 'skills/triage/SKILL.md']);
@@ -190,31 +214,16 @@ test('a Triager session gets only `triage`, its support document and its prompt;
   }
 });
 
-test('packs published before the roles belong to the Builder alone, with the Read authority they always had, and have no Triager prompt', async () => {
-  const v12 = await loadSkillPack(skillPacks['factory-skills-v12'].directory, 'factory-skills-v12');
-  assert.deepEqual(
-    [names(skillPackForRole(v12, 'builder').skills), names(skillPackForRole(v12, 'builder').prompts)],
-    [alpineBuilderSkills, ['implement', 'pr']],
-  );
-  assert.deepEqual(Object.values(skillPackForRole(v12, 'triager')), [[], [], []]);
-  assert.deepEqual(
-    await skillPackGuestFiles('factory-skills-v12', 'builder'),
-    ['manifest.json', ...v12.manifest.files.map(file => file.path)].map(path => `/artifacts/factory/skill-pack/factory-skills-v12/${path}`),
-  );
-  await assert.rejects(triagerActivationPrompt(v12, {} as never), /WORKER_SKILL_PACK_ROLE_UNAVAILABLE/);
-});
-
-test('every pack continues a session from v4 on, and every guest path its Builder texts cite is a file of that same version', async () => {
-  for (const id of factorySkillPackIds) {
-    assert.equal(await skillPackContinues(id), factorySkillPackIds.indexOf(id) >= factorySkillPackIds.indexOf('factory-skills-v4'), id);
-    const pack = await loadSkillPack(skillPacks[id].directory, id);
-    const files = await skillPackGuestFiles(id, 'builder');
-    const { skills, prompts } = skillPackForRole(pack, 'builder');
-    const texts = [
-      ...prompts.map(prompt => prompt.content),
-      ...(await Promise.all(skills.map(skill => readFile(join(skillPacks[id].directory, skill.path), 'utf8')))),
-    ];
-    for (const text of texts)
-      for (const cited of text.match(/\/artifacts\/factory\/skill-pack\/[A-Za-z0-9._/-]+\.md/g) ?? []) assert.ok(files.includes(cited), `${id}: ${cited}`);
-  }
+test('the production pack continues a session, and every guest path its Builder texts cite is a file of that same pack', async () => {
+  assert.equal(await skillPackContinues(current), true);
+  const pack = await loadSkillPack(production.directory, current);
+  const files = await skillPackGuestFiles(current, 'builder');
+  const { skills, prompts } = skillPackForRole(pack, 'builder');
+  const texts = [
+    ...prompts.map(prompt => prompt.content),
+    ...(await Promise.all(skills.map(skill => readFile(join(production.directory, skill.path), 'utf8')))),
+  ];
+  const cited = texts.flatMap(text => text.match(/\/artifacts\/factory\/skill-pack\/[A-Za-z0-9._/-]+\.md/g) ?? []);
+  assert.ok(cited.length > 0, 'the Builder texts cite the pack by its guest path');
+  for (const path of cited) assert.ok(files.includes(path), path);
 });

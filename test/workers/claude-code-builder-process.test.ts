@@ -7,7 +7,7 @@ import { claudeCodeProfileId } from '../../src/contracts/index.js';
 import { copyPreservedSession, observePreservedSession, profileUsageRecord, recordWorkerLaunch } from '../../src/platform/host/index.js';
 import { createWorkers } from '../../src/workers/index.js';
 import { piProfileId } from '../../src/contracts/index.js';
-import { skillPacks } from '../../src/workers/skill-pack.js';
+import { skillPack } from '../../src/workers/skill-pack.js';
 import { remainingMs, untilHolds } from '../runner/budget.js';
 import { assertRepeatsCachedPrefix, type ScriptedTurn } from './anthropic-api.fixture.js';
 import { baseCommit, context, installation, modelId, pack, skill, summaryOf } from './claude-code-guest.fixture.js';
@@ -80,7 +80,7 @@ suite('a Builder on Claude Code at the worker process boundary', { concurrency: 
       }
       const system = JSON.stringify(bodies[0]!.system);
       assert.match(system, /You are the Factory Builder of this test\./);
-      assert.match(system, new RegExp(`<location>${skillPacks[pack].guestDirectory}/skills/tdd/SKILL.md</location>`));
+      assert.match(system, new RegExp(`<location>${skillPack(pack).guestDirectory}/skills/tdd/SKILL.md</location>`));
       assert.match(JSON.stringify(bodies[0]!.messages[0]), /Start the Factory `implement` skill now for Ticket https:\/\/example\.invalid\/issues\/1/);
 
       // Nothing of the operator's personal configuration was loaded.

@@ -9,7 +9,11 @@ import { createRecords } from '../../src/records/index.js';
 import { createSandbox } from '../../src/sandbox/index.js';
 import { createWorkerSession } from './pi-session.fixture.js';
 import { containsSecret } from '../../src/workers/secret-scan.js';
+import { productionSkillPack } from '../../src/workers/index.js';
 import { offlineProvider } from './offline-session.fixture.js';
+
+// The pack the Workers load: the one pack of the release.
+const productionPack = productionSkillPack().id;
 
 // A Builder's preserved session continued: the offline provider, the installation's worker trees and the first activation by import,
 // shared by the worker process test (session-continuation.test.ts) and the session test (session-continuation-session.test.ts).
@@ -77,7 +81,7 @@ export async function askBuilder(t: TestContext, paths: { directory: string; pro
     sandbox: createSandbox({ adapter: 'lambda', root: f.root, toolEndpoint: f.owner.endpoint }),
     questions: { send: async () => ({ status: 'recorded' }), containsSecret: text => containsSecret(text, ['synthetic-secret', 'synthetic-key']) },
   });
-  const result = await session.activate({ context, prompt: 'Implement the Ticket.', signal: f.authority.signal, skillPack: 'factory-skills-v4' });
+  const result = await session.activate({ context, prompt: 'Implement the Ticket.', signal: f.authority.signal, skillPack: productionPack });
   return { recordsRoot, result };
 }
 export const context = (n: number): ToolContext => ({

@@ -5,7 +5,7 @@ import { join, relative } from 'node:path';
 import { z } from 'zod';
 import { connect, listen, protocolVersion, type Channel, type Envelope } from '../protocol/index.js';
 import type { InvestigationAgent, InvestigationShell } from '../sandbox/index.js';
-import { loadSkillPack, skillPacks, triagerActivationPrompt, type SkillPackId, type TriagerActivation } from './skill-pack.js';
+import { loadSkillPack, skillPack, triagerActivationPrompt, type SkillPackId, type TriagerActivation } from './skill-pack.js';
 import { agentProfileDirectory, mcpSourcesSchema, profileSessionsDirectory } from '../platform/host/index.js';
 import { activeMcpSources, type McpRegistration } from './mcp-selection.js';
 import type { TriagerHost } from './triager-tools.js';
@@ -89,7 +89,7 @@ export function createTriager(configuration: TriagerConfiguration) {
   return {
     async activate(request: { attempt: string; activation: TriagerActivation; host: TriagerHost }): Promise<ActivatedTriager> {
       if (!triageAttemptPattern.test(request.attempt) || request.attempt.length > 64) throw new Error('TRIAGER_ATTEMPT_INVALID');
-      const pack = await loadSkillPack(skillPacks[configuration.skillPack].directory, configuration.skillPack);
+      const pack = await loadSkillPack(skillPack(configuration.skillPack).directory, configuration.skillPack);
       const prompt = await triagerActivationPrompt(pack, request.activation);
       const mcp = configuration.mcp?.active.length ? activeMcpSources(configuration.root, configuration.mcp) : undefined;
       const directory = triagerAttemptDirectory(configuration.root, request.attempt);

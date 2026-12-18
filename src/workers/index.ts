@@ -58,7 +58,7 @@ export * as harness from './harness/index.js';
 export type { BuilderDirective, HandoffEvent, ReviewContextWrite } from './builder-handoff.js';
 export { claudeCodeEnvironment, claudeCodeExecutable, endSurvivingClaudeCode, saveClaudeCodeCredential, type ClaudeCodeCredential } from './claude-code.js';
 export { saveOpencodeGoCredential } from './opencode-go.js';
-export { builderSkillPack, builderSkillPacks, skillPackContinues, skillPacks, type SkillPackId } from './skill-pack.js';
+export { productionSkillPack, skillPack, skillPackContinues, type SkillPackId } from './skill-pack.js';
 import { skillPackContinues, skillPackGuestFiles } from './skill-pack.js';
 /** Transient material handed to the host handshake, never part of the (serializable) invocation. */
 export type ActivationDelivery = { credential?: Readonly<{ token: string }> };

@@ -1,7 +1,10 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { createWorkers, type WorkerSessionRef } from '../../src/workers/index.js';
+import { createWorkers, productionSkillPack, type WorkerSessionRef } from '../../src/workers/index.js';
 import { scriptedOwner } from './scripted-owner.fixture.js';
+
+// The pack the Workers load: the one pack of the release.
+const productionPack = productionSkillPack().id;
 
 // Real Workers facade + Protocol against a scripted owner endpoint (the owner's copy/observation is covered by session-continuation).
 const boot = 'boot-77777777-2222-4333-8444-555555555551';
@@ -35,7 +38,7 @@ const session: WorkerSessionRef = {
     sdkProfile: profile.id,
     providerId: 'openai',
     modelId: 'gpt-6-luna',
-    skillPack: 'factory-skills-v4',
+    skillPack: productionPack,
     tools: ['ask_user', 'bash', 'read', 'ticket_note', 'write'],
   },
 };
@@ -50,7 +53,7 @@ test('AC1: a Builder continuation reaches the owner as the exact observed sessio
     context,
     prompt: 'continue\nanswer',
     signal: new AbortController().signal,
-    skillPack: 'factory-skills-v4',
+    skillPack: productionPack,
     modelBudget: 'builder-v1',
     continuation: { session },
   });

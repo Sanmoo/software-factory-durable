@@ -177,12 +177,6 @@ export function productionBuilderPrompt(session: { phaseId: string; tools: reado
   throw new Error('BUILDER_SESSION_MODE_UNSUPPORTED');
 }
 
-/** The latest id (registry order) whose pack declares the continuation capability; derived, so a newer registered pack supersedes it. */
-export async function latestContinuationPack<T extends string>(ids: readonly T[], continues: (id: T) => Promise<boolean>): Promise<T> {
-  for (const id of [...ids].reverse()) if (await continues(id)) return id;
-  throw new Error('PRODUCTION_SKILL_PACK_UNAVAILABLE');
-}
-
 const nodeVersion = z.string().regex(/^[0-9]+\.[0-9]+\.[0-9]+$/);
 
 type NodeRange = { major: number; minimum: string };

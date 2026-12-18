@@ -5,7 +5,6 @@ import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { z } from 'zod';
 import type { Diagnostic } from '../../contracts/index.js';
-import { factorySkillPackIds } from '../../contracts/skill-pack.js';
 import {
   controlStorageMigrationPath,
   controlStorageMigrationPathId,
@@ -470,11 +469,11 @@ async function compatibility(context: UpgradeContext, phase: 'before-migration' 
   const targetPack = (target.manifest.production as { builder?: { skillPack?: unknown } }).builder?.skillPack;
   const sameProfile = previousProduction?.sdkProfileId === productionProfile.sdkProfileId;
   const sessions = inspection.kind === 'storage' ? (inspection.preserved?.sessions ?? 0) : 0;
-  const packKnown = previousProduction?.builder?.skillPack === undefined || factorySkillPackIds.includes(previousProduction.builder.skillPack as never);
   checks.push(
     check(
       'upgrade:profiles',
-      packKnown,
+      // A previous pack the new release does not carry never refuses: the next activation of each Work moves to the new pack.
+      true,
       `Worker profile ${sameProfile ? 'unchanged' : `changes to ${productionProfile.sdkProfileId}`}; Builder skill pack ${String(previousProduction?.builder?.skillPack ?? 'unknown')} → ${String(targetPack ?? 'unknown')}; ${sessions} preserved Builder session(s): each next activation continues a session only when compatible, otherwise replaces it with a recorded reason and recoverable context.`,
       'No session is converted or migrated; an incompatible session is replaced explicitly at its next activation.',
     ),

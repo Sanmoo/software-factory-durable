@@ -4,8 +4,7 @@ import { chmod, mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/pr
 import { join, relative } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { buildRelease } from '../../src/entrypoints/release-build.js';
-import { productionSkillPack } from '../../src/entrypoints/controller/composition.js';
-import { factorySkillPackIds } from '../../src/contracts/skill-pack.js';
+import { productionSkillPack } from '../../src/workers/index.js';
 import { claudeCodeExecutable } from '../../src/workers/index.js';
 import { builtRelease, check, id, sha, type Check } from './release-fixture.js';
 
@@ -34,7 +33,12 @@ test('build: one exclusive archive with checksum and manifest declaring the Node
   );
   assert.ok(listing.includes(`releases/${id}/dist/src/entrypoints/cli.js`));
   assert.ok(!listing.some(path => path.startsWith(`releases/${id}/node/`)), 'the release carries no Node');
-  for (const pack of factorySkillPackIds) assert.ok(listing.includes(`releases/${id}/assets/skill-pack/${pack}/manifest.json`), pack);
+  const pack = productionSkillPack().id;
+  assert.deepEqual(
+    listing.filter(path => /^releases\/[^/]+\/assets\/skill-pack\/[^/]+\/manifest\.json$/.test(path)),
+    [`releases/${id}/assets/skill-pack/${pack}/manifest.json`],
+    'the release carries one pack, the one built from the source of its commit',
+  );
   // v2 ticket 02 (V2-31): the release carries the Lambda account template and the Operator's instructions for it.
   assert.ok(listing.includes(`releases/${id}/assets/lambda/account-template.yaml`) && listing.includes(`releases/${id}/docs/lambda-installation.md`));
   // The Operator's instructions for a Daytona entry and for a Lizard entry travel with the release too.
@@ -112,8 +116,8 @@ test('build: one exclusive archive with checksum and manifest declaring the Node
   assert.deepEqual([manifest.production.sandboxProfile, manifest.production.gondolinSdkProfileId], [undefined, undefined]);
   assert.deepEqual(
     metadata.skillPacks.map((pack: { id: string }) => pack.id),
-    [...factorySkillPackIds],
-    'every registered pack ships',
+    [pack],
+    'the one pack ships',
   );
   assert.ok(metadata.skillPacks.every((pack: { licenses: unknown[]; credits: string }) => pack.licenses.length > 0 && pack.credits));
   assert.equal(metadata.protocol.version, 1);
@@ -127,9 +131,8 @@ test('build: one exclusive archive with checksum and manifest declaring the Node
   assert.equal(metadata.build.eslint.configSha256, sha(await readFile('eslint.config.mjs')));
   assert.equal(metadata.build.npm.executed, false);
   assert.ok(metadata.build.architectureFixtures.some((item: { path: string }) => item.path === 'test/architecture/architecture-gate.test.ts'));
-  assert.equal(manifest.production.builder.skillPack, await productionSkillPack());
-  // Ticket 13: the newest registered pack (multi-round reviews, with continuation) ships and is the production pack; the bound is recorded.
-  assert.equal(manifest.production.builder.skillPack, factorySkillPackIds.at(-1));
+  // The pack the release carries is the production pack; the bound of review rounds is recorded.
+  assert.equal(manifest.production.builder.skillPack, pack);
   assert.deepEqual(manifest.production.reviewRounds, { max: 4 });
   assert.equal(manifest.production.limits.modelBudget.builderV1.requests, 150);
   assert.match(manifest.production.limits.deadline, /the per-repository timeoutSeconds applies, 14400 s when the repository declares none/);
@@ -160,7 +163,7 @@ test('a release serves only its own canonical root; an extraction without -p and
     'no guest asset check',
   );
   // A changed distributed file: the launcher still runs the release, and the doctor reports the manifest to compare with the build report.
-  const target = join(root, 'releases', id, 'assets/skill-pack/factory-skills-v3/manifest.json');
+  const target = join(root, 'releases', id, `assets/skill-pack/${productionSkillPack().id}/manifest.json`);
   const original = await readFile(target);
   const changed = Buffer.from(original);
   changed[0] = changed[0]! ^ 1;

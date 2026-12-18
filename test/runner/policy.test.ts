@@ -49,7 +49,7 @@ test('commit-messages runs in validation by change and in integral validation ov
     [],
     ['docs/guides/coding-standards.md'],
     ['scripts/test-runner/runner.ts'],
-    ['assets/skill-pack-versions.json'],
+    ['assets/skill-pack-source/manifest.json'],
     ['src/control/a.ts'],
     ['package-lock.json'],
   ]) {
@@ -132,10 +132,10 @@ test('a change to the runner runs the static checks and the runner tests; one to
     assert.match(run(file).widened ?? '', /shared configuration changed/, file);
 });
 
-test('a change that only publishes a new version of the skill pack does not widen: its scope runs the versions test, Format and Secrets', () => {
-  const versions = ['test/workers/skill-pack-versions.test.ts'];
-  const tests = [...versions, 'test/workers/skill-pack.test.ts', 'test/workers/skill-pack-source.test.ts', 'test/control/x.test.ts'];
-  for (const file of ['assets/skill-pack-versions.json', 'assets/skill-pack-source/manifest.json', 'assets/skill-pack-source/skills/implement/SKILL.md']) {
+test('a change of the skill pack source does not widen: its scope runs the text rules of the source, the build of the pack, Format and Secrets', () => {
+  const pack = ['test/workers/skill-pack-build.test.ts', 'test/workers/skill-pack-source.test.ts'];
+  const tests = [...pack, 'test/workers/skill-pack.test.ts', 'test/control/x.test.ts'];
+  for (const file of ['assets/skill-pack-source/manifest.json', 'assets/skill-pack-source/skills/implement/SKILL.md']) {
     const plan = planValidation('change', policy, { files: [file], deleted: [] }, { edges: new Map(), unresolved: [] }, tests, undefined);
     assert.equal(plan.widened, undefined, file);
     assert.deepEqual(plan.configuration, [{ name: 'skill pack', files: [file] }], file);
@@ -145,75 +145,36 @@ test('a change that only publishes a new version of the skill pack does not wide
         ['format', 'whole', []],
         ['secrets', 'whole', []],
         ['commit-messages', 'whole', []],
-        ['integration-tests', 'affected', versions],
+        ['integration-tests', 'affected', pack],
       ],
       file,
     );
   }
 });
 
-test('a change that appends an id to the version list does not widen and selects no test that reaches the registry through the imports', () => {
-  // The version list is no longer selected through the import graph: the registry, the Workers barrel and Control all reach it, so
-  // appending data would select almost every test file. Its scope runs the versions test, which compares the list with the published
-  // trees and the source, plus Format and Secrets; the registry and the text rules of the source stay with integral validation.
+test('a change to the pack source and a source file runs the scope of the pack and selects what that file reaches', () => {
   const edges = new Map([
     ['src/contracts/skill-pack.ts', []],
     ['src/workers/skill-pack.ts', ['src/contracts/skill-pack.ts']],
-    ['src/workers/index.ts', ['src/workers/skill-pack.ts']],
-    ['src/control/types.ts', ['src/workers/index.ts']],
-    ['test/workers/skill-pack.test.ts', ['src/workers/skill-pack.ts']],
-    ['test/workers/skill-pack-versions.test.ts', ['src/workers/skill-pack.ts']],
-    ['test/control/x.test.ts', ['src/control/types.ts']],
-    ['test/entrypoints/y.test.ts', ['src/contracts/index.ts']],
-  ]);
-  const reachesTheRegistry = ['test/control/x.test.ts', 'test/workers/skill-pack.test.ts'];
-  const tests = ['test/workers/skill-pack-versions.test.ts', 'test/workers/skill-pack-source.test.ts', ...reachesTheRegistry, 'test/entrypoints/y.test.ts'];
-  for (const files of [
-    ['src/contracts/skill-pack.ts'],
-    ['src/contracts/skill-pack.ts', 'assets/skill-pack-versions.json', 'assets/skill-pack-source/manifest.json'],
-  ]) {
-    const plan = planValidation('change', policy, { files, deleted: [] }, { edges, unresolved: [] }, tests, undefined);
-    const changed = files.join(' ');
-    assert.equal(plan.widened, undefined, changed);
-    assert.deepEqual(plan.configuration, [{ name: 'skill pack', files: [...files].sort() }], changed);
-    assert.deepEqual(plan.affected, [], 'no test is selected through the import graph');
-    assert.deepEqual(
-      plan.entries.flatMap(entry => (entry.decision === 'run' ? [[entry.check.id, entry.scope, entry.files]] : [])),
-      [
-        ['format', 'whole', []],
-        ['secrets', 'whole', []],
-        ['commit-messages', 'whole', []],
-        ['integration-tests', 'affected', ['test/workers/skill-pack-versions.test.ts']],
-      ],
-      changed,
-    );
-  }
-});
-
-test('a change to the version list and a Workers file still selects what that file reaches', () => {
-  const edges = new Map([
-    ['src/contracts/skill-pack.ts', []],
-    ['src/workers/gates.ts', ['src/contracts/skill-pack.ts']],
-    ['src/workers/skill-pack.ts', ['src/contracts/skill-pack.ts']],
-    ['test/workers/gates.test.ts', ['src/workers/gates.ts']],
     ['test/workers/skill-pack.test.ts', ['src/workers/skill-pack.ts']],
   ]);
-  const tests = ['test/workers/gates.test.ts', 'test/workers/skill-pack.test.ts', 'test/workers/skill-pack-versions.test.ts'];
+  const tests = ['test/workers/skill-pack.test.ts', 'test/workers/skill-pack-build.test.ts', 'test/workers/skill-pack-source.test.ts'];
   const plan = planValidation(
     'change',
     policy,
-    { files: ['src/contracts/skill-pack.ts', 'src/workers/gates.ts'], deleted: [] },
+    { files: ['assets/skill-pack-source/manifest.json', 'src/contracts/skill-pack.ts'], deleted: [] },
     { edges, unresolved: [] },
     tests,
     undefined,
   );
   assert.equal(plan.widened, undefined);
-  assert.deepEqual(plan.configuration, [{ name: 'skill pack', files: ['src/contracts/skill-pack.ts'] }]);
-  assert.deepEqual(plan.affected, ['src/workers/gates.ts', 'test/workers/gates.test.ts']);
+  assert.deepEqual(plan.configuration, [{ name: 'skill pack', files: ['assets/skill-pack-source/manifest.json'] }], 'the id format is an ordinary source file');
+  assert.deepEqual(plan.affected, ['src/contracts/skill-pack.ts', 'src/workers/skill-pack.ts', 'test/workers/skill-pack.test.ts']);
   const integration = plan.entries.find(entry => entry.check.id === 'integration-tests');
   assert.deepEqual(integration?.decision === 'run' ? integration.files : integration?.decision, [
-    'test/workers/gates.test.ts',
-    'test/workers/skill-pack-versions.test.ts',
+    'test/workers/skill-pack-build.test.ts',
+    'test/workers/skill-pack-source.test.ts',
+    'test/workers/skill-pack.test.ts',
   ]);
 });
 

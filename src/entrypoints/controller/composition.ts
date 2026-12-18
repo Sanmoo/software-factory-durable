@@ -83,16 +83,11 @@ import {
   createTriagerDetails,
   createWorkers,
   endSurvivingClaudeCode,
-  skillPackContinues,
-  skillPacks,
-  type SkillPackId,
+  productionSkillPack,
 } from '../../workers/index.js';
 import { createBuilderCredentials, createRepositoryFetchCredentials, type GitHubAccess } from '../../platform/github/index.js';
 import { chooseHarness, opencodeGoModel, runtimeProfileOf, type ConfiguredModel, type GitHubScope, type WorkerThinkingLevel } from '../../contracts/index.js';
-import { factorySkillPackIds } from '../../contracts/skill-pack.js';
-import { latestContinuationPack, piModelsAccepted, productionBuilderPrompt, productionProfile } from '../release.js';
-
-export { latestContinuationPack };
+import { piModelsAccepted, productionBuilderPrompt, productionProfile } from '../release.js';
 
 /** Ticket 29: the read-only Records facets inspection uses, over the installation's protected Records root (no secret is registered: read only). */
 export function inspectionRecords(root: string): NonNullable<AdapterExecutionPorts['records']> {
@@ -389,11 +384,6 @@ export function detailPorts(root: string): DetailPorts {
   };
 }
 
-/** Production Builder skill pack: the latest registered Factory pack able to continue a preserved session (spec §5.5), verified by its manifest. */
-export function productionSkillPack(): Promise<SkillPackId> {
-  return latestContinuationPack(factorySkillPackIds, skillPackContinues);
-}
-
 /** The profile a role launches with: the Harness the rule chooses for its entry, with the Factory's prompt; or the rule's refusal. */
 function chosenProfile(root: string, role: Role | 'triager' | 'retro', model: ConfiguredModel) {
   const choice = chooseHarness(model, productionProfile, role);
@@ -599,8 +589,9 @@ export async function composeProductionExecution(input: ProductionInput): Promis
   const selection = compositionRefusal(input);
   if (selection.status === 'refused') return selection;
   const { adapters, profiles } = selection;
-  const skillPack = await productionSkillPack();
-  const pack = skillPacks[skillPack];
+  // The production pack of every role is the one pack of the release (docs/adr/0030-skill-pack-id-from-content.md).
+  const pack = productionSkillPack();
+  const skillPack = pack.id;
   const repositoryFetch = createRepositoryFetchCredentials({ github: input.github, repositories: input.effective.repositories });
   // ADR 0011: one Sandbox port per adapter of the list; each serves only its own adapter's environments.
   const sandboxes = adapters.map(({ entry, selected }) => {
@@ -831,7 +822,7 @@ export async function composeProductionRetro(input: {
   if (unsupported(chosen)) return { status: 'refused', code: 'WORKER_PROFILE_UNSUPPORTED', roles: ['retro'] };
   const retrospector = createRetrospector({
     root,
-    skillPack: await productionSkillPack(),
+    skillPack: productionSkillPack().id,
     profile: launched(chosen) as Parameters<typeof createRetrospector>[0]['profile'],
     agent: retrospectorAgentStart,
   });
@@ -904,7 +895,7 @@ export async function composeProductionTriage(input: {
   if (unsupported(chosen)) return { status: 'refused', code: 'WORKER_PROFILE_UNSUPPORTED', roles: ['triager'] };
   const triager = createTriager({
     root,
-    skillPack: await productionSkillPack(),
+    skillPack: productionSkillPack().id,
     mcp: { servers: effective.mcpServers, profiles: effective.mcpProfiles, active: effective.triager.mcpProfiles },
     profile: launched(chosen),
     agent: triagerAgentStart,

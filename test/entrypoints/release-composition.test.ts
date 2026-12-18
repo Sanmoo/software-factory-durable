@@ -6,11 +6,9 @@ import {
   composeProductionExecution,
   composeProductionRetro,
   composeProductionTriage,
-  latestContinuationPack,
-  productionSkillPack,
 } from '../../src/entrypoints/controller/composition.js';
-import { factorySkillPackIds } from '../../src/contracts/skill-pack.js';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { productionSkillPack } from '../../src/workers/index.js';
+import { mkdtemp, readFile, readdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { productionProfile } from '../../src/entrypoints/release.js';
@@ -37,32 +35,17 @@ const effective = {
 };
 const github = createGitHubAccess({ root: '/installation', appId: 123, privateKeyFile: 'credentials/github-app.pem' });
 
-test('production skill pack is DERIVED: the latest registered pack whose manifest declares continuation (no hardcoded version)', async () => {
-  assert.equal(await latestContinuationPack(['p1', 'p2', 'p3'], async id => id !== 'p1'), 'p3');
-  assert.equal(await latestContinuationPack(['p1', 'p2', 'p3'], async id => id === 'p2'), 'p2');
-  await assert.rejects(
-    latestContinuationPack(['p1'], async () => false),
-    /PRODUCTION_SKILL_PACK_UNAVAILABLE/,
-  );
-  // Against the real registry: the last id whose manifest capability says continuation (a later pack supersedes it by registration).
-  const continues = async (id: string) =>
-    (JSON.parse(await readFile(`assets/skill-pack/${id}/manifest.json`, 'utf8')) as { capabilities?: { continuation?: boolean } }).capabilities
-      ?.continuation === true;
-  const expected = [...factorySkillPackIds].reverse();
-  let latest: string | undefined;
-  for (const id of expected)
-    if (await continues(id)) {
-      latest = id;
-      break;
-    }
-  assert.equal(await productionSkillPack(), latest);
-  assert.ok(latest);
-  // Ticket 13: the newest registered pack (multi-round reviews) declares continuation, so production derives it with no composition edit.
-  assert.equal(latest, factorySkillPackIds.at(-1), 'the newest registered pack is the production pack');
+test('the production skill pack is the one pack built from the source, with an id by content and the continuation protocol', async () => {
+  const [folder, ...others] = await readdir('assets/skill-pack');
+  assert.deepEqual(others, [], 'the checkout builds one pack');
+  const manifest = JSON.parse(await readFile(`assets/skill-pack/${folder}/manifest.json`, 'utf8')) as { id: string; capabilities?: { continuation?: boolean } };
+  assert.match(manifest.id, /^factory-skills-[0-9a-f]{12}$/);
+  assert.deepEqual([productionSkillPack().id, manifest.id], [folder, folder]);
+  assert.equal(manifest.capabilities?.continuation, true, 'the Builder of the production pack continues a preserved session');
 });
 
 test('production composition: the release profile for all three roles, the derived continuation pack with reviews and session observation, and configured capacity/sandbox', async () => {
-  const pack = await productionSkillPack();
+  const pack = productionSkillPack().id;
   const composed = await composeProductionExecution({ root: '/installation', effective, github });
   assert.equal(composed.status, 'composed');
   if (composed.status !== 'composed') return;
@@ -497,7 +480,7 @@ test('the Retro composition is off without the retro block, hands the Retrospect
   assert.deepEqual(composed.ports.limits, retro.environment);
   assert.deepEqual(composed.ports.repositories, [{ repository: 'owner/repo', base: 'main', installationId: 456 }]);
   const started = await composed.ports.retrospector.start({ attempt: 'composition-1' });
-  assert.deepEqual(started.skillPack.id, await productionSkillPack());
+  assert.deepEqual(started.skillPack.id, productionSkillPack().id);
   assert.deepEqual(started.agent.env, { PATH: '/usr/bin:/bin', LANG: 'C', LC_ALL: 'C', NODE_DISABLE_COMPILE_CACHE: '1' });
   assert.equal(started.agent.executable, process.execPath);
   assert.ok(started.agent.argv[0]?.endsWith('/entrypoints/retrospector.js'), started.agent.argv[0]);

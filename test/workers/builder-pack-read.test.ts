@@ -5,12 +5,12 @@ import { join } from 'node:path';
 import { createSandbox, type ToolContext } from '../../src/sandbox/index.js';
 import { nativeOwner } from '../sandbox/native-owner.fixture.js';
 import { createWorkerSession } from './pi-session.fixture.js';
-import { skillPackGuestFiles, skillPacks } from '../../src/workers/skill-pack.js';
+import { productionSkillPack, skillPackGuestFiles } from '../../src/workers/skill-pack.js';
 import { piProfileId } from '../../src/contracts/index.js';
 
 // I-local: real Pi SDK session + real owner Read binding/Records/Protocol; only the provider HTTP boundary and the VM are doubled. The VM
 // double reproduces the guest program's own Builder rule (exact path in the Host-selected list, no symlink resolution difference) and serves
-// the real seeded pack bytes. Real-run finding (q10 ask v1): the Builder could not read /artifacts/.../factory-skills-v2/.../SKILL.md.
+// the real seeded pack bytes. Real-run finding (q10 ask v1): the Builder could not read the SKILL.md of its pack under /artifacts/factory/skill-pack.
 const context: ToolContext = {
   workId: 'work-pack',
   executionId: 'exec-pack',
@@ -20,9 +20,10 @@ const context: ToolContext = {
   bootRef: 'boot-pack',
   phaseId: 'p',
 };
-type Id = keyof typeof skillPacks;
+const production = productionSkillPack();
 
-async function run(t: { after(fn: () => Promise<void>): void }, pack: Id, paths: string[]) {
+async function run(t: { after(fn: () => Promise<void>): void }, paths: string[]) {
+  const pack = production.id;
   const guestCalls: string[] = [];
   const files = await skillPackGuestFiles(pack);
   const f = await nativeOwner(
@@ -32,7 +33,7 @@ async function run(t: { after(fn: () => Promise<void>): void }, pack: Id, paths:
         const [path, role, selected] = [argv[5]!, argv[6], JSON.parse(argv[7] ?? '[]') as string[]];
         guestCalls.push(path);
         const allowed = role === 'builder' && selected.includes(path);
-        const local = Object.values(skillPacks).find(entry => path.startsWith(`${entry.guestDirectory}/`));
+        const local = path.startsWith(`${production.guestDirectory}/`) ? production : undefined;
         return {
           async *output() {
             if (allowed && local) yield { stream: 'stdout' as const, data: await readFile(join(local.directory, path.slice(local.guestDirectory.length + 1))) };
@@ -111,42 +112,33 @@ async function run(t: { after(fn: () => Promise<void>): void }, pack: Id, paths:
   return { result, bodies, guestCalls, files };
 }
 
-test('real-run fix: a v2 Builder reads exactly its seeded v2 pack files (SKILL.md with section 4); other /artifacts paths stay denied', async t => {
-  const v2 = '/artifacts/factory/skill-pack/factory-skills-v2/skills/implement/SKILL.md';
-  const { result, bodies, guestCalls, files } = await run(t, 'factory-skills-v2', [
-    v2,
-    '/artifacts/factory/skill-pack/factory-skills-v1/skills/implement/SKILL.md',
+test('real-run fix: a Builder reads exactly the seeded files of its pack (SKILL.md included); another pack and other /artifacts paths stay denied', async t => {
+  const own = `${production.guestDirectory}/skills/implement/SKILL.md`;
+  const { result, bodies, guestCalls, files } = await run(t, [
+    own,
+    '/artifacts/factory/skill-pack/factory-skills-0123456789ab/skills/implement/SKILL.md',
     '/artifacts/spec/v1/ticket.json',
   ]);
   assert.equal(result.status, 'completed');
-  assert.ok(files.includes(v2) && files.every(path => path.startsWith('/artifacts/factory/skill-pack/factory-skills-v2/')));
-  assert.match(bodies[1]!, /## 4\. Resume after an answer/, 'the v2 SKILL.md reached the model');
-  assert.match(bodies[2]!, /READ_PATH_DENIED/, 'a v2 Execution cannot read the v1 pack');
+  assert.ok(files.includes(own) && files.every(path => path.startsWith(`${production.guestDirectory}/`)));
+  assert.match(bodies[1]!, /## 4\. Resume in a NEW session/, 'the SKILL.md of the pack reached the model');
+  assert.match(bodies[2]!, /READ_PATH_DENIED/, 'the Builder cannot read another pack');
   assert.match(bodies[3]!, /READ_PATH_DENIED/, 'nothing else under /artifacts becomes readable');
-  assert.deepEqual(guestCalls, [v2], 'denied paths never reach the guest');
+  assert.deepEqual(guestCalls, [own], 'denied paths never reach the guest');
   for (const path of ['prompts/implement.md', 'prompts/pr.md', 'skills/implement/SKILL.md']) {
-    for (const line of (await readFile(join(skillPacks['factory-skills-v2'].directory, path), 'utf8')).match(/\/artifacts\/factory\/skill-pack\/[^\s`)]+/g) ??
-      []) {
+    for (const line of (await readFile(join(production.directory, path), 'utf8')).match(/\/artifacts\/factory\/skill-pack\/[^\s`)]+/g) ?? []) {
       const referenced = line.replace(/[.,;:]$/, '');
       assert.ok(
         referenced.endsWith('/') ? files.some(file => file.startsWith(referenced)) : files.includes(referenced),
-        `${path} references a readable v2 path: ${referenced}`,
+        `${path} references a readable path of its pack: ${referenced}`,
       );
     }
   }
 });
 
-test('real-run fix: a v1 Execution keeps reading its v1 pack (and only it)', async t => {
-  const v1 = '/artifacts/factory/skill-pack/factory-skills-v1/skills/implement/SKILL.md';
-  const { result, bodies } = await run(t, 'factory-skills-v1', [v1, '/artifacts/factory/skill-pack/factory-skills-v2/skills/implement/SKILL.md']);
-  assert.equal(result.status, 'completed');
-  assert.match(bodies[1]!, /BLOCKED:/, 'the v1 SKILL.md reached the model');
-  assert.match(bodies[2]!, /READ_PATH_DENIED/);
-});
-
 test('real-run q23-feedback-v1: a Builder read of its preserved instructions is denied WITH the way forward (bash), never a bare code it can take for a blocker', async t => {
   const path = '/artifacts/instructions/v1/AGENTS.md';
-  const { result, bodies, guestCalls } = await run(t, 'factory-skills-v2', [path, '/workspace/checkout/AGENTS.md']);
+  const { result, bodies, guestCalls } = await run(t, [path, '/workspace/checkout/AGENTS.md']);
   assert.equal(result.status, 'completed');
   for (const body of [bodies[1]!, bodies[2]!]) {
     assert.match(body, /READ_PATH_DENIED/, 'the confined Builder read is unchanged: still denied');

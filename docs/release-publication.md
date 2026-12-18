@@ -167,7 +167,7 @@ construídas por um script de instalação (um addon nativo), que o npm deixa de
 por falta de compilador (registradas em `metadata.runtime.omittedEdges`, com o motivo).
 
 O build copia o JavaScript emitido (`dist/src`, sem testes/`.d.ts`/`.map`), a closure runtime do `package-lock.json`, o link relativo
-`pi-sdk` para o pacote do pi instalado, os skill packs (`assets/skill-pack`), o template da conta Lambda (`assets/lambda`) e os guias do
+`pi-sdk` para o pacote do pi instalado, o skill pack (`assets/skill-pack`), o template da conta Lambda (`assets/lambda`) e os guias do
 operador; grava ao lado da `LICENSE` o `THIRD-PARTY-NOTICES` (nome, versão, licença declarada e textos de licença e de aviso de cada
 pacote copiado) e o `release-manifest.json` com a identidade da Release, a faixa de Node (major e piso, do Node que roda o build), os
 pins de Pi/Durable/perfil/limites e os créditos/licenças, sem a lista dos arquivos. O diretório de saída fica com o

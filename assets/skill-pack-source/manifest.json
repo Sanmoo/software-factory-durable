@@ -1,7 +1,4 @@
 {
-  "id": "factory-skills-v41",
-  "version": "41.0.0",
-  "guestDirectory": "/artifacts/factory/skill-pack/factory-skills-v41",
   "capabilities": {
     "continuation": true
   },
@@ -105,7 +102,6 @@
   "files": [
     {
       "path": "CREDITS.md",
-      "sha256": "c6c264532e5b92826e2b7c3c5b792860a7fbf43c08e83d61f81b2db073034ac1",
       "origin": {
         "package": "software-factory",
         "license": "factory-own"
@@ -114,7 +110,6 @@
     },
     {
       "path": "LICENSE.mattpocock-skills",
-      "sha256": "0e7ac423bf2c6e223b7c5b156f8cf72da49d748e56a1641402c31f22ad07dbb5",
       "origin": {
         "package": "mattpocock-skills",
         "version": "1.3.1",
@@ -127,7 +122,6 @@
     },
     {
       "path": "prompts/implement.md",
-      "sha256": "85a65a0b8d7c013b25d92b482d362e84658be1ebe424cb9acf70af7ad11c8726",
       "origin": {
         "package": "software-factory",
         "license": "factory-own"
@@ -136,7 +130,6 @@
     },
     {
       "path": "prompts/pr.md",
-      "sha256": "8645d7614b51fd55ec5801f4715406fca05d35c959e1c70f004bbe959710b928",
       "origin": {
         "package": "software-factory",
         "license": "factory-own"
@@ -145,7 +138,6 @@
     },
     {
       "path": "prompts/retro.md",
-      "sha256": "d5a9ef435f6238f61a302019a51758f8f89ba03617043fff14be21febcf82ce5",
       "origin": {
         "package": "software-factory",
         "license": "factory-own"
@@ -154,7 +146,6 @@
     },
     {
       "path": "prompts/triage.md",
-      "sha256": "bd0c2fec332058681cf92433e7d2877e0bcd3267a26fd72fba85809833853ab9",
       "origin": {
         "package": "software-factory",
         "license": "factory-own"
@@ -163,7 +154,6 @@
     },
     {
       "path": "skills/code-review/SKILL.md",
-      "sha256": "b48a644c613f1c052b3860fc4b411459d27f1c4be9a1dc0fa8e8ae41edfbb774",
       "origin": {
         "package": "mattpocock-skills",
         "version": "1.3.1",
@@ -176,7 +166,6 @@
     },
     {
       "path": "skills/codebase-design/DEEPENING.md",
-      "sha256": "f3dd099ce99289bd213914d8ee3e2429b78309c3957ca4583f7659551b1d53c1",
       "origin": {
         "package": "mattpocock-skills",
         "version": "1.3.1",
@@ -189,7 +178,6 @@
     },
     {
       "path": "skills/codebase-design/DESIGN-IT-TWICE.md",
-      "sha256": "52b52e75655a27aea59c6966b410bac82448968ad46ef1ebb9f07c274e3ae010",
       "origin": {
         "package": "mattpocock-skills",
         "version": "1.3.1",
@@ -202,7 +190,6 @@
     },
     {
       "path": "skills/codebase-design/SKILL.md",
-      "sha256": "a7ac2730257e6b0526498d5a93a9b415bde7b34b13818240b8dd37c4ede7fbc0",
       "origin": {
         "package": "mattpocock-skills",
         "version": "1.3.1",
@@ -215,7 +202,6 @@
     },
     {
       "path": "skills/environment-diagnostics/SKILL.md",
-      "sha256": "954870673405fac97f100af5b3674deeea68845d065e144d75331902bb1a5d9a",
       "origin": {
         "package": "software-factory",
         "license": "factory-own"
@@ -224,7 +210,6 @@
     },
     {
       "path": "skills/implement/SKILL.md",
-      "sha256": "cddc802d90595c6ddb9c6769643979feba3b5ab1773f64ffcaf429b7eb8e7ef6",
       "origin": {
         "package": "mattpocock-skills",
         "version": "1.3.1",
@@ -237,7 +222,6 @@
     },
     {
       "path": "skills/pr/CREDITS.md",
-      "sha256": "a7a087127665d7298a72280ef6e19c41ad8404523712a788c8dc3ab414bc2497",
       "origin": {
         "package": "mattpocock-skills",
         "version": "1.3.1",
@@ -250,7 +234,6 @@
     },
     {
       "path": "skills/pr/SKILL.md",
-      "sha256": "a8ee106e3ef25a221da5b0800032fe1dcab314486c1ece2a3df2f45dda625f35",
       "origin": {
         "package": "mattpocock-skills",
         "version": "1.3.1",
@@ -263,7 +246,6 @@
     },
     {
       "path": "skills/retro/SKILL.md",
-      "sha256": "a285e483e4517138e2d03f64e2d687651ebd331bca95b04dca537992e9084d3c",
       "origin": {
         "package": "mattpocock-skills",
         "version": "1.3.1",
@@ -276,7 +258,6 @@
     },
     {
       "path": "skills/tdd/SKILL.md",
-      "sha256": "eadc133f402d2de7da2baa53736624406b8e1a975416c478445a0918b48370fb",
       "origin": {
         "package": "mattpocock-skills",
         "version": "1.3.1",
@@ -289,7 +270,6 @@
     },
     {
       "path": "skills/tdd/mocking.md",
-      "sha256": "3ceb807fdf4a47d6a93d4d9a891e5ba6d362a6247bd08adc451feebfc17361ef",
       "origin": {
         "package": "mattpocock-skills",
         "version": "1.3.1",
@@ -302,7 +282,6 @@
     },
     {
       "path": "skills/tdd/tests.md",
-      "sha256": "859f9e592c188fda4fc7277dd180e4ce9c7a2e13f6efe1f6f29eccc9d28c106a",
       "origin": {
         "package": "mattpocock-skills",
         "version": "1.3.1",
@@ -315,7 +294,6 @@
     },
     {
       "path": "skills/triage/AGENT-BRIEF.md",
-      "sha256": "9bbf4404aa64ad3313157297638dfdb6b1ecb350bcde3f59d9037cf3c57319c7",
       "origin": {
         "package": "mattpocock-skills",
         "version": "1.3.1",
@@ -328,7 +306,6 @@
     },
     {
       "path": "skills/triage/SKILL.md",
-      "sha256": "f54d013d267f3739701f665d11b462ce01053347880dda61a467c004b24d5518",
       "origin": {
         "package": "mattpocock-skills",
         "version": "1.3.1",

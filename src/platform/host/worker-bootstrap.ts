@@ -7,10 +7,11 @@ import {
   piProfileId,
   reviewerBudgetMaximumFactor,
   reviewerBudgetV1,
+  skillPackGuestPathPattern,
+  skillPackIdPattern,
   workerThinkingLevels,
   workIdPattern,
 } from '../../contracts/index.js';
-import { factorySkillPackIds } from '../../contracts/skill-pack.js';
 import { mcpSourcesSchema } from './mcp-sources.js';
 import { sessionRefSchema } from './worker-session-ref.js';
 
@@ -122,7 +123,7 @@ const bootstrap = z.strictObject({
   // Builder only: the Execution's base branch, delivered to its fixed Bash environment as `FACTORY_BASE`.
   factoryBase: branchName.optional(),
   // Host-selected Builder start policies (ticket 09): the Factory skill pack and the bounded Builder model budget.
-  skillPack: z.enum(factorySkillPackIds).optional(),
+  skillPack: z.string().regex(skillPackIdPattern).optional(),
   modelBudget: z.enum(['builder-v1', 'reviewer-v1']).optional(),
   // The repository's Builder budget adjustment of builder-v1 (never above 8x of 150 requests / 300 tools / 60 min per request).
   builderBudget: budgetOverride(builderBudgetV1, builderBudgetMaximumFactor),
@@ -144,7 +145,7 @@ const bootstrap = z.strictObject({
       z
         .string()
         .max(512)
-        .regex(/^\/artifacts\/factory\/skill-pack\/factory-skills-v[0-9]+\/[A-Za-z0-9._-]+(?:\/[A-Za-z0-9._-]+)*$/)
+        .regex(skillPackGuestPathPattern)
         .refine(path => !path.split('/').some(part => part === '.' || part === '..')),
     )
     .min(1)

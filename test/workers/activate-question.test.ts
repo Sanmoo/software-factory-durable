@@ -2,9 +2,12 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { createWorkers } from '../../src/workers/index.js';
+import { createWorkers, productionSkillPack } from '../../src/workers/index.js';
 import { listen, protocolVersion, type Envelope } from '../../src/protocol/index.js';
 import { workerRuntimeDirectory } from '../../src/platform/host/index.js';
+
+// The pack the Workers load: the one pack of the release.
+const productionPack = productionSkillPack().id;
 
 // Real Workers facade + Protocol against a scripted owner endpoint (the real owner relay is covered by test/sandbox/owner-question).
 const boot = 'boot-77777777-2222-4333-8444-555555555555';
@@ -82,7 +85,7 @@ const invocation = () => ({
   context,
   prompt: '/implement https://github.com/acme/project/issues/3',
   signal: new AbortController().signal,
-  skillPack: 'factory-skills-v1' as const,
+  skillPack: productionPack,
   modelBudget: 'builder-v1' as const,
 });
 
@@ -111,9 +114,9 @@ test('AC5: without a confirmed commit there is NO recorded ACK (handler failure 
   handle.close();
 });
 
-test("real-run fix: the launch payload carries the exact seeded file list of the Execution's pack version (Host-derived), v2 or v1", async t => {
+test("real-run fix: the launch payload carries the exact seeded file list of the Execution's pack (Host-derived)", async t => {
   const { skillPackGuestFiles } = await import('../../src/workers/skill-pack.js');
-  for (const pack of ['factory-skills-v2', 'factory-skills-v1'] as const) {
+  for (const pack of [productionPack]) {
     const o = await owner(t);
     const handle = await createWorkers({ root: o.root, profile, knownSecrets: [] }).activate({ ...invocation(), skillPack: pack }, undefined, {
       async question() {

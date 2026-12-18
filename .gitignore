@@ -10,5 +10,5 @@
 # the profile in progress or one killed before it was published (the same name with a .tmp- suffix).
 /.scratch/factory-development-*/
 
-# Built from assets/skill-pack-source and the trees of assets/skill-pack-versions.json (scripts/skill-pack/materialize.ts).
+# The one skill pack, built from assets/skill-pack-source with its id derived from the content (scripts/skill-pack/materialize.ts).
 /assets/skill-pack/

@@ -243,7 +243,7 @@ export function realSteps(root: string, env: NodeJS.ProcessEnv, log: (line: stri
   const tsc = (tier: Tier, signal: AbortSignal) => tool('tsc', tscArguments(tier), signal);
   /** Compile once: the skill packs first, then tsc. */
   const compile = async (tier: Tier, signal: AbortSignal): Promise<StepResult[]> => {
-    // The skill packs the Workers and the release build read are built from git before anything else (scripts/skill-pack/materialize.ts).
+    // The skill pack the Workers and the release build read is built from its source before anything else (scripts/skill-pack/materialize.ts).
     const packs = await tool('prepare-skill-packs', ['scripts/skill-pack/materialize.ts'], signal);
     if (!packs.ok) return [packs];
     if (tier === 'full') await rm(join(root, 'dist'), { recursive: true, force: true });

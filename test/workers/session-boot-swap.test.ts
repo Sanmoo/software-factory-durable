@@ -11,6 +11,7 @@ import { copyPreservedSession, observePreservedSession } from '../../src/platfor
 import type { ToolContext } from '../../src/sandbox/index.js';
 import { remainingMs } from '../runner/budget.js';
 import { context, installation, provider, runSession } from './session-boot-swap.fixture.js';
+import { productionSkillPack } from '../../src/workers/index.js';
 
 // v2 ticket 09 (V2-13), I-local: the Node24 worker entrypoint + the REAL Pi SDK session + real Records/owner transport and the real Host
 // session observation/copy. Substituted: the provider HTTP boundary (offline fixture), the VM (double) and the boot owner (this test sends
@@ -39,7 +40,7 @@ async function runWorker(
     recordsRoot: join(paths.directory, 'records'),
     knownSecrets: ['synthetic-secret'],
     prompt,
-    skillPack: 'factory-skills-v4' as const,
+    skillPack: productionSkillPack().id,
     profile: { id: piProfileId, directory: paths.profile, systemPrompt: 'Builder swap fixture.', ...provider },
     ...options.bootstrap,
   };
@@ -100,7 +101,7 @@ test(
     const launch = {
       context: { role: 'builder' },
       profile: { id: piProfileId, providerId: 'offline-fixture', modelId: 'reader' },
-      skillPack: 'factory-skills-v4',
+      skillPack: productionSkillPack().id,
       ticket,
     };
     const ref = (await observePreservedSession(root, first.sessions, yielded.result!.sessionFile, yielded.result!.sessionTools, launch))!;

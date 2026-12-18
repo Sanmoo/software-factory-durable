@@ -2,10 +2,13 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { createWorkers } from '../../src/workers/index.js';
+import { createWorkers, productionSkillPack } from '../../src/workers/index.js';
 import { createRecords } from '../../src/records/index.js';
 import { listen, protocolVersion, type Envelope } from '../../src/protocol/index.js';
 import { workerRuntimeDirectory } from '../../src/platform/host/index.js';
+
+// The pack the Workers load: the one pack of the release.
+const productionPack = productionSkillPack().id;
 
 // Real Workers facade + Protocol against a scripted owner endpoint (the real owner side is test/sandbox/owner-handoff).
 const boot = 'boot-77777777-2222-4333-8444-555555555555';
@@ -304,7 +307,7 @@ test('ticket 18: the Builder system prompt is chosen per session from its phase 
     context: { ...context('builder', 'builder-p'), phaseId: 'builder-publication' },
     prompt: 'publish',
     signal: new AbortController().signal,
-    skillPack: 'factory-skills-v6',
+    skillPack: productionPack,
     copyOutput: true,
   });
   t.after(() => handle.close());

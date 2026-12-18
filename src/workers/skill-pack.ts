@@ -1,60 +1,53 @@
 import { createHash } from 'node:crypto';
+import { readdirSync } from 'node:fs';
 import { lstat, readdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
-import { factorySkillPackIds, type FactorySkillPackId } from '../contracts/skill-pack.js';
+import { skillPackGuestDirectory, skillPackIdPattern } from '../contracts/index.js';
 
-/** The Factory's own versioned Builder skill packs (spec §6.3): distributed with the Factory, never a personal profile or registry.
- * A published version is never edited in place; a change is a new version (v1 = ticket 09, v2 = ticket 10 ask_user/resume,
- * v3 = ticket 12: v2 plus the review handoff and the Factory commit identity rule; v4 = ticket 11: v3 plus continue/recovery
- * context, authorized scope changes and instruction precedence; v5 = ticket 13: v4 plus repeated review rounds with treatments of listed
- * findings and the gates the Builder declares; v6 = v5 plus the direct publication of a Factory-requested publish-only activation and the
- * short Summary/Validation/Risk PR body; v7 = ticket 34: v6 plus `not-adopted` (never `fixed`) for a finding the reviewed content already
- * satisfies; v8 = ticket 46: v7 plus generous build/test Bash timeouts and Bash for files over the edit/write limits; v9 = ticket 53: v8
- * plus Ticket-named seams matching the repository as approved, answers already given never asked again, and Ticket change by title/body;
- * v10 = ticket 44: v9 plus the repository's declared environment (`.factory/environment.yaml`) already installed: never reinstalled or
- * swapped, extras the Ticket needs installed and recorded; v11 = ticket 56: v10 plus each documented gate run exactly, alone, as the last
- * command before the handoff, never inside a compound command); v12 = Jira ticket 04: v11 plus a Jira Card as Ticket from the controller's
- * `Ticket content` section (no Jira access, no `gh issue view`) and the Card reference instead of `Closes #N`; v13 = Triage:
- * v12 plus a role on every skill and prompt, the Triager's `triage` skill, support document and activation prompt template, and the
- * Builder reading the Ticket comments with the precedence between people and the Verdict; v26 = v25 plus the gates the Builder
- * declares (passed/failed/not-run with the reason) trusted by the Factory, which never verifies that a gate ran, and the PR section that lists
- * the gates declared failed or not run; v27 = v26 plus the Nota do Builder, which the Builder records with `ticket_note` and the Factory
- * publishes on the Ticket when the Execution ends; v28 = v27 plus the rule of use of the Nota do Builder: only when the Ticket, a human
- * review or the repository's `AGENTS.md` ask for a record on the Ticket, never as progress news, at most three per Execution; v31 = v30
- * plus the Retrospector's `retro` skill and activation prompt; v32 = v31 plus a Candidate's title and text in the language of the
- * repository; v34 = v33 plus the Retrospector's reading of the sessions of the handed Works, in both Harness formats). */
-const pack = <T extends string>(id: T) =>
-  Object.freeze({
-    id,
-    seedName: `factory/skill-pack/${id}`,
-    guestDirectory: `/artifacts/factory/skill-pack/${id}`,
-    directory: fileURLToPath(new URL(`../../../assets/skill-pack/${id}`, import.meta.url)),
-  });
-export const skillPacks = Object.freeze(Object.fromEntries(factorySkillPackIds.map(id => [id, pack(id)]))) as {
-  readonly [K in FactorySkillPackId]: ReturnType<typeof pack<K>>;
-};
-export type SkillPackId = FactorySkillPackId;
-export const skillPackIds = factorySkillPackIds as unknown as [SkillPackId, ...SkillPackId[]];
-/** Alias used by the ticket 12 compositions. */
-export const builderSkillPacks = skillPacks;
-/** Default Builder pack. */
-export const builderSkillPack = skillPacks['factory-skills-v2'];
+/** The Factory's own skill pack (spec §6.3): distributed with the Factory, never a personal profile or registry. Its id comes from the
+ * content of its source (`factory-skills-<12 hex>`, scripts/skill-pack/materialize.ts): a change of content is another pack, so a pack
+ * is never edited in place. A release carries one pack, the production pack of every role (docs/adr/0030-skill-pack-id-from-content.md). */
+const packsDirectory = fileURLToPath(new URL('../../../assets/skill-pack', import.meta.url));
+export type SkillPackId = string;
+export type SkillPackLocation = Readonly<{ id: SkillPackId; seedName: string; guestDirectory: string; directory: string }>;
+
+const located = (id: SkillPackId, directory: string): SkillPackLocation =>
+  Object.freeze({ id, seedName: `factory/skill-pack/${id}`, guestDirectory: skillPackGuestDirectory(id), directory });
+
+/** Where the pack of `id` lives, on the Host and in the guest; an id out of the format is refused. */
+export function skillPack(id: SkillPackId): SkillPackLocation {
+  if (!skillPackIdPattern.test(id)) throw new Error('WORKER_SKILL_PACK_ID_INVALID');
+  return located(id, join(packsDirectory, id));
+}
+
+/** The production pack: the one pack of the pack directory. No pack, more than one, or a folder out of the id format has none. */
+export function productionSkillPack(directory: string = packsDirectory): SkillPackLocation {
+  let entries: string[];
+  try {
+    entries = readdirSync(directory);
+  } catch {
+    throw new Error('PRODUCTION_SKILL_PACK_UNAVAILABLE');
+  }
+  const [id, ...others] = entries;
+  if (id === undefined || others.length || !skillPackIdPattern.test(id)) throw new Error('PRODUCTION_SKILL_PACK_UNAVAILABLE');
+  return located(id, join(directory, id));
+}
 
 const sha256 = z.string().regex(/^[0-9a-f]{64}$/);
 const relative = z
   .string()
   .regex(/^[A-Za-z0-9._-]+(?:\/[A-Za-z0-9._-]+)*$/)
   .refine(path => !path.split('/').some(part => part === '..' || part === '.'));
-/** Roles a pack entry can belong to. A manifest published before the roles (v1 to v12) declares none: everything in it is the Builder's. */
+/** Roles a pack entry can belong to. An entry that declares none is the Builder's. */
 export const skillPackRoles = ['builder', 'triager', 'retro'] as const;
 export type SkillPackRole = (typeof skillPackRoles)[number];
 const entryRole = z.enum(skillPackRoles).default('builder');
 const entryName = z.string().regex(/^[a-z][a-z0-9-]*$/);
 const entryDescription = z.string().min(1).max(1024);
 const manifestSchema = z.object({
-  id: z.enum(skillPackIds),
+  id: z.string().regex(skillPackIdPattern),
   version: z.string(),
   guestDirectory: z.string(),
   skills: z.array(z.strictObject({ name: entryName, path: relative, description: entryDescription, modelInvocation: z.boolean(), role: entryRole })).min(1),
@@ -120,20 +113,20 @@ export function skillPackForRole(pack: LoadedSkillPack, role: string) {
  * verified Host copy: the manifest and every file no entry of another role owns (the role's own files plus the shared credits and licenses).
  */
 export async function skillPackGuestFiles(id: SkillPackId, role: SkillPackRole = 'builder'): Promise<string[]> {
-  const pack = await loadSkillPack(skillPacks[id].directory);
-  if (pack.id !== id) throw new Error('WORKER_SKILL_PACK_DRIFT');
+  const location = skillPack(id);
+  const pack = await loadSkillPack(location.directory, id);
   const foreign = [...pack.manifest.skills, ...pack.manifest.prompts].filter(entry => entry.role !== role);
   const readable = pack.manifest.files.map(file => file.path).filter(path => !foreign.some(entry => owns(entry, path)));
-  return ['manifest.json', ...readable].map(path => `${skillPacks[id].guestDirectory}/${path}`);
+  return ['manifest.json', ...readable].map(path => `${location.guestDirectory}/${path}`);
 }
 
 /** Verifies the exact file set and every hash against the manifest before anything is offered to the SDK; drift refuses the start. */
-export async function loadSkillPack(directory: string = builderSkillPack.directory, expected?: SkillPackId): Promise<LoadedSkillPack> {
+export async function loadSkillPack(directory: string = productionSkillPack().directory, expected?: SkillPackId): Promise<LoadedSkillPack> {
   try {
     const bytes = await readFile(join(directory, 'manifest.json'));
     const manifest = manifestSchema.parse(JSON.parse(bytes.toString('utf8')));
     // Identity and guest location must be exactly those of the declared version (and of the expected one, when given).
-    if ((expected !== undefined && manifest.id !== expected) || manifest.guestDirectory !== skillPacks[manifest.id].guestDirectory)
+    if ((expected !== undefined && manifest.id !== expected) || manifest.guestDirectory !== skillPackGuestDirectory(manifest.id))
       throw new Error('WORKER_SKILL_PACK_DRIFT');
     const listed = manifest.files.map(file => file.path).sort();
     if (JSON.stringify(listed) !== JSON.stringify((await listFiles(directory)).filter(path => path !== 'manifest.json').sort()))
@@ -164,7 +157,7 @@ export async function loadSkillPack(directory: string = builderSkillPack.directo
 
 /** Whether this pack version's texts define the `continue` protocol (spec §5.5: continue a preserved compatible session). */
 export async function skillPackContinues(id: SkillPackId): Promise<boolean> {
-  const loaded = await loadSkillPack(skillPacks[id].directory, id);
+  const loaded = await loadSkillPack(skillPack(id).directory, id);
   return loaded.manifest.capabilities?.continuation === true;
 }
 

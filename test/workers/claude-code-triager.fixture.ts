@@ -1,7 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { join } from 'node:path';
 import type { TestContext } from 'node:test';
-import { createTriager, triagerAttemptDirectory, type McpRegistration, type TriagerHost } from '../../src/workers/index.js';
+import { createTriager, productionSkillPack, triagerAttemptDirectory, type McpRegistration, type TriagerHost } from '../../src/workers/index.js';
 import {
   attemptProfile,
   attemptShell,
@@ -11,6 +11,9 @@ import {
   investigationAgentStart,
   type AttemptCredential,
 } from './claude-code-investigation.fixture.js';
+
+// The pack the Workers load: the one pack of the release.
+const productionPack = productionSkillPack().id;
 
 export { attemptShell, cartSource };
 // One Triager attempt on the Claude Code Harness, as its Host runs it: the real Triager facade (bootstrap, channel, completion), a Host that
@@ -66,7 +69,7 @@ export async function triagerAttempt(t: TestContext, options: TriagerAttemptOpti
   };
   const triager = createTriager({
     root,
-    skillPack: 'factory-skills-v13',
+    skillPack: productionPack,
     profile: attemptProfile('You are the Factory Triager of this test.', credentialFile, options.baseUrl),
     ...(options.mcp && { mcp: options.mcp }),
     agent: investigationAgentStart('claude-code-triager-child.js', temporary),
