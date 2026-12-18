@@ -6,8 +6,7 @@ import { createSandbox, type ToolContext, type ToolProjection } from '../../src/
 import { nativeOwner } from '../sandbox/native-owner.fixture.js';
 import { builderBash } from '../../src/workers/bash.js';
 import { toolProjection } from '../../src/workers/worker-process.js';
-import { allowedPush } from '../../src/workers/push-policy.js';
-import { bashCommandMaxLength } from '../../src/contracts/index.js';
+import { bashCommandMaxLength, pushCommand as allowedPush } from '../../src/contracts/index.js';
 
 const context: ToolContext = {
   workId: 'bash-work',

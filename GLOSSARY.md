@@ -23,7 +23,10 @@ Unidade lógica persistente da fábrica, associada a um Ticket e ao seu ciclo de
 _Avoid_: job
 
 **Execution** (Execução):
-Uma ativação de Builder para implementar, retomar ou reparar um Work.
+O trabalho do Builder num Work, do início ao fim, para implementar, retomar, reparar ou publicar; nele a fábrica ativa o Builder uma ou mais vezes.
+
+**Activation** (Ativação):
+Uma vez em que a fábrica dá a vez ao Builder numa Execution, com um prompt e as suas políticas: as ferramentas, o push permitido, o handoff e a Question.
 
 **Migration** (Migração):
 Execution de um Work em um Sandbox adapter diferente do da Execution anterior, retomando do trabalho preservado na branch.
@@ -105,6 +108,9 @@ _Avoid_: observação, comentário do Builder
 **Publication** (Publicação):
 A branch própria de um Work e o PR próprio dele no repositório.
 _Avoid_: entrega, que é o merge (Delivered)
+
+**Publication Execution** (Execution de Publicação):
+Execution que só publica um head que uma Execution anterior verificou: nela o Builder não edita e só faz o push da Publicação.
 
 **Discovery** (Descoberta):
 Leitura que a fábrica faz da Publication de um Work no repositório, com a decisão do próximo passo dela. Uma Discovery que não consegue ler ou que falha fica incompleta: não decide nada, fica no history do Work e é tentada de novo, cada vez mais espaçada enquanto o resultado se repete.

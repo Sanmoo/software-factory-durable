@@ -2,7 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import type { ChannelReport, PinnedEnvironment } from '../../contracts/index.js';
 import type { BootRef, EnvironmentRef } from '../../sandbox/index.js';
-import type { PreservationObservation } from '../../contracts/index.js';
+import { pushCommand, type PreservationObservation, type PushPolicy } from '../../contracts/index.js';
 import { inheritedFindings, inheritedRounds } from '../rules/review.js';
 import { recordVerification } from './review.js';
 import { heldRoundStop } from '../rules/review-recovery.js';
@@ -127,7 +127,7 @@ import { channelLossReason, channelUnrecoverableCode, failureCodeAfter } from '.
 import { recordChannelReport, recordChannelReportUnread } from './channel-report.js';
 import { budgetExhaustedCode } from '../rules/budget-continuation.js';
 import { reconcileExecution } from './recovery.js';
-import type { ActivationDelivery, HandoffEvent, PushPolicy, WorkerCompletion, WorkerQuestion } from '../../workers/index.js';
+import type { ActivationDelivery, HandoffEvent, WorkerCompletion, WorkerQuestion } from '../../workers/index.js';
 import { ownMergeTarget, readOwnMergeOf } from './own-merge.js';
 import type { Session } from './store.js';
 import { recordBuilderNotes } from './builder-notes.js';
@@ -139,7 +139,6 @@ import { codeOf } from '../rules/effect-failures.js';
 import {
   builderActivationPolicies,
   publicationPush,
-  publicationPushCommand,
   wipPush,
   type BuilderActivation,
   type BuilderActivationPolicies,
@@ -1991,7 +1990,7 @@ function conductorOf(deps: ConductorDependencies) {
       const { publication } = execution.request;
       if (!publication) return null;
       const push = publicationPush(publication, { remote: publicationRemote(work.repository.repository), visualEvidenceWork: null });
-      return { head: push.head, expected: push.expected, command: publicationPushCommand(push) };
+      return { head: push.head, expected: push.expected, command: pushCommand(push) };
     };
     /**
      * The preservation gate of this Execution (`preservation-gate.ts`), over the guest's workspace as the sandbox's fixed program observes

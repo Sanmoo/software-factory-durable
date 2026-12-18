@@ -157,6 +157,3 @@ export const publicationPush = (publication: PublicationTarget, input: { remote:
   expected: publication.expectedRemote.state === 'present' ? publication.expectedRemote.sha : null,
   ...(input.visualEvidenceWork === null ? {} : { visualEvidenceWork: input.visualEvidenceWork }),
 });
-/** The exact text of a Publication push, as the Builder Host allows it (`allowedPush`): what an instruction names for `publicationPush`. */
-export const publicationPushCommand = (push: { branch: string; head: string; remote: string; expected: string | null }) =>
-  `git -C /workspace/checkout push --force-with-lease=refs/heads/${push.branch}:${push.expected ?? ''} ${push.remote} ${push.head}:refs/heads/${push.branch}`;
