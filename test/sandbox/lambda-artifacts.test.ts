@@ -101,6 +101,30 @@ test('the proposal identity is unavailable without the round index and refused f
   });
 });
 
+test('an exception of the identity program is its detail, and the host keeps only the code of a detail outside the contract', async t => {
+  const disk = await guestDisk(t);
+  await writeFile(join(disk.artifacts, 'review', 'r1', 'index.json'), 'not json');
+  assert.deepEqual(await observeLambdaProposal(localChannel(), 1, disk.roots), {
+    status: 'unavailable',
+    code: 'PROPOSAL_IDENTITY_UNAVAILABLE',
+    detail: 'JSONDecodeError: Expecting value: line 1 column 1 (char 0)',
+  });
+  // The guest is not trusted: a detail longer than the contract, or of more than one line, is dropped and never cut by the host.
+  const answering = (detail: string): LambdaChannel => ({
+    async exec() {
+      return { status: 'exited', exitCode: 0, stdout: JSON.stringify({ status: 'refused', code: 'PROPOSAL_TOO_LARGE', detail }) + '\n', stderr: '' };
+    },
+    close() {},
+  });
+  assert.deepEqual(await observeLambdaProposal(answering('x'.repeat(257)), 1, disk.roots), { status: 'refused', code: 'PROPOSAL_TOO_LARGE' });
+  assert.deepEqual(await observeLambdaProposal(answering('first\nsecond'), 1, disk.roots), { status: 'refused', code: 'PROPOSAL_TOO_LARGE' });
+  assert.deepEqual(await observeLambdaProposal(answering('x'.repeat(256)), 1, disk.roots), {
+    status: 'refused',
+    code: 'PROPOSAL_TOO_LARGE',
+    detail: 'x'.repeat(256),
+  });
+});
+
 test('a preserved source is verified only when the version lists the file and the file exists', async t => {
   const disk = await guestDisk(t);
   const channel = localChannel();

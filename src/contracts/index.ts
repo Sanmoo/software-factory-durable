@@ -463,9 +463,23 @@ export type CheckpointOutcome =
     }
   | { status: 'refused'; code: CheckpointRefusalCode; detail: string }
   | { status: 'unavailable'; code: string };
+/** The most characters the `detail` of a failure holds: the cause behind its stable code, on one line. */
+export const failureDetailLimit = 256;
+/** The cause of a failure as its `detail`: one line (whitespace and control characters collapsed), cut at `failureDetailLimit`. */
+export const failureDetail = (text: string) =>
+  text
+    .replace(/[\s\p{Cc}]+/gu, ' ')
+    .trim()
+    .slice(0, failureDetailLimit);
+/** Whether a text received from elsewhere already is a `detail`: one line of at most `failureDetailLimit` characters, never cut here. */
+export const isFailureDetail = (text: string) => text.length > 0 && text.length <= failureDetailLimit && !/\p{Cc}/u.test(text);
+/**
+ * The identity of a handed-off proposal, or why it was not observed: the stable `code`, and the cause behind it as `detail` when the read
+ * knows one (no current boot, the code of a channel that did not open, the cut message of an exception).
+ */
 export type ProposalIdentity =
   | { status: 'observed'; sha256: string; indexSha256: string; entries: number; consistent: boolean; observedAt: string }
-  | { status: 'unavailable' | 'refused'; code: string };
+  | { status: 'unavailable' | 'refused'; code: string; detail?: string };
 /** The size limit of each reviewer verdict field (characters of a text, items of a list): the worker's schema enforces them, the prompt lists them. */
 export const reviewVerdictLimits = {
   'coverage.justification': { max: 1500, unit: 'characters' },
