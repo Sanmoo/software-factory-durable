@@ -114,7 +114,7 @@ import { planCleanup } from '../rules/delivery.js';
 import { defaultRetentionDays, retentionProtections, type PlanFacts } from '../rules/retention.js';
 import { createRepairDesk } from './repair.js';
 import { acceptRepairRequest, createFeedbackDesk } from './feedback.js';
-import { ontoTrunkOnly, queueOrder, repairAwaitsDraft, repairDraftWait } from '../rules/repair.js';
+import { queueOrder, repairDraftWait, repairWait } from '../rules/repair.js';
 import { unpublishedClaim } from '../rules/claims.js';
 import { conversationPending, type ConversationPublication } from '../rules/conversation.js';
 import { unverifiedBaseBranchOf } from '../rules/publication.js';
@@ -945,7 +945,9 @@ export async function openControl(input: {
   };
   /** A pending Repair of the Work's own pull request, last read ready: it waits for the draft, as its revalidation before the start decides. */
   const repairDraftBlocker = (work: WorkRecord) =>
-    work.correction && work.queue.pending && !ontoTrunkOnly(work.correction.reasons) && repairAwaitsDraft(work.publication, work.checks?.latest?.pullRequest)
+    work.correction &&
+    work.queue.pending &&
+    repairWait({ reasons: work.correction.reasons, publication: work.publication, read: work.checks?.latest?.pullRequest }) === repairDraftWait
       ? [repairDraftWait]
       : [];
   // Work-level reasons preventing a start now; the dependency evaluation must belong to the repository's current polling round.

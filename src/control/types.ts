@@ -2174,7 +2174,7 @@ export type ChecksView = {
   history: { at: string; headSha: string | null; outcome: ChecksEvaluation['outcome']; reasons: string[] }[];
 };
 /**
- * Ticket 16 (spec §3.3/§9.3): one independent reason why readiness is not established. `confirmed`: the condition is known lost or unmet
+ * One independent reason why readiness is not established. `confirmed`: the condition is known lost or unmet
  * (the Factory restores draft when it placed ready, or whoever placed it while a Correction is open); `uncertain`: transient, incomplete or unknown (internal confirmation withdrawn, flag kept).
  */
 export type ReadinessReason = {

@@ -475,12 +475,26 @@ export const repairDraftWait = 'PULL_REQUEST_NOT_DRAFT';
 /**
  * Whether a Repair waits for its own pull request to be a draft again: the Work is in a state where the readiness pass converts that pull
  * request (its publication `published`) and the read shows the pull request open and ready, whoever marked it ready. An unread flag decides
- * nothing; the Repair onto the trunk, without an own pull request to read, never waits here.
+ * nothing.
  */
-export const repairAwaitsDraft = (
+const repairAwaitsDraft = (
   publication: Pick<PublicationView, 'state' | 'pullRequest'> | null | undefined,
   read: Pick<ChecksEvaluation['pullRequest'], 'number' | 'state' | 'draft'> | null | undefined,
 ) => !!read && publication?.state === 'published' && publication.pullRequest?.number === read.number && read.state === 'open' && read.draft === false;
+/**
+ * Why an open Correction does not start its Repair now: no reason left to repair, or its own pull request read ready (the Repair only
+ * publishes on a draft; the readiness pass returns it to draft first). The Repair onto the trunk, without an own pull request to read,
+ * never waits for the draft. Null: nothing here holds it.
+ */
+export function repairWait(input: {
+  reasons: readonly RepairReason[] | undefined;
+  publication: Parameters<typeof repairAwaitsDraft>[0];
+  read: Parameters<typeof repairAwaitsDraft>[1];
+}): string | null {
+  if (!input.reasons?.length) return 'REPAIR_REASONS_MISSING';
+  if (ontoTrunkOnly(input.reasons)) return null;
+  return repairAwaitsDraft(input.publication, input.read) ? repairDraftWait : null;
+}
 /** A discovery of the publication still ahead holds an Execution back, except the Repair onto the trunk that replaces that publication. */
 export const discoveryAhead = (publication: { state: string } | null | undefined, repair: { reasons: readonly RepairReason[] } | null | undefined) =>
   publication?.state === 'awaiting-discovery' && !ontoTrunkOnly(repair?.reasons);

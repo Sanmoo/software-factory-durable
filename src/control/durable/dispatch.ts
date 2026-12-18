@@ -8,7 +8,6 @@ import type {
   FactoryAppIdentity,
   FactoryDefinitionPort,
   AdapterExecutionPorts,
-  RepairReason,
 } from '../types.js';
 import { workBranchName } from '../rules/admission.js';
 import { dispatchBlockers, selectNext, startBranch, type StackDependencies, type OwnCycleFacts, type StackPlace } from '../rules/dependencies.js';
@@ -34,8 +33,7 @@ import {
   readsBaseTip,
   recordedRepairUpdate,
   repairablePublication,
-  repairAwaitsDraft,
-  repairDraftWait,
+  repairWait,
   repairHumanTip,
   repairTriggers,
   observationDriven,
@@ -56,18 +54,6 @@ import { createDiscovery, discoveryWork } from './discovery.js';
 import { createOwnerStop } from './owner-stop.js';
 import { createStackedWorkDesk } from './stacked-work-desk.js';
 
-/**
- * Why a Correction that is still open does not start its Repair now: no reason left to repair, or its own pull request read ready (the
- * Repair only publishes on a draft; the readiness pass returns it to draft first).
- */
-const repairWait = (
-  reasons: readonly RepairReason[],
-  publication: Parameters<typeof repairAwaitsDraft>[0],
-  read: Parameters<typeof repairAwaitsDraft>[1],
-): string | null => {
-  if (!reasons.length) return 'REPAIR_REASONS_MISSING';
-  return repairAwaitsDraft(publication, read) ? repairDraftWait : null;
-};
 export type DispatchObservation = { at: string; work_id: string | null; outcome: string; reasons: string[] };
 /** Ticket 24 (review LOW): refused revalidations tolerated in ONE dispatch pass before it ends (each costs Ticket/graph reads). A refused
  * Work keeps its position, so as long as this many Works ahead keep being refused the ones behind wait: the cap bounds reads, not order. */
@@ -420,7 +406,7 @@ export function createDispatcher(deps: {
       return { kind: 'repair-withdrawn', reasons: [observed.outcome, ...observed.reasons] };
     }
     const reasons = correction.reasons ?? [];
-    const waits = repairWait(reasons, fresh.publication, evaluation.pullRequest);
+    const waits = repairWait({ reasons, publication: fresh.publication, read: evaluation.pullRequest });
     if (waits) return { kind: 'repair-not-revalidated', reasons: [waits] };
     await recordRepairRevalidation(
       session,
