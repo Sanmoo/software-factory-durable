@@ -815,6 +815,12 @@ export const leasedPublish = (remote: Remote, activation: Activation) => {
   if (existing) Object.assign(existing, { headSha: remote.refs?.[branch] ?? existing.headSha, body: withMarker(existing.body, marker) });
   else remote.pulls[3] = [...(remote.pulls[3] ?? []), ownPull(workId, branch, head, { body: ownBody(marker) })];
 };
+/** A Workflow patch as the capture of the Proposal reads it from the artifact area. */
+export const workflowPatch = {
+  bytes: 64,
+  sha256: '9'.repeat(64),
+  text: 'diff --git a/.github/workflows/ci.yml b/.github/workflows/ci.yml\n+  merge_group:\n',
+};
 /** The Builder's publication with the lease, whose body copies every section the publication request gives, the Workflow patch's included. */
 export const publishWithPatchSection = (remote: Remote, activation: Activation) => {
   leasedPublish(remote, activation);
@@ -895,7 +901,7 @@ export const publishWithVisualEvidence =
     remote.pulls[3]!.find(item => item.headRef === branch)!.body = body;
     observeOwnPull(remote, branch, head);
   };
-/** The own pull request #4 of `branch` observed clean at `head` (ticket 15), for readiness. */
+/** The own pull request #4 of `branch` observed clean at `head`, for readiness. */
 export function observeOwnPull(remote: Remote, branch: string, head: string) {
   const observed = observedPull({ headSha: head, recheckHead: head });
   observed.pullRequest = {

@@ -17,6 +17,7 @@ import {
   publishOwn,
   observeOwnPull,
   publishWithPatchSection,
+  workflowPatch,
   publishWithVisualEvidence,
   pushAs,
   type Activation,
@@ -537,11 +538,6 @@ test('a Work recorded with codes the Factory no longer emits stays readable: a p
 // existing correction command. Its Execution uses the configuration in force at its start: with `workflows: true` it receives the patch and
 // the instruction to apply it, and the workflow change its push brings to the branch ends the Block; with `workflows: false` it leaves the
 // patch alone, the Block stays open and nothing ends in a Loss.
-const workflowPatch = {
-  bytes: 64,
-  sha256: '9'.repeat(64),
-  text: 'diff --git a/.github/workflows/ci.yml b/.github/workflows/ci.yml\n+  merge_group:\n',
-};
 const patched = 'e'.repeat(40);
 /** The Builder's publication with the Workflow patch section, its own pull request then observed clean at the published head. */
 const publishObserved = (remote: Remote, activation: Activation) => {
