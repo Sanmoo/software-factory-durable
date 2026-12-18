@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
-import type { ChannelReport, PinnedEnvironment } from '../../contracts/index.js';
+import { skillPackSeedPrefix, type ChannelReport, type PinnedEnvironment } from '../../contracts/index.js';
 import type { BootRef, EnvironmentRef } from '../../sandbox/index.js';
 import type { PreservationObservation, PushPolicy } from '../../contracts/index.js';
 import { inheritedFindings, inheritedRounds } from '../rules/review.js';
@@ -563,7 +563,7 @@ async function startBoot(state: ExecutionState, ports: PhasePorts): Promise<Phas
   // The boot's own clock starts with it.
   bootClock.arm();
   // A boot without a persistent disk starts empty; the skill pack is the one written into THIS boot.
-  const bootPack = started.seeds?.find(seed => seed.name.startsWith('factory/skill-pack/'));
+  const bootPack = started.seeds?.find(seed => seed.name.startsWith(skillPackSeedPrefix));
   if (!state.pack && bootPack) state.pack = bootPack;
   const booted = await recordPhaseEvent(session, work.work_id, execution.executionId, {
     phase: state.phase,
@@ -2562,7 +2562,7 @@ function conductorOf(deps: ConductorDependencies) {
       if (prepared.status !== 'success') return { kind: 'refused', sandbox: prepared };
       state.environment = prepared.environment;
       const seeds = 'seeds' in prepared ? prepared.seeds : [];
-      const pack = seeds.find(seed => seed.name.startsWith('factory/skill-pack/'));
+      const pack = seeds.find(seed => seed.name.startsWith(skillPackSeedPrefix));
       // v2 ticket 06 (V2-02/V2-08): without a host checkout the clone happens in the guest, from `origin`. Control names the commit from its
       // OWN read of `origin`: the Work branch tip when the branch exists, else the tip of the base. An unread origin starts nothing.
       // v2 ticket 13 (Operator decision 8): `rewritten` = the history changed and the remote is followed; `restarted` = the branch was gone and

@@ -5,6 +5,9 @@
  */
 export const skillPackIdPattern = /^factory-skills-[0-9a-f]{12}$/;
 
+/** Prefix of the artifact seed name of a pack (`factory/skill-pack/<id>`). */
+export const skillPackSeedPrefix = 'factory/skill-pack/';
+
 /** Guest directory where the pack of `id` is seeded. */
 export const skillPackGuestDirectory = (id: string) => `/artifacts/factory/skill-pack/${id}`;
 

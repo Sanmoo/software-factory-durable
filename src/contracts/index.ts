@@ -634,7 +634,7 @@ export {
 export { effectDescriptionLimit, effectTextWithheld, type ChannelDropOutcome, type ChannelReport, type IndeterminateEffect } from './channel-report.js';
 export { lostMarkerPattern, lostMarkerPrefix, lostMarkerRef } from './loss-marker.js';
 export { workIdPattern } from './work-id.js';
-export { skillPackGuestDirectory, skillPackGuestPathPattern, skillPackIdPattern } from './skill-pack.js';
+export { skillPackGuestDirectory, skillPackGuestPathPattern, skillPackIdPattern, skillPackSeedPrefix } from './skill-pack.js';
 export { bashCommandMaxLength, bashCommandTooLong, builderToolNames, editOffered } from './builder-tools.js';
 export {
   visualEvidenceCommand,
