@@ -26,8 +26,10 @@ desenvolvimento não admita nem peça triagem na Factory por engano.
 | `factory:needs-triage` | `triage.needsTriage` da fonte | Pede uma Triage |
 
 `needs-info`, `ready-for-human` e `wontfix` não ganham prefixo: só descrevem estado, e uma Triage da
-Factory os publica com o mesmo significado da tabela acima. Enquanto a Factory não estiver configurada
-para este repositório, as labels `factory:` não fazem nada.
+Factory os publica com o mesmo significado da tabela acima. Neste repositório, a instalação da Factory
+configura `repositories[].label` com `factory:ready-for-agent`; é essa a label de admissão dos Tickets
+delegados a ela. Enquanto a instalação não apontar para este repositório, as labels `factory:` não fazem
+nada.
 
 Uma issue tem `ready-for-agent` ou `factory:ready-for-agent`, nunca as duas: com as duas, um agente do
 tracker de desenvolvimento e a Factory podem trabalhar no mesmo ticket ao mesmo tempo. Delegar à Factory
