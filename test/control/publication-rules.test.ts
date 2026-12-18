@@ -1914,6 +1914,11 @@ test('the publication request of a Repair carries the head published before, the
     `Summary and Validation after this Repair: write the Summary from the code at the verified commit ${head} and from what changed since the head published before (${published}); never copy the earlier description of the pull request. Write the Validation only with the declared Validations this instruction lists (the Verification fact and the declared gates above): the Factory never knows on which commit a gate ran.`,
   ]);
   assert.ok(!lines.some(line => /For EACH human request|use ask_user|hand off for reviews/.test(line)), 'no order to implement them');
+  const whole = { ...cut, feedback: { ...cut.feedback!, originalContentLength: 4000 } };
+  assert.ok(
+    !publicationPrompt({ ...findingsInput, repair: { correctionId: 'c-1', previousHead: published, reasons: [whole] } }).includes('TRUNCATED'),
+    'a recorded length that is the delivered one is no cut',
+  );
 });
 
 test('the publication request without a Repair does not change', () => {
