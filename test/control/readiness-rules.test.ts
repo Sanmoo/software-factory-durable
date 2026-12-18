@@ -233,6 +233,22 @@ test("AC4/AC5: confirmed loss restores draft only over the Factory's own ready; 
   );
 });
 
+test('an open Correction returns a human ready to draft, because the Repair only publishes on a draft; without one a human ready stands', () => {
+  const corrected = evaluate({ facts: { correction: { consumed: false } } });
+  assert.ok(codes(corrected).includes('confirmed:CORRECTION_OPEN'));
+  assert.deepEqual(readinessAction({ evaluation: corrected, view: view(), observed: 'ready' }), {
+    action: 'convert-to-draft',
+    blocked: [],
+    notes: [],
+    authorization: null,
+  });
+  const lost = evaluate({ checks: checksOf({ mergeable: false }) });
+  assert.deepEqual(readinessAction({ evaluation: lost, view: view(), observed: 'ready' }).notes, ['READY_FLAG_NOT_PLACED_BY_FACTORY']);
+  const charged = evaluate({ facts: { correction: { consumed: true } } });
+  assert.equal(readinessAction({ evaluation: charged, view: view(), observed: 'ready' }).action, 'none', 'a charged Correction is no longer open');
+  assert.equal(readinessAction({ evaluation: corrected, view: view(), observed: 'unknown' }).action, 'none', 'an unknown flag is never converted');
+});
+
 test('a draft a person put back over the Factory ready is taken out of draft without authorization', () => {
   const placed = { factory: 'ready' as const, origin: 'readiness-effect' as const, at, observed: 'draft' as const, observedAt: at };
   assert.deepEqual(readinessAction({ evaluation: evaluate(), view: view({ flag: placed }), observed: 'draft' }), {

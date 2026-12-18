@@ -555,6 +555,26 @@ test('AC5: a draft a person puts back is taken out of draft on the next cycle, w
   assert.deepEqual([ready.internal, ready.flag.observed, ready.humanReady !== null, g.calls('setDraft').length], ['not-ready', 'ready', true, 0]);
 });
 
+test('a ready a person put on the Factory draft stands until a Correction opens, then the PR goes back to draft for the Repair', async t => {
+  const remote: Partial<Remote> = { pullRequests: { 7: observedPull({ draft: false, mergeable: false }) } };
+  const h = await world(t, remote);
+  await h.cycle();
+  await h.cycle();
+  assert.deepEqual([(await h.work()).readiness!.humanReady !== null, h.calls('setDraft').length], [true, 0], 'no Correction: the human ready stands');
+  await h.session.commit(async tx => {
+    const document = await tx.doc(works, h.id, null);
+    document.work!.correction = { correctionId: 'c-1', reason: 'r', openedAt: new Date().toISOString(), consumed: false, trigger: 'human-feedback' };
+  }, BACKGROUND_CONTEXT);
+  await h.until(async () => h.calls('setDraft').length === 1);
+  const converted = (await h.work()).readiness!;
+  assert.deepEqual(
+    h.calls('setDraft').map(call => (call.args as { draft: boolean }).draft),
+    [true],
+  );
+  assert.deepEqual([converted.effects.map(item => [item.action, item.state]), converted.flag.observed], [[['convert-to-draft', 'confirmed']], 'draft']);
+  assert.ok(converted.effects[0]!.reason.includes('CORRECTION_OPEN'), converted.effects[0]!.reason);
+});
+
 test('AC2/AC7 race: a change of requirements between the evaluation and the recheck invalidates it (recalculated next pass); a base tip advance alone does not', async t => {
   const remote: Partial<Remote> = { pullRequests: { 7: observedPull() } };
   const h = await world(t, remote);
