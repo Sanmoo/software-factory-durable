@@ -83,18 +83,25 @@ is. When a bug Ticket cites a motivating case, the Verdict names it, and the acc
 
 - the path that resolves the case once the correction is installed: automatic (a re-evaluation, a migration) or an act of the
   Operator or of the Developer, new or already existing (answering the Question, `factory resume`), and who performs that act;
-- a test that starts from the recorded state of the case, without sensitive data, and shows that with the correction the case leaves
-  the wrong state by that path;
+- a test that starts from the recorded state of the case that the Ticket carries, as it is, with all its fields, not from a record
+  assembled from a description, and shows that with the correction the case leaves the wrong state by that path;
 - when the path is not automatic, that the pull request states the act to perform after the installation.
 
 The Builder never operates the real Installation: the brief asks for the path and its proof, not for the resolution in production.
 The rule holds for a Ticket of any repository the Factory serves. It does not apply to an enhancement, nor to a vague symptom without
 a concrete case: the rule above for a vague symptom stays as it is.
 
+The recorded state of a motivating case is the whole record of the case, as the system keeps or shows it, without sensitive data:
+in the Factory, the whole output of `factory show <work>`; in another product, the whole record its system keeps or shows. A
+description in prose of the state is not the recorded state, and neither is an excerpt chosen by hand: whoever chose the excerpt may
+have left out the decisive field. The person who opens the Ticket removes the sensitive data by hand. A record that does not fit in
+one comment goes in several comments of the Ticket.
+
 You never read the state of an Installation and never invent it. When the recorded state of the motivating case is neither in the
-Ticket nor in a source the Builder reaches, the outcome is `needs-info`: ask for that state, without sensitive data, put on the Ticket
-(in the Factory, for example, an excerpt of `factory history`), or for the explicit decision not to resolve the case. The rules of
-reach, visibility and transcription of section 5 still hold.
+Ticket nor in a source the Builder reaches, the outcome is `needs-info`. When the Ticket carries only a description or an excerpt of
+that state, the outcome is `needs-info` too. In both cases ask for the whole record, without sensitive data, put on the Ticket (in
+the Factory, the whole output of `factory show <work>`), or for the explicit decision not to resolve the case. The rules of reach,
+visibility and transcription of section 5 still hold.
 
 You may put the resolution of the case in "Out of scope" yourself only on a verifiable fact (the case was already resolved, the Work
 was cancelled, its state was lost), and the brief cites the evidence. Leaving it out for cost or convenience is a decision for a

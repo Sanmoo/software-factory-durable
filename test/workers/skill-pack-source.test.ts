@@ -518,7 +518,7 @@ test('the Triager investigates by reading, ties the defect to the report, and ta
   assert.ok(!skill.includes('or when in doubt, transcribe'), 'doubt is no reason to transcribe a source in reach');
 });
 
-test('the Triager makes the motivating case of a bug part of the brief, asks for its state out of reach and leaves cost to a person', async () => {
+test('the Triager makes the motivating case of a bug part of the brief from its whole record, asks for that record out of reach or described and leaves cost to a person', async () => {
   const skill = await text('skills/triage/SKILL.md');
   const brief = await text('skills/triage/AGENT-BRIEF.md');
   assertRules(skill, [
@@ -530,14 +530,21 @@ test('the Triager makes the motivating case of a bug part of the brief, asks for
     'the path that resolves the case once the correction is installed',
     'automatic (a re-evaluation, a migration) or an act of the Operator or of the Developer, new or already existing',
     '(answering the Question, `factory resume`), and who performs that act',
-    'a test that starts from the recorded state of the case, without sensitive data, and shows that with the correction the case leaves the wrong state by that path',
+    'a test that starts from the recorded state of the case that the Ticket carries, as it is, with all its fields, not from a record assembled from a description, and shows that with the correction the case leaves the wrong state by that path',
+    'The recorded state of a motivating case is the whole record of the case, as the system keeps or shows it, without sensitive data',
+    'in the Factory, the whole output of `factory show <work>`; in another product, the whole record its system keeps or shows',
+    'A description in prose of the state is not the recorded state, and neither is an excerpt chosen by hand',
+    'whoever chose the excerpt may have left out the decisive field',
+    'The person who opens the Ticket removes the sensitive data by hand',
+    'A record that does not fit in one comment goes in several comments of the Ticket',
     'when the path is not automatic, that the pull request states the act to perform after the installation',
     'the brief asks for the path and its proof, not for the resolution in production',
     'It does not apply to an enhancement, nor to a vague symptom without a concrete case',
     'You never read the state of an Installation and never invent it',
     'When the recorded state of the motivating case is neither in the Ticket nor in a source the Builder reaches, the outcome is `needs-info`',
     'or the explicit decision not to resolve the case',
-    'an excerpt of `factory history`',
+    'When the Ticket carries only a description or an excerpt of that state, the outcome is `needs-info` too',
+    'ask for the whole record, without sensitive data, put on the Ticket (in the Factory, the whole output of `factory show <work>`)',
     'only on a verifiable fact (the case was already resolved, the Work was cancelled, its state was lost), and the brief cites the evidence',
     'Leaving it out for cost or convenience is a decision for a person: conclude `needs-info`',
     "the test from the recorded state stays required whenever that state is in the Builder's reach",
@@ -546,14 +553,17 @@ test('the Triager makes the motivating case of a bug part of the brief, asks for
   assertRules(brief, [
     'For a bug with a motivating case (the real, concrete case the Ticket cites as the origin of its report), they also include',
     'the path that resolves the case once the correction is installed and who performs its act',
-    'a test that starts from the recorded state of the case, without sensitive data',
+    'a test that starts from the recorded state of the case that the Ticket carries, as it is, with all its fields, not from a record assembled from a description',
+    'The recorded state is the whole record of the case, as the system keeps or shows it, without sensitive data (in the Factory, the whole output of `factory show <work>`)',
     'when the path is not automatic, that the pull request states the act to perform after the installation',
     '"Out of scope" cites the verifiable fact that dispenses with it',
     'the criteria of the motivating case stay',
     '## A good brief of a bug with a motivating case',
-    'A test starts from the recorded state of order 4821 that the Ticket carries, without customer data',
+    'A test starts from the whole record of order 4821 that the Ticket carries, as it is, with all its fields and without customer data',
     'The pull request states the act to perform after the installation',
   ]);
+  // An excerpt chosen by hand is not the recorded state, so neither text asks for one.
+  for (const body of [skill, brief]) assert.doesNotMatch(body, /excerpt of `factory history`/);
   // Resolving the motivating case is not a Recovery, a Repair or a Correction of the glossary.
   for (const body of [skill, brief]) assert.doesNotMatch(body, /[Rr]ecover|\b(Repair|Correction)\b/);
 });
