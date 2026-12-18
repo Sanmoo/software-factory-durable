@@ -27,7 +27,7 @@ import { dropExplicitResources, preserveSessions } from './retention.js';
 import { retentionProtections } from '../rules/retention.js';
 import { readForgotten } from './admission.js';
 import { ownMergeTarget, readOwnMergeOf } from './own-merge.js';
-import { type WorkRecord } from './work-record.js';
+import type { WorkRecord } from './work-record.js';
 import { recordForgottenMerge } from './forget.js';
 import type { Session } from './store.js';
 

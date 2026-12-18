@@ -1,6 +1,7 @@
 // dependency-cruiser's JSON result, read once: the violations its rules report and the import graph validation by
 // change uses to find a change's dependents. Its JSON reporter exits zero even with violations, so the violations
-// decide the step's outcome, never the exit code.
+// decide the step's outcome, never the exit code. The graph follows only the imports that load a module at runtime: a
+// type-only import (dependencyTypes includes type-only) selects nothing, the same rule as the Unit tests level's I/O rule.
 import type { Graph } from './selection.ts';
 
 export interface Violation {
@@ -17,6 +18,9 @@ interface Cruise {
   summary: { violations: { rule: { name: string }; from: string; to: string }[]; error: number };
 }
 
+/** A dependency that loads nothing at runtime (`import type`, `export type`); a mixed import is a separate value dependency. */
+const typeOnly = (dep: CruiseModule['dependencies'][number]) => (dep.dependencyTypes ?? []).includes('type-only');
+
 export function readCruise(output: string): { violations: Violation[]; graph: Graph } {
   const cruise = JSON.parse(output) as Cruise;
   if (!Array.isArray(cruise.modules) || !Array.isArray(cruise.summary?.violations)) throw new Error('not a dependency-cruiser JSON result');
@@ -25,7 +29,7 @@ export function readCruise(output: string): { violations: Violation[]; graph: Gr
   for (const module of cruise.modules) {
     if (module.source.startsWith('node_modules/')) continue;
     const imports = module.dependencies
-      .filter(dep => !dep.coreModule && !dep.couldNotResolve && !dep.resolved.startsWith('node_modules/'))
+      .filter(dep => !dep.coreModule && !dep.couldNotResolve && !dep.resolved.startsWith('node_modules/') && !typeOnly(dep))
       .map(dep => dep.resolved);
     edges.set(module.source, [...new Set(imports)].sort());
     if (module.dependencies.some(dep => dep.couldNotResolve)) unresolved.push(module.source);
@@ -62,7 +66,7 @@ export function impureUnits(output: string, units: readonly string[]): { rule: s
     if (!module || trail.has(file)) return null;
     trail.add(file);
     let found: string | null = null;
-    for (const dep of module.dependencies.filter(item => !(item.dependencyTypes ?? []).includes('type-only'))) {
+    for (const dep of module.dependencies.filter(item => !typeOnly(item))) {
       const name = dep.module ?? dep.resolved;
       if (dep.couldNotResolve) found = `imports the unresolvable ${name}`;
       else if (dep.coreModule && ioBuiltin.test(name)) found = `imports ${name}`;

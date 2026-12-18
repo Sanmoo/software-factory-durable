@@ -43,6 +43,9 @@ export default [
         'error',
         { argsIgnorePattern: '^_', varsIgnorePattern: '^_', caughtErrorsIgnorePattern: '^_', destructuredArrayIgnorePattern: '^_', ignoreRestSiblings: true },
       ],
+      // Under Node's type stripping `import { type X }` still loads the module, while dependency-cruiser marks it type-only and the
+      // import graph of validation by change does not follow it: an import of types only is written `import type { X }`.
+      '@typescript-eslint/no-import-type-side-effects': 'error',
     },
   },
   {

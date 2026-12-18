@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { cruiseUnreadable, impureUnits, readCruise } from '../../scripts/test-runner/architecture.ts';
-import { gateOf, parsePolicy } from '../../scripts/test-runner/selection.ts';
+import { dependents, gateOf, parsePolicy } from '../../scripts/test-runner/selection.ts';
 
 const dep = (resolved: string, extra: Record<string, boolean> = {}) => ({ resolved, couldNotResolve: false, coreModule: false, followable: true, ...extra });
 
@@ -25,6 +25,31 @@ test('the graph keeps project modules and their project imports; unresolvable im
   );
   assert.deepEqual(graph.unresolved, ['src/b.ts']);
   assert.deepEqual(violations, [{ rule: 'zone:records', from: 'src/records/x.ts', to: 'src/control/y.ts' }]);
+});
+
+test('a change selects through value imports only: a test reached only by type imports is not selected, a mixed import still is', () => {
+  // dependency-cruiser 18 marks an `import type` local, type-only and import; `import type { T }` beside `import { v }` of the same
+  // module are two dependencies, and only the first is type-only.
+  const local = (resolved: string, dependencyTypes: string[]) => ({ ...dep(resolved), module: resolved, dependencyTypes });
+  const { graph } = readCruise(
+    JSON.stringify({
+      modules: [
+        { source: 'test/types.test.ts', dependencies: [local('src/types-only.ts', ['local', 'type-only', 'import'])] },
+        { source: 'test/value.test.ts', dependencies: [local('src/value.ts', ['local', 'import'])] },
+        {
+          source: 'test/mixed.test.ts',
+          dependencies: [local('src/mixed.ts', ['local', 'type-only', 'import']), local('src/mixed.ts', ['local', 'import'])],
+        },
+        { source: 'src/types-only.ts', dependencies: [] },
+        { source: 'src/value.ts', dependencies: [] },
+        { source: 'src/mixed.ts', dependencies: [] },
+      ],
+      summary: { violations: [], error: 0 },
+    }),
+  );
+  assert.deepEqual(dependents(['src/types-only.ts'], graph.edges), []);
+  assert.deepEqual(dependents(['src/value.ts'], graph.edges), ['test/value.test.ts']);
+  assert.deepEqual(dependents(['src/mixed.ts'], graph.edges), ['test/mixed.test.ts']);
 });
 
 test('a non-cruise document is refused rather than read as an empty graph', () => {

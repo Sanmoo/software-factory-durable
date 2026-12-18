@@ -7,13 +7,7 @@ import { openControl } from './flow-storage.js';
 import type { Control, AdapterExecutionPorts, ExecutionView, ListView, ReviewerView, WorkView } from '../../src/control/types.js';
 import { pendingReviewerReservations, settleReviewerReservations } from '../../src/control/durable/review-recovery.js';
 import type { WorkRecord } from '../../src/control/durable/work-record.js';
-import {
-  type CheckpointOutcome,
-  type PreservationObservation,
-  type ProposalHandoff,
-  type ProposalIdentity,
-  type ReviewOpinion,
-} from '../../src/contracts/index.js';
+import type { CheckpointOutcome, PreservationObservation, ProposalHandoff, ProposalIdentity, ReviewOpinion } from '../../src/contracts/index.js';
 import type { BuilderDirective, HandoffEvent, Invocation, OpinionObservation } from '../../src/workers/index.js';
 import { lambdaSandbox, comment, foreignPull, githubDoubles, manualClock, remoteIssue, scope, type Remote, writtenContext } from './doubles.js';
 import { until } from '../runner/budget.js';
