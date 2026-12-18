@@ -476,6 +476,19 @@ test('a new boot receives only the spec and instructions collected before the pr
   assert.equal(guest.guestOf(microvm().microvmId)!.files.has('/artifacts/spec/v2/ticket.json'), false);
 });
 
+test('a proposal identity that cannot be read on the current boot says why: no current boot, the code of a channel that does not open, the cut message of a read that throws', async t => {
+  const { guest, sandbox, environment, started } = await installation(t);
+  const unavailable = (detail: string) => ({ status: 'unavailable', code: 'PROPOSAL_IDENTITY_UNAVAILABLE', detail });
+  assert.deepEqual(await sandbox.observeProposal({ environment, round: 1 }), unavailable('NO_CURRENT_BOOT'));
+  const boot = await started();
+  guest.world.programs['proposal-identity'] = () => {
+    throw new Error(`the connection dropped\n${'x'.repeat(300)}`);
+  };
+  assert.deepEqual(await sandbox.observeProposal({ environment, round: 1 }), unavailable(`the connection dropped ${'x'.repeat(233)}`));
+  assert.equal((await sandbox.stop({ environment, boot, reason: 'question' })).status, 'success');
+  assert.deepEqual(await sandbox.observeProposal({ environment, round: 1 }), unavailable('BOOT_NOT_ACTIVE'));
+});
+
 test('a boot stopped as a loss keeps the loss marker holder armed for the terminate hook; any other stop ends the holder first', async t => {
   const { root, fake, guest, environment } = await installation(t);
   const pushed: [string, string][] = [];

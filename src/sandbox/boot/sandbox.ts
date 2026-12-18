@@ -1,5 +1,12 @@
-import type { ChannelReport, CheckpointOutcome, PreservationObservation, ProposalIdentity, RepositoryFetchCredentials } from '../../contracts/index.js';
-import { credentialFailureDetail } from '../../contracts/index.js';
+import {
+  credentialFailureDetail,
+  failureDetail,
+  type ChannelReport,
+  type CheckpointOutcome,
+  type PreservationObservation,
+  type ProposalIdentity,
+  type RepositoryFetchCredentials,
+} from '../../contracts/index.js';
 import type { WorkerLaunch } from '../../platform/host/index.js';
 import type { ArtifactSeed } from '../artifact-seeds.js';
 import type { HostToolProbe } from '../host-tools.js';
@@ -115,23 +122,27 @@ export function createBootSandbox<A extends BootAdapter>({
     string,
     { close(options?: { keepMarker?: boolean }): Promise<void>; ended: Promise<BootEnvironmentEnd>; interruptCalls(invocationId: string): number }
   >();
-  /** One fixed observation program over the channel of the environment's CURRENT boot: guest-attested. */
+  /**
+   * One fixed observation program over the channel of the environment's CURRENT boot: guest-attested. When it cannot read, `unavailable`
+   * receives the cause as a `detail`: `NO_CURRENT_BOOT`, the code of a channel that did not open, or the cut message of what was thrown.
+   */
   const onCurrentBoot = async <T>(
     environment: EnvironmentRef,
-    unavailable: T,
+    unavailable: (detail: string) => T,
     read: (channel: Awaited<ReturnType<typeof openBootChannel>> & { status: 'open' }) => Promise<T>,
   ): Promise<T> => {
     try {
       const boot = await currentBoot(root, environment, adapter);
-      const opened = boot ? await openBootChannel(boots(), { environment, boot }) : null;
-      if (!opened || opened.status !== 'open') return unavailable;
+      if (!boot) return unavailable('NO_CURRENT_BOOT');
+      const opened = await openBootChannel(boots(), { environment, boot });
+      if (opened.status !== 'open') return unavailable(opened.code);
       try {
         return await read(opened);
       } finally {
         opened.channel.close();
       }
-    } catch {
-      return unavailable;
+    } catch (error) {
+      return unavailable(failureDetail(error instanceof Error ? error.message : String(error)));
     }
   };
   return {
@@ -219,8 +230,10 @@ export function createBootSandbox<A extends BootAdapter>({
     async observeProposal({ environment, round }: { environment: EnvironmentRef; round: number }) {
       if (!/^env-[a-f0-9]{64}$/.test(environment)) return { status: 'refused' as const, code: 'ENVIRONMENT_REF_INVALID' };
       // Without a host workspace the identity is computed IN the guest by a fixed host-run program.
-      return onCurrentBoot<ProposalIdentity>(environment, { status: 'unavailable', code: 'PROPOSAL_IDENTITY_UNAVAILABLE' }, opened =>
-        observeLambdaProposal(opened.channel, round),
+      return onCurrentBoot<ProposalIdentity>(
+        environment,
+        detail => ({ status: 'unavailable', code: 'PROPOSAL_IDENTITY_UNAVAILABLE', detail }),
+        opened => observeLambdaProposal(opened.channel, round),
       );
     },
     /**
@@ -314,8 +327,10 @@ export function createBootSandbox<A extends BootAdapter>({
     async verifyPreservedSource({ environment, reference }: { environment: EnvironmentRef; reference: string }) {
       if (!/^env-[a-f0-9]{64}$/.test(environment)) return { status: 'invalid' as const, code: 'ENVIRONMENT_REF_INVALID' };
       // The two facts, read over the channel while the boot lives.
-      return onCurrentBoot<{ status: 'verified' | 'invalid'; code: string }>(environment, { status: 'invalid', code: 'PRESERVED_SOURCE_UNAVAILABLE' }, opened =>
-        verifyLambdaPreservedSource(opened.channel, reference),
+      return onCurrentBoot<{ status: 'verified' | 'invalid'; code: string; detail?: string }>(
+        environment,
+        detail => ({ status: 'invalid', code: 'PRESERVED_SOURCE_UNAVAILABLE', detail }),
+        opened => verifyLambdaPreservedSource(opened.channel, reference),
       );
     },
     /** Copy the own environment's review/spec/instructions evidence into a caller-owned private directory before removal. */
