@@ -158,7 +158,8 @@ test('fixed worker entrypoint runs native SDK in a new Node process; private rec
   assert.ok(Date.parse(recorded.event.observedProcess.observedAt) >= recorded.event.observedProcess.timeOrigin);
   assert.doesNotMatch(JSON.stringify(recorded), /synthetic-key|synthetic-secret/);
 
-  // The process ends with the refusal code alone; every refused bootstrap shape is proved by import in worker-bootstrap.test.ts.
+  // The process ends with the refusal code alone; every refused bootstrap shape, a secret in the public input among them, is proved by
+  // import in worker-bootstrap.test.ts, and a start receipt that cannot be published ends the process in secret-entrypoint.test.ts.
   const rejected = await child({ ...bootstrap, unexpected: 'not allowed' });
   assert.equal(rejected.code, 1);
   assert.deepEqual(rejected.messages, [{ kind: 'worker-error', code: 'WORKER_BOOTSTRAP_INVALID' }]);
@@ -186,30 +187,4 @@ test('fixed worker entrypoint runs native SDK in a new Node process; private rec
   assert.equal(late.messages.filter(message => message.kind === 'provider-request').length, 1);
   assert.equal(late.messages.find(message => message.kind === 'worker-result')?.status, 'interrupted');
   assert.equal(guestCalls, 1);
-
-  // A structural metadata collision makes the critical Records publication fail.
-  // It is real Records failure, not a callback replacing the SDK/start body.
-  f.records.registerSecret(context.invocationId);
-  const sessionsBeforeFailure = (await readdir(join(directory, 'sessions'))).length;
-  const failed = await child({ ...bootstrap, knownSecrets: [...bootstrap.knownSecrets, context.invocationId] });
-  assert.equal(failed.code, 1);
-  assert.deepEqual(failed.messages, [{ kind: 'worker-error', code: 'PROTECTED_CAPTURE_UNAVAILABLE' }]);
-  assert.equal(guestCalls, 1, 'failed receipt must not execute guest tools');
-  assert.equal((await readdir(join(directory, 'sessions'))).length, sessionsBeforeFailure, 'failed receipt must not create another SDK session');
-
-  // A secret in the public input is refused before start publication, HTTP or guest execution, and the refusal leaves the process
-  // as its code alone; every escape, secret source and public field is proved by import in worker-bootstrap.test.ts.
-  const secret = 'line\nsecret';
-  const evidenceBefore = await readdir(join(recordsRoot, context.workId, 'evidence'));
-  const callsBefore = guestCalls;
-  const leaked = await child({ ...bootstrap, knownSecrets: [...bootstrap.knownSecrets, secret], prompt: `Public prefix ${secret} suffix` });
-  assert.deepEqual(
-    {
-      code: leaked.code,
-      messages: leaked.messages,
-      guestCalls: guestCalls - callsBefore,
-      evidence: await readdir(join(recordsRoot, context.workId, 'evidence')),
-    },
-    { code: 1, messages: [{ kind: 'worker-error', code: 'WORKER_BOOTSTRAP_INVALID' }], guestCalls: 0, evidence: evidenceBefore },
-  );
 });

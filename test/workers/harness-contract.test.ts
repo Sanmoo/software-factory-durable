@@ -119,21 +119,21 @@ contract('claude-code', {
   },
 });
 
-/** The modules importing this one loads, in a fresh process. */
-async function loadedBy(module: string) {
+test('claude-code: the module and its adapters never load the index of the Pi SDK, which only a session of the Pi Harness loads', async () => {
+  // One fresh process for both: what the Harness module resolved by itself, then what a Pi session added to it.
+  const url = (module: string) => JSON.stringify(new URL(module, import.meta.url).href);
   const probe = `import { registerHooks } from 'node:module';
 const loaded = [];
 registerHooks({ resolve(specifier, context, next) { const resolved = next(specifier, context); loaded.push(resolved.url); return resolved; } });
-await import(${JSON.stringify(new URL(module, import.meta.url).href)});
-process.stdout.write(JSON.stringify(loaded));`;
+await import(${url('../../src/workers/harness/index.js')});
+const harness = [...loaded];
+await import(${url('../../src/workers/worker-session.js')});
+process.stdout.write(JSON.stringify({ harness, session: loaded }));`;
   const { stdout } = await promisify(execFile)(process.execPath, ['--input-type=module', '-e', probe]);
-  return JSON.parse(stdout) as string[];
-}
-
-test('claude-code: the module and its adapters never load the index of the Pi SDK, which only a session of the Pi Harness loads', async () => {
+  const { harness, session } = JSON.parse(stdout) as { harness: string[]; session: string[] };
   const piIndex = import.meta.resolve('#factory-pi');
-  assert.ok((await loadedBy('../../src/workers/worker-session.js')).includes(piIndex), 'the probe sees a Pi session load the index');
-  assert.ok(!(await loadedBy('../../src/workers/harness/index.js')).includes(piIndex));
+  assert.ok(session.includes(piIndex), 'the probe sees a Pi session load the index');
+  assert.ok(!harness.includes(piIndex));
 });
 
 // The session of each role, run through the module on each Harness: a Builder whose model only answers, a Reviewer whose answer carries no verdict and a
