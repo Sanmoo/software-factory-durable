@@ -332,3 +332,77 @@ test('the session that published in the boot, as the correction of its descripti
   assert.deepEqual([usage.budget.cost?.spentUsd, usage.budget.cost?.measurement, usage.budget.cost?.ceilingWithoutMeasurement], [1.92, 'complete', false]);
   assert.equal((await h.show()).work.limits.cost?.spentUsd, 1.92);
 });
+
+/** The usage port of the double over the sessions a test doubles: each by its ref or file, with the costs of its entries. */
+const doubledUsage =
+  (sessions: Record<string, { sessionId: string; costs: Record<string, number> }>): ObserveUsage =>
+  async ({ session }) => {
+    const key = 'ref' in session ? session.ref : 'file' in session ? session.file : JSON.stringify(session);
+    const found = sessions[key];
+    if (!found) return { state: 'unavailable', code: 'SESSION_NOT_DOUBLED' };
+    return { state: 'read', sessionId: found.sessionId, entries: entries(found.costs), malformed: 0, integrity: 'verified' };
+  };
+
+test('with the continuation refused by the Host, each fresh session that answers a refusal of the description is a `descriptionCorrection` activity in the usage and the cost of the Work', async t => {
+  // Activations: 1 implements, 2 publishes, 3 continues the publication (refused by the Host), 4 corrects in a fresh session (still
+  // refused), 5 continues the publication again (refused), 6 corrects in another fresh session.
+  const working = sessionRef(1),
+    published = sessionRef(2),
+    first = sessionRef(4),
+    second = sessionRef(6);
+  const observeUsage = doubledUsage({
+    [working.ref]: { sessionId: working.sessionId, costs: { w1: 1.5 } },
+    [published.ref]: { sessionId: published.sessionId, costs: { p1: 0.18 } },
+    [first.ref]: { sessionId: first.sessionId, costs: { f1: 0.05 } },
+    [second.ref]: { sessionId: second.sessionId, costs: { g1: 0.07 } },
+    '/run/w-standards/s.jsonl': { sessionId: 'standards', costs: { s1: 0.1 } },
+    '/run/w-spec/s.jsonl': { sessionId: 'spec', costs: { s1: 0.1 } },
+  });
+  const h = await harness(
+    t,
+    [
+      { kind: 'implement', head },
+      { kind: 'publish', publish: publishOwnWithBody(workId => withLink(workId, 'docs/a.md')), end: 'success' },
+      { kind: 'describe', edit: () => {}, end: 'refused' },
+      { kind: 'describe', edit: correctBody(workId => withLink(workId, './a.md')), end: 'success' },
+      { kind: 'describe', edit: () => {}, end: 'refused' },
+      { kind: 'describe', edit: correctBody(conformant), end: 'success' },
+    ],
+    {},
+    { costLimitUsd: 10, observeUsage },
+  );
+  await h.settle('published', value => value?.publication?.state === 'published');
+  const [, , , fresh1, continued2, fresh2] = h.activations();
+  // The refusal after a refused continuation goes to a fresh session again, never to the fresh session of the first correction.
+  assert.deepEqual([correctionOf(fresh1), correctionOf(continued2)?.session.ref, correctionOf(fresh2)], [null, published.ref, null]);
+  const work = (await h.work())!;
+  const [execution] = h.executionsOf(work) as [ExecutionView];
+  assert.deepEqual(
+    attemptsOf(execution).map(item => [item.correction?.status, item.correction?.fresh?.session?.ref]),
+    [
+      ['completed', first.ref],
+      ['completed', second.ref],
+    ],
+  );
+  // The publication session the end of the gate records is still the one that published: the fresh sessions are activities of their own.
+  assert.equal(execution.inBootPublication?.session?.ref, published.ref);
+  const usage = await h.usage();
+  assert.deepEqual(
+    usage.activities.map(item => [item.role, item.activation ?? null, item.cost?.total ?? null]),
+    [
+      ['builder', 'working', 1.5],
+      ['standards', null, 0.1],
+      ['spec', null, 0.1],
+      ['builder', 'bootPublication', 0.18],
+      ['builder', 'descriptionCorrection', 0.05],
+      ['builder', 'descriptionCorrection', 0.07],
+    ],
+  );
+  assert.deepEqual(
+    usage.activities.slice(-2).map(item => item.invocationId),
+    attemptsOf(execution).map(item => item.correction!.invocationId),
+  );
+  assert.deepEqual([usage.byRole.builder.activities, usage.total.cost?.total], [4, 2]);
+  assert.deepEqual([usage.budget.cost?.spentUsd, usage.budget.cost?.measurement], [2, 'complete']);
+  assert.equal((await h.show()).work.limits.cost?.spentUsd, 2);
+});

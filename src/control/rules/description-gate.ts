@@ -1,5 +1,6 @@
 import type { SessionRef } from '../types.js';
 import { fenced } from './continuation.js';
+import { correctionEnd, type GateCorrected } from './preservation-gate.js';
 import {
   descriptionNonconformantPrefix,
   descriptionNonconformantReason,
@@ -96,12 +97,11 @@ export function descriptionCorrectionPrompt(input: DescriptionCorrectionRefusal 
   ].join('\n');
 }
 
-/** How one correction activation ended, and the session to continue with the next one (null: a fresh session). */
-export type DescriptionCorrected = {
-  status: 'completed' | 'failure' | 'question' | 'not-started';
-  code: string | null;
-  session: SessionRef | null;
-};
+/**
+ * How one correction activation ended, and the session to continue with the next one (null: a fresh session). `fresh`: the correction ran
+ * in a fresh session, with the session it left (null: none).
+ */
+export type DescriptionCorrected = GateCorrected;
 /** The correction activation to launch: its own invocation, its instruction, the session that published and the grant in force. */
 export type DescriptionCorrection<Grant> = { invocationId: string; prompt: string; session: SessionRef | null; grant: Grant };
 
@@ -112,7 +112,12 @@ export type DescriptionGateEffects<Grant> = {
   /** The refusal recorded in the Work's events, before any correction. */
   recordRefusal(refusal: { attempt: number; reasons: readonly string[]; pullRequest: DescriptionPullRequest }): Promise<unknown>;
   /** The correction activation recorded before its launch, then how it ended (same invocation). */
-  recordCorrection(correction: { invocationId: string; status?: DescriptionCorrected['status']; code?: string | null }): Promise<unknown>;
+  recordCorrection(correction: {
+    invocationId: string;
+    status?: DescriptionCorrected['status'];
+    code?: string | null;
+    fresh?: NonNullable<DescriptionCorrected['fresh']>;
+  }): Promise<unknown>;
   /** Three refusals in a row: the publication blocked with the description's reasons, as the ordinary discovery blocks it. */
   recordBlocked(reasons: readonly string[]): Promise<unknown>;
   /** The Builder's grant in force, null once withdrawn: a refusal is never returned without it. */
@@ -150,7 +155,7 @@ async function returnRefusal<Grant>(
   }
   if ((await effects.recordCorrection({ invocationId })) === 'stale') return 'DESCRIPTION_NOT_RECORDED';
   const corrected = await effects.correct({ invocationId, prompt, session: input.session, grant });
-  await effects.recordCorrection({ invocationId, status: corrected.status, code: corrected.code });
+  await effects.recordCorrection({ invocationId, ...correctionEnd(corrected) });
   await effects.activity('publication-description-corrected');
   return corrected.session;
 }

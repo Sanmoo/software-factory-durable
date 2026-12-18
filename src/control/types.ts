@@ -1038,7 +1038,7 @@ export type ExecutionView = {
       /** An acceptance: HEADs refused earlier in the same return of control that the accepted commit does not contain (lost work, visible). */
       discarded?: string[];
       /** The Builder activation (own invocation, same boot) the refusal was returned to, and how it ended. */
-      correction?: { invocationId: string; status?: 'completed' | 'failure' | 'question' | 'not-started'; code?: string | null };
+      correction?: GateCorrectionView;
       /**
        * Where no Builder session was left to be asked, the Factory's own checkpoint of what this refusal found: the commit it published
        * (with the `detail` of what it left out, if anything; `automatic` when the Factory made it; `commits`, the Builder's commits the same
@@ -1337,6 +1337,17 @@ export type PublicationDiscovery = {
   visualEvidence?: VisualEvidenceObservation;
 };
 /**
+ * The Builder activation a refusal of a gate was returned to (own invocation, same boot), and how it ended. `fresh`: it ran in a fresh
+ * session, because none was left to continue or the Host refused the continuation; that session is not the one the Execution records
+ * otherwise, so it is recorded here (null: it returned none, and it is looked up by its invocation in the boot) and its usage is the Work's.
+ */
+export type GateCorrectionView = {
+  invocationId: string;
+  status?: 'completed' | 'failure' | 'question' | 'not-started';
+  code?: string | null;
+  fresh?: { session: WorkerSessionRef | null };
+};
+/**
  * The Description gate of ONE publication: every refusal of the description of the own pull request Control recorded, in order, with the
  * Builder activation it was returned to (and how that activation ended), and the block of three refusals in a row.
  */
@@ -1345,7 +1356,7 @@ export type DescriptionGateView = {
     at: string;
     reasons: string[];
     pullRequest: { number: number; url: string };
-    correction?: { invocationId: string; status?: 'completed' | 'failure' | 'question' | 'not-started'; code?: string | null };
+    correction?: GateCorrectionView;
   }[];
   blocked?: { at: string; reasons: string[] };
 };
