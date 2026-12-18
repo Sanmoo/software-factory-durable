@@ -29,11 +29,12 @@ const productionPack = productionSkillPack().id;
 
 // A Builder's preserved session, by import: REAL Pi SDK SessionManager/AgentSession + real Records/Protocol owner transport + real Host
 // confined session reads/copies and the real Workers facade `observe`. Substituted: the provider HTTP boundary (offline), the VM (double)
-// and the Control (this test). Not evidence of a real model consuming the continuation.
+// and the Control (this test). Not evidence of a real model consuming the continuation. That the copied session reaches the session through
+// the bootstrap of a worker process: session-continuation.test.ts.
 const sha = (data: Buffer) => createHash('sha256').update(data).digest('hex');
 
 test(
-  'AC1: a preserved Builder session is observed by its owner, found compatible, copied and CONTINUED by a new worker session with `continue` (no restart)',
+  'a preserved Builder session is observed by its owner, found compatible, copied and CONTINUED by a new worker session with `continue` (no restart)',
   { timeout: remainingMs() },
   async t => {
     const { root, worker } = await installation(t);
@@ -69,7 +70,7 @@ test(
       ],
     );
     assert.deepEqual(builderToolNames(planned), ref.profile.tools, 'the facade predicts the very tool set the SDK session had');
-    // Workers.observe (Q6): compatible for the same policies; incompatible when the planned tools differ; never a guest read.
+    // Workers.observe: compatible for the same policies; incompatible when the planned tools differ; never a guest read.
     const workers = createWorkers({ root, knownSecrets: [], profile: { id: piProfileId, systemPrompt: 's', ...provider } });
     const observed = await workers.observe({ workId: 'continue-work', executionId: 'exec-1', invocationId: 'builder-1', session: ref, next: planned });
     assert.deepEqual(observed.session, { state: 'compatible', session: ref });
@@ -131,14 +132,14 @@ test(
       { state: 'incompatible', code: 'SESSION_CONTINUATION_UNSUPPORTED', differences: ['continuation'] },
       'a plan without a pack cannot continue',
     );
-    // finding 5: the Host derives the tool set from the LAUNCH policy, not from the worker's claim; a contradicting claim withholds the session.
+    // The Host derives the tool set from the LAUNCH policy, not from the worker's claim; a contradicting claim withholds the session.
     assert.deepEqual(ref.profile.tools, launchToolNames({ context: { role: 'builder' }, skillPack: productionPack, handoff: false }));
     assert.equal(
       await observePreservedSession(root, first.sessions, asked.result.sessionFile, ['bash', 'write'], launch),
       undefined,
       'a claim contradicting the launch policy is not adopted',
     );
-    // #789: the refusal says why, and a tool outside the policy is still a contradiction.
+    // The refusal says why, and a tool outside the policy is still a contradiction.
     assert.deepEqual(await observePreservedSessionOutcome(root, first.sessions, asked.result.sessionFile, ['bash', 'write'], launch), {
       refused: 'SESSION_TOOLS_CONTRADICT_LAUNCH',
     });
@@ -198,7 +199,7 @@ test(
     const next = (await observePreservedSession(root, second.sessions, continued.sessionFile, continued.sessionTools, launch))!;
     assert.equal(next.sessionId, ref.sessionId, 'same session identity, new content hash');
     assert.notEqual(next.sha256, ref.sha256);
-    // The start receipt records the session format and the continuation identity (spec §6.1: "formato de sessão por Execução").
+    // The start receipt records the session format and the continuation identity.
     const receipt = JSON.parse(await readFile(join(recordsRoot, 'continue-work', 'evidence', continued.receipt.id, 'output'), 'utf8')).event;
     assert.deepEqual(receipt.session, { format: 'pi-session-jsonl-v3', mode: 'continue', sessionId: ref.sessionId, sha256: ref.sha256 });
     const fresh = JSON.parse(await readFile(join(asked.recordsRoot, 'continue-work', 'evidence', asked.result.receipt.id, 'output'), 'utf8')).event;

@@ -5,11 +5,10 @@ import { existsSync } from 'node:fs';
 import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
-import type { McpRegistration } from '../../src/workers/index.js';
 import { mcpSource } from '../control/mcp-source-fixture.js';
 import { remainingMs, untilHolds } from '../runner/budget.js';
 import { anthropicApi, type ScriptedTurn } from './anthropic-api.fixture.js';
-import { triagerAttempt, validVerdict } from './claude-code-triager.fixture.js';
+import { sourceRegistration, sourceToken, triagerAttempt, validVerdict } from './claude-code-triager.fixture.js';
 import { claudeCodeProcesses } from './claude-code-worker.fixture.js';
 
 // The active MCP Profiles of a Triager attempt on the Claude Code Harness, at the boundary of its agent process: the real agent, the pinned
@@ -17,12 +16,6 @@ import { claudeCodeProcesses } from './claude-code-worker.fixture.js';
 // What the MCP client does with a result or with a source that did not answer is proved by import in claude-code-triager-session.test.ts;
 // that a secret a source gives back reaches neither the API nor the transcript the binary writes is proved here.
 const call = (name: string, input: Record<string, unknown>): ScriptedTurn => ({ toolUse: { name: `mcp__factory__${name}`, input } });
-const sourceToken = 'mcp_' + 'TRIAGERccSOURCEcanary';
-const registration = (url: string): McpRegistration => ({
-  servers: [{ id: 'fonte', url, tokenFile: 'credentials/fonte-token' }],
-  profiles: [{ id: 'investigar-erros', server: 'fonte', tools: ['buscar_erros', 'consultar_trace'] }],
-  active: ['investigar-erros'],
-});
 const lastResult = (body: { messages: unknown[] }) => JSON.stringify(body.messages.at(-1));
 
 /** An attempt with the Profile of `source` active, its agent process started against the scripted API. */
@@ -34,7 +27,7 @@ async function started(
   const turns: ScriptedTurn[] = [];
   const api = await anthropicApi(turns);
   t.after(() => api.close());
-  const attempt = await triagerAttempt(t, { baseUrl: api.baseUrl, credential: { type: 'api-key', value: api.apiKey }, mcp: registration(source.url) });
+  const attempt = await triagerAttempt(t, { baseUrl: api.baseUrl, credential: { type: 'api-key', value: api.apiKey }, mcp: sourceRegistration(source.url) });
   await writeFile(join(attempt.root, 'credentials', 'fonte-token'), `${sourceToken}\n`, { mode: 0o600 });
   turns.push(...script(attempt));
   const { agent } = attempt.activation;

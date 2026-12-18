@@ -9,7 +9,7 @@ import { createSandbox, type InvestigationAgent, type BootWorkerLauncher, type R
 import { createRecords } from '../../src/records/index.js';
 import { readTicketTool, recordedTicketNote } from '../../src/workers/index.js';
 import { gate, instructedMarker, summary } from '../control/publication-doubles.js';
-import { builderGh } from '../entrypoints/composed-fixture.js';
+import { builderGh } from '../entrypoints/github-world-fixture.js';
 import type { FakeGuest, lambdaGuestFake } from '../sandbox/lambda-guest-fake.js';
 
 // The agents of a scenario are narrated: every call the factory makes to an agent is held until a step says what the agent does.

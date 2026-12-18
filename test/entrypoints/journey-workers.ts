@@ -4,7 +4,7 @@ import { createSandbox, type BootWorkerLauncher, type ReadResult, type ToolCall 
 import type { GhPort } from '../../src/platform/github/index.js';
 import { gate, instructedMarker, summary } from '../control/publication-doubles.js';
 import type { guestFake, FakeGuest } from '../sandbox/lambda-guest-fake.js';
-import { builderGh } from './composed-fixture.js';
+import { builderGh } from './github-world-fixture.js';
 
 // The worker processes of the composed journeys (Lambda and Daytona), scripted through the same owner endpoint, tool endpoint and
 // notifications a real worker uses: whatever the adapter, the guest of the boot is the in-process guest of `lambda-guest-fake.ts`.

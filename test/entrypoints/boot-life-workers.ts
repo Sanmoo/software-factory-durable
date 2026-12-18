@@ -5,7 +5,8 @@ import type { GhPort } from '../../src/platform/github/index.js';
 import { launchToolNames, observePreservedSession, workerRuntimeDirectory, type HostSessionRef } from '../../src/platform/host/index.js';
 import { createSandbox, type BootWorkerLauncher, type ReadResult, type SandboxAdapter, type ToolCall } from '../../src/sandbox/index.js';
 import type { guestFake } from '../sandbox/lambda-guest-fake.js';
-import { builderGh, remoteUrl } from './composed-fixture.js';
+import { remoteUrl } from './composed-fixture.js';
+import { builderGh } from './github-world-fixture.js';
 
 // The worker side of a composed boot-life scenario (`daytona-boot-life-composed.test.ts`, `lizard-boot-life-composed.test.ts`): the
 // scripted worker processes of the phases, the session a Builder leaves on the Host when it yields, and the publish of a commit to the Work
