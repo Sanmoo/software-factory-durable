@@ -14,6 +14,7 @@ import { claudeCodeProcesses } from './claude-code-worker.fixture.js';
 
 // The active MCP Profiles of a Triager attempt on the Claude Code Harness, at the boundary of its agent process: the real agent, the pinned
 // binary and the attempt's channel. The Anthropic API (scripted on loopback) and the MCP servers (local doubles) are the only doubles.
+// What the MCP client does with a result or with a source that did not answer is proved by import in claude-code-triager-session.test.ts.
 const call = (name: string, input: Record<string, unknown>): ScriptedTurn => ({ toolUse: { name: `mcp__factory__${name}`, input } });
 const sourceToken = 'mcp_' + 'TRIAGERccSOURCEcanary';
 const registration = (url: string): McpRegistration => ({
@@ -99,39 +100,5 @@ test(
       assert.ok(!run.api.requests.some(request => request.body.includes(secret)), `a request carries ${secret}`);
       assert.ok(!transcript.includes(secret), `the transcript carries ${secret}`);
     }
-  },
-);
-
-test('a result of an MCP tool that carries a registered secret is withheld from a Triager on Claude Code', { timeout: remainingMs() }, async t => {
-  const source = await mcpSource(t, { token: sourceToken, echo: sourceToken });
-  const run = await started(t, source, () => [call('mcp__fonte__buscar_erros', { consulta: 'cart' }), call('concluir_triagem', validVerdict)]);
-  const completion = await run.attempt.activation.completed;
-  assert.ok(completion.status === 'completed' && completion.concluded, JSON.stringify(completion));
-  assert.deepEqual(completion.toolCalls, { mcp__fonte__buscar_erros: 1, concluir_triagem: 1 });
-  assert.equal(source.calls.length, 1);
-  assert.match(lastResult(run.api.messages()[1]!), /TOOL_OUTPUT_WITHHELD/);
-  assert.ok(!run.api.requests.some(request => request.body.includes(sourceToken)), 'no request carries the token');
-  assert.ok(!(await readFile(join(run.attempt.root, completion.transcript!), 'utf8')).includes(sourceToken), 'the transcript carries no token');
-});
-
-test(
-  'a Triager on Claude Code calls a tool of a source that did not answer at the start with the arguments the model gave',
-  { timeout: remainingMs() },
-  async t => {
-    const source = await mcpSource(t, { token: sourceToken });
-    source.mode('unavailable');
-    const run = await started(t, source, attempt => [
-      // The source answers again while this command waits for it.
-      call('bash', { command: `touch ${attempt.temporary}/started; while [ ! -e ${attempt.temporary}/go ]; do sleep 0.05; done` }),
-      call('mcp__fonte__buscar_erros', { consulta: 'cart' }),
-      call('concluir_triagem', validVerdict),
-    ]);
-    await untilHolds('the command to run', () => existsSync(join(run.attempt.temporary, 'started')));
-    source.mode('ok');
-    await writeFile(join(run.attempt.temporary, 'go'), '');
-    const completion = await run.attempt.activation.completed;
-    assert.ok(completion.status === 'completed' && completion.concluded, JSON.stringify(completion));
-    assert.deepEqual(source.calls.at(-1), { name: 'buscar_erros', arguments: { consulta: 'cart' } });
-    assert.match(lastResult(run.api.messages()[2]!), /3 erros para buscar_erros/);
   },
 );

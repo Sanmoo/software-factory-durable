@@ -1,11 +1,14 @@
 import assert from 'node:assert/strict';
-import { existsSync } from 'node:fs';
+import { existsSync, writeFileSync } from 'node:fs';
+import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { remainingMs } from '../runner/budget.js';
+import type { McpRegistration } from '../../src/workers/index.js';
+import { mcpSource } from '../control/mcp-source-fixture.js';
+import { remainingMs, untilHolds } from '../runner/budget.js';
 import { modelId } from './claude-code-guest.fixture.js';
 import { triageInProcess } from './claude-code-harness.fixture.js';
-import { cartSource, validVerdict } from './claude-code-triager.fixture.js';
+import { cartSource, validVerdict, type triagerAttempt } from './claude-code-triager.fixture.js';
 
 // A Triager's attempt on the Claude Code Harness, by import, with the Harness doubled: its tools in the attempt's shell, the Host's clone and
 // Verdict, and the completion it reports. What only the binary or the agent process does is proved in claude-code-triager-process.test.ts.
@@ -104,3 +107,65 @@ test('a binary that ends without announcing a session fails the Triager attempt 
   const run = await triageInProcess(t, [{ announce: null }, call('concluir_triagem', validVerdict)]);
   assert.deepEqual([run.completion, run.harness.requests, run.verdicts], [{ status: 'failure', code: 'TRIAGER_SESSION_FAILED' }, 0, []]);
 });
+
+// The active MCP Profiles of a Triager attempt: the MCP client runs in the agent's own process, here the test's. That the binary never
+// sees the server is proved at the agent process boundary in claude-code-triager-mcp.test.ts.
+const sourceToken = 'mcp_' + 'TRIAGERccSOURCEcanary';
+const registration = (url: string): McpRegistration => ({
+  servers: [{ id: 'fonte', url, tokenFile: 'credentials/fonte-token' }],
+  profiles: [{ id: 'investigar-erros', server: 'fonte', tools: ['buscar_erros', 'consultar_trace'] }],
+  active: ['investigar-erros'],
+});
+type Attempt = Awaited<ReturnType<typeof triagerAttempt>>;
+/** The turns of an attempt whose root, known only once the attempt exists, holds the token file the registration names. */
+const withToken =
+  <Turns>(turns: (attempt: Attempt) => Turns) =>
+  (attempt: Attempt) => {
+    writeFileSync(join(attempt.root, 'credentials', 'fonte-token'), `${sourceToken}\n`, { mode: 0o600 });
+    return turns(attempt);
+  };
+
+test('a result of an MCP tool that carries a registered secret is withheld from a Triager on Claude Code', { timeout: remainingMs() }, async t => {
+  const source = await mcpSource(t, { token: sourceToken, echo: sourceToken });
+  const run = await triageInProcess(
+    t,
+    withToken(() => [call('mcp__fonte__buscar_erros', { consulta: 'cart' }), call('concluir_triagem', validVerdict)]),
+    { mcp: registration(source.url) },
+  );
+  const { completion } = run;
+  assert.ok(completion.status === 'completed' && completion.concluded, JSON.stringify(completion));
+  assert.deepEqual(completion.toolCalls, { mcp__fonte__buscar_erros: 1, concluir_triagem: 1 });
+  assert.equal(source.calls.length, 1);
+  assert.match(resultText(run.harness.calls[0]!.result), /TOOL_OUTPUT_WITHHELD/);
+  assert.ok(!JSON.stringify(run.harness.calls).includes(sourceToken), 'no tool result carries the token back to the session');
+});
+
+test(
+  'a Triager on Claude Code calls a tool of a source that did not answer at the start with the arguments the model gave',
+  { timeout: remainingMs() },
+  async t => {
+    const source = await mcpSource(t, { token: sourceToken });
+    source.mode('unavailable');
+    let temporary: string | undefined;
+    const running = triageInProcess(
+      t,
+      withToken(attempt => {
+        temporary = attempt.temporary;
+        return [
+          // The source answers again while this command waits for it.
+          call('bash', { command: `touch ${attempt.temporary}/started; while [ ! -e ${attempt.temporary}/go ]; do sleep 0.05; done` }),
+          call('mcp__fonte__buscar_erros', { consulta: 'cart' }),
+          call('concluir_triagem', validVerdict),
+        ];
+      }),
+      { mcp: registration(source.url) },
+    );
+    await untilHolds('the command to run', () => temporary !== undefined && existsSync(join(temporary, 'started')));
+    source.mode('ok');
+    await writeFile(join(temporary!, 'go'), '');
+    const { completion, harness } = await running;
+    assert.ok(completion.status === 'completed' && completion.concluded, JSON.stringify(completion));
+    assert.deepEqual(source.calls.at(-1), { name: 'buscar_erros', arguments: { consulta: 'cart' } });
+    assert.match(resultText(harness.calls[1]!.result), /3 erros para buscar_erros/);
+  },
+);
