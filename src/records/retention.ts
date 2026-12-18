@@ -6,7 +6,7 @@ import { z } from 'zod';
 
 // The OPERATIONAL details of a Work in the host-only Records area `<root>/<work>/`, which alone expire:
 // - logs: tool/command output captures in `evidence/<uuid>/` — a raw capture (not a Records event envelope) whose call id is a tool call id;
-// - sessions: agent session copies `sessions/<execution>[--rv-<16 hex>].jsonl`, each with the usage record of its Claude Code worker, if
+// - sessions: agent session copies `sessions/<execution>[--iv-|--rv-<16 hex>].jsonl`, each with the usage record of its Claude Code worker, if
 //   any, beside it as `<same name>.usage.jsonl`: part of the same detail, listed, expired and removed with it.
 // Everything else history needs is KEPT until explicit history deletion and never listed as a target: Records
 // event envelopes (start receipts, review opinions and their forwards, mutation intents/results, Question requests…), Host records
@@ -32,8 +32,11 @@ export type RecordsInventory = {
 export type RecordsRemoval = { outcome: 'removed' | 'absent' | 'refused' | 'failed' | 'indeterminate'; code: string | null };
 
 const identifier = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$/;
-/** `<execution>.jsonl` (the recorded Builder session) or `<execution>--rv-<16 hex>.jsonl` (another agent session of the same boot). */
-const sessionName = /^([a-zA-Z0-9][a-zA-Z0-9_-]{0,127}?)(--rv-[0-9a-f]{16})?\.jsonl$/;
+/**
+ * `<execution>.jsonl` (the recorded Builder session), `<execution>--iv-<16 hex>.jsonl` (another Builder session its Execution recorded, by its
+ * invocation) or `<execution>--rv-<16 hex>.jsonl` (another agent session of the same boot).
+ */
+const sessionName = /^([a-zA-Z0-9][a-zA-Z0-9_-]{0,127}?)(--(?:iv|rv)-[0-9a-f]{16})?\.jsonl$/;
 const captureFiles = ['capture.json', 'complete.json', 'output'];
 /** The capture's own files, including a temporary its atomic publication may have left after a crash. */
 const ownCaptureFile = (name: string) => captureFiles.includes(name) || /^(capture|complete)\.json-[0-9a-f-]{36}\.tmp$/.test(name);

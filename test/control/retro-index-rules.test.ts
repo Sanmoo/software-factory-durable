@@ -99,6 +99,33 @@ test('the index lists each session with its role, Execution, format and the path
   assert.match(retroWorkIndexText(facts()), /## Sessions\n\n- none/);
 });
 
+test("#1169: the Retro is handed the working and the Reviewers' copies of an Execution, never another Builder session it recorded", () => {
+  const hash = (letter: string) => letter.repeat(64);
+  const request = retroSessionRequest({
+    work_id: 'w-1',
+    previousExecutions: [],
+    execution: { executionId: 'e-1', invocationId: 'i-e-1', dispatch: { boot: null }, end: null },
+    retention: {
+      sessions: [
+        { id: 'session:e-1', role: 'builder', executionId: 'e-1', sha256: hash('a'), state: 'preserved', code: null },
+        {
+          id: 'session:e-1--iv-0123456789abcdef',
+          role: 'builder',
+          executionId: 'e-1',
+          sha256: hash('b'),
+          state: 'preserved',
+          code: null,
+          invocationId: 'i-pub',
+        },
+      ],
+    },
+  } as unknown as RetroSessionWork);
+  assert.deepEqual(
+    request.executions[0]?.copies.map(copy => copy.name),
+    ['e-1'],
+  );
+});
+
 test('the sessions of a Work are asked of every Execution, oldest first, with its copies and the format its Harness recorded', () => {
   const hash = (letter: string) => letter.repeat(64);
   const ref = (executionId: string, boot: string) => `r/${boot}/w-aaaaaa/profile/sessions/${executionId}.jsonl`;

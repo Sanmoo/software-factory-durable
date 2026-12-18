@@ -3631,6 +3631,11 @@ export type PreservedSessionView = {
   code: string | null;
   /** The copy of the usage record of the session's Claude Code worker, preserved with it (absent: a Pi session, or recorded before). */
   usage?: { sha256: string; bytes: number };
+  /**
+   * The invocation of a Builder session the Execution recorded beside its working session (the publication of the boot): its copy is
+   * named by the Execution and this invocation, so one Execution keeps more than one Builder copy. Absent on the working session's copy.
+   */
+  invocationId?: string;
 };
 /** One detail removal: intent recorded BEFORE the effect, result after it; an intent without result (crash) becomes `indeterminate`. */
 export type DetailRemovalView = {

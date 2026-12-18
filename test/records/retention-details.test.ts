@@ -169,6 +169,27 @@ test('a session copy interrupted between link and unlink (nlink 2 + temporary) o
   assert.equal(await exists(join(sessions, '.e-2.11111111-2222-4333-8444-777777777777.tmp')), false);
 });
 
+test('#1169: another Builder session of an Execution is a detail of that Execution beside its working copy, never overwriting it', async t => {
+  const { root, session } = await area(t);
+  const other = Buffer.from('{"type":"session","version":3,"id":"s-pub"}\n');
+  assert.equal((await preserveSessionCopy(root, workId, 'e-1', session, sha(session))).status, 'preserved');
+  assert.equal((await preserveSessionCopy(root, workId, 'e-1--iv-0123456789abcdef', other, sha(other))).status, 'preserved');
+  const listed = await listDetails(root, workId);
+  assert.deepEqual(listed.unknown, []);
+  assert.deepEqual(
+    listed.items.filter(item => item.kind === 'session').map(item => [item.id, item.executionId, item.sha256]),
+    [
+      ['session:e-1--iv-0123456789abcdef', 'e-1', sha(other)],
+      ['session:e-1', 'e-1', sha(session)],
+    ],
+  );
+  assert.deepEqual(await removeRecordsDetail(root, workId, { id: 'session:e-1--iv-0123456789abcdef', kind: 'session' }, sha(other)), {
+    outcome: 'removed',
+    code: null,
+  });
+  assert.deepEqual(await readdir(join(root, workId, 'sessions')), ['e-1.jsonl']);
+});
+
 test('the usage record of a Claude Code session is copied beside it, is part of the same detail and goes with it', async t => {
   const { root, session } = await area(t);
   const sessions = join(root, workId, 'sessions');

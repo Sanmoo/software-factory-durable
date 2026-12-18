@@ -12,11 +12,12 @@ import { readQuestions } from '../../src/control/durable/questions.js';
 import { planCleanup } from '../../src/control/rules/delivery.js';
 import { retentionProtections, type PlanFacts } from '../../src/control/rules/retention.js';
 import { sessionCopy, sessionLocator, usageSubjects } from '../../src/control/rules/inspection.js';
-import type { DetailPorts, ExplicitCleanupSelection } from '../../src/control/types.js';
+import type { AdapterExecutionPorts, DetailPorts, ExplicitCleanupSelection } from '../../src/control/types.js';
+import { workActivities } from '../../src/control/durable/inspection.js';
 import { createRecords, listDetails, preserveSessionWithUsage, removeRecordsDetail } from '../../src/records/index.js';
 import { scope } from './doubles.js';
 import { deliveryRepository, environment, merged, ownFacts, realCleanupPorts, sandboxRoot, seedPublishedWork, store } from './delivery-fixture.js';
-import { reviewerSessionCopyName } from '../../src/workers/index.js';
+import { createWorkers, reviewerSessionCopyName } from '../../src/workers/index.js';
 
 // Ticket 30 storage-real flows: Pi Durable + SQLite, the REAL Records area (captures written by Records, inventory, session copies, confined
 // removal), REAL Sandbox removal/evidence export on synthetic Lambda environments. The host session read is covered in delivery-composition. Doubled: GitHub
@@ -582,4 +583,111 @@ test('a copy already preserved blocks the removal of its environment again only 
     work.retention!.sessions.filter(item => item.id === 'session:e-1').map(item => [item.state, item.usage]),
     [['preserved', undefined]],
   );
+});
+
+/**
+ * Ticket #1169: the session the publication of the boot left, recorded beside the working session, with model usage the Workers facet measures
+ * (a Pi session: its header, then two assistant messages).
+ */
+async function withBootPublication(h: Awaited<ReturnType<typeof harness>>) {
+  const directory = join(h.own.runtime, 'w-pub', 'profile', 'sessions');
+  await mkdir(directory, { recursive: true, mode: 0o700 });
+  const message = (id: string, input: number, output: number, cost: number) => ({
+    type: 'message',
+    id,
+    parentId: null,
+    timestamp: 'now',
+    message: {
+      role: 'assistant',
+      provider: 'openai-codex',
+      model: 'gpt-5.5',
+      stopReason: 'stop',
+      usage: {
+        input,
+        output,
+        cacheRead: 0,
+        cacheWrite: 0,
+        totalTokens: input + output,
+        cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: cost },
+      },
+    },
+  });
+  const data = Buffer.from(
+    [{ type: 'session', version: 3, id: 's-pub', cwd: '/workspace' }, message('p1', 40, 4, 0.125), message('p2', 20, 2, 0.0625)]
+      .map(item => JSON.stringify(item))
+      .join('\n') + '\n',
+  );
+  await writeFile(join(directory, 'pub.jsonl'), data, { mode: 0o600 });
+  const ref = relative(h.root, join(directory, 'pub.jsonl'));
+  const sha256 = createHash('sha256').update(data).digest('hex');
+  await h.session.commit(async tx => {
+    const work = (await tx.doc(works, h.work_id, null)).work!;
+    work.execution!.inBootPublication = {
+      invocationId: 'i-pub',
+      head: 'a'.repeat(40),
+      branch: 'factory/3-own',
+      expectedRemote: { state: 'absent' },
+      pullRequest: 7,
+      requestedAt: new Date().toISOString(),
+      outcome: { at: new Date().toISOString(), status: 'completed', code: null },
+      session: { ref, sessionId: 's-pub', sha256, bytes: data.length, format: 'pi-session-jsonl-v3', profile: work.execution!.end!.session!.profile },
+    };
+  }, BACKGROUND_CONTEXT);
+  return { ref, sha256 };
+}
+
+/** The activities of the Work as `f usage` measures them, with the real Workers facet over the Records area of the harness. */
+async function measuredActivities(h: Awaited<ReturnType<typeof harness>>) {
+  const workers = createWorkers({ root: h.root, knownSecrets: [], profile: { id: 'p' } as never });
+  const observeUsage: NonNullable<AdapterExecutionPorts['workers']['observeUsage']> = input => workers.observeUsage(input);
+  return workActivities(await h.work(), { workers: { observeUsage } } as unknown as AdapterExecutionPorts);
+}
+const publicationActivity = async (h: Awaited<ReturnType<typeof harness>>) =>
+  (await measuredActivities(h)).find(item => item.role === 'builder' && item.activation === 'bootPublication')!;
+
+test('#1169: the publication session of the boot is preserved as a copy of its own beside the working one, and after the cleanup usage measures it from that copy until retention expires it', async t => {
+  const h = await harness(t);
+  const publication = await withBootPublication(h);
+  const merge = await deliver(h);
+  assert.equal(await exists(h.own.runtime), false, 'the environment is gone');
+  const preserved = (await h.work()).retention!.sessions.filter(item => item.state === 'preserved' && item.role === 'builder');
+  // Two Builder copies of ONE Execution: the working session and the one its publication left, named by the Execution and the invocation.
+  assert.deepEqual(
+    preserved.map(item => [item.id === 'session:e-1', item.invocationId ?? null, item.sha256]),
+    [
+      [true, null, (await h.work()).execution!.end!.session!.sha256],
+      [false, 'i-pub', publication.sha256],
+    ],
+  );
+  const copy = preserved[1]!.id.slice('session:'.length);
+  assert.match(copy, /^e-1--iv-[0-9a-f]{16}$/);
+  assert.ok((await exists(h.copy)) && (await exists(join(h.root, h.work_id, 'sessions', `${copy}.jsonl`))), 'neither copy overwrote the other');
+  assert.ok(
+    !(await h.work()).retention!.sessions.some(item => item.role === 'reviewer' && item.sourceRef === publication.ref),
+    'the publication session is no unnamed agent session of the boot',
+  );
+  assert.ok(h.log.indexOf(`preserve-session:${copy}`) < h.log.indexOf(`remove:${h.own.env}`), 'preserved before the environment goes');
+  // `f usage` keeps the cost of the publication, read from its copy: the cost of the Work does not drop with the cleanup.
+  const measured = await publicationActivity(h);
+  assert.deepEqual([measured.measurement, measured.session.state, measured.cost?.total, measured.tokens?.total], ['complete', 'complete', 0.1875, 66]);
+  // Retention then removes the copy with the other details: the publication session reads `expired`, never zero or absent.
+  h.clock.now = merge + 31 * day;
+  await h.retentionDesk().cycle();
+  assert.equal(await exists(join(h.root, h.work_id, 'sessions', `${copy}.jsonl`)), false);
+  const expired = await publicationActivity(h);
+  assert.deepEqual([expired.measurement, expired.session.state, expired.code], ['unavailable', 'expired', 'SESSION_EXPIRED_BY_RETENTION']);
+});
+
+test('#1169: a publication session copy an explicit cleanup removed reads `removed`', async t => {
+  const h = await harness(t);
+  await withBootPublication(h);
+  await deliver(h);
+  const planned = await h.plan('p-sessions', ['sessions']);
+  assert.ok(planned.kind === 'durable' && planned.plan);
+  assert.equal(planned.plan.items.length, 3, 'the working, the publication and the reviewer session copies');
+  await h.confirm('c-sessions', planned.plan.planId);
+  await h.retentionDesk().cycle();
+  assert.deepEqual(await readdir(join(h.root, h.work_id, 'sessions')), []);
+  const removed = await publicationActivity(h);
+  assert.deepEqual([removed.measurement, removed.session.state, removed.code], ['unavailable', 'removed', 'SESSION_REMOVED_BY_EXPLICIT_CLEANUP']);
 });
