@@ -15,13 +15,8 @@ test('readStackSupport: a repository with native stacks is supported, with or wi
     [[{ id: 1, number: 42, open: true, base: { ref: 'main' }, pull_requests: [] }], 'supported'],
     [null, 'unsupported'],
   ] as const) {
-    const world = await githubWorld(
-      t,
-      { issues: [], pulls: [], ...(stacks === undefined ? {} : { stacks: { 'acme/project': stacks as object[] | null } }) },
-      'world',
-      { inProcess: true },
-    );
-    assert.equal((await adapter(world.root, world.gh!).readStackSupport!(worldScope)).kind, expected);
+    const world = await githubWorld(t, { issues: [], pulls: [], ...(stacks === undefined ? {} : { stacks: { 'acme/project': stacks as object[] | null } }) });
+    assert.equal((await adapter(world.root, world.gh).readStackSupport!(worldScope)).kind, expected);
     const reads = (await world.trace()).filter(entry => entry.endpoint.includes('/stacks'));
     assert.deepEqual(
       reads.map(entry => entry.method),
@@ -32,8 +27,8 @@ test('readStackSupport: a repository with native stacks is supported, with or wi
 
 test('readStackSupport: a repository with more stacks than the probe asks for is supported although GitHub answers a Link', async t => {
   const stacks = [1, 2].map(number => ({ id: 100 + number, number, open: true, base: { ref: 'main' }, pull_requests: [] }));
-  const world = await githubWorld(t, { issues: [], pulls: [], stacks: { 'acme/project': stacks } }, 'world', { inProcess: true });
-  const read = await adapter(world.root, world.gh!).readStackSupport!(worldScope);
+  const world = await githubWorld(t, { issues: [], pulls: [], stacks: { 'acme/project': stacks } });
+  const read = await adapter(world.root, world.gh).readStackSupport!(worldScope);
   assert.equal(read.kind, 'supported');
   assert.deepEqual(
     (await world.trace()).filter(entry => entry.endpoint.includes('/stacks')).map(entry => [entry.method, entry.endpoint]),
@@ -42,8 +37,8 @@ test('readStackSupport: a repository with more stacks than the probe asks for is
 });
 
 test('readStackSupport: a failed read is unavailable with its code, never unsupported', async t => {
-  const world = await githubWorld(t, { issues: [], pulls: [], faults: { '/stacks': { status: 502 } } }, 'world', { inProcess: true });
-  const read = await adapter(world.root, world.gh!).readStackSupport!(worldScope);
+  const world = await githubWorld(t, { issues: [], pulls: [], faults: { '/stacks': { status: 502 } } });
+  const read = await adapter(world.root, world.gh).readStackSupport!(worldScope);
   assert.deepEqual([read.kind, read.kind === 'unavailable' && read.code], ['unavailable', 'GITHUB_QUERY_FAILED']);
 });
 
@@ -60,10 +55,8 @@ test('joinStack: a new stack [Base, top], or the top added on the stack whose to
     ['the Base on top of a stack', [stack(1, [4, 5])], 1, [['POST', '/repos/acme/project/stacks/1/add', '{"pull_requests":[6]}']]],
     ['already joined', [stack(2, [5, 6])], 2, []],
   ] as const) {
-    const world = await githubWorld(t, { issues: [], pulls: [], stacks: { 'acme/project': structuredClone([...stacks]) as object[] } }, 'world', {
-      inProcess: true,
-    });
-    const joined = await adapter(world.root, world.gh!).joinStack!(worldScope, { basePullRequest: 5, pullRequest: 6 });
+    const world = await githubWorld(t, { issues: [], pulls: [], stacks: { 'acme/project': structuredClone([...stacks]) as object[] } });
+    const joined = await adapter(world.root, world.gh).joinStack!(worldScope, { basePullRequest: 5, pullRequest: 6 });
     assert.deepEqual([joined.kind, joined.kind === 'joined' && joined.stack], ['joined', expected], label);
     const posted = (await world.trace()).filter(entry => entry.method === 'POST' && entry.endpoint.includes('/stacks'));
     assert.deepEqual(
@@ -86,10 +79,8 @@ test('joinStack: a Base below the top of its stack, or the pull request in anoth
     [[stack(1, [5, 7])], 'BASE_NOT_STACK_TOP'],
     [[stack(1, [4, 6])], 'PULL_REQUEST_IN_ANOTHER_STACK'],
   ] as const) {
-    const world = await githubWorld(t, { issues: [], pulls: [], stacks: { 'acme/project': structuredClone([...stacks]) as object[] } }, 'world', {
-      inProcess: true,
-    });
-    const joined = await adapter(world.root, world.gh!).joinStack!(worldScope, { basePullRequest: 5, pullRequest: 6 });
+    const world = await githubWorld(t, { issues: [], pulls: [], stacks: { 'acme/project': structuredClone([...stacks]) as object[] } });
+    const joined = await adapter(world.root, world.gh).joinStack!(worldScope, { basePullRequest: 5, pullRequest: 6 });
     assert.deepEqual([joined.kind, joined.kind !== 'joined' && joined.code], ['known-failure', code]);
     assert.equal(joined.kind !== 'joined' && joined.top, code === 'BASE_NOT_STACK_TOP' ? 7 : undefined, 'the refusal names the top');
     assert.equal((await world.trace()).filter(entry => entry.method === 'POST' && entry.endpoint.includes('/stacks')).length, 0);
@@ -101,8 +92,8 @@ test('joinStack: a Base expected on a stack but on none writes nothing; a Base a
     [true, 'BASE_NOT_IN_STACK'],
     [false, 'joined'],
   ] as const) {
-    const world = await githubWorld(t, { issues: [], pulls: [], stacks: { 'acme/project': [] } }, 'world', { inProcess: true });
-    const joined = await adapter(world.root, world.gh!).joinStack!(worldScope, { basePullRequest: 5, pullRequest: 6, baseOnStack });
+    const world = await githubWorld(t, { issues: [], pulls: [], stacks: { 'acme/project': [] } });
+    const joined = await adapter(world.root, world.gh).joinStack!(worldScope, { basePullRequest: 5, pullRequest: 6, baseOnStack });
     assert.equal(joined.kind === 'joined' ? 'joined' : joined.code, expected);
     const posted = (await world.trace()).filter(entry => entry.method === 'POST' && entry.endpoint.includes('/stacks'));
     assert.equal(posted.length, baseOnStack ? 0 : 1);
@@ -111,8 +102,8 @@ test('joinStack: a Base expected on a stack but on none writes nothing; a Base a
 
 test('readStack: the pull requests of the stack the pull request is on, bottom to top, or none once a person unstacked it', async t => {
   const stack = { id: 101, number: 1, open: true, base: { ref: 'main' }, pull_requests: [5, 6, 7].map(number => ({ number })) };
-  const world = await githubWorld(t, { issues: [], pulls: [], stacks: { 'acme/project': [stack] } }, 'world', { inProcess: true });
-  const read = () => adapter(world.root, world.gh!).readStack!(worldScope, 6);
+  const world = await githubWorld(t, { issues: [], pulls: [], stacks: { 'acme/project': [stack] } });
+  const read = () => adapter(world.root, world.gh).readStack!(worldScope, 6);
   assert.deepEqual(await read().then(item => item.kind === 'observed' && item.stack), { number: 1, pullRequests: [5, 6, 7] });
   // A person's unstack: GitHub drops the stack, and its pull requests stay open with their bases.
   await world.update(state => {
@@ -129,8 +120,8 @@ test('readStack: the pull requests of the stack the pull request is on, bottom t
 });
 
 test('readStack: a failed read is unavailable with its code', async t => {
-  const world = await githubWorld(t, { issues: [], pulls: [], faults: { '/stacks': { status: 502 } } }, 'world', { inProcess: true });
-  const read = await adapter(world.root, world.gh!).readStack!(worldScope, 6);
+  const world = await githubWorld(t, { issues: [], pulls: [], faults: { '/stacks': { status: 502 } } });
+  const read = await adapter(world.root, world.gh).readStack!(worldScope, 6);
   assert.deepEqual([read.kind, read.kind === 'unavailable' && read.code], ['unavailable', 'GITHUB_QUERY_FAILED']);
 });
 
@@ -146,8 +137,8 @@ test("changePullBase: one PATCH of the own pull request's base, to the branch of
     head: { ref: 'factory/3-c', repo: { id: 3 } },
     user: { id: 1, login: 'factory-app[bot]', type: 'Bot' },
   };
-  const world = await githubWorld(t, { issues: [], pulls: [pull] }, 'world', { inProcess: true });
-  const changed = await adapter(world.root, world.gh!).changePullBase!(worldScope, { pullRequest: 6, base: 'factory/2-b' });
+  const world = await githubWorld(t, { issues: [], pulls: [pull] });
+  const changed = await adapter(world.root, world.gh).changePullBase!(worldScope, { pullRequest: 6, base: 'factory/2-b' });
   assert.equal(changed.kind, 'changed');
   const writes = (await world.trace()).filter(entry => entry.endpoint.startsWith('/repos/') && entry.method !== 'GET');
   assert.deepEqual(
@@ -178,22 +169,17 @@ const nativeStack = (number: number, pulls: number[]) => ({
 });
 /** [A, C] = [#4, #5] and [B, D] = [#6, #7], each over the trunk. */
 const twoPiles = (t: Parameters<typeof githubWorld>[0], extra: { mergeQueue?: number[] } = {}) =>
-  githubWorld(
-    t,
-    {
-      issues: [],
-      pulls: [
-        ownPull(4, 'factory/1-a', 'main'),
-        ownPull(5, 'factory/2-c', 'factory/1-a'),
-        ownPull(6, 'factory/3-b', 'main'),
-        ownPull(7, 'factory/4-d', 'factory/3-b'),
-      ],
-      stacks: { 'acme/project': [nativeStack(1, [4, 5]), nativeStack(2, [6, 7])] },
-      ...(extra.mergeQueue ? { mergeQueue: extra.mergeQueue } : {}),
-    },
-    'world',
-    { inProcess: true },
-  );
+  githubWorld(t, {
+    issues: [],
+    pulls: [
+      ownPull(4, 'factory/1-a', 'main'),
+      ownPull(5, 'factory/2-c', 'factory/1-a'),
+      ownPull(6, 'factory/3-b', 'main'),
+      ownPull(7, 'factory/4-d', 'factory/3-b'),
+    ],
+    stacks: { 'acme/project': [nativeStack(1, [4, 5]), nativeStack(2, [6, 7])] },
+    ...(extra.mergeQueue ? { mergeQueue: extra.mergeQueue } : {}),
+  });
 const writesOf = async (world: Awaited<ReturnType<typeof githubWorld>>) =>
   (await world.trace())
     .filter(entry => entry.endpoint.startsWith('/repos/') && entry.method !== 'GET')
@@ -210,14 +196,14 @@ const move = { stack: 2, pullRequests: [6, 7], base: 'factory/2-c' };
 
 test('changePullBase: a pull request on a native stack keeps its base, as GitHub refuses it (422)', async t => {
   const world = await twoPiles(t);
-  const changed = await adapter(world.root, world.gh!).changePullBase!(worldScope, { pullRequest: 6, base: 'factory/2-c' });
+  const changed = await adapter(world.root, world.gh).changePullBase!(worldScope, { pullRequest: 6, base: 'factory/2-c' });
   assert.equal(changed.kind, 'known-failure');
   assert.equal((await stateOf(world)).pulls.find(pull => pull.number === 6)?.base?.ref, 'main');
 });
 
 test("moveStack: the pile's stack undone and its bottom pull request retargeted to the top's branch; nothing is added yet", async t => {
   const world = await twoPiles(t);
-  const moved = await adapter(world.root, world.gh!).moveStack!(worldScope, move);
+  const moved = await adapter(world.root, world.gh).moveStack!(worldScope, move);
   assert.equal(moved.kind, 'moved');
   assert.deepEqual(await writesOf(world), [
     ['POST', '/repos/acme/project/stacks/2/unstack', '{}'],
@@ -240,7 +226,7 @@ test('moveStack: a pull request of the pile queued for merge stops the move at t
     [[6], [6], 1],
   ] as const) {
     const world = await twoPiles(t, { mergeQueue: [...queued] });
-    const moved = await adapter(world.root, world.gh!).moveStack!(worldScope, move);
+    const moved = await adapter(world.root, world.gh).moveStack!(worldScope, move);
     assert.deepEqual(
       moved.kind !== 'moved' && [moved.kind, moved.code, moved.step, moved.left],
       ['known-failure', 'STACK_LOCKED', 'unstack', left],
@@ -256,7 +242,7 @@ test('moveStack: only a 422 of the unstack says the stack is locked; any other r
     await world.update(state => {
       state.faults = { '/stacks/2/unstack': { status, body: '{"message":"refused"}' } };
     });
-    const moved = await adapter(world.root, world.gh!).moveStack!(worldScope, move);
+    const moved = await adapter(world.root, world.gh).moveStack!(worldScope, move);
     assert.ok(moved.kind === 'known-failure' && moved.step === 'unstack' && moved.code !== 'STACK_LOCKED' && !moved.left, `${status}: not locked`);
   }
 });
@@ -266,7 +252,7 @@ test('moveStack: a failure after the unstack names its step', async t => {
   await world.update(state => {
     state.faults = { '/pulls/6': { status: 502 } };
   });
-  const moved = await adapter(world.root, world.gh!).moveStack!(worldScope, move);
+  const moved = await adapter(world.root, world.gh).moveStack!(worldScope, move);
   assert.deepEqual(moved.kind !== 'moved' && [moved.kind, moved.step], ['unknown', 'base']);
 });
 
@@ -280,26 +266,21 @@ test('readPatchProof: both comparisons with where their commits sit and the iden
     merge_base_commit: { sha: mergeBase },
     files,
   });
-  const world = await githubWorld(
-    t,
-    {
-      issues: [],
-      pulls: [],
-      checks: {
-        compare: {
-          [`${baseHead}...${oldHead}`]: compared(baseHead, [file('@@ -1 +1 @@\n-a\n+b')]),
-          // The trunk added lines above the hunk: only its line numbers moved.
-          [`${mergeCommit}...${newHead}`]: compared(mergeCommit, [file('@@ -9 +9 @@\n-a\n+b')]),
-          [`${mergeCommit}...${baseHead}`]: compared(mergeCommit, [file()]),
-          [`${newHead}...${oldHead}`]: compared(newHead, [file('@@ -1 +1 @@\n-a\n+b')], 2),
-        },
+  const world = await githubWorld(t, {
+    issues: [],
+    pulls: [],
+    checks: {
+      compare: {
+        [`${baseHead}...${oldHead}`]: compared(baseHead, [file('@@ -1 +1 @@\n-a\n+b')]),
+        // The trunk added lines above the hunk: only its line numbers moved.
+        [`${mergeCommit}...${newHead}`]: compared(mergeCommit, [file('@@ -9 +9 @@\n-a\n+b')]),
+        [`${mergeCommit}...${baseHead}`]: compared(mergeCommit, [file()]),
+        [`${newHead}...${oldHead}`]: compared(newHead, [file('@@ -1 +1 @@\n-a\n+b')], 2),
       },
     },
-    'world',
-    { inProcess: true },
-  );
+  });
   const read = (after: { from: string; to: string }) =>
-    adapter(world.root, world.gh!).readPatchProof!(worldScope, { before: { from: baseHead, to: oldHead }, after });
+    adapter(world.root, world.gh).readPatchProof!(worldScope, { before: { from: baseHead, to: oldHead }, after });
   const observed = await read({ from: mergeCommit, to: newHead });
   assert.equal(observed.kind, 'observed');
   if (observed.kind !== 'observed') return;
@@ -347,25 +328,20 @@ test('readBaseMerge: the pull request timeline events and both comparisons, each
     head: { ref: 'factory/2-b', repo: { id: 3 } },
     user: { id: 1, login: 'factory-app[bot]', type: 'Bot' },
   };
-  const world = await githubWorld(
-    t,
-    {
-      issues: [],
-      pulls: [{ ...pull, timeline: [{ event: 'labeled' }, { event: 'automatic_base_change_succeeded' }, { event: 'head_ref_force_pushed' }] }],
-      checks: {
-        compare: {
-          [`${baseHead}...${oldHead}`]: compared(baseHead, [file('@@ -1 +1 @@\n-a\n+b')]),
-          // The trunk added lines above the hunk: only its line numbers moved.
-          [`${mergeCommit}...${newHead}`]: compared(mergeCommit, [file('@@ -4 +4 @@\n-a\n+b')]),
-          [`${mergeCommit}...${baseHead}`]: compared(mergeCommit, [file()]),
-        },
+  const world = await githubWorld(t, {
+    issues: [],
+    pulls: [{ ...pull, timeline: [{ event: 'labeled' }, { event: 'automatic_base_change_succeeded' }, { event: 'head_ref_force_pushed' }] }],
+    checks: {
+      compare: {
+        [`${baseHead}...${oldHead}`]: compared(baseHead, [file('@@ -1 +1 @@\n-a\n+b')]),
+        // The trunk added lines above the hunk: only its line numbers moved.
+        [`${mergeCommit}...${newHead}`]: compared(mergeCommit, [file('@@ -4 +4 @@\n-a\n+b')]),
+        [`${mergeCommit}...${baseHead}`]: compared(mergeCommit, [file()]),
       },
     },
-    'world',
-    { inProcess: true },
-  );
+  });
   const read = (after: { from: string; to: string }) =>
-    adapter(world.root, world.gh!).readBaseMerge!(worldScope, { number: 8, before: { from: baseHead, to: oldHead }, after });
+    adapter(world.root, world.gh).readBaseMerge!(worldScope, { number: 8, before: { from: baseHead, to: oldHead }, after });
   const observed = await read({ from: mergeCommit, to: newHead });
   assert.equal(observed.kind, 'observed');
   if (observed.kind !== 'observed') return;

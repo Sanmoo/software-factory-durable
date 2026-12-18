@@ -6,7 +6,7 @@ import { join, resolve } from 'node:path';
 import { remainingMs, untilHolds } from '../runner/budget.js';
 import { prepareController } from './controller-configuration.js';
 import { migrated } from './configuration.fixture.js';
-import { githubWorld } from './github-world-fixture.js';
+import { githubWorldServer } from './github-world-fixture.js';
 import { runMain } from './cli-main.fixture.js';
 
 // Composition: `factory run` of an installation whose Factory definition lives in a repository, the GitHub of the local world fixture
@@ -56,7 +56,7 @@ test(
   'factory run applies the tip of the definition branch and status names its commit; with GitHub out it says so and runs the copy',
   { timeout: remainingMs() },
   async t => {
-    const world = await githubWorld(t, {
+    const world = await githubWorldServer(t, {
       issues: [],
       pulls: [],
       repositories: [{ name: 'acme/factory-definition', id: 9, installation: 7 }],
@@ -86,7 +86,7 @@ test(
 );
 
 test('without an applied copy and with GitHub out, factory run refuses the start and says why', { timeout: remainingMs() }, async t => {
-  const world = await githubWorld(t, {
+  const world = await githubWorldServer(t, {
     issues: [],
     pulls: [],
     repositories: [{ name: 'acme/factory-definition', id: 9, installation: 7 }],
@@ -104,7 +104,7 @@ test(
   { timeout: remainingMs() },
   async t => {
     const [invalid, next] = ['2'.repeat(40), '3'.repeat(40)];
-    const world = await githubWorld(t, {
+    const world = await githubWorldServer(t, {
       issues: [],
       pulls: [],
       repositories: [{ name: 'acme/factory-definition', id: 9, installation: 7 }],

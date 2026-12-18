@@ -32,12 +32,7 @@ async function definitionInstallation(
 ) {
   const fixture = await installation(options);
   t.after(() => rm(fixture.root, { recursive: true, force: true }));
-  const gh = await githubWorld(
-    t,
-    { issues: [], pulls: [], repositories: [definitionRepository], refs: { main: tip }, definitionFiles: { [tip]: tipText } },
-    'world',
-    { inProcess: true },
-  );
+  const gh = await githubWorld(t, { issues: [], pulls: [], repositories: [definitionRepository], refs: { main: tip }, definitionFiles: { [tip]: tipText } });
   await copyFile(join(gh.root, 'credentials/app.pem'), join(fixture.root, 'credentials/app.pem'));
   const config = migrated(configuration).installation.replace('credentials/github-app.pem', 'credentials/app.pem').replace('appId: 123', 'appId: 1');
   await writeFile(join(fixture.root, 'config.yaml'), `${config}definition: {repository: acme/factory-definition, branch: main, installationId: 7}\n`, {
@@ -50,7 +45,7 @@ async function definitionInstallation(
   const context = {
     ...fixture.context,
     factoryDefinitionTip: ((app, source) =>
-      readFactoryDefinitionTip(createGitHubAccess({ root: fixture.root, gh: gh.gh!, ...app }), source)) satisfies NonNullable<
+      readFactoryDefinitionTip(createGitHubAccess({ root: fixture.root, gh: gh.gh, ...app }), source)) satisfies NonNullable<
       (typeof fixture.context)['factoryDefinitionTip']
     >,
   };

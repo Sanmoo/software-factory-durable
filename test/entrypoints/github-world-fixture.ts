@@ -1,6 +1,7 @@
-// Synthetic GitHub boundary for admission tests: a local executable stands in for gh/GitHub
-// (and, through installNativeAppFixture, for the App HTTPS endpoints). Never used with real
-// credentials, never connects to a network, and is not evidence of the real GitHub boundary.
+// Synthetic GitHub boundary for the tests: a world that answers the `gh` invocations of the GitHub access (and, through
+// installNativeAppFixture, the App HTTPS endpoints) inside the test process by default, or through a local executable that stands in
+// for gh when a test asks for the server. Never used with real credentials, never connects to a network, and is not evidence of the
+// real GitHub boundary.
 import { appendFileSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { runInThisContext } from 'node:vm';
 import { mkdtemp, mkdir, writeFile, readFile, rm } from 'node:fs/promises';
@@ -288,13 +289,25 @@ export function pull(number: number, overrides: Partial<WorldPull> = {}): WorldP
   };
 }
 
-/** `inProcess`: the world answers through the in-process port `gh` (also the App's native calls), without the server or any process. */
-export async function githubWorld(
-  t: { after(fn: () => Promise<void> | void): void },
-  initial: World,
-  scenario = 'world',
-  options: { inProcess?: boolean } = {},
-) {
+type Cleanup = { after(fn: () => Promise<void> | void): void };
+type WorldHandle = ReturnType<typeof worldHandle>;
+
+/** A world that answers inside the test process, through its in-process port `gh` (also the App's native calls): no server, no process. */
+export function githubWorld(t: Cleanup, initial: World, scenario = 'world') {
+  return startWorld(t, initial, scenario, 'port');
+}
+
+/**
+ * The same world served by one process to its `executable`, without a port: for a test that starts the factory as a process, or that
+ * proves the executable itself.
+ */
+export function githubWorldServer(t: Cleanup, initial: World, scenario = 'world') {
+  return startWorld(t, initial, scenario, 'server');
+}
+
+function startWorld(t: Cleanup, initial: World, scenario: string, mode: 'port'): Promise<WorldHandle & { gh: GhPort }>;
+function startWorld(t: Cleanup, initial: World, scenario: string, mode: 'server'): Promise<WorldHandle>;
+async function startWorld(t: Cleanup, initial: World, scenario: string, mode: 'port' | 'server'): Promise<WorldHandle> {
   const root = await mkdtemp(join(tmpdir(), 'factory-gh-world-'));
   // The processes serving the world stop before its directory goes (closeWorld). The Controls whose access was composed over this root
   // write into it — a draft directory under its `run/` per GitHub operation, requests through its socket — and the test stops them in a
@@ -905,7 +918,7 @@ child.on('exit',code=>{process.exitCode=code??1;});
     { mode: 0o700 },
   );
   const files = { root, executable, revokedFile, traceFile, issuedFile };
-  if (options.inProcess) {
+  if (mode === 'port') {
     // The same answers inside the test process: one queue serializes each invocation and the test's update, as the server does.
     // The responder's own text, compiled here with its file functions given explicitly (its module form is for the processes).
     const respond = runInThisContext(`(async (process, { readFileSync, appendFileSync, writeFileSync, renameSync }) => {\n${standInBody}\n})`) as (
@@ -1020,7 +1033,7 @@ export async function closeWorld(stop: () => Promise<void> | void, remove: () =>
   }
 }
 
-/** `gh`: the in-process port of the world, present only when the world answers inside the test process. */
+/** `gh`: the in-process port of the world, absent when a server answers for it. */
 function worldHandle(
   files: { root: string; executable: string; revokedFile: string; traceFile: string; issuedFile: string },
   native: ReturnType<typeof installNativeAppFixture>['observation'],

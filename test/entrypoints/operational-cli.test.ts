@@ -109,7 +109,7 @@ test(
   'operational commands over the socket: identified first, durable and idempotent by identity, read-only queries, offline never assumed',
   { timeout: remainingMs() },
   async t => {
-    const world = await githubWorld(t, { issues: [], pulls: [] }, 'world', { inProcess: true });
+    const world = await githubWorld(t, { issues: [], pulls: [] });
     const root = world.root;
     await prepareController(root);
     const work = await seedInspectedWork(join(root, 'data', 'control.sqlite'), await realpath(root));

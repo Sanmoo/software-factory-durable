@@ -26,8 +26,8 @@ const stateOf = async (world: { update(change: (world: World) => void): Promise<
 };
 
 test('readLostMarkers lists the marker refs of one Work only, from a complete read under a read-only grant', async t => {
-  const world = await githubWorld(t, { ...base, factoryRefs: { [refs[0]!]: 'c'.repeat(40), [foreign]: 'd'.repeat(40) } }, 'world', { inProcess: true });
-  const read = await adapter(world.root, world.gh!).readLostMarkers!(selection);
+  const world = await githubWorld(t, { ...base, factoryRefs: { [refs[0]!]: 'c'.repeat(40), [foreign]: 'd'.repeat(40) } });
+  const read = await adapter(world.root, world.gh).readLostMarkers!(selection);
   assert.equal(read.state, 'complete');
   assert.deepEqual(read.state === 'complete' && read.markers, [{ ref: refs[0], boot: boots[0], sha: 'c'.repeat(40) }]);
   assert.deepEqual(
@@ -37,33 +37,26 @@ test('readLostMarkers lists the marker refs of one Work only, from a complete re
 });
 
 test('an unreadable listing is unknown, never "no marker", and a cleanup over it deletes nothing; an id that is not a Work id reads nothing', async t => {
-  const world = await githubWorld(
-    t,
-    {
-      ...base,
-      factoryRefs: { [refs[0]!]: 'c'.repeat(40) },
-      faults: { [`/git/matching-refs/factory/lost/${workId}/`]: { status: 502 } },
-    },
-    'world',
-    { inProcess: true },
-  );
-  const read = await adapter(world.root, world.gh!).readLostMarkers!(selection);
+  const world = await githubWorld(t, {
+    ...base,
+    factoryRefs: { [refs[0]!]: 'c'.repeat(40) },
+    faults: { [`/git/matching-refs/factory/lost/${workId}/`]: { status: 502 } },
+  });
+  const read = await adapter(world.root, world.gh).readLostMarkers!(selection);
   assert.equal(read.state, 'unknown');
-  assert.deepEqual(await adapter(world.root, world.gh!).readLostMarkers!({ ...selection, workId: '../heads' }), {
+  assert.deepEqual(await adapter(world.root, world.gh).readLostMarkers!({ ...selection, workId: '../heads' }), {
     state: 'unknown',
     code: 'LOST_MARKER_SELECTION_INVALID',
   });
   // A cleanup that cannot read the listing deletes nothing and says the outcome is not known.
-  const cleanup = await adapter(world.root, world.gh!).cleanupLostMarkers!(selection, { effectId: 'effect-3' });
+  const cleanup = await adapter(world.root, world.gh).cleanupLostMarkers!(selection, { effectId: 'effect-3' });
   assert.deepEqual([cleanup.outcome, cleanup.removed], ['indeterminate', []]);
   assert.deepEqual((await stateOf(world)).factoryRefs, { [refs[0]!]: 'c'.repeat(40) });
 });
 
 test('cleanupLostMarkers deletes every marker ref of the Work atomically and touches no branch and no other Work', async t => {
-  const world = await githubWorld(t, { ...base, factoryRefs: { [refs[0]!]: 'c'.repeat(40), [refs[1]!]: 'e'.repeat(40), [foreign]: 'd'.repeat(40) } }, 'world', {
-    inProcess: true,
-  });
-  const result = await adapter(world.root, world.gh!).cleanupLostMarkers!(selection, { effectId: 'effect-1' });
+  const world = await githubWorld(t, { ...base, factoryRefs: { [refs[0]!]: 'c'.repeat(40), [refs[1]!]: 'e'.repeat(40), [foreign]: 'd'.repeat(40) } });
+  const result = await adapter(world.root, world.gh).cleanupLostMarkers!(selection, { effectId: 'effect-1' });
   assert.deepEqual([result.outcome, result.code, result.removed, result.remaining], ['removed', 'LOST_MARKERS_DELETED', refs, []]);
   const after = await stateOf(world);
   assert.deepEqual([after.factoryRefs, after.refs], [{ [foreign]: 'd'.repeat(40) }, base.refs]);
@@ -82,7 +75,7 @@ test('cleanupLostMarkers deletes every marker ref of the Work atomically and tou
     ],
   );
   // Nothing left: a second attempt proves absence from a complete read and sends nothing.
-  const again = await adapter(world.root, world.gh!).cleanupLostMarkers!(selection, { effectId: 'effect-2' });
+  const again = await adapter(world.root, world.gh).cleanupLostMarkers!(selection, { effectId: 'effect-2' });
   assert.deepEqual([again.outcome, again.code, again.removed], ['absent', 'LOST_MARKERS_ABSENT', []]);
   assert.equal((await world.trace()).filter(entry => entry.method === 'POST' && entry.endpoint === '/graphql').length, 2);
 });

@@ -158,36 +158,31 @@ test('GitHub: a needs-triage issue is investigated, its Verdict published, and a
   // execution `clean` while the world still serves it — the draft directories under its `run/`, its socket — on the case that passes and
   // on the one an assertion fails. The Triage world's own hook stops a Control the case left running, and after this one it finds it stopped.
   t.after(() => stopTriage());
-  const world = await githubWorld(
-    t,
-    {
-      issues: [
-        issue(7, {
-          title: 'Total errado no carrinho',
-          body: 'O total ignora o desconto do cupom.',
-          labels: [{ id: 56, name: 'needs-triage' }],
-          timeline: [
-            { id: 11, event: 'labeled', label: { name: 'needs-triage' }, created_at: '2026-11-20T10:00:11Z', actor: human, performed_via_github_app: null },
-          ],
-        }),
-      ],
-      comments: [{ id: 501, issue: 7, body: 'Acontece desde a versão 3.', user: { id: 12, login: 'maria', type: 'User' }, author_association: 'MEMBER' }],
-      pulls: [],
-      refs: {},
-      rulesets: { 1: { enforcement: 'active', current_user_can_bypass: 'never' } },
-      checks: {
-        branches: { main: { sha: tip, protected: true, protection: { enabled: false, required_status_checks: { enforcement_level: 'off', contexts: [] } } } },
-        rules: { main: [{ type: 'pull_request', ruleset_id: 1, ruleset_source_type: 'Repository', ruleset_source: 'acme/project' }] },
-        checkRuns: { [sha]: [] },
-        statuses: { [sha]: [] },
-        compare: { [`${tip}...${sha}`]: { status: 'ahead', ahead_by: 1, behind_by: 0 } },
-      },
+  const world = await githubWorld(t, {
+    issues: [
+      issue(7, {
+        title: 'Total errado no carrinho',
+        body: 'O total ignora o desconto do cupom.',
+        labels: [{ id: 56, name: 'needs-triage' }],
+        timeline: [
+          { id: 11, event: 'labeled', label: { name: 'needs-triage' }, created_at: '2026-11-20T10:00:11Z', actor: human, performed_via_github_app: null },
+        ],
+      }),
+    ],
+    comments: [{ id: 501, issue: 7, body: 'Acontece desde a versão 3.', user: { id: 12, login: 'maria', type: 'User' }, author_association: 'MEMBER' }],
+    pulls: [],
+    refs: {},
+    rulesets: { 1: { enforcement: 'active', current_user_can_bypass: 'never' } },
+    checks: {
+      branches: { main: { sha: tip, protected: true, protection: { enabled: false, required_status_checks: { enforcement_level: 'off', contexts: [] } } } },
+      rules: { main: [{ type: 'pull_request', ruleset_id: 1, ruleset_source_type: 'Repository', ruleset_source: 'acme/project' }] },
+      checkRuns: { [sha]: [] },
+      statuses: { [sha]: [] },
+      compare: { [`${tip}...${sha}`]: { status: 'ahead', ahead_by: 1, behind_by: 0 } },
     },
-    'world',
-    { inProcess: true },
-  );
+  });
   const effective = await effectiveOf(world.root, githubYaml);
-  const github = createGitHubAccess({ root: world.root, gh: world.gh!, appId: 1, privateKeyFile: 'credentials/app.pem' });
+  const github = createGitHubAccess({ root: world.root, gh: world.gh, appId: 1, privateKeyFile: 'credentials/app.pem' });
   const composed = await composeProductionExecution({
     root: world.root,
     effective,
@@ -199,9 +194,9 @@ test('GitHub: a needs-triage issue is investigated, its Verdict published, and a
   const publish = async (_remote: Remote, activation: Activation) => {
     const { branch, head, marker } = facts(activation.prompt);
     const body = [marker, '## Summary', 'Subtracts the coupon. Closes #7', '## Validation', 'Gate t1 passed.', '## Risk', 'Low: one total.'].join('\n');
-    assert.equal(await builderGh(world.gh!, activation.token, '/repos/acme/project/git/refs', { ref: `refs/heads/${branch}`, sha: head }), 201);
+    assert.equal(await builderGh(world.gh, activation.token, '/repos/acme/project/git/refs', { ref: `refs/heads/${branch}`, sha: head }), 201);
     assert.equal(
-      await builderGh(world.gh!, activation.token, '/repos/acme/project/pulls', {
+      await builderGh(world.gh, activation.token, '/repos/acme/project/pulls', {
         title: 'Coupon in the total',
         head: branch,
         base: 'main',
