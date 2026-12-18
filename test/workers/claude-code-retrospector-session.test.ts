@@ -89,13 +89,17 @@ test(
   async t => {
     const invalid = { works: [], candidates: [] };
     const run = await retrospectorInProcess(t, [call('concluir_retro', invalid), call('concluir_retro', validResult)]);
-    assert.deepEqual([run.completion.status, 'concluded' in run.completion && run.completion.concluded], ['completed', true]);
+    assert.deepEqual(
+      [run.completion.status, 'concluded' in run.completion && run.completion.concluded, 'toolCalls' in run.completion && run.completion.toolCalls],
+      ['completed', true, { concluir_retro: 2 }],
+    );
     assert.deepEqual(run.conclusions, [
       { result: invalid, withheldSecrets: [] },
       { result: validResult, withheldSecrets: [] },
     ]);
     const [refused, accepted] = run.harness.calls.map(item => item.result);
     assert.equal(Boolean(refused!.isError), true);
+    assert.match(resultText(refused!), /Your result was not accepted by the Factory/);
     assert.match(resultText(refused!), /RETRO_RESULT_WORKS_INVALID/);
     assert.match(resultText(refused!), /Send ONLY the whole result again, calling `concluir_retro`/);
     assert.match(resultText(accepted!), /Recorded the result of this Retro\./);

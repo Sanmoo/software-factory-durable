@@ -11,8 +11,8 @@ import { claudeCodeProcesses } from './claude-code-worker.fixture.js';
 
 // The process boundary of a Retrospector attempt on the Claude Code Harness: the real agent process (its `runRetrospectorAgent`, without
 // the pi SDK), the pinned binary as its subprocess and the attempt's real channel to its Host. Only the Anthropic API (scripted on
-// loopback) and the attempt's shell (unconfined) are doubles. The Retrospector's policies are proved on the doubled Harness in
-// claude-code-retrospector-session.test.ts.
+// loopback) and the attempt's shell (unconfined) are doubles. The Retrospector's policies, a refused result that goes back as a resend
+// request among them, are proved on the doubled Harness in claude-code-retrospector-session.test.ts.
 const call = (name: string, input: Record<string, unknown>): ScriptedTurn => ({ toolUse: { name: `mcp__factory__${name}`, input } });
 
 /** An attempt whose agent process runs against the scripted API; `script` gets the attempt and returns its turns. */
@@ -90,26 +90,6 @@ test(
     assert.deepEqual(await claudeCodeProcesses(run.attempt.profileDirectory), [], 'the binary ended with the attempt');
   },
 );
-
-test('a result refused by the Host goes back as a resend request on Claude Code, and the corrected result records', { timeout: remainingMs() }, async t => {
-  const invalid = { works: [], candidates: [] };
-  const run = await started(t, () => [call('concluir_retro', invalid), call('concluir_retro', validResult)]);
-  const completion = await run.attempt.activation.completed;
-  assert.deepEqual(await run.exited, { code: 0, signal: null });
-  assert.deepEqual(
-    [completion.status, 'concluded' in completion && completion.concluded, 'toolCalls' in completion && completion.toolCalls],
-    ['completed', true, { concluir_retro: 2 }],
-  );
-  assert.deepEqual(run.attempt.conclusions, [
-    { result: invalid, withheldSecrets: [] },
-    { result: validResult, withheldSecrets: [] },
-  ]);
-  const bodies = run.api.messages();
-  assert.equal(bodies.length, 2, 'the resend request was one more model request of the same session');
-  assert.match(JSON.stringify(bodies[1]!.messages), /Your result was not accepted by the Factory/);
-  assert.match(JSON.stringify(bodies[1]!.messages), /RETRO_RESULT_WORKS_INVALID/);
-  assert.deepEqual(await claudeCodeProcesses(run.attempt.profileDirectory), [], 'the binary ended with the attempt');
-});
 
 test(
   'a terminal refusal of the result ends a Retrospector session on Claude Code with no further request to the model',
