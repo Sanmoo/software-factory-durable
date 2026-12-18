@@ -3,7 +3,7 @@
 import { isAbsolute, resolve } from 'node:path';
 import type { Envelope } from '../protocol/index.js';
 // The blocked reference shown by `factory show`; its shape is shared, Control checks it is exactly the blocked one.
-import { blockedReferencePattern as blockedReference, blockedStartCodePattern, startRetryRemedies } from '../contracts/index.js';
+import { blockedReferencePattern as blockedReference, blockedStartCodePattern, controlStorageCompatibility, startRetryRemedies } from '../contracts/index.js';
 
 // Cycle commands; `new` names the Ticket as owner/repo#number.
 const cycleCommands = ['cancel', 'resume', 'reopen', 'new'];
@@ -278,14 +278,48 @@ function parsedCommand(command: string, operands: Operands, flags: Flags): Parse
 }
 
 /**
- * Parses `factory <command> ...` (not `upgrade`, `login` nor the triage commands, which have their own tables). `released` says the CLI
- * runs from a release (only a release registers a service). Returns null for INVALID_ARGUMENTS.
+ * Parses `factory <command> ...` (not `upgrade`, whose parser is `parseUpgradeCommand` below, nor `login` and the triage commands,
+ * which have their own tables). `released` says the CLI runs from a release (only a release registers a service). Returns null for
+ * INVALID_ARGUMENTS.
  */
 export function parseCommand(input: string[], released: boolean): ParsedCommand | null {
   const command = input[0] ?? '';
   const operands = Object.hasOwn(operandRules, command) ? operandRules[command]!(input) : null;
   const flags = operands && parseFlags(command, operands.rest, released);
   return operands && flags && decisionsConsistent(flags) && flagsConsistent(command, flags) ? parsedCommand(command, operands, flags) : null;
+}
+
+const upgradeCommands = ['check', 'apply', 'status', 'resume', 'rollback'];
+const migrationId = /^[a-z0-9-]{1,64}$/;
+/** `--migrate` takes one id per migration the storage contract declares, comma separated; a chain longer than the contract is refused. */
+function validMigrationChain(value: string): boolean {
+  const ids = value.split(',');
+  return ids.length <= controlStorageCompatibility.migrations.length && ids.every(id => migrationId.test(id));
+}
+/** `--migrate <id>[,<next id>...]`, only in `check` and `apply`; any other shape is refused as a whole. */
+function migrationFlag(rest: string[], command: string | undefined): boolean {
+  return rest.length === 2 && rest[0] === '--migrate' && (command === 'apply' || command === 'check') && validMigrationChain(rest[1]!);
+}
+/** The `--root <dir>` of an upgrade line, when it comes first; removed from `rest` so the owner receives only its own arguments. */
+function upgradeRootFlag(rest: string[]): string | undefined {
+  if (rest[0] !== '--root' || !rest[1]) return undefined;
+  const root = rest[1];
+  rest.splice(0, 2);
+  return root;
+}
+type UpgradeCommandLine = { command: string; root: string | undefined; arguments: string[] };
+/**
+ * `upgrade <check|apply|status|resume|rollback> [--root <installation>] [--migrate <migration id>[,<next id>...]]`: the subcommand,
+ * the optional root argument as given (the caller resolves it) and the arguments the upgrade owner receives; null for INVALID_ARGUMENTS.
+ */
+export function parseUpgradeCommand(input: string[]): UpgradeCommandLine | null {
+  if (input[0] !== 'upgrade') return null;
+  const command = input[1];
+  const rest = input.slice(2);
+  const root = upgradeRootFlag(rest);
+  if (!upgradeCommands.includes(command ?? '')) return null;
+  if (rest.length && !migrationFlag(rest, command)) return null;
+  return { command: command!, root, arguments: [command!, ...rest] };
 }
 
 type Fields = Envelope['payload'];
