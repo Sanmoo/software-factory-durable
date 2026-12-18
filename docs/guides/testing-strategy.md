@@ -118,7 +118,13 @@ Lista **apenas exceções** de tempo e paralelismo. Arquivo sem entrada é paral
   não roda em camada nenhuma e o relatório o lista como **não cobertura** (`excluded, this host lacks …`). Nenhum
   teste de `ci` precisa de KVM. Uma falta do host se corrige no `.factory/Dockerfile` ou tornando o teste portável;
   só quando nenhuma das duas é possível (como a recusa de user namespaces que o kernel impõe sob o `chroot` da
-  Lizard) ela vira uma capacidade em `requires`.
+  Lizard) ela vira uma capacidade em `requires`. Os testes Go de `agent/` seguem a mesma regra, fora do manifesto: um
+  teste que precisa de uma capacidade começa com `requires(t, "<capacidade>", "<motivo>")`
+  ([agent/requires_test.go](../../agent/requires_test.go)); o runner diz ao `go test` quais capacidades a sonda achou em
+  falta (`FACTORY_TEST_HOST_LACKS`, nunca herdada), o teste se deixa de fora num host sem ela e o relatório o lista como
+  **não cobertura** pelo pacote e nome (`excluded, this host lacks … (not coverage): softwarefactory/agent TestX`). Num
+  host com a capacidade, ou num `go test` fora do runner, o teste roda e uma recusa é falha. Hoje são os testes do doctor
+  que rodam as ferramentas do rootfs de teste num `chroot` dentro de um user namespace novo (`unprivileged-namespaces`).
 - `quarantine`: o arquivo não roda em camada nenhuma e o relatório o lista como **não cobertura**;
   exige ticket. Não há retry automático.
 - Toda entrada exige `reason`; chave desconhecida, flag `false`, caminho fora de `test/**/*.test.ts`
