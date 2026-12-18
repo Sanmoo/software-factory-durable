@@ -310,6 +310,12 @@ function notAppliedRun(effects: readonly ReadinessEffect[], action: ReadinessEff
  * holds at most the first attempt and its repetitions so far. */
 const repeatsByItself = (run: readonly ReadinessEffect[]) =>
   run.length > 0 && run.length <= transientRepetitions && run.every(effect => transientFailure(effect) && effect.authorization === null);
+/** A not-applied conversion repeated without an authorization: the ONE re-evaluation of a conversion that provably never left (crash or
+ * abort after the intent, before the request), or a transient failure still within its repetitions. */
+function implicitRepetition(effects: readonly ReadinessEffect[], failed: ReadinessEffect, basis: ReadinessBasis): boolean {
+  const unsent = effects.filter(item => item.action === failed.action && item.neverSent && sameBasis(item.basis, basis)).length;
+  return (failed.neverSent === true && unsent <= 1) || repeatsByItself(notAppliedRun(effects, failed.action, basis));
+}
 
 /**
  * Spec §9.3: which conversion applies to the OBSERVED flag. Ready → mark ready, whoever placed the draft (a person who wants to hold the PR
@@ -338,9 +344,7 @@ export function readinessAction(input: {
   const granted = view.authorization;
   const failed = [...view.effects].reverse().find(item => item.action === wanted);
   if (failed?.state === 'not-applied' && sameBasis(failed.basis, evaluation.basis)) {
-    // Provably never sent (crash/abort after the intent, before the request): ONE automatic re-evaluation per basis.
-    const unsent = view.effects.filter(item => item.action === wanted && item.neverSent && sameBasis(item.basis, evaluation.basis)).length;
-    if (!(failed.neverSent && unsent <= 1) && !repeatsByItself(notAppliedRun(view.effects, wanted, evaluation.basis))) {
+    if (!implicitRepetition(view.effects, failed, evaluation.basis)) {
       const binding = granted?.binding;
       if (granted?.purpose !== 'repeat-conversion' || binding?.kind !== 'not-applied' || binding.effectId !== failed.effectId)
         return { ...none(['CONVERSION_NOT_APPLIED_AUTHORIZATION_REQUIRED']), awaiting: { effectId: failed.effectId, action: failed.action } };

@@ -381,6 +381,9 @@ export type GhOutcome = { stdout: string; code: number };
  * that could not run; the 15 s and 2 MiB limits of the process are the port's own to keep. */
 export type GhPort = (invocation: GhInvocation) => Promise<GhOutcome>;
 
+/** GitHub's message of a refused mutation, when it gave one. */
+const messageOf = (outcome: { message?: string }) => (outcome.message === undefined ? {} : { message: outcome.message });
+
 /** Controller composition only. No discovery, I/O or credential access occurs on import/construction.
  * Production runs the `gh` process (`executable`, default `gh` on PATH); `gh` answers the same invocations without a process. */
 export function createGitHubAccess(options: { root: string; appId: number; privateKeyFile: string; executable?: string; gh?: GhPort }): GitHubAccess {
@@ -1108,7 +1111,7 @@ export function createGitHubAccess(options: { root: string; appId: number; priva
           outcome: 'known-failure' as const,
           observedAt,
           code: outcome.code,
-          ...(outcome.message !== undefined ? { message: outcome.message } : {}),
+          ...messageOf(outcome),
           nextStep: 'GitHub refused the mutation: the flag did not change. Control decides whether it is repeated.',
           revocation,
         });
