@@ -3,8 +3,11 @@
 // left unpublished (the leftovers), with the Works and moments they cited. Pure: the caller passes the facts, and nothing of the Host
 // reaches the text.
 
-import { oneLine, withoutHostPaths } from './retro-index.js';
+import { oneLine, withoutHostPaths } from './retro-text.js';
 import type { RetroAudience, RetroCategory, RetroDestination } from './retro-result.js';
+
+/** Why a Retro fails before its Retrospector starts: the tracker could not list the Retro issues of its memory. */
+export const retroMemoryUnavailable = 'RETRO_MEMORY_UNAVAILABLE';
 
 /** The ceiling of Retro issues the memory carries: the most recent ones. */
 export const retroMemoryIssueLimit = 50;
