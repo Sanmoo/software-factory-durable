@@ -39,7 +39,7 @@ export function excludedLines(excluded: readonly { capability: Capability; name:
 /**
  * `full`: nightly only (excluded from fast and ci), for files too expensive for the per-integration gate, except the file the change
  * edits itself, which validation by change runs. `requires`: runs only on a host with every capability listed; elsewhere it runs in no
- * tier and the report lists it as not coverage.
+ * tier and the report lists it as not coverage. `isolated`: a file of a group that shares processes runs alone, in its own process.
  */
 export interface ManifestEntry {
   slow: boolean;
@@ -47,11 +47,12 @@ export interface ManifestEntry {
   full: boolean;
   quarantine?: string;
   requires?: Capability[];
+  isolated?: true;
   reason: string;
 }
 export type Manifest = ReadonlyMap<string, ManifestEntry>;
 
-const entryKeys = new Set(['slow', 'serial', 'full', 'quarantine', 'requires', 'reason']);
+const entryKeys = new Set(['slow', 'serial', 'full', 'quarantine', 'requires', 'isolated', 'reason']);
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
 
 /** `test/tiers.json`: only exceptions. An unlisted file is fast and parallel. */
@@ -76,7 +77,7 @@ export function parseManifest(value: unknown, exists: (file: string) => boolean)
           continue;
         }
         for (const key of Object.keys(raw)) if (!entryKeys.has(key)) at(`unknown key "${key}"`);
-        for (const flag of ['slow', 'serial', 'full'] as const) if (flag in raw && raw[flag] !== true) at(`${flag} must be true when present`);
+        for (const flag of ['slow', 'serial', 'full', 'isolated'] as const) if (flag in raw && raw[flag] !== true) at(`${flag} must be true when present`);
         if ('quarantine' in raw && (typeof raw.quarantine !== 'string' || !raw.quarantine.trim())) at('quarantine must name its ticket');
         const requires = raw.requires;
         const validRequires =
@@ -85,12 +86,13 @@ export function parseManifest(value: unknown, exists: (file: string) => boolean)
           new Set(requires).size === requires.length &&
           requires.every(item => capabilities.includes(item as Capability));
         if ('requires' in raw && !validRequires) at(`requires must list distinct capabilities among ${capabilities.join(', ')}`);
-        if (raw.slow !== true && raw.serial !== true && raw.full !== true && !('quarantine' in raw) && !('requires' in raw))
-          at('needs slow, serial, full, quarantine or requires');
+        if (raw.slow !== true && raw.serial !== true && raw.full !== true && raw.isolated !== true && !('quarantine' in raw) && !('requires' in raw))
+          at('needs slow, serial, full, quarantine, requires or isolated');
         if (typeof raw.reason !== 'string' || !raw.reason.trim()) at('needs a non-empty reason');
         const entry: ManifestEntry = { slow: raw.slow === true, serial: raw.serial === true, full: raw.full === true, reason: String(raw.reason ?? '') };
         if (typeof raw.quarantine === 'string') entry.quarantine = raw.quarantine;
         if (validRequires) entry.requires = requires as Capability[];
+        if (raw.isolated === true) entry.isolated = true;
         entries.set(file, entry);
       }
   }
@@ -191,11 +193,17 @@ export function planLanes(
   return plan;
 }
 
-/** The group of files that share processes: the unit level. */
+/**
+ * The groups of files that share processes: the unit level, and the other files of test/control. A file that swaps a module with
+ * `mock.module` (the swap reaches the whole process), found in its source, or that test/tiers.json declares isolated, runs alone.
+ */
 export const batchGroupOf =
-  (levelOf: (file: string) => Level) =>
-  (file: string): string | undefined =>
-    levelOf(file) === 'unit' ? 'unit' : undefined;
+  (levelOf: (file: string) => Level, manifest: Manifest = new Map(), sources: ReadonlyMap<string, string> = new Map()) =>
+  (file: string): string | undefined => {
+    if (manifest.get(file)?.isolated || /\bmock\.module\(/.test(sources.get(file) ?? '')) return undefined;
+    if (levelOf(file) === 'unit') return 'unit';
+    return file.startsWith('test/control/') ? 'control' : undefined;
+  };
 
 /** The parallel lane's files that share processes: each group's batches (one process each), and the files that run alone, one process each. */
 export interface BatchPlan {

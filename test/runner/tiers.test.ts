@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
+  batchGroupOf,
   budgetExceeded,
   budgetsMs,
   concurrencyFor,
@@ -36,6 +37,25 @@ test('manifest lists only exceptions: slow and/or serial with a justification, q
   assert.equal(manifest.get('test/a/unlisted.test.ts'), undefined);
 });
 
+test('manifest: a file declared isolated, with its reason, keeps its own process', () => {
+  const manifest = parseManifest(
+    { schemaVersion: 1, files: { 'test/a/alone.test.ts': { isolated: true, reason: 'replaces a global the other files read' } } },
+    present('test/a/alone.test.ts'),
+  );
+  assert.deepEqual(manifest.get('test/a/alone.test.ts'), {
+    slow: false,
+    serial: false,
+    full: false,
+    isolated: true,
+    reason: 'replaces a global the other files read',
+  });
+  const refused = (raw: unknown, problem: RegExp) =>
+    assert.throws(() => parseManifest({ schemaVersion: 1, files: { 'test/a/alone.test.ts': raw } }, present('test/a/alone.test.ts')), problem);
+  refused({ isolated: true }, /test\/a\/alone\.test\.ts: needs a non-empty reason/);
+  refused({ isolated: true, reason: ' ' }, /needs a non-empty reason/);
+  refused({ isolated: false, reason: 'x' }, /isolated must be true when present/);
+});
+
 test('manifest refuses a missing file, an entry without a flag or reason, unknown keys and non-test paths', () => {
   const problems = (value: unknown, exists = present('test/ok.test.ts')) => {
     try {
@@ -49,7 +69,7 @@ test('manifest refuses a missing file, an entry without a flag or reason, unknow
     problems({ schemaVersion: 1, files: { 'test/gone.test.ts': { slow: true, reason: 'x' } } }),
     /TIERS_MANIFEST_INVALID[\s\S]*test\/gone\.test\.ts: listed file does not exist/,
   );
-  assert.match(problems({ schemaVersion: 1, files: { 'test/ok.test.ts': { reason: 'x' } } }), /needs slow, serial, full, quarantine or requires/);
+  assert.match(problems({ schemaVersion: 1, files: { 'test/ok.test.ts': { reason: 'x' } } }), /needs slow, serial, full, quarantine, requires or isolated/);
   assert.match(problems({ schemaVersion: 1, files: { 'test/ok.test.ts': { slow: true } } }), /needs a non-empty reason/);
   assert.match(problems({ schemaVersion: 1, files: { 'test/ok.test.ts': { slow: true, reason: 'x', fast: true } } }), /unknown key "fast"/);
   assert.match(problems({ schemaVersion: 1, files: { 'test/ok.test.ts': { slow: false, reason: 'x' } } }), /slow must be true when present/);
@@ -167,6 +187,39 @@ test('batches: only the files of the parallel lane are batched, so the marks of 
     batches: [['test/unit/slow.test.ts', 'test/unit/b.test.ts']],
     alone: ['test/unit/a.test.ts'],
   });
+});
+
+test('batch groups: the unit files and the files of test/control share processes, never together; a module mock or an isolated mark runs alone', () => {
+  const levelOf = (file: string) => (file.endsWith('-rules.test.ts') ? 'unit' : 'integration');
+  const manifest = parseManifest(
+    { schemaVersion: 1, files: { 'test/control/global-flow.test.ts': { isolated: true, reason: 'replaces a global the other files read' } } },
+    () => true,
+  );
+  const sources = new Map([
+    [
+      'test/control/swap-flow.test.ts',
+      // Written apart, so that the runner does not find a module swap in this file and keep it alone.
+      "import { mock, test } from 'node:test';\nmock." + "module('../../src/control/durable/execution.js', { namedExports: {} });\n",
+    ],
+    ['test/control/plain-flow.test.ts', "import { test } from 'node:test';\n"],
+  ]);
+  const groupOf = batchGroupOf(levelOf, manifest, sources);
+  assert.deepEqual(
+    [
+      'test/control/admission-rules.test.ts',
+      'test/workers/budget-rules.test.ts',
+      'test/control/plain-flow.test.ts',
+      'test/control/swap-flow.test.ts',
+      'test/control/global-flow.test.ts',
+      'test/workers/session.test.ts',
+    ].map(groupOf),
+    ['unit', 'unit', 'control', undefined, undefined, undefined],
+  );
+  const parallel = ['test/control/a-flow.test.ts', 'test/control/b-flow.test.ts', 'test/control/c-rules.test.ts', 'test/control/d-rules.test.ts'];
+  assert.deepEqual(planBatches(parallel, groupOf, 1, {}).batches, [
+    ['test/control/a-flow.test.ts', 'test/control/b-flow.test.ts'],
+    ['test/control/c-rules.test.ts', 'test/control/d-rules.test.ts'],
+  ]);
 });
 
 test('lanes: a full-only file runs only in full (both passes), never in fast or ci, and the report names it', () => {

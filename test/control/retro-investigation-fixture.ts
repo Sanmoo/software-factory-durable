@@ -28,6 +28,12 @@ import { githubDoubles, manualClock, remoteIssue, scope, type Remote } from './d
 import { seedRetroWorks, type SeededWork } from './retro-fixture.js';
 import { hang, investigationClock, unavailable, type ModelTurn } from './triage-investigation-fixture.js';
 
+/**
+ * The fetch of the platform, taken when this module loads, before any test runs. A world restores it, never the fetch it found: with two
+ * worlds in one test, the after hooks run in the order they were added, and restoring the found fetch left the first world's double.
+ */
+const platformFetch = globalThis.fetch;
+
 const usage = { prompt_tokens: 11, completion_tokens: 7, total_tokens: 18 };
 const sse = (choices: unknown[]) =>
   choices.map(choice => `data: ${JSON.stringify({ id: 'r', object: 'chat.completion.chunk', created: 1, model: 'm', choices: [choice] })}\n\n`).join('') +
@@ -149,7 +155,6 @@ export async function retroWorld(
 
   const bodies: string[] = [];
   const script = [...options.script];
-  const originalFetch = globalThis.fetch;
   globalThis.fetch = async (input: string | URL | Request, init?: RequestInit) => {
     const body = input instanceof Request ? await input.text() : String(init?.body);
     bodies[bodies.length] = body;
@@ -163,7 +168,7 @@ export async function retroWorld(
       else signal?.addEventListener('abort', aborted, { once: true });
     });
   };
-  t.after(() => void (globalThis.fetch = originalFetch));
+  t.after(() => void (globalThis.fetch = platformFetch));
 
   const agents: InvestigationAgent[] = [];
   const environment = createInProcessInvestigationEnvironment({

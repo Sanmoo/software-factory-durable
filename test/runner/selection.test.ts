@@ -519,6 +519,17 @@ test('estimated cost: the unit files run as batches, one per lane, each one unit
   assert.equal(estimatedSeconds(wide, all, { ...lanes(timings), levelOf }), 11 + 12, 'two batches of 6 s beside the 6 s file: 6 s + 6 s on one lane');
 });
 
+test('estimated cost: the files of test/control run as batches too, and one that swaps a module costs its own unit of the lanes', () => {
+  const control = ['test/control/c1.test.ts', 'test/control/c2.test.ts', 'test/control/c3.test.ts', 'test/control/c4.test.ts'];
+  const all = ['test/x.test.ts', ...control];
+  const wide = planValidation('change', policy, change(['package.json']), graph(Object.fromEntries(all.map(file => [file, []]))), all, undefined);
+  const timings = Object.fromEntries([['test/x.test.ts', 6_000], ...control.map(file => [file, 3_000])]);
+  assert.equal(estimatedSeconds(wide, all, lanes(timings)), 11 + 12, 'one CPU, two lanes: two batches of 6 s beside the 6 s file');
+  // Written apart, so that the runner does not find a module swap in this file and keep it alone.
+  const sources = new Map([['test/control/c1.test.ts', 'mock.' + "module('../../src/x.js', { namedExports: {} });"]]);
+  assert.equal(estimatedSeconds(wide, all, { ...lanes(timings), sources }), 11 + 9, 'c1 and c3 alone, 3 s each, beside the 6 s batch and the 6 s file');
+});
+
 test('estimated cost: each scenario feature is one more unit of the lanes, and Dependency vulnerabilities runs alone before them', () => {
   const raw = JSON.parse(JSON.stringify(policy.raw));
   raw.checks.push(

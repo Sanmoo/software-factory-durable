@@ -1292,6 +1292,30 @@ test('the random-order pass of integral validation runs the same batches, with t
   assert.deepEqual(new Set(batches.slice(2)), new Set(batches.slice(0, 2).map(batch => `${batch} seed=7`)));
 });
 
+test('the files of test/control run in batches of their own, apart from the unit ones; one that swaps a module or is declared isolated runs alone', async () => {
+  const control = ['test/control/a-flow.test.ts', 'test/control/b-flow.test.ts', 'test/control/c-flow.test.ts', 'test/control/d-flow.test.ts'];
+  const { steps, events } = unitRun({
+    listTests: async () => [...unitFiles, ...control, 'test/control/mock-flow.test.ts', 'test/control/alone-flow.test.ts'],
+    loadManifest: async () => parseManifest({ schemaVersion: 1, files: { 'test/control/alone-flow.test.ts': { isolated: true, reason: 'r' } } }, () => true),
+    readTestSources: async () =>
+      // Written apart, so that the runner does not find a module swap in this file and keep it alone.
+      new Map([['test/control/mock-flow.test.ts', "import { mock } from 'node:test';\nmock." + "module('../../src/x.js', { namedExports: {} });\n"]]),
+    loadTimings: async () => ({ ...unitTimings, ...Object.fromEntries(control.map((file, at) => [file, 4_000 - at * 1_000])) }),
+  });
+  assert.equal((await runTier({ tier: 'ci', filters: [] }, steps)).exitCode, 0);
+  assert.deepEqual(
+    new Set(events.filter(event => event.startsWith('batch') || event.startsWith('run '))),
+    new Set([
+      'batch test/u1.test.ts test/u4.test.ts test/u5.test.ts',
+      'batch test/u2.test.ts test/u3.test.ts',
+      'batch test/control/a-flow.test.ts test/control/d-flow.test.ts',
+      'batch test/control/b-flow.test.ts test/control/c-flow.test.ts',
+      'run test/control/mock-flow.test.ts',
+      'run test/control/alone-flow.test.ts',
+    ]),
+  );
+});
+
 test('an unreadable test/levels.json is a precondition failure, before lock or compile', async () => {
   const { steps, events } = fakeSteps({
     loadLevels: async () => {

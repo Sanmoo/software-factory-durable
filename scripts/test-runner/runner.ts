@@ -357,18 +357,19 @@ export async function runTier(options: RunOptions, steps: Steps): Promise<Outcom
       for (const step of summary.static) if (step.check) outcomes[step.check] = outcomes[step.check] === 'failed' || !step.ok ? 'failed' : 'passed';
       const listed = await steps.listTests();
       const timings = await steps.loadTimings();
+      const sources = await steps.readTestSources();
       let features: string[] = [];
       const graph = summary.static.find(step => step.graph)?.graph;
       if (mode !== undefined) {
         plan =
           mode === 'change'
-            ? planValidation(mode, policy, change, graph, listed, await steps.loadIntegral(), levelOf, await steps.readTestSources())
+            ? planValidation(mode, policy, change, graph, listed, await steps.loadIntegral(), levelOf, sources)
             : planValidation(mode, policy, change, graph, listed, undefined, levelOf);
         if (selects('e2e-tests')) features = await steps.listFeatures();
         summary.validation = {
           plan,
           base: 'base' in change ? `${change.base}${change.compared ? ` (compared ${change.compared.slice(0, 12)})` : ''}` : undefined,
-          estimatedSeconds: estimatedSeconds(plan, listed, { levelOf, manifest, cpus: steps.cpus, timings, staticMs, features }),
+          estimatedSeconds: estimatedSeconds(plan, listed, { levelOf, manifest, sources, cpus: steps.cpus, timings, staticMs, features }),
           outcomes,
         };
         for (const entry of plan.entries)
@@ -415,8 +416,9 @@ export async function runTier(options: RunOptions, steps: Steps): Promise<Outcom
         summary.fullEditedLeftOut = lanePlan.fullEditedLeftOut;
         shared = await steps.runDirectory();
         const run: FileRun = { shared: shared.path, ...(budgetMs === undefined ? {} : { deadline: started + budgetMs }) };
-        // The unit files share a process per batch, one unit of the parallel lane each, placed by the sum of their files' last times.
-        const batchPlan = planBatches(lanePlan.parallel, batchGroupOf(levelOf), lanePlan.concurrency, timings);
+        // The unit files and those of test/control share a process per batch, one unit of the parallel lane each, placed by the sum of
+        // their files' last times.
+        const batchPlan = planBatches(lanePlan.parallel, batchGroupOf(levelOf, manifest, sources), lanePlan.concurrency, timings);
         const cost = (unit: string | string[] | CheckUnit) =>
           typeof unit === 'string'
             ? (timings[unit] ?? -1)
@@ -493,7 +495,6 @@ export async function runTier(options: RunOptions, steps: Steps): Promise<Outcom
         progress.stage = 'after the test lanes';
         if (selects('canonical-change-cost')) {
           const sentinelStarted = steps.now();
-          const sources = await steps.readTestSources();
           const judged = judgeCanonicalChanges({
             policy,
             graph,
