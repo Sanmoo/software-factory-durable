@@ -324,7 +324,9 @@ test('the Builder publishes only inside a Factory-requested activation, one draf
   ]);
   const pr = await text('skills/pr/SKILL.md');
   assertRules(pr, [
-    '<!-- software-factory:work:<work-id> -->',
+    '<!-- software-factory:work:<work-id> head:<sha> -->',
+    'the Factory refuses a body whose marker names another head',
+    'first line the marker exactly as the request gives it (with `head:<sha>`)',
     '## Summary',
     '## Validation',
     '## Risk',

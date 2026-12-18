@@ -35,7 +35,7 @@ async function harness(t: { after(fn: () => Promise<void>): void }) {
   // The Builder's direct publication of each Work (own branch at its verified commit + own draft PR); each push lands inside the OTHER
   // Work's window: 3 waits for 4's activation, both pushes land before either activation ends (discovery runs only after cessation).
   const publish = async (target: Remote, activation: Activation) => {
-    const { workId, branch, head } = facts(activation.prompt);
+    const { workId, branch, head, marker } = facts(activation.prompt);
     const ticket = ticketOf(activation);
     if (ticket === 3) {
       await active4.promise;
@@ -55,15 +55,7 @@ async function harness(t: { after(fn: () => Promise<void>): void }) {
               nodeId: 'PR_node5',
               number: 5,
               url: 'https://github.com/acme/project/pull/5',
-              body: [
-                `<!-- software-factory:work:${workId} -->`,
-                '## Summary',
-                'Adds the note. Closes #4',
-                '## Validation',
-                'Gate t1 passed.',
-                '## Risk',
-                'Low.',
-              ].join('\n'),
+              body: [marker, '## Summary', 'Adds the note. Closes #4', '## Validation', 'Gate t1 passed.', '## Risk', 'Low.'].join('\n'),
             },
       ),
     ];
@@ -313,7 +305,7 @@ test('a publication blocked by its own PR with a mistyped marker is noticed on t
     );
   await settle(async () => (await work())?.publication?.state === 'blocked', 'blocked by the unknown pull request');
   let shown = await work();
-  const marker = `<!-- software-factory:work:${shown.work_id} -->`;
+  const marker = `<!-- software-factory:work:${shown.work_id} head:${'d'.repeat(40)} -->`;
   assert.deepEqual(shown.publication!.reasons, ['UNKNOWN_PULL_REQUEST:4']);
   assert.deepEqual(
     shown.publication!.discoveries.at(-1)!.candidates.map(item => [item.own, item.reasons]),

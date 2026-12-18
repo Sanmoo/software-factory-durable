@@ -189,11 +189,18 @@ export const pushWip = (guest: GuestWorkspace, head: string) => (remote: Remote,
   (remote.refs ??= {})[branch] = head;
 };
 
+/** The marker line an instruction tells the Builder to start the body with. */
+export const instructedMarker = (prompt: string) => /^(<!-- software-factory:work:[0-9a-f-]{36} head:[0-9a-f]{40} -->)$/m.exec(prompt)![1]!;
 export const facts = (prompt: string) => ({
   workId: /Work ([0-9a-f-]{36})/.exec(prompt)![1]!,
   branch: /your branch (\S+);/.exec(prompt)![1]!,
   head: /verified commit ([0-9a-f]{40})/.exec(prompt)![1]!,
+  marker: instructedMarker(prompt),
 });
+/** A conformant description of the own PR that starts with `marker`. */
+export const ownBody = (marker: string) => [marker, '## Summary', 'Adds the note. Closes #3', '## Validation', 'Gate t1 passed.', '## Risk', 'Low.'].join('\n');
+/** The body with its first line replaced by `marker`, as the Builder updates the description of the own PR it publishes again. */
+export const withMarker = (body: string | null, marker: string) => [marker, ...(body ?? '').split('\n').slice(1)].join('\n');
 export const ownPull = (workId: string, branch: string, head: string, overrides: Partial<PullRequestCandidate> = {}): PullRequestCandidate => ({
   pullRequestId: 9004,
   nodeId: 'PR_node4',
@@ -208,41 +215,38 @@ export const ownPull = (workId: string, branch: string, head: string, overrides:
   draft: true,
   author: { id: app.id, login: app.login, type: 'Bot' },
   association: ['closing-reference', 'known-branch'],
-  body: [`<!-- software-factory:work:${workId} -->`, '## Summary', 'Adds the note. Closes #3', '## Validation', 'Gate t1 passed.', '## Risk', 'Low.'].join(
-    '\n',
-  ),
+  body: ownBody(`<!-- software-factory:work:${workId} head:${head} -->`),
   ...overrides,
 });
 /**
  * The Builder's direct publication with a body of its own: the conformance rules of the description are the Factory's to judge, so the body
  * a publication writes is the test's.
  */
-export const publishOwnWithBody = (body: (workId: string) => string) => (remote: Remote, activation: Activation) => {
-  const { workId, branch, head } = facts(activation.prompt);
+export const publishOwnWithBody = (body: (marker: string) => string) => (remote: Remote, activation: Activation) => {
+  const { workId, branch, head, marker } = facts(activation.prompt);
   (remote.refs ??= {})[branch] = head;
-  const pull = ownPull(workId, branch, head, { body: body(workId) });
+  const pull = ownPull(workId, branch, head, { body: body(marker) });
   const index = (remote.pulls[3] ?? []).findIndex(item => item.headRef === branch);
   if (index >= 0) remote.pulls[3]![index] = pull;
   else remote.pulls[3] = [...(remote.pulls[3] ?? []), pull];
 };
 /** The Builder's correction of the description: it replaces the body of the own pull request the correction names, as its `gh api` PATCH does. */
-export const correctBody = (body: (workId: string) => string) => (remote: Remote, activation: Activation) => {
-  const workId = /Work ([0-9a-f-]{36})/.exec(activation.prompt)![1]!;
+export const correctBody = (body: (marker: string) => string) => (remote: Remote, activation: Activation) => {
   const number = Number(/your own pull request #(\d+)/.exec(activation.prompt)![1]);
   const branch = /your branch (\S+);/.exec(activation.prompt)![1];
   const pull = (remote.pulls[3] ?? []).find(item => item.headRef === branch)!;
   assert.equal(pull.number, number);
-  pull.body = body(workId);
+  pull.body = body(instructedMarker(activation.prompt));
 };
 /** The Builder's direct publication as the remote sees it: its own branch at the verified commit and its own draft PR (or the update of it). */
 export const publishOwn =
   (overrides: Partial<PullRequestCandidate> = {}) =>
   (remote: Remote, activation: Activation) => {
-    const { workId, branch, head } = facts(activation.prompt);
+    const { workId, branch, head, marker } = facts(activation.prompt);
     (remote.refs ??= {})[branch] = head;
     const existing = (remote.pulls[3] ?? []).find(item => item.headRef === branch && !overrides.number);
-    if (existing) existing.headSha = head;
-    else remote.pulls[3] = [...(remote.pulls[3] ?? []), ownPull(workId, branch, head, overrides)];
+    if (existing) Object.assign(existing, { headSha: head, body: withMarker(existing.body, marker) });
+    else remote.pulls[3] = [...(remote.pulls[3] ?? []), ownPull(workId, branch, head, { body: ownBody(marker), ...overrides })];
   };
 
 /**
@@ -781,15 +785,15 @@ export function executionDoubles(
  */
 export const leasedPublish = (remote: Remote, activation: Activation) => {
   const lease = /--force-with-lease=refs\/heads\/(\S+):([0-9a-f]{40})? \S+ ([0-9a-f]{40}):refs\/heads\/\S+/.exec(activation.prompt);
-  const { workId, branch, head } = facts(activation.prompt);
+  const { workId, branch, head, marker } = facts(activation.prompt);
   if (lease) {
     const current = remote.refs?.[branch];
     if ((lease[2] ?? undefined) !== (current === undefined ? undefined : current)) return; // stale info: rejected by the lease
     pushAs(remote, branch, head, { login: app.login, id: app.id });
   }
   const existing = (remote.pulls[3] ?? []).find(item => item.headRef === branch);
-  if (existing) existing.headSha = remote.refs?.[branch] ?? existing.headSha;
-  else remote.pulls[3] = [...(remote.pulls[3] ?? []), ownPull(workId, branch, head)];
+  if (existing) Object.assign(existing, { headSha: remote.refs?.[branch] ?? existing.headSha, body: withMarker(existing.body, marker) });
+  else remote.pulls[3] = [...(remote.pulls[3] ?? []), ownPull(workId, branch, head, { body: ownBody(marker) })];
 };
 /** Ticket 21: a human pushes `sha` to the Work's branch (the own PR follows the branch). */
 export const humanPush = (remote: Remote, branch: string, sha: string) => {

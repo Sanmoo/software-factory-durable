@@ -36,17 +36,8 @@ const summary: IncorporationSummary = {
   humanFilesChanged: ['docs/smoke.md'],
 };
 const cardUrl = 'https://equipe.atlassian.net/browse/PAG-42';
-const jiraBody = (workId: string) =>
-  [
-    `<!-- software-factory:work:${workId} -->`,
-    '## Summary',
-    'Adds the note.',
-    `Jira Card PAG-42: ${cardUrl}`,
-    '## Validation',
-    'Gate t1 passed.',
-    '## Risk',
-    'Low.',
-  ].join('\n');
+const jiraBody = (marker: string) =>
+  [marker, '## Summary', 'Adds the note.', `Jira Card PAG-42: ${cardUrl}`, '## Validation', 'Gate t1 passed.', '## Risk', 'Low.'].join('\n');
 
 async function harness(t: { after(fn: () => Promise<void>): void }, remote: Remote, scripts: Script[], tracker: 'github' | 'jira' = 'github') {
   const dir = await mkdtemp(join(tmpdir(), 'factory-incorporation-report-'));
@@ -125,9 +116,9 @@ async function harness(t: { after(fn: () => Promise<void>): void }, remote: Remo
 
 /** The first publication of a Jira Work: its own branch and its own draft pull request, with the Card reference and found by branch only. */
 const publishJira = (remote: Remote, activation: Activation) => {
-  const { workId, branch, head } = facts(activation.prompt);
+  const { workId, branch, head, marker } = facts(activation.prompt);
   (remote.refs ??= {})[branch] = head;
-  remote.pulls[3] = [...(remote.pulls[3] ?? []), ownPull(workId, branch, head, { association: ['known-branch'], body: jiraBody(workId) })];
+  remote.pulls[3] = [...(remote.pulls[3] ?? []), ownPull(workId, branch, head, { association: ['known-branch'], body: jiraBody(marker) })];
 };
 /** Every scripted activation of an incorporation: implementation, publication, the update with its gate correction, the reconciliation. */
 const incorporation = (first: Script): Script[] => [

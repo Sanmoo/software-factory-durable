@@ -6,7 +6,7 @@ import { budgetAnswer, budgetAnswerKeywords, budgetQuestion, continueAmount, con
 import { occupying } from '../rules/cycles.js';
 import { ownPullRequestOf } from '../rules/delivery.js';
 import { impediment } from '../rules/impediment-owner.js';
-import { guestEffectOutOfScope, liveBasisRecoverable, liveBlockUnread, reevaluableReasons } from '../rules/publication.js';
+import { guestEffectOutOfScope, liveBasisRecoverable, liveBlockUnread, reevaluableReasons, workMarker } from '../rules/publication.js';
 import { readinessAction, withoutOwnQuestions } from '../rules/readiness.js';
 import { validateQuestionRequest } from '../rules/questions.js';
 import { reviewIncompleteRound } from '../rules/recovery.js';
@@ -308,6 +308,7 @@ function questionOf(
       reasons: work.publication?.reasons ?? [],
       repository: work.repository.repository,
       reviewNotStarted: notStartedCode(work, subject.stop),
+      marker: workMarker(work.work_id, work.publication),
     }),
     nextStep: `This Work stopped (${subject.stop}). ${answers}.`,
     detail: `stopped:${subject.stop}`,

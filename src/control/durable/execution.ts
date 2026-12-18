@@ -45,7 +45,7 @@ import { pendingScope } from './scope.js';
 import { accepts, write, type SlotOccupancy, type SlotReleasingWrite } from './execution-record.js';
 import type { DurableGuardWrite, DurableWrite } from '../rules/execution-phases.js';
 import { markReconciliationExecution } from './publication.js';
-import { attemptsOf, publicationResumes } from '../rules/publication.js';
+import { attemptsOf, publicationMarkerOf, publicationResumes } from '../rules/publication.js';
 import { awaitingExecution, reconciliationInForce } from '../rules/reconciliation.js';
 import type { Session } from './store.js';
 import {
@@ -344,7 +344,7 @@ export async function admitExecution(
         asked.head !== requested.verified.head ||
         asked.branch !== requested.branch ||
         asked.base !== requested.base ||
-        asked.marker !== requested.marker ||
+        asked.marker !== publicationMarkerOf(work.work_id, requested.verified) ||
         JSON.stringify(asked.expectedRemote) !== JSON.stringify(requested.expectedRemote) ||
         (asked.pullRequest ?? null) !== (requested.update ?? null) ||
         publicationAttemptedHead(work, requested, asked.head, asked) ||

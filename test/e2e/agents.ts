@@ -798,14 +798,14 @@ export function narratedAgents(input: {
       const gates = options.gates ? listedGates(call.request.prompt) : [];
       await call.act(async tools => {
         const prompt = call.request.prompt;
-        const workId = /Work ([0-9a-f-]{36})/.exec(prompt)![1]!;
         const branch = /your branch (\S+);/.exec(prompt)![1]!;
         const verified = /verified commit ([0-9a-f]{40})/.exec(prompt)![1]!;
         const command = /^(git -C \/workspace\/checkout push --force-with-lease=\S+ \S+ \S+)$/m.exec(prompt)![1]!;
         // The Ticket the description refers to, as the prompt asks: a GitHub issue it closes, or the reference of a Jira Card.
         const ticket = /Closes #\d+|Jira Card \S+: [^"\s]+/.exec(prompt)![0];
         const body = [
-          `<!-- software-factory:work:${workId} -->`,
+          // The marker the instruction gives, with the head the body describes.
+          /^(<!-- software-factory:work:[0-9a-f-]{36} head:[0-9a-f]{40} -->)$/m.exec(prompt)![1]!,
           '## Summary',
           `Adds the smoke page. ${ticket}`,
           '## Validation',

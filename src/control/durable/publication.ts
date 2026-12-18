@@ -23,12 +23,15 @@ import {
 } from '../rules/reconciliation.js';
 import {
   descriptionCheck,
+  descriptionReviewOf,
   descriptionVisualEvidenceOf,
   incompleteDiscoveryStep,
   type DescriptionTicket,
   guestEffectOutOfScope,
   publicationAttempted,
-  publicationMarker,
+  basisMarker,
+  publicationMarkerOf,
+  markerCorrection,
   publicationStep,
   headMovedByOthers,
   publishableContent,
@@ -194,6 +197,9 @@ const readingLimitStep = (reasons: readonly string[]) => {
         'named by no unexpected change, since nothing was read of them.'
     : '';
 };
+/** The marker the own pull request's body must start with: the one of the reviewed head, also for a publication recorded before it was named. */
+const ownMarker = (workId: string, publication: Pick<Publication, 'verified' | 'marker'>) =>
+  publication.verified ? publicationMarkerOf(workId, publication.verified) : publication.marker;
 /** Who corrects a block and how; where a new read may decide differently (another Work's own publication, a corrected marker) the command is named. */
 function blockedNextStep(
   reasons: readonly string[],
@@ -212,7 +218,8 @@ function blockedNextStep(
       ? ': the developer corrects it on GitHub.'
       : '. Operator must inspect the branch and pull requests on GitHub and decide explicitly.') +
     readingLimitStep(reasons) +
-    reevaluationGuidance(reasons, work, candidates)
+    reevaluationGuidance(reasons, work, candidates) +
+    markerCorrection(reasons, work.marker)
   );
 }
 /** Re-derives, from the current publication, the Impediment of a refused publication without the Work's own PR. */
@@ -289,7 +296,7 @@ export async function evaluatePublication(session: Session, work_id: string, bas
     work.publication = {
       state: decision.ok ? 'awaiting-discovery' : 'not-publishable',
       basisExecutionId,
-      marker: publicationMarker(work.work_id),
+      marker: basisMarker(work.work_id, decision),
       branch: basis.request.branch,
       base: basis.request.base,
       verified: decision.ok ? decision.verified : null,
@@ -350,7 +357,7 @@ export async function evaluateLivePublication(session: Session, work_id: string,
     work.publication = {
       state: decision.ok ? 'awaiting-discovery' : 'not-publishable',
       basisExecutionId: executionId,
-      marker: publicationMarker(work.work_id),
+      marker: basisMarker(work.work_id, decision),
       branch: basis.request.branch,
       base: basis.request.base,
       verified: decision.ok ? decision.verified : null,
@@ -425,7 +432,12 @@ export async function beginLivePublication(
       nextStep: 'A publication activation was requested in the boot that verified the content: its effects are discovered after its cessation, never assumed.',
     });
     work.history.push({ at, event: 'publication-started', origin: 'controller-publication', executionId, detail: head });
-    return { ...copy(execution.inBootPublication), marker: publication.marker, base: publication.base, verified: copy(publication.verified) };
+    return {
+      ...copy(execution.inBootPublication),
+      marker: publicationMarkerOf(work.work_id, publication.verified),
+      base: publication.base,
+      verified: copy(publication.verified),
+    };
   });
 }
 
@@ -694,6 +706,7 @@ export async function recordDiscovery(
         publication.pullRequest = own(pull, at);
         publication.description = descriptionCheck(pull.body, {
           ...(input.card ? { workId: work.work_id, card: input.card } : { workId: work.work_id, ticketNumber: input.ticketNumber! }),
+          ...descriptionReviewOf(publication),
           visualEvidence: descriptionVisualEvidenceOf(work.repository.repository, input.visualEvidence),
         });
         work.pullRequest = { number: pull.number, url: pull.url };
@@ -745,7 +758,7 @@ export async function recordDiscovery(
         publication.state = 'blocked';
         publication.nextStep = blockedNextStep(
           decision.reasons,
-          { workId: work.work_id, marker: publication.marker, base: publication.base },
+          { workId: work.work_id, marker: ownMarker(work.work_id, publication), base: publication.base },
           decision.candidates,
         );
         if (!work.impediments.some(item => item.code === publicationImpediment))
@@ -1023,7 +1036,7 @@ function blockGatedDescription(work: WorkRecord, executionId: string, reasons: r
   publication.state = 'blocked';
   publication.reasons = [...reasons].slice(0, 16);
   publication.updatedAt = at;
-  publication.nextStep = blockedNextStep(reasons, { workId: work.work_id, marker: publication.marker });
+  publication.nextStep = blockedNextStep(reasons, { workId: work.work_id, marker: ownMarker(work.work_id, publication) });
   if (!work.impediments.some(item => item.code === publicationImpediment))
     work.impediments.push(impediment({ code: publicationImpediment, scope: 'work', since: at, nextStep: publication.nextStep }));
   history(work, 'publication-blocked', executionId, reasons.join(','));

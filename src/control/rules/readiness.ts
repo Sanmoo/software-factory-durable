@@ -14,7 +14,7 @@ import type {
   ScopeUpdateView,
 } from '../types.js';
 import { mergeStep } from './checks.js';
-import { gateNotPassedLabelWanted, publicationStep, publishableContent } from './publication.js';
+import { gateNotPassedLabelWanted, publicationStep, publishableContent, reviewedHeadOf } from './publication.js';
 import { startable } from './dependencies.js';
 import { gateNotPassedLabel } from '../../contracts/index.js';
 
@@ -98,8 +98,6 @@ const unsettled = (execution: ExecutionView | null) =>
     execution.slot.held ||
     (execution.state === 'ended' && execution.end?.cessation !== 'confirmed'));
 
-/** GitHub's rebase after the Base's merge, adopted with the same patch, is still the content its basis verified. */
-const reviewedHead = (verified: NonNullable<PublicationView['verified']>) => verified.basisHead ?? verified.head;
 /** The Dependencies as readiness sees them: a Stacked Work may be ready while its Base is open (GitHub keeps its merge behind the Base's). */
 const dependencyStanding = (latest: Parameters<typeof startable>[0] | null) => (latest && startable(latest) ? 'satisfied' : (latest?.conclusion ?? null));
 /**
@@ -159,7 +157,7 @@ export function evaluateReadiness(input: {
     else {
       const decision = publishableContent(basis);
       if (!decision.ok) for (const code of decision.reasons.slice(0, 16)) add('content', 'confirmed', 'CONTENT_NOT_VERIFIED', code);
-      else if (decision.verified.head !== reviewedHead(verified) || decision.verified.contentSha256 !== verified.contentSha256)
+      else if (decision.verified.head !== reviewedHeadOf(verified) || decision.verified.contentSha256 !== verified.contentSha256)
         add('content', 'confirmed', 'VERIFIED_CONTENT_MISMATCH');
     }
   }

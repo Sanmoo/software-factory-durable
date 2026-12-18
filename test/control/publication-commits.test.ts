@@ -102,7 +102,7 @@ async function request(session: Awaited<ReturnType<typeof ready>>['session'], wo
     const publication: PublicationView = {
       state: 'requested',
       basisExecutionId: basis,
-      marker: `<!-- software-factory:work:${work_id} -->`,
+      marker: `<!-- software-factory:work:${work_id} head:${head} -->`,
       branch,
       base: 'main',
       verified: { executionId: basis, head, contentSha256: 'f'.repeat(64), verifiedAt: null, reviewedRound: 1, gates: [], requiredChecks: [] },
@@ -146,7 +146,7 @@ test('AC1/AC5: only the requested publication is admitted, with exactly its comm
     head,
     branch,
     base: 'main',
-    marker: `<!-- software-factory:work:${work_id} -->`,
+    marker: `<!-- software-factory:work:${work_id} head:${head} -->`,
     expectedRemote: { state: 'absent' as const },
   };
   const resume = { previousExecutionId: basis, questionId: null, answerSha256: null, scopeUpdateIds: [], reason: 'PUBLICATION_REQUESTED' as const };
@@ -159,6 +159,7 @@ test('AC1/AC5: only the requested publication is admitted, with exactly its comm
   // A different commit or lease than requested: refused in the admission commit.
   for (const changed of [
     { ...publication, head: 'e'.repeat(40) },
+    { ...publication, marker: `<!-- software-factory:work:${work_id} -->` },
     { ...publication, expectedRemote: { state: 'present' as const, sha: head } },
   ]) {
     assert.deepEqual(
@@ -190,7 +191,7 @@ test('AC6: a started publication activation is an attempt: never requested again
     head,
     branch,
     base: 'main',
-    marker: `<!-- software-factory:work:${work_id} -->`,
+    marker: `<!-- software-factory:work:${work_id} head:${head} -->`,
     expectedRemote: { state: 'absent' as const },
   };
   const resume = { previousExecutionId: first.id, questionId: null, answerSha256: null, scopeUpdateIds: [], reason: 'PUBLICATION_REQUESTED' as const };
@@ -237,7 +238,7 @@ test('A6: reevaluate-publication lifts a live-basis block whose verified commit 
       work.publication = {
         state: 'blocked',
         basisExecutionId: 'e1',
-        marker: `<!-- software-factory:work:${work_id} -->`,
+        marker: `<!-- software-factory:work:${work_id} head:${head} -->`,
         branch,
         base: 'main',
         verified: { executionId: 'e1', head, contentSha256: 'f'.repeat(64), verifiedAt: null, reviewedRound: 1, gates: [], requiredChecks: [] },
@@ -309,7 +310,7 @@ test('#124: a live-basis block whose read never saw the own branch is read again
       work.publication = {
         state: 'blocked',
         basisExecutionId: basis,
-        marker: `<!-- software-factory:work:${work_id} -->`,
+        marker: `<!-- software-factory:work:${work_id} head:${head} -->`,
         branch,
         base: 'main',
         verified: { executionId: basis, head, contentSha256: 'f'.repeat(64), verifiedAt: null, reviewedRound: 1, gates: [], requiredChecks: [] },
@@ -372,7 +373,7 @@ test('a lost commit an upgraded record blocks the Work on, without a Question: t
     work.publication = {
       state: 'awaiting-discovery',
       basisExecutionId: basis,
-      marker: `<!-- software-factory:work:${work_id} -->`,
+      marker: `<!-- software-factory:work:${work_id} head:${head} -->`,
       branch,
       base: 'main',
       verified: { executionId: basis, head, contentSha256: 'f'.repeat(64), verifiedAt: null, reviewedRound: 1, gates: [], requiredChecks: [] },

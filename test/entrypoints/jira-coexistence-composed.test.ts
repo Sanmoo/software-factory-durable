@@ -91,33 +91,16 @@ function unreachableGitHub() {
 
 /** The Jira Work's Builder publishes its own PR from its own branch, with the Card reference (no closing keyword). */
 const publishJira = (remote: Remote, activation: Activation) => {
-  const { workId, branch, head } = facts(activation.prompt);
+  const { workId, branch, head, marker } = facts(activation.prompt);
   (remote.refs ??= {})[branch] = head;
-  const body = [
-    `<!-- software-factory:work:${workId} -->`,
-    '## Summary',
-    'Adds the note.',
-    `Jira Card PAG-42: ${cardUrl}`,
-    '## Validation',
-    'Gate t1 passed.',
-    '## Risk',
-    'Low.',
-  ].join('\n');
+  const body = [marker, '## Summary', 'Adds the note.', `Jira Card PAG-42: ${cardUrl}`, '## Validation', 'Gate t1 passed.', '## Risk', 'Low.'].join('\n');
   remote.pulls[0] = [...(remote.pulls[0] ?? []), ownPull(workId, branch, head, { association: ['known-branch'], body })];
 };
 /** A GitHub Work's Builder: its own PR closing its issue. */
 const publishGitHub = (number: number) => (remote: Remote, activation: Activation) => {
-  const { workId, branch, head } = facts(activation.prompt);
+  const { workId, branch, head, marker } = facts(activation.prompt);
   (remote.refs ??= {})[branch] = head;
-  const body = [
-    `<!-- software-factory:work:${workId} -->`,
-    '## Summary',
-    `Adds the note. Closes #${number}`,
-    '## Validation',
-    'Gate t1 passed.',
-    '## Risk',
-    'Low.',
-  ].join('\n');
+  const body = [marker, '## Summary', `Adds the note. Closes #${number}`, '## Validation', 'Gate t1 passed.', '## Risk', 'Low.'].join('\n');
   remote.pulls[number] = [...(remote.pulls[number] ?? []), ownPull(workId, branch, head, { body })];
 };
 

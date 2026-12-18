@@ -30,7 +30,7 @@ export const own = (side: Side): CandidateFacts => ({
   baseRef: 'main',
   headRepositoryId: 3,
   author: { id: app.id, login: app.login, type: 'Bot' },
-  body: [publicationMarker(side.workId), '## Summary', `Closes #${side.ticket}`, '## Validation', 'Gate passed.', '## Risk', 'Low.'].join('\n'),
+  body: [publicationMarker(side.workId, side.head), '## Summary', `Closes #${side.ticket}`, '## Validation', 'Gate passed.', '## Risk', 'Low.'].join('\n'),
   association: ['closing-reference', 'known-branch'],
 });
 /** A complete observed read of that Work: its own PR, its own branch at the verified head, these refs and this base protection. */

@@ -16,6 +16,7 @@ import {
   otherWorkBranches,
   otherWorkCleanups,
   requiresBaseProtection,
+  reviewedHeadOf,
   type DescriptionTicket,
   type DiscoveryDecision,
   type DiscoveryObservation,
@@ -250,6 +251,8 @@ export function createDiscovery(deps: {
         head: publication.verified.head,
         app: facts.app,
       },
+      // ADR 0030: the marker of the own PR names the reviewed head (the one kept by an adopted rebase of the Base's delivery).
+      reviewed: { head: reviewedHeadOf(publication.verified), linkedHeads: publication.linkedHeads ?? [] },
       attempted: facts.attempted,
       previousHeads: [...(publication.linkedHeads ?? []), ...preserved],
       prOnlyRecovery: prOnlyRecovery(publication),

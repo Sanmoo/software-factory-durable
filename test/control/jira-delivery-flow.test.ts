@@ -18,23 +18,14 @@ import { untilHolds } from '../runner/budget.js';
 const cardUrl = 'https://equipe.atlassian.net/browse/PAG-42';
 const prUrl = 'https://github.com/acme/project/pull/4';
 const notice = `[Software Factory · Entrega T-1] O PR foi integrado a main: ${prUrl}`;
-const jiraBody = (workId: string) =>
-  [
-    `<!-- software-factory:work:${workId} -->`,
-    '## Summary',
-    'Adds the note.',
-    `Jira Card PAG-42: ${cardUrl}`,
-    '## Validation',
-    'Gate t1 passed.',
-    '## Risk',
-    'Low.',
-  ].join('\n');
+const jiraBody = (marker: string) =>
+  [marker, '## Summary', 'Adds the note.', `Jira Card PAG-42: ${cardUrl}`, '## Validation', 'Gate t1 passed.', '## Risk', 'Low.'].join('\n');
 const publishJira =
   (overrides: Partial<PullRequestCandidate> = {}) =>
   (remote: Remote, activation: Activation) => {
-    const { workId, branch, head } = facts(activation.prompt);
+    const { workId, branch, head, marker } = facts(activation.prompt);
     (remote.refs ??= {})[branch] = head;
-    remote.pulls[0] = [...(remote.pulls[0] ?? []), ownPull(workId, branch, head, { association: ['known-branch'], body: jiraBody(workId), ...overrides })];
+    remote.pulls[0] = [...(remote.pulls[0] ?? []), ownPull(workId, branch, head, { association: ['known-branch'], body: jiraBody(marker), ...overrides })];
   };
 
 async function harness(t: { after(fn: () => Promise<void>): void }, jira: Partial<JiraRemote> = {}) {

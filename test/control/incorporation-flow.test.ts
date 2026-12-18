@@ -18,6 +18,8 @@ import {
   pushAs,
   updateScope,
   wipCorrection,
+  instructedMarker,
+  withMarker,
   type Activation,
   type Script,
 } from './publication-doubles.js';
@@ -449,7 +451,8 @@ const losingPublish: Script = {
     const branch = (activation.pushPolicy as { branch: string }).branch;
     humanPush(remote, branch, human);
     pushAs(remote, branch, updated, app);
-    for (const pull of remote.pulls[3] ?? []) if (pull.headRef === branch) pull.headSha = updated;
+    const marker = instructedMarker(activation.prompt);
+    for (const pull of remote.pulls[3] ?? []) if (pull.headRef === branch) Object.assign(pull, { headSha: updated, body: withMarker(pull.body, marker) });
   },
   end: 'success',
 };
@@ -580,8 +583,8 @@ test('a lost human commit the Builder cannot bring back (its reconciliation fail
 const publishJira: Script = {
   kind: 'publish',
   publish: (remote, activation) => {
-    const { workId, branch, head } = facts(activation.prompt);
-    const body = [`<!-- software-factory:work:${workId} -->`, '## Summary', 'Adds the note.', 'Jira Card PAG-42: https://equipe.atlassian.net/browse/PAG-42'];
+    const { workId, branch, head, marker } = facts(activation.prompt);
+    const body = [marker, '## Summary', 'Adds the note.', 'Jira Card PAG-42: https://equipe.atlassian.net/browse/PAG-42'];
     (remote.refs ??= {})[branch] = head;
     remote.pulls[3] = [
       ...(remote.pulls[3] ?? []),
