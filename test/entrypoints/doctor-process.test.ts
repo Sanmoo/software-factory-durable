@@ -6,9 +6,9 @@ import { join, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { remainingMs } from '../runner/budget.js';
 
-// What only a process of its own shows of the CLI: what importing its modules reaches under `--permission` and a forbidden profile
-// (isolation between processes), and `doctor` under a module resolution that lacks the pi SDK, which is process-wide. The reports and
-// exit codes of `doctor`: doctor.test.ts.
+// What only a process of its own shows of the CLI, both a state of the whole process: what importing its modules reaches under
+// `--permission` and a forbidden profile, and `doctor` under a module resolution that lacks the pi SDK. The reports and exit codes of
+// `doctor`: doctor.test.ts.
 const cli = resolve('dist/src/entrypoints/cli.js');
 
 test('importing public modules cannot write, spawn probes, or read a personal profile', { timeout: remainingMs() }, async () => {

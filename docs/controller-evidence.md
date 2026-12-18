@@ -127,12 +127,12 @@ públicas reais dentro de um subprocesso sob flock; não substitui persistência
 | Crash de processo | SIGKILL somente no owner temporário; o lock fica livre para outro flock e a reabertura do banco recupera pausa confirmada com despacho fechado | `controller-ownership.test.ts` |
 | Falha de commit | `prlimit --fsize=0:` (limite soft) no processo do teste, só durante o pedido feito pela CLI ao socket real do Control, impede escrita SQLite; nenhuma confirmação durável; run não limpo; reabertura mostra pausa/histórico/pedido sem transição parcial | `controller-boot-state.test.ts` |
 | Descritor não herdado | Subprocesso Node real permanece vivo após SIGKILL do dono flock; outro flock adquire o mesmo arquivo antes de matar esse filho de teste | `control-public.test.ts`, `control-fixture.ts` |
-| ACK perdido | Socket real é fechado após envio, sem ler ACK; proprietário permanece consultável, resultado conhecido é recuperado | `controller-ingress.test.ts` |
-| Duplicação/conflito | Oito conexões concorrentes reapresentam o ID; uma entrada de histórico; conteúdo diferente recusa; mensagem de abertura antiga/origem worker não altera pausa | `controller-ingress.test.ts` |
+| ACK perdido | Socket real é fechado após envio, sem ler ACK; o Control da composição de produção, servido pelo `serveControl` real no processo do teste (sem processo owner nem flock), permanece consultável pelo protocolo cru, e o resultado conhecido é recuperado | `controller-ingress.test.ts` |
+| Duplicação/conflito | No mesmo Control servido no processo do teste (sem processo owner nem flock), oito conexões concorrentes reapresentam o ID; uma entrada de histórico; conteúdo diferente recusa; mensagem de abertura antiga/origem worker não altera pausa | `controller-ingress.test.ts` |
 | Barreira | Antes de run: closed/reconciliação; depois do inventário vazio e unpause: ainda closed; recursos desconhecidos tanto em environments quanto run permanecem preservados e impedem classificação vazia | `control-public.test.ts`, `controller-boot-state.test.ts` |
 | Config inválida/offline | Template incompleto não abre DB; consulta offline sai com erro explícito, não acessa banco | `controller-ownership.test.ts` (template incompleto), `controller-boot-state.test.ts` (consulta offline) |
 | Frames | UTF-8 fragmentado byte a byte e frames coalescidos; nenhum despacho antes da linha; versão/campos/UTF-8/EOF parcial/limite inválidos entregam erro ao handler, nunca mensagem válida | `protocol.test.ts` |
-| Transporte versus commit | send resolve sem recibo fabricado; só o owner pode devolver durable depois do commit | `protocol.test.ts`, `controller-ingress.test.ts` |
+| Transporte versus commit | send resolve sem recibo fabricado; só o Control devolve durable depois do commit, servido pelo `serveControl` real no processo do teste (sem processo owner nem flock) | `protocol.test.ts`, `controller-ingress.test.ts` |
 
 Limites do perfil de transporte: versão 1, frame 64 KiB, fila pendente 256 KiB;
 excesso falha/fecha explicitamente, sem truncamento ou replay automático.
