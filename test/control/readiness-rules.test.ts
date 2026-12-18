@@ -245,7 +245,7 @@ test('a draft a person put back over the Factory ready is taken out of draft wit
   assert.equal(readinessAction({ evaluation: notReady, view: view({ flag: placed }), observed: 'draft' }).action, 'none', 'only with internal readiness');
 });
 
-test('AC3: a conversion that was not applied is never repeated implicitly for the same basis', () => {
+test('AC3: a conversion a known failure left not applied is never repeated implicitly for the same basis', () => {
   const ready = evaluate();
   const failed = {
     effectId: 'e1',
@@ -840,4 +840,106 @@ test('a declared gate not passed blocks mark-ready until the observed label matc
     null,
     'a label write never explains a different planned conversion',
   );
+});
+
+test('a conversion a transient failure left not applied is repeated by itself up to 3 times on the same basis and direction, then asks', () => {
+  const ready = evaluate();
+  type Attempt = NonNullable<ReadinessView['effects'][number]['attempt']>;
+  const failed = (effectId: string, attempt: Attempt | null, overrides: Partial<ReadinessView['effects'][number]> = {}): ReadinessView['effects'][number] => ({
+    effectId,
+    action: 'mark-ready',
+    reason: 'READY',
+    basis: ready.basis,
+    intendedAt: at,
+    state: 'not-applied',
+    authorization: null,
+    sendingAt: at,
+    attempt,
+    observation: { at, draft: true, headSha: head, code: null },
+    settledAt: at,
+    ...overrides,
+  });
+  const graphql: Attempt = { at, outcome: 'known-failure', code: 'GITHUB_GRAPHQL_ERROR', revocation: 'revoked', message: 'Something went wrong' };
+  const lost: Attempt = { at, outcome: 'unknown', code: 'GITHUB_TRANSPORT_UNAVAILABLE', revocation: 'unknown' };
+  const act = (effects: ReadinessView['effects'], authorization: ReadinessView['authorization'] = null) =>
+    readinessAction({ evaluation: ready, view: view({ effects, authorization }), observed: 'draft' });
+  const repeated = { action: 'mark-ready', blocked: [], notes: [], authorization: null };
+  for (const attempt of [graphql, lost]) {
+    const runs = [1, 2, 3].map(count => Array.from({ length: count }, (_, index) => failed(`e${index}`, attempt)));
+    for (const effects of runs) assert.deepEqual(act(effects), repeated, `${attempt.code}: repetition ${effects.length} needs no authorization`);
+    const exhausted = [...runs[2]!, failed('e3', attempt)];
+    assert.deepEqual(
+      act(exhausted),
+      { ...repeated, action: 'none', blocked: ['CONVERSION_NOT_APPLIED_AUTHORIZATION_REQUIRED'], awaiting: { effectId: 'e3', action: 'mark-ready' } },
+      `${attempt.code}: after the third repetition, the authorization is required as before`,
+    );
+  }
+  assert.equal(act([failed('e0', lost), failed('e1', graphql), failed('e2', lost)]).action, 'mark-ready', 'both transient failures count together');
+  const typed: Attempt = {
+    at,
+    outcome: 'known-failure',
+    code: 'GITHUB_GRAPHQL_FORBIDDEN',
+    revocation: 'revoked',
+    message: 'Resource not accessible by integration',
+  };
+  const denied: Attempt = { at, outcome: 'known-failure', code: 'GITHUB_ACCESS_DENIED', revocation: 'revoked' };
+  for (const attempt of [typed, denied])
+    assert.deepEqual(act([failed('e0', attempt)]).blocked, ['CONVERSION_NOT_APPLIED_AUTHORIZATION_REQUIRED'], `${attempt.code} asks at once`);
+  assert.deepEqual(
+    act([failed('e0', denied), failed('e1', graphql)]).blocked,
+    ['CONVERSION_NOT_APPLIED_AUTHORIZATION_REQUIRED'],
+    'a run that a known failure started is not repeated by itself',
+  );
+  const moved = failed('e0', graphql, { basis: { ...ready.basis, headSha: 'e'.repeat(40) } });
+  assert.equal(act([moved, moved, moved, failed('e3', graphql)]).action, 'mark-ready', 'only the failures on the same basis count: a new basis starts again');
+  const other = failed('e0', graphql, { action: 'convert-to-draft' });
+  assert.equal(act([failed('e0', graphql), failed('e1', graphql), other, failed('e2', graphql)]).action, 'mark-ready', 'the other direction does not count');
+  assert.equal(
+    act([failed('e0', graphql), failed('e1', graphql), failed('e2', graphql, { state: 'confirmed' }), failed('e3', graphql)]).action,
+    'mark-ready',
+    'a confirmed conversion in between ends the run',
+  );
+  const authorized = (effectId: string) =>
+    ({ request_id: 'op-1', at, reason: 'retry', purpose: 'repeat-conversion', binding: { kind: 'not-applied', effectId } }) as const;
+  const answered = [...Array.from({ length: 4 }, (_, index) => failed(`e${index}`, graphql)), failed('e4', graphql, { authorization: 'op-1' })];
+  assert.deepEqual(
+    act(answered).blocked,
+    ['CONVERSION_NOT_APPLIED_AUTHORIZATION_REQUIRED'],
+    'the attempt an operator authorized failed again: it asks again, never repeated by itself',
+  );
+  assert.equal(act(answered, authorized('e4')).authorization, 'op-1', 'a new authorization repeats it once more');
+  const unsent = failed('u1', null, { sendingAt: null, neverSent: true });
+  assert.equal(act([unsent]).action, 'mark-ready', 'a conversion that never left keeps its one automatic re-evaluation');
+  assert.deepEqual(act([failed('u0', null, { sendingAt: null, neverSent: true }), unsent]).blocked, ['CONVERSION_NOT_APPLIED_AUTHORIZATION_REQUIRED']);
+});
+
+test('the transient repetition also takes the PR back to draft, and an unknown flag converts nothing', () => {
+  const lostReadiness = evaluate({ facts: { correction: { consumed: false } } });
+  const placed = (effects: ReadinessView['effects']) =>
+    view({ effects, flag: { factory: 'ready', origin: 'readiness-effect', at, observed: 'ready', observedAt: at } });
+  const failed = (effectId: string): ReadinessView['effects'][number] => ({
+    effectId,
+    action: 'convert-to-draft',
+    reason: 'READINESS_LOST:CORRECTION_OPEN',
+    basis: lostReadiness.basis,
+    intendedAt: at,
+    state: 'not-applied',
+    authorization: null,
+    sendingAt: at,
+    attempt: { at, outcome: 'known-failure', code: 'GITHUB_GRAPHQL_ERROR', revocation: 'revoked' },
+    observation: { at, draft: false, headSha: head, code: null },
+    settledAt: at,
+  });
+  const three = ['e0', 'e1', 'e2'].map(failed);
+  assert.equal(readinessAction({ evaluation: lostReadiness, view: placed(three), observed: 'ready' }).action, 'convert-to-draft');
+  assert.deepEqual(readinessAction({ evaluation: lostReadiness, view: placed([...three, failed('e3')]), observed: 'ready' }).awaiting, {
+    effectId: 'e3',
+    action: 'convert-to-draft',
+  });
+  assert.deepEqual(readinessAction({ evaluation: lostReadiness, view: placed(three), observed: 'unknown' }), {
+    action: 'none',
+    blocked: [],
+    notes: [],
+    authorization: null,
+  });
 });

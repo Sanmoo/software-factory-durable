@@ -2221,8 +2221,16 @@ export type ReadinessEffect = {
   authorization: string | null;
   /** Committed right before the mutation is started: an `intended` conversion WITHOUT it provably never reached GitHub (no grant, no request). */
   sendingAt?: string | null;
-  /** `headSha`: the head GitHub's mutation response reported (headRefOid). */
-  attempt: { at: string; outcome: 'applied' | 'known-failure' | 'unknown'; code: string | null; revocation: string; headSha?: string | null } | null;
+  /** `headSha`: the head GitHub's mutation response reported (headRefOid). `message`: GitHub's own `message` of the first GraphQL error of a
+   * refused mutation (bounded, secrets of the access redacted), absent when GitHub gave none. */
+  attempt: {
+    at: string;
+    outcome: 'applied' | 'known-failure' | 'unknown';
+    code: string | null;
+    revocation: string;
+    headSha?: string | null;
+    message?: string;
+  } | null;
   observation: { at: string; draft: boolean | null; headSha: string | null; code: string | null } | null;
   settledAt: string | null;
   /** Independent reads contradicting an APPLIED mutation response (lag), before the response is taken as the evidence. */

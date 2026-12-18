@@ -154,7 +154,7 @@ test('AC3/AC6: a complete current evaluation, a fresh recheck, intent BEFORE the
   assert.equal(after.dependencies.latest!.conclusion, 'satisfied');
 });
 
-test('AC3: an uncertain conversion is discovered before anything else; one that did not apply is never repeated without an operator authorization', async t => {
+test('AC3: an uncertain conversion is discovered before anything else; one a known failure left not applied is never repeated without an operator authorization', async t => {
   const remote: Partial<Remote> = { pullRequests: { 7: observedPull() }, drafts: ['unknown-applied'] };
   const h = await world(t, remote);
   await h.cycle();
@@ -163,7 +163,7 @@ test('AC3: an uncertain conversion is discovered before anything else; one that 
     [['confirmed', 'unknown']],
     'discovery showed it applied',
   );
-  const lost: Partial<Remote> = { pullRequests: { 7: observedPull() }, drafts: ['unknown-not-applied'] };
+  const lost: Partial<Remote> = { pullRequests: { 7: observedPull() }, drafts: ['known-failure'] };
   const g = await world(t, lost);
   await g.cycle();
   assert.deepEqual(
@@ -207,7 +207,7 @@ test('AC3: an uncertain conversion is discovered before anything else; one that 
 });
 
 test('a conversion that did not apply is asked about; continue repeats it once, and a second failure asks again', async t => {
-  const h = await world(t, { pullRequests: { 7: observedPull() }, drafts: ['unknown-not-applied', 'unknown-not-applied'] });
+  const h = await world(t, { pullRequests: { 7: observedPull() }, drafts: ['known-failure', 'known-failure'] });
   await h.cycle();
   const [first] = await h.ask();
   assert.equal(first!.state, 'open');
@@ -239,7 +239,7 @@ test('a conversion that did not apply is asked about; continue repeats it once, 
 });
 
 test('a not-applied conversion is asked about ONCE: readiness rereads neither withdraw nor repeat the open Question', async t => {
-  const h = await world(t, { pullRequests: { 7: observedPull() }, drafts: ['unknown-not-applied'] });
+  const h = await world(t, { pullRequests: { 7: observedPull() }, drafts: ['known-failure'] });
   await h.cycle();
   const [first] = await h.ask();
   assert.equal(first!.state, 'open');
@@ -256,7 +256,7 @@ test('a not-applied conversion is asked about ONCE: readiness rereads neither wi
 });
 
 test('a new head on the own pull request is a real cause: the open Question about the conversion is withdrawn', async t => {
-  const remote: Partial<Remote> = { pullRequests: { 7: observedPull() }, drafts: ['unknown-not-applied'] };
+  const remote: Partial<Remote> = { pullRequests: { 7: observedPull() }, drafts: ['known-failure'] };
   const h = await world(t, remote);
   await h.cycle();
   const [first] = await h.ask();
@@ -912,4 +912,86 @@ test('a label write that did not conclude is tried again, and the PR is not mark
   const methods = h.github.calls.map(call => call.method);
   assert.ok(methods.indexOf('setGateLabel') < methods.indexOf('setDraft'), 'the label write precedes the mark-ready conversion');
   assert.equal(events(await h.work()).filter(event => event === 'readiness-gate-label').length, 2, 'both label writes stay in the history');
+});
+
+test('a transient failure of the conversion is repeated by itself on the next pass and converts, without any Question', async t => {
+  const h = await world(t, { pullRequests: { 7: observedPull() }, drafts: ['graphql-error', 'unknown-not-applied'] });
+  await h.cycle();
+  assert.deepEqual(await h.ask(), [], 'no Question while a repetition is due');
+  assert.doesNotMatch((await h.work()).readiness!.nextStep, /authorize-readiness/);
+  await h.cycle();
+  await h.cycle();
+  const ready = (await h.work()).readiness!;
+  assert.deepEqual(
+    [h.calls('setDraft').length, ready.effects.map(item => [item.state, item.attempt?.code, item.authorization]), ready.flag.factory],
+    [
+      3,
+      [
+        ['not-applied', 'GITHUB_GRAPHQL_ERROR', null],
+        ['not-applied', 'GITHUB_TRANSPORT_UNAVAILABLE', null],
+        ['confirmed', null, null],
+      ],
+      'ready',
+    ],
+    'two repetitions with no authorization, the second one applied',
+  );
+  assert.deepEqual(await h.ask(), []);
+});
+
+test('a transient failure that persists becomes the Question CONVERSION_NOT_APPLIED after the third repetition, and nothing is sent after it', async t => {
+  const h = await world(t, { pullRequests: { 7: observedPull() }, drafts: ['graphql-error', 'graphql-error', 'graphql-error', 'graphql-error'] });
+  for (let pass = 1; pass <= 3; pass++) {
+    await h.cycle();
+    assert.deepEqual([h.calls('setDraft').length, await h.ask()], [pass, []], `attempt ${pass}: repeated by itself, nothing asked`);
+  }
+  await h.cycle();
+  const [asked] = await h.ask();
+  assert.deepEqual([h.calls('setDraft').length, asked?.state], [4, 'open'], 'the first attempt and its 3 repetitions, then the Question');
+  assert.match(asked!.content.question, /converting its pull request to ready for review was not applied/);
+  assert.match((await h.work()).readiness!.nextStep, /authorize-readiness/);
+  await h.cycle();
+  await h.cycle();
+  assert.equal(h.calls('setDraft').length, 4, 'no repetition after the third one without an authorization');
+});
+
+/** The details of the history's `readiness-not-applied` events. */
+const notApplied = (work: Awaited<ReturnType<Awaited<ReturnType<typeof world>>['work']>>) =>
+  work.history.flatMap(item => (item.event === 'readiness-not-applied' ? [item.detail] : []));
+
+test("a typed GraphQL error asks at once; the history shows GitHub's message of a conversion that was not applied in one line, bounded and masked", async t => {
+  const h = await world(t, { pullRequests: { 7: observedPull() }, drafts: ['known-failure'] });
+  await h.cycle();
+  assert.deepEqual([h.calls('setDraft').length, (await h.ask()).map(item => item.state)], [1, ['open']], 'FORBIDDEN is never repeated by itself');
+  const forbidden = notApplied(await h.work());
+  assert.equal(forbidden.length, 1);
+  assert.match(forbidden[0]!, /:message=Resource not accessible by integration$/);
+  const token = `ghs_${'A'.repeat(36)}`;
+  const long = `Something went wrong\r\nwhile executing ${token} and Bearer ${'b'.repeat(20)} ${'x'.repeat(400)}`;
+  const g = await world(t, { pullRequests: { 7: observedPull() }, drafts: ['graphql-error'], draftErrorMessage: long });
+  await g.cycle();
+  const [event] = notApplied(await g.work());
+  const message = event!.split(':message=')[1]!;
+  assert.equal(message.length, 300, 'cut at 300 characters');
+  assert.ok(message.startsWith('Something went wrong while executing *** and Bearer *** x'), message);
+  assert.doesNotMatch(event!, /[\r\n]|ghs_|b{20}/, 'one line, without the credentials');
+  assert.equal((await g.work()).readiness!.effects[0]!.attempt!.message, long.slice(0, 512), "the attempt keeps GitHub's bounded message");
+});
+
+test('a transient failure of the return to draft is repeated by itself too', async t => {
+  const remote: Partial<Remote> = { pullRequests: { 7: observedPull() }, drafts: ['applied', 'unknown-not-applied', 'graphql-error'] };
+  const h = await world(t, remote);
+  await h.cycle();
+  assert.equal((await h.work()).readiness!.flag.factory, 'ready');
+  remote.pullRequests![7] = observedPull({ draft: false, mergeable: false });
+  await h.until(async () => (await h.work()).readiness!.flag.factory === 'draft');
+  const back = (await h.work()).readiness!;
+  assert.deepEqual(
+    back.effects.filter(item => item.action === 'convert-to-draft').map(item => [item.state, item.authorization]),
+    [
+      ['not-applied', null],
+      ['not-applied', null],
+      ['confirmed', null],
+    ],
+  );
+  assert.deepEqual(await h.ask(), []);
 });

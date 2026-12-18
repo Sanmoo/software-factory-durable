@@ -16,7 +16,8 @@ export const stopCodes = [
   'PUBLICATION_NOT_PUBLISHABLE',
   'GUEST_EFFECT_OUT_OF_SCOPE',
   'PUBLICATION_BLOCKED',
-  /** Not an Impediment: the conversion of the own pull request to ready or to draft was not applied, and is never repeated by itself. */
+  /** Not an Impediment: the conversion of the own pull request to ready or to draft was not applied, and is not repeated by itself any more
+   * (a transient failure already had its repetitions). */
   'CONVERSION_NOT_APPLIED',
 ] as const;
 export type StopCode = (typeof stopCodes)[number];
@@ -126,7 +127,7 @@ const why: Record<StopCode, (detail: string, publication: boolean, unexpected: b
     `its publication session did more than publish: ${detail}. Inspect the branches and pull requests on GitHub before you decide.`,
   PUBLICATION_BLOCKED: detail =>
     `its publication could not be decided (${detail}), and a publication is never repeated by itself. Inspect the branch and pull requests on GitHub before you decide.`,
-  CONVERSION_NOT_APPLIED: detail => `converting its pull request ${detail} was not applied, and a conversion is never repeated by itself.`,
+  CONVERSION_NOT_APPLIED: detail => `converting its pull request ${detail} was not applied, and it is not repeated by itself any more.`,
 };
 
 const continues: Record<ContinueThen, (code: StopCode) => string> = {

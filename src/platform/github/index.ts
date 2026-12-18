@@ -347,6 +347,8 @@ export type GitHubWrite =
       revocation: TokenRevocation;
       /** GitHub's status when it answered the write with a failure. */
       status?: number;
+      /** GitHub's own `message` of the first GraphQL error of a refused mutation (at most 512 characters, the access's secrets redacted). */
+      message?: string;
     };
 export type TransientPurpose = 'builder-start' | 'builder-publish' | 'repository-fetch';
 export type TransientGrant = { token: string; expiresAt: string; repositoryId: number; permissions: Readonly<Record<string, 'read' | 'write'>> };
@@ -1106,7 +1108,8 @@ export function createGitHubAccess(options: { root: string; appId: number; priva
           outcome: 'known-failure' as const,
           observedAt,
           code: outcome.code,
-          nextStep: 'GitHub refused the mutation: the flag did not change. Nothing is repeated automatically.',
+          ...(outcome.message !== undefined ? { message: outcome.message } : {}),
+          nextStep: 'GitHub refused the mutation: the flag did not change. Control decides whether it is repeated.',
           revocation,
         });
       if (outcome.kind === 'unexpected')
