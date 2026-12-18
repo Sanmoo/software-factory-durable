@@ -122,7 +122,7 @@ públicas reais dentro de um subprocesso sob flock; não substitui persistência
 
 | Subcaso V-01/V-11 | Expectativa e observado | Fonte |
 | --- | --- | --- |
-| Pausa/reinício limpo | Recibo durável, pausa e uma entrada de histórico preservados; reenvio recupera o mesmo recibo; unpause não libera despacho | `controller-ownership.test.ts` (reinício após SIGKILL), `controller-boot-state.test.ts` (reenvio e unpause após reinício), `github-access-doctor.test.ts` (SIGTERM → 0) |
+| Pausa/reinício limpo | Recibo durável, pausa e uma entrada de histórico preservados; reenvio recupera o mesmo recibo; unpause não libera despacho | `controller-ownership.test.ts` (reinício após SIGKILL), `controller-boot-state.test.ts` (reenvio e unpause após reinício), `operational-cli.test.ts` (SIGTERM → 0) |
 | Exclusividade/aliases | Alias symlink da raiz recusa segundo proprietário; mesmo path, alias symlink e path normalizado resolvem para o mesmo lock e o mesmo banco; alias symlink/hardlink do banco é recusado; inode do lock permanece; owner interno sem flock recusa abertura | `controller-ownership.test.ts` (processo), `controller-paths.test.ts` (resolução dos caminhos, por import) |
 | Crash de processo | SIGKILL somente no owner temporário; o lock fica livre para outro flock e a reabertura do banco recupera pausa confirmada com despacho fechado | `controller-ownership.test.ts` |
 | Falha de commit | `prlimit --fsize=0:` (limite soft) no processo do teste, só durante o pedido feito pela CLI ao socket real do Control, impede escrita SQLite; nenhuma confirmação durável; run não limpo; reabertura mostra pausa/histórico/pedido sem transição parcial | `controller-boot-state.test.ts` |
