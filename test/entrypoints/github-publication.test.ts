@@ -375,7 +375,7 @@ test("findPublication reads a known branch's pull requests in small pages", asyn
   assert.ok((await world.trace()).some(entry => entry.endpoint === '/repos/acme/project/pulls?state=all&head=acme%3Afactory%2F3-0b9c6a52&per_page=30&page=1'));
 });
 
-// The 2 MiB limit is on the output of the gh process (the third-party binary the access starts): only the world's executable reaches it.
+// The 2 MiB limit is the limit of the gh process output: only the world's executable reaches it.
 test('through the gh process, an answer above the gh limit has its own code, a failure without output stays transport', async t => {
   const world = await githubWorldServer(t, {
     issues: [issue(3)],

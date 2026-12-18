@@ -12,9 +12,10 @@ import { seedInspectedWork } from '../control/inspection-fixture.js';
 // Composition: the CLI's `main` in this process against one real controller owner under flock, its protocol socket and Pi Durable/SQLite
 // seeded with a Work of four Executions. The owner is a process because nothing but `factory run` opens the Control a development checkout
 // composes from the installation's files: no execution, so Records and usage observation are honestly unavailable (exit 3), never an empty
-// list or a zero. GitHub is the local world fixture, with no repositories: every identified command below names a Work, Question or Ticket
-// that does not exist. Which arguments form each command and the request it sends: cli-arguments.test.ts. Where an accepted command lands
-// on a real Work: the Control flows.
+// list or a zero. The GitHub world fixture gives only the installation's root, and the configuration declares no repositories: the owner
+// makes no GitHub call here, so the `gh` on its PATH has no server behind it, and every identified command below names a Work, Question or
+// Ticket that does not exist. Which arguments form each command and the request it sends: cli-arguments.test.ts. Where an accepted command
+// lands on a real Work: the Control flows.
 function owner(root: string) {
   const child = spawn(process.execPath, [resolve('dist/src/entrypoints/cli.js'), 'run', '--root', root], {
     env: { PATH: `${root}:${process.env.PATH ?? ''}`, HOME: '/forbidden-personal-profile' },

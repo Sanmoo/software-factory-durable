@@ -60,7 +60,7 @@ test('lost ACK is queryable and concurrent identical ingress commits only once; 
     },
     10,
   );
-  assert.equal(recovered?.kind, 'view', 'owner must remain usable after ACK loss');
+  assert.equal(recovered?.kind, 'view', 'the Control must remain usable after ACK loss');
   assert.deepEqual(recovered.payload.receipt, { kind: 'durable', request_id: 'lost', operation: 'pause', paused: true, historySequence: 1 });
   const duplicates = await Promise.all(Array.from({ length: 8 }, () => exchange(endpoint, mutation)));
   for (const result of duplicates) assert.deepEqual(result.payload, recovered.payload.receipt);
