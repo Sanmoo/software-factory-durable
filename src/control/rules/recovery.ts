@@ -10,7 +10,7 @@ import {
 import type { BlockedRequestView, ExecutionView, Impediment, PublicationView, WorkView } from '../types.js';
 import { executionsOf } from './executions.js';
 import { harnessQuotaWaitSeconds } from './budget.js';
-import { reviewerRoles } from './review.js';
+import { reviewerRoles, reviewNotStarted, type ReviewNotStarted } from './review.js';
 import { blockedRecoveryOwner, catalogedFailure, failurePhases, impediment } from './impediment-owner.js';
 import { preservationClaim, recreatedClaim, withNotice, type RecreatedContext } from './boot-notice.js';
 import { gateRefusedCode } from './preservation.js';
@@ -803,19 +803,24 @@ export function reviewIncompleteRefused(publication: PublicationView | null | un
     publication.reasons.includes(`VERIFICATION:${reviewIncompleteCode}`)
   );
 }
+/** A review that did not start, as the operator reads it: its code and, when known, its cause. */
+const notStartedText = ({ code, detail }: ReviewNotStarted) => `\`${code}\`${detail ? ` (\`${detail}\`)` : ''}`;
 /**
  * The next step of a Work whose review ended REVIEW_INCOMPLETE with nothing published: each reviewer of the reviewed round without a
- * complete opinion, with the reason (the Host's downgrade, else the reviewer's declared limitations) and the inputs it left unread.
+ * complete opinion, with the reason (the Host's downgrade, else the reviewer's declared limitations) and the inputs it left unread; or, when
+ * no reviewer launched (`notStarted`), that the review did not start, with the failure before the launch and its cause.
  */
-export function reviewIncompleteStep(workId: string, reviewers: Record<ReviewerRole, ReviewerOutcome>): string {
-  const listed = reviewerRoles.flatMap(role => {
-    const opinion = reviewers[role].opinion;
-    if (opinion && ['clean', 'findings'].includes(opinion.conclusion)) return [];
-    if (!opinion) return [`${role} reviewer: no opinion`];
-    const reasons = opinion.hostChecks.downgraded.length ? opinion.hostChecks.downgraded : opinion.limitations.map(item => item.code);
-    const unread = opinion.hostChecks.requiredNotFullyRead.slice(0, 8);
-    return [`${role} reviewer: ${reasons.join(', ') || opinion.conclusion.toUpperCase()}${unread.length ? ` (${unread.join(', ')})` : ''}`];
-  });
+export function reviewIncompleteStep(workId: string, reviewers: Record<ReviewerRole, ReviewerOutcome>, notStarted: ReviewNotStarted | null = null): string {
+  const listed = notStarted
+    ? [`the review did not start: ${notStartedText(notStarted)}`]
+    : reviewerRoles.flatMap(role => {
+        const opinion = reviewers[role].opinion;
+        if (opinion && ['clean', 'findings'].includes(opinion.conclusion)) return [];
+        if (!opinion) return [`${role} reviewer: no opinion`];
+        const reasons = opinion.hostChecks.downgraded.length ? opinion.hostChecks.downgraded : opinion.limitations.map(item => item.code);
+        const unread = opinion.hostChecks.requiredNotFullyRead.slice(0, 8);
+        return [`${role} reviewer: ${reasons.join(', ') || opinion.conclusion.toUpperCase()}${unread.length ? ` (${unread.join(', ')})` : ''}`];
+      });
   return (
     `The review ended incomplete (${reviewIncompleteCode}): ${listed.join('; ')}. To review it again on the preserved work, ` +
     `\`factory resume ${workId} --new-review-round --request-id <id>\` (one operational recovery unit).`
@@ -837,7 +842,7 @@ export function reviewIncompleteStepOf(work: {
   );
   if (!reviewIncompleteRefused(work.publication, basis?.executionId)) return null;
   const reviewed = basis?.review?.rounds.find(item => item.round === basis.review?.verification?.reviewedRound);
-  return reviewed ? reviewIncompleteStep(work.work_id, reviewed.reviewers) : null;
+  return reviewed ? reviewIncompleteStep(work.work_id, reviewed.reviewers, reviewNotStarted(reviewed)) : null;
 }
 
 export type NewReviewRoundFacts = {
