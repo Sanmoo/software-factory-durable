@@ -4,7 +4,7 @@ import { lstat, readdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
-import { skillPackGuestDirectory, skillPackIdPattern } from '../contracts/index.js';
+import { skillPackGuestDirectory, skillPackIdPattern, skillPackSeedPrefix } from '../contracts/index.js';
 
 /** The Factory's own skill pack: distributed with the Factory, never a personal profile or registry. Its id comes from the
  * content of its source (`factory-skills-<12 hex>`, scripts/skill-pack/materialize.ts): a change of content is another pack, so a pack
@@ -14,7 +14,7 @@ export type SkillPackId = string;
 export type SkillPackLocation = Readonly<{ id: SkillPackId; seedName: string; guestDirectory: string; directory: string }>;
 
 const located = (id: SkillPackId, directory: string): SkillPackLocation =>
-  Object.freeze({ id, seedName: `factory/skill-pack/${id}`, guestDirectory: skillPackGuestDirectory(id), directory });
+  Object.freeze({ id, seedName: `${skillPackSeedPrefix}${id}`, guestDirectory: skillPackGuestDirectory(id), directory });
 
 /** Where the pack of `id` lives, on the Host and in the guest; an id out of the format is refused. */
 export function skillPack(id: SkillPackId): SkillPackLocation {
