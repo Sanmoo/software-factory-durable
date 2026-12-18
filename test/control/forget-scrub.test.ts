@@ -14,7 +14,7 @@ import { openStore } from '../../src/control/durable/store.js';
 import type { StorageScrub } from '../../src/control/types.js';
 import { forgetWorkRecords, inspectWorkRecords, listDetails } from '../../src/records/index.js';
 import { markDelivered, seedPublishedWork } from './delivery-fixture.js';
-import { reviewerSessionCopyName } from '../../src/workers/index.js';
+import { builderSessionCopyName, reviewerSessionCopyName } from '../../src/workers/index.js';
 
 // Operator decision D-07 (ticket 31): after a forget, the deleted controller records must not stay recoverable in the REAL SQLite file's free
 // pages or WAL. The proof reads the raw bytes of `control.sqlite` and `control.sqlite-wal` (local, real SQLite file; no VM, GitHub or model).
@@ -64,6 +64,7 @@ async function forgottenInstallation(t: { after(fn: () => Promise<void> | void):
       details: {
         list: () => listDetails(dir, work_id),
         reviewerSessionName: ({ executionId, ref }) => reviewerSessionCopyName(executionId, ref),
+        builderSessionName: ({ executionId, invocationId }) => builderSessionCopyName(executionId, invocationId),
         preserveSession: async () => ({ status: 'lost', code: 'X' }),
         remove: async () => ({ outcome: 'refused', code: 'X' }),
         inspectTree: ({ workId }) => inspectWorkRecords(dir, workId),
@@ -119,6 +120,7 @@ test('D-07: a scrub that fails (or is cut by a crash) leaves the forget committe
     details: {
       list: async () => ({ completeness: 'complete', items: [] }) as never,
       reviewerSessionName: ({ executionId, ref }) => reviewerSessionCopyName(executionId, ref),
+      builderSessionName: ({ executionId, invocationId }) => builderSessionCopyName(executionId, invocationId),
       preserveSession: async () => ({ status: 'lost', code: 'X' }),
       remove: async () => ({ outcome: 'refused', code: 'X' }),
     },

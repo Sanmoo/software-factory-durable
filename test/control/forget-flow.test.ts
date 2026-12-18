@@ -36,7 +36,7 @@ import {
   seedPublishedWork,
   store,
 } from './delivery-fixture.js';
-import { reviewerSessionCopyName } from '../../src/workers/index.js';
+import { builderSessionCopyName, reviewerSessionCopyName } from '../../src/workers/index.js';
 
 // Ticket 31 storage-real flows: Pi Durable + SQLite, the REAL Records area (captures written by Records, whole-tree inspection and deletion), REAL
 // Sandbox removal/evidence export on synthetic Lambda environments, REAL admission, own-cycle memory, native dependency evaluation and
@@ -99,6 +99,7 @@ async function harness(t: { after(fn: () => Promise<void> | void): void }) {
   const details: DetailPorts = {
     list: ({ workId }) => listDetails(root, workId),
     reviewerSessionName: ({ executionId, ref }) => reviewerSessionCopyName(executionId, ref),
+    builderSessionName: ({ executionId, invocationId }) => builderSessionCopyName(executionId, invocationId),
     async preserveSession() {
       return { status: 'lost', code: 'NOT_USED' };
     },
@@ -427,6 +428,7 @@ test('AC4: restart after forget — the reopened storage still answers `existing
     details: {
       list: () => listDetails(dir, work_id),
       reviewerSessionName: ({ executionId, ref }) => reviewerSessionCopyName(executionId, ref),
+      builderSessionName: ({ executionId, invocationId }) => builderSessionCopyName(executionId, invocationId),
       preserveSession: async () => ({ status: 'lost', code: 'X' }),
       remove: async () => ({ outcome: 'refused', code: 'X' }),
       inspectTree: ({ workId }) => inspectWorkRecords(dir, workId),
