@@ -136,7 +136,7 @@ test('the preservation program carries no secret in its text, and a value the ho
 
 // Asked with the Execution's base commit (the repository does not let the Factory change workflows), the program also lists
 // the `.github/workflows/` paths changed in the commits the push would send: those the Work branch on origin does not hold yet, or those
-// since the base when the branch does not exist there.
+// since the base when the branch does not exist there; it tells nothing when it does not hold the tip origin shows.
 test('asked with the base commit, the program counts the workflow paths of the commits the push would send, never of those already on origin', async t => {
   const g = await guest(t);
   const base = g.head();
@@ -166,7 +166,8 @@ test('asked with the base commit, the program counts the workflow paths of the c
   // The Work branch absent on origin: every commit since the base is to send, the human one included.
   g.git(g.origin, 'update-ref', '-d', 'refs/heads/factory/3-0123abcd');
   assert.deepEqual(await workflows(), { state: 'listed', changed: 2, since: base });
-  // A tip on origin the guest does not hold (someone pushed after the clone): the guest cannot tell, so it counts since the base.
+  // A tip on origin the guest does not hold (someone pushed after the clone): the guest cannot tell which commits origin holds, so it
+  // counts none of them, not even those already on origin.
   const elsewhere = join(g.root, 'elsewhere');
   g.git(g.root, 'clone', '--quiet', g.origin, elsewhere);
   g.git(elsewhere, 'checkout', '--quiet', '-b', 'factory/3-0123abcd', base);
@@ -174,7 +175,7 @@ test('asked with the base commit, the program counts the workflow paths of the c
   g.git(elsewhere, 'add', '.');
   g.git(elsewhere, 'commit', '--quiet', '-m', 'someone else');
   g.git(elsewhere, 'push', '--quiet', 'origin', 'HEAD:refs/heads/factory/3-0123abcd');
-  assert.deepEqual(await workflows(), { state: 'listed', changed: 2, since: base });
+  assert.deepEqual(await workflows(), { state: 'unknown' });
   // An origin that does not answer tells nothing of what the push would send.
   assert.deepEqual(await workflows(join(g.root, 'nowhere.git')), { state: 'unknown' });
   // Not asked (workflows allowed): the observation is the one it always was.
