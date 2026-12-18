@@ -827,21 +827,26 @@ export function reviewIncompleteStep(workId: string, reviewers: Record<ReviewerR
   );
 }
 
-/**
- * The next step of the Work's not-publishable basis when its review ended incomplete: each reviewer without a complete opinion, the inputs it
- * left unread and the new review round. Null for any other refused publication.
- */
-export function reviewIncompleteStepOf(work: {
+type NotPublishableWork = {
   work_id: string;
   publication?: PublicationView | null;
   previousExecutions?: readonly ExecutionView[];
   execution: ExecutionView | null;
-}): string | null {
+};
+/** The reviewed round of the Work's not-publishable basis when its review ended incomplete; null for any other refused publication. */
+export function reviewIncompleteRound(work: NotPublishableWork) {
   const basis = executionsOf({ previousExecutions: work.previousExecutions ?? [], execution: work.execution }).find(
     item => item.executionId === work.publication?.basisExecutionId,
   );
   if (!reviewIncompleteRefused(work.publication, basis?.executionId)) return null;
-  const reviewed = basis?.review?.rounds.find(item => item.round === basis.review?.verification?.reviewedRound);
+  return basis?.review?.rounds.find(item => item.round === basis.review?.verification?.reviewedRound) ?? null;
+}
+/**
+ * The next step of the Work's not-publishable basis when its review ended incomplete: each reviewer without a complete opinion, the inputs it
+ * left unread and the new review round, or that the review did not start. Null for any other refused publication.
+ */
+export function reviewIncompleteStepOf(work: NotPublishableWork): string | null {
+  const reviewed = reviewIncompleteRound(work);
   return reviewed ? reviewIncompleteStep(work.work_id, reviewed.reviewers, reviewNotStarted(reviewed)) : null;
 }
 

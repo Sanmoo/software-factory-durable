@@ -60,7 +60,13 @@ type Verdict = 'clean' | 'fail' | string[];
 function doubles(
   world: Remote,
   control: () => Control,
-  script: { captures: HandoffEvent[]; verdicts: (role: 'standards' | 'spec', round: number) => Verdict; max?: number },
+  script: {
+    captures: HandoffEvent[];
+    verdicts: (role: 'standards' | 'spec', round: number) => Verdict;
+    max?: number;
+    /** What the Host's read of the identity of round N gives instead of the capture's (an error: the read throws). */
+    identity?: (round: number) => ProposalIdentity | Error;
+  },
 ) {
   const directives: BuilderDirective[] = [];
   const invocations: Invocation[] = [];
@@ -118,7 +124,9 @@ function doubles(
           },
           async observeProposal(input) {
             kinds.push(`observe-r${input.round}`);
-            return identity(input.round);
+            const read = script.identity?.(input.round) ?? identity(input.round);
+            if (read instanceof Error) throw read;
+            return read;
           },
           async verifyPreservedSource(input) {
             kinds.push(`verify-source:${input.reference}`);
@@ -256,9 +264,10 @@ function doubles(
 
 async function harness(t: { after(fn: () => Promise<void>): void }, script: Parameters<typeof doubles>[2]) {
   const dir = await mkdtemp(join(tmpdir(), 'factory-review13-'));
-  const remote: Remote = { pulls: {}, issues: [remoteIssue(3)] };
+  const remote: Remote = { pulls: {}, issues: [remoteIssue(3)], comments: { 3: [] } };
   const github = githubDoubles(remote);
   const execution = doubles(remote, () => control!, script);
+  const time = manualClock();
   const control = await openControl({
     storagePath: join(dir, 'control.sqlite'),
     runtimeInventory: 'empty',
@@ -269,7 +278,7 @@ async function harness(t: { after(fn: () => Promise<void>): void }, script: Para
       repositories: [scope],
       sources: [{ tracker: 'github', repository: scope.repository, discover: true }],
     },
-    polling: { intervalSeconds: 60, clock: manualClock().clock },
+    polling: { intervalSeconds: 60, clock: time.clock },
   });
   const stop = new AbortController();
   const running = control.run(stop.signal);
@@ -288,7 +297,19 @@ async function harness(t: { after(fn: () => Promise<void>): void }, script: Para
     },
     5,
   );
-  return { execution, work: current };
+  /** Waits for a later state of the Work, advancing the polling clock while the owner sleeps (bounded by the runner budget). */
+  const settle = (stage: string, probe: (value: WorkView) => boolean) =>
+    until(
+      stage,
+      async () => {
+        const value = await work();
+        if (value && probe(value)) return value;
+        if (time.isSleeping()) time.advance();
+        return undefined;
+      },
+      5,
+    );
+  return { execution, work: current, control, remote, settle };
 }
 const fixed = (findingId: string, role: 'spec' | 'standards' = 'spec') => ({
   round: 1,
@@ -628,4 +649,43 @@ test('AC1/AC6 review fix 3: a preserved-source authorization is verified by the 
     ['verified', [], [['authorization-not-correlated']]],
     'an authorization the Host does not confirm is a divergence the PR shows, never a block',
   );
+});
+
+test('a proposal identity that cannot be read keeps its cause: the round records it, the history and the block say the review did not start, the Question names only the code', async t => {
+  const failed = async (identity: ProposalIdentity | Error) => {
+    const h = await harness(t, { captures: [capture(1, '1', { closing: true })], verdicts: () => 'clean', identity: () => identity });
+    assert.deepEqual(
+      h.execution.kinds.filter(kind => kind.startsWith('activate-')),
+      ['activate-builder'],
+      'no reviewer launched',
+    );
+    const blocked = await h.settle('blocked as not publishable', value => value.impediments.some(item => item.code === 'PUBLICATION_NOT_PUBLISHABLE'));
+    const shown = await h.control.inspect({ kind: 'show', work_id: blocked.work_id });
+    const concluded = 'work' in shown ? shown.work.history.flatMap(item => (item.event === 'review-concluded' && 'detail' in item ? [item.detail] : [])) : [];
+    const nextStep = blocked.impediments.find(item => item.code === 'PUBLICATION_NOT_PUBLISHABLE')!.nextStep;
+    assert.doesNotMatch(nextStep, /no opinion/);
+    return { h, before: blocked.execution!.review!.rounds[0]!.identity.before, concluded, nextStep };
+  };
+
+  // The read throws: its message is the detail, and the round's reason stays PROPOSAL_IDENTITY_UNAVAILABLE.
+  const thrown = await failed(new Error('ssh: connect to host 10.0.0.7 port 22:\nConnection refused'));
+  const cause = 'ssh: connect to host 10.0.0.7 port 22: Connection refused';
+  assert.deepEqual(thrown.before, { status: 'unavailable', code: 'PROPOSAL_IDENTITY_UNAVAILABLE', detail: cause });
+  assert.deepEqual(thrown.concluded, [`r1:incomplete:unknown:PROPOSAL_IDENTITY_UNAVAILABLE(${cause})`]);
+  assert.ok(thrown.nextStep.includes(`the review did not start: \`PROPOSAL_IDENTITY_UNAVAILABLE\` (\`${cause}\`)`), thrown.nextStep);
+  const asked = await thrown.h.settle('asked about the not-publishable result', value => value.impediments.some(item => item.code === 'QUESTION_PENDING'));
+  const posted = (thrown.h.remote.comments?.[3] ?? []).map(item => item.body).find(body => body.includes('nothing was published')) ?? '';
+  assert.ok(asked && posted.includes('the review did not start (`PROPOSAL_IDENTITY_UNAVAILABLE`)'), posted);
+  assert.doesNotMatch(posted, /Connection refused|10\.0\.0\.7/, 'the cause stays in the installation');
+
+  // The read answers unavailable with a detail of its own.
+  const unavailable = await failed({ status: 'unavailable', code: 'PROPOSAL_IDENTITY_UNAVAILABLE', detail: 'NO_CURRENT_BOOT' });
+  assert.deepEqual(unavailable.concluded, ['r1:incomplete:unknown:PROPOSAL_IDENTITY_UNAVAILABLE(NO_CURRENT_BOOT)']);
+  assert.ok(unavailable.nextStep.includes('the review did not start: `PROPOSAL_IDENTITY_UNAVAILABLE` (`NO_CURRENT_BOOT`)'), unavailable.nextStep);
+
+  // A refusal with a code of its own is told by that code.
+  const refused = await failed({ status: 'refused', code: 'ENVIRONMENT_REF_INVALID' });
+  assert.deepEqual(refused.before, { status: 'refused', code: 'ENVIRONMENT_REF_INVALID' });
+  assert.deepEqual(refused.concluded, ['r1:incomplete:unknown:PROPOSAL_IDENTITY_UNAVAILABLE(ENVIRONMENT_REF_INVALID)']);
+  assert.ok(refused.nextStep.includes('the review did not start: `PROPOSAL_IDENTITY_UNAVAILABLE` (`ENVIRONMENT_REF_INVALID`)'), refused.nextStep);
 });
