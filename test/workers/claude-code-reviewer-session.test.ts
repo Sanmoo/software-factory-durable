@@ -29,6 +29,7 @@ const verdict = (conclusion: 'clean' | 'findings', override: Record<string, unkn
   '\n```';
 type Run = Awaited<ReturnType<typeof reviewInProcess>>;
 const ended = ({ result }: Run) => [result.status, result.opinion.conclusion, result.opinion.code];
+const digest = (value: string) => createHash('sha256').update(value).digest('hex');
 
 test(
   'a clean verdict of a Reviewer on Claude Code that did not read a required input fully is downgraded to incomplete',
@@ -86,10 +87,31 @@ test(
     assert.deepEqual([run.harness.requests, run.result.status], [2, 'completed'], 'the resubmission was one more model request of the same session');
     assert.deepEqual(
       [run.result.opinion.conclusion, run.result.opinion.code, run.result.opinion.resubmissions],
-      ['clean', null, [{ code: 'parse', messageSha256: createHash('sha256').update(broken).digest('hex') }]],
+      ['clean', null, [{ code: 'parse', messageSha256: digest(broken) }]],
     );
   },
 );
+
+for (const quote of ['skill section "Observações dos Revisores"', 'the publication "Reviewer notes" fact'])
+  test(
+    `unescaped quotes inside coverage.justification are refused, and the resubmission fixes only the format: ${quote}`,
+    { timeout: remainingMs() },
+    async t => {
+      const refused = `\`\`\`json\n{"role":"spec","conclusion":"clean","coverage":{"scope":"broad","justification":"${quote}","examined":["/workspace/checkout/src/a.ts"]},"findings":[],"limitations":[]}\n\`\`\``;
+      const run = await reviewInProcess(t, [{ text: refused }, { text: verdict('clean') }], { files, review: review([]) });
+      assert.deepEqual(ended(run), ['completed', 'clean', null]);
+      assert.deepEqual(run.result.opinion.resubmissions, [{ code: 'parse', messageSha256: digest(refused) }]);
+      assert.equal(run.harness.requests, 2);
+    },
+  );
+
+test('a coverage.justification over its limit is refused by its limit, and the resubmission is the opinion', { timeout: remainingMs() }, async t => {
+  const tooLong = verdict('clean', { coverage: { scope: 'broad', justification: 'x'.repeat(1549), examined: [] } });
+  const run = await reviewInProcess(t, [{ text: tooLong }, { text: verdict('clean') }], { files, review: review([]) });
+  assert.deepEqual(ended(run), ['completed', 'clean', null]);
+  assert.deepEqual(run.result.opinion.resubmissions, [{ code: 'limit', messageSha256: digest(tooLong) }]);
+  assert.equal(run.harness.requests, 2);
+});
 
 test(
   'three refused final messages: exactly two resubmission turns, and the attempt ends REVIEW_VERDICT_INVALID with the last message over its limit',
@@ -100,7 +122,7 @@ test(
     const run = await reviewInProcess(t, [{ text: 'Everything looks fine.' }, { text: truncated }, { text: tooLong }], { files, review: review([]) });
     assert.equal(run.harness.requests, 3, 'the first turn and exactly two resubmission turns: the limit is never passed');
     const { opinion } = run.result;
-    assert.deepEqual([opinion.conclusion, opinion.code], ['failure', 'REVIEW_VERDICT_INVALID']);
+    assert.deepEqual([opinion.conclusion, opinion.code, opinion.finalMessageSha256], ['failure', 'REVIEW_VERDICT_INVALID', digest(tooLong)]);
     assert.deepEqual(
       (opinion.resubmissions as { code: string }[] | undefined)?.map(item => item.code),
       ['format', 'parse'],
@@ -140,7 +162,7 @@ test(
     });
     assert.equal(run.harness.requests, 3, 'the resubmission turn was a request of the same session, and the one past the budget closed it');
     const { opinion } = run.result;
-    assert.deepEqual([opinion.conclusion, opinion.code], ['cancelled', 'REVIEWER_BUDGET_EXHAUSTED']);
+    assert.deepEqual(ended(run), ['interrupted', 'cancelled', 'REVIEWER_BUDGET_EXHAUSTED']);
     assert.deepEqual(
       (opinion.resubmissions as { code: string }[] | undefined)?.map(item => item.code),
       ['format'],
