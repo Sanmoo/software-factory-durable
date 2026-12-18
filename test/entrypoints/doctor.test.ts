@@ -2,11 +2,10 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, readFile, readdir, writeFile, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
-import { spawnSync } from 'node:child_process';
+import { join } from 'node:path';
 import { runMain } from './cli-main.fixture.js';
 
-const cli = resolve('dist/src/entrypoints/cli.js');
+// `setup` and `doctor` through the CLI's `main` in this process. What only a process shows of them: doctor-process.test.ts.
 
 test('offline doctor reports paths, versions, permissions and the socket without changing state', async () => {
   const root = await mkdtemp(join(tmpdir(), 'factory-doctor-'));
@@ -58,28 +57,6 @@ test('doctor rejects a socket pathname that cannot fit Linux sockaddr_un without
   }
 });
 
-test('importing public modules cannot write, spawn probes, or read a personal profile', async () => {
-  const { pathToFileURL } = await import('node:url');
-  const root = await mkdtemp(join(tmpdir(), 'factory-import-'));
-  try {
-    const script =
-      `await import(${JSON.stringify(pathToFileURL(cli).href)});\n` +
-      `await import(${JSON.stringify(pathToFileURL(resolve('dist/src/sandbox/index.js')).href)});\n` +
-      `await import(${JSON.stringify(pathToFileURL(resolve('dist/src/control/index.js')).href)});\n` +
-      `await import(${JSON.stringify(pathToFileURL(resolve('dist/src/protocol/index.js')).href)});`;
-    const result = spawnSync(process.execPath, ['--permission', `--allow-fs-read=${resolve('.')}`, '--input-type=module', '-e', script], {
-      cwd: root,
-      encoding: 'utf8',
-      env: { HOME: join(root, 'forbidden-profile'), GH_TOKEN: 'synthetic-not-to-inherit' },
-    });
-    assert.equal(result.status, 0, result.stderr);
-    assert.equal(result.stdout, '');
-    assert.deepEqual(await readdir(root), []);
-  } finally {
-    await rm(root, { recursive: true, force: true });
-  }
-});
-
 test('doctor refuses a symlinked configuration and reports permission issues without repairing them', async () => {
   const { symlink, chmod } = await import('node:fs/promises');
   const root = await mkdtemp(join(tmpdir(), 'factory-private-'));
@@ -94,19 +71,6 @@ test('doctor refuses a symlinked configuration and reports permission issues wit
     assert.equal(report.checks.find((check: { id: string }) => check.id === 'permissions:run').status, 'blocked');
     assert.equal((await stat(join(root, 'run'))).mode & 0o777, 0o755);
     assert.doesNotMatch(result.stdout, /synthetic-do-not-read/);
-  } finally {
-    await rm(root, { recursive: true, force: true });
-  }
-});
-
-test('doctor fails as a local I/O failure, without a report, when the main file of the pi SDK is absent', async () => {
-  const root = await mkdtemp(join(tmpdir(), 'factory-doctor-pi-sdk-'));
-  try {
-    const absentPiSdk = resolve('dist/test/workers/pi-sdk-index-absent.js');
-    const result = spawnSync(process.execPath, ['--import', absentPiSdk, cli, 'doctor', '--root', root, '--json'], { encoding: 'utf8' });
-    assert.equal(result.status, 2, result.stderr);
-    assert.equal(result.stdout, '');
-    assert.equal(JSON.parse(result.stderr).code, 'LOCAL_IO_FAILED');
   } finally {
     await rm(root, { recursive: true, force: true });
   }
