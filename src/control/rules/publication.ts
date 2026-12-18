@@ -5,6 +5,7 @@ import {
   protectionUnavailableOnPlanCode,
   publicationMarkerPrefix,
   pushCommand,
+  type PushPolicy,
   treatmentMarks,
   unknownTreatmentDetail,
   visualEvidenceCommand,
@@ -1406,6 +1407,8 @@ export function publicationPrompt(input: {
   verified: { reviewedRound: number | null; gates: DeclaredGateResult[]; requiredChecks: string[] };
   /** Ticket 21/18: the exact remote token of the push/ls-remote (`origin` or the configured https URL); the Builder push policy gets the SAME value. */
   remote?: string;
+  /** The push the activation receives: the one command the request names to publish the verified head. */
+  push: PushPolicy;
   /** v2 ticket 08 (V2-11): the environment was recreated (no persistent disk); the prompt starts with the fixed notice and claims no preservation. */
   recreated?: RecreatedContext | null;
   /** The findings of the verification with what the Builder declared about each ({@link publicationFindings}); none: no list. */
@@ -1419,8 +1422,7 @@ export function publicationPrompt(input: {
   // missing or point elsewhere); the delivered publish grant authenticates github.com HTTPS for this command only.
   // Ticket 21: the Builder push policy receives the SAME token (Control passes it explicitly; default = this configured URL form).
   const remote = input.remote ?? `https://github.com/${input.repository}.git`;
-  const expected = input.expectedRemote.state === 'absent' ? null : input.expectedRemote.sha;
-  const push = pushStep(input, fenced(pushCommand({ branch: input.branch, head: input.head, expected, remote })));
+  const push = pushStep(input, fenced(pushCommand(input.push)));
   const { reference, link } = publicationTicketWording(input.ticket);
   const facts = [
     `Factory facts (authoritative): Work ${input.workId}; ${reference}; repository ${input.repository}; base ${input.base}; ` +

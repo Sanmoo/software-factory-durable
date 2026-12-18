@@ -994,7 +994,7 @@ test('the single check, with no Builder session to return a refusal to, never re
 });
 
 test('a Publication Execution, which only publishes the verified head, never refuses a merge commit', async () => {
-  const { log, gate } = mergedWorld({ publication: { head, expected: head, command: 'PUBLICATION PUSH' } });
+  const { log, gate } = mergedWorld({ publication: true });
   assert.deepEqual(await gate.gate('ci-wait', returned()), { outcome: 'accepted' });
   assert.deepEqual([codes(log), log.launched.length, log.methods, log.merges], [[head], 0, 0, []]);
 });

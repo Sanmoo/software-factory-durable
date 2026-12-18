@@ -1,5 +1,5 @@
+import { pushCommand, type PushPolicy } from '../../contracts/index.js';
 import type { IndeterminateEffectRecord, LossRecord } from '../types.js';
-import { gateCorrectionPush } from './preservation.js';
 
 // Pure rules of v2 ticket 13 (V2-18, V2-19; the continuity proof failed the absence of the conduct: P2). After a LOSS on a sandbox without
 // a persistent disk the Work comes back through the queue as a new Execution with a NEW session: the substitute. What it receives is an
@@ -23,6 +23,7 @@ export type SubstitutePackageInput = {
   branch: string;
   checkout: string;
   /** The URL of `origin` the Factory names (never the guest-writable remote). */ remote: string;
+  /** The push the activation of this session receives: the one its conduct names to publish the work. */ push: PushPolicy;
   skillDirectory: string;
   /** The loss this session substitutes for (the Work's latest). */ loss: LossRecord;
   /** The commit this boot cloned (Control's read of `origin`). */ startCommit: string | null;
@@ -90,7 +91,7 @@ export function substituteVersions(
 export function substituteConduct(input: {
   effects: number;
   branch: string;
-  /** The one push the Builder Host allows the working activation (`gateCorrectionPush`). */ push?: string;
+  /** The exact command of the one push the Builder Host allows the working activation (`pushCommand` of its push). */ push?: string;
 }): string[] {
   return [
     'Conduct of this session (fixed by the Factory):',
@@ -219,7 +220,7 @@ export function substitutePackage(input: SubstitutePackageInput): string {
     'This is a NEW session. No transcript and no summary of the previous session is part of this package: that session is kept as evidence only and is never continued. ' +
       'What you know of the work is the starting commit, the Ticket, /artifacts and the records above.',
     '',
-    ...substituteConduct({ effects: input.effects.length, branch: input.branch, push: gateCorrectionPush(input.branch, input.remote) }),
+    ...substituteConduct({ effects: input.effects.length, branch: input.branch, push: pushCommand(input.push) }),
     '',
     `Read ${input.skillDirectory}/skills/implement/SKILL.md with the read tool and follow its instructions, resuming from the state described above.`,
   ].join('\n');

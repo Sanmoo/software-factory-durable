@@ -2,7 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import type { ChannelReport, PinnedEnvironment } from '../../contracts/index.js';
 import type { BootRef, EnvironmentRef } from '../../sandbox/index.js';
-import { pushCommand, type PreservationObservation, type PushPolicy } from '../../contracts/index.js';
+import type { PreservationObservation, PushPolicy } from '../../contracts/index.js';
 import { inheritedFindings, inheritedRounds } from '../rules/review.js';
 import { recordVerification } from './review.js';
 import { heldRoundStop } from '../rules/review-recovery.js';
@@ -87,14 +87,7 @@ import { bootRotation, bootSchedule, continuedBy, deferredRoundPrompt, type Swap
 import { inheritedFindings as findingsOf, inheritedRounds as roundsInherited } from '../rules/review.js';
 import { recordLossFrom } from './loss.js';
 import { readOriginOf } from './origin-read.js';
-import {
-  channelWorkspaceNote,
-  gateLossReason,
-  gateRefusedCode,
-  unpublishedLossReason,
-  type GateRefusal,
-  type PublicationPreservation,
-} from '../rules/preservation.js';
+import { channelWorkspaceNote, gateLossReason, gateRefusedCode, unpublishedLossReason, type GateRefusal } from '../rules/preservation.js';
 import {
   humanTips,
   ownMergesOf,
@@ -139,10 +132,12 @@ import { createActivationPlan, observedSessionPolicies, visualEvidenceOf } from 
 import { codeOf } from '../rules/effect-failures.js';
 import {
   builderActivationPolicies,
+  fixedPrompt,
   publicationPush,
   wipPush,
   type BuilderActivation,
   type BuilderActivationPolicies,
+  type BuilderPrompt,
   type PublicationTarget,
   type PushFamily,
 } from '../rules/builder-activation.js';
@@ -406,7 +401,8 @@ type BuilderLaunch = {
   invocationId: string;
   environment: EnvironmentRef;
   boot: BootRef;
-  prompt: string;
+  /** Written for the push the activation receives: `activateBuilder` chooses that push and calls it with it. */
+  prompt: BuilderPrompt;
   continuation: SessionRef | null;
   credential: NonNullable<ActivationDelivery['credential']>;
 } & (
@@ -473,7 +469,9 @@ type PhasePorts = Pick<
   sandboxRefused(phase: 'prepare' | 'start', refusal: SandboxRefusal): Promise<void>;
   questionRecorded(): void;
   /** Launches the working Builder on the boot with the activation's grant: `continuation` resumes a preserved session. */
-  launchBuilder(prompt: string, continuation: SessionRef | null): Promise<Handle>;
+  launchBuilder(prompt: BuilderPrompt, continuation: SessionRef | null): Promise<Handle>;
+  /** The text the working Builder launched with `prompt` and `continuation` receives, as `launchBuilder` writes it. */
+  workingPrompt(prompt: BuilderPrompt, continuation: SessionRef | null): string;
   /** Settles the wait of a Question for the start commit of this Execution. */
   startCommitted(confirmed: boolean): void;
   /** Arms the timeout of the Execution, from its start. */
@@ -702,7 +700,7 @@ async function issueCredential(state: ExecutionState, ports: PhasePorts): Promis
   state.grant = grant;
   // Withdrawn while issuing: the Builder is never activated with that grant.
   if (lifecycle.withdrawn) return { kind: 'withdrawn' };
-  const promptSha256 = createHash('sha256').update(plan.prompt).digest('hex');
+  const promptSha256 = createHash('sha256').update(ports.workingPrompt(plan.prompt, plan.continuation)).digest('hex');
   const confirmed = await recordPhaseEvent(session, work.work_id, executionId, {
     phase: state.phase,
     event: { kind: 'credential-confirmed', resume: Boolean(plan.continuation) },
@@ -840,7 +838,7 @@ async function refuseSession(state: ExecutionState, ports: PhasePorts, error: un
   const { fallback } = state.revalidated!.plan;
   if (!fallback || ports.interrupted() || ports.ownerStop.signal.aborted || !sessionRefusal(codeOf(error, ''))) throw error;
   const code = codeOf(error, 'SESSION_RESUMPTION_REFUSED');
-  const sha256 = createHash('sha256').update(fallback.prompt).digest('hex');
+  const sha256 = createHash('sha256').update(ports.workingPrompt(fallback.prompt, null)).digest('hex');
   const refused = await recordPhaseEvent(session, work.work_id, execution.executionId, {
     phase: state.phase,
     event: { kind: 'session-refused' },
@@ -1986,13 +1984,6 @@ function conductorOf(deps: ConductorDependencies) {
     };
     // v2 ticket 13 (V2-05 item 3, V2-19): this Execution starts the SUBSTITUTE session of a loss: the gate precedes the end of its activation.
     const substitute = Boolean(execution.interruption && (work.losses ?? []).some(loss => loss.executionId === execution.interruption!.previousExecutionId));
-    /** In a Publication Execution, the Publication its swap notice and its Preservation gate corrections ask for: the push `pushOf` gives them. */
-    const publicationPreservation = (): PublicationPreservation | null => {
-      const { publication } = execution.request;
-      if (!publication) return null;
-      const push = publicationPush(publication, { remote: publicationRemote(work.repository.repository), visualEvidenceWork: null });
-      return { head: push.head, expected: push.expected, command: pushCommand(push) };
-    };
     /**
      * The preservation gate of this Execution (`preservation-gate.ts`), over the guest's workspace as the sandbox's fixed program observes
      * it and Control's own reads of `origin`. Its waits are this Execution's: an interruption ends them.
@@ -2001,7 +1992,7 @@ function conductorOf(deps: ConductorDependencies) {
       branch: execution.request.branch,
       base: execution.request.base,
       remote: publicationRemote(work.repository.repository),
-      publication: publicationPreservation(),
+      publication: Boolean(execution.request.publication),
       effects: {
         observe: () =>
           observePreservation(deps.ports, deps.access.repositories, work, {
@@ -2159,7 +2150,7 @@ function conductorOf(deps: ConductorDependencies) {
      */
     const runPublication = async (input: {
       invocationId: string;
-      prompt: string;
+      prompt: BuilderPrompt;
       grant: NonNullable<NonNullable<typeof state.lifecycle>['current']>;
       publication: PublicationTarget;
     }): Promise<SessionRef | null | undefined> => {
@@ -2213,7 +2204,7 @@ function conductorOf(deps: ConductorDependencies) {
       if (!fresh?.publication?.verified || !state.environment || !state.boot) return;
       const recorded = await recordedLivePublication(fresh);
       if (!recorded?.verified || !recorded.expectedRemote) return;
-      const prompt = publicationPrompt({
+      const facts = {
         reason: 'SAME_BOOT_PUBLICATION',
         executionId,
         previousExecutionId: executionId,
@@ -2233,7 +2224,8 @@ function conductorOf(deps: ConductorDependencies) {
         findings: publicationFindings(fresh, recorded.verified.executionId),
         notes: publicationReviewerNotes(fresh, recorded.verified.executionId),
         visualEvidence: visualEvidenceOf(configured),
-      });
+      };
+      const prompt: BuilderPrompt = push => publicationPrompt({ ...facts, push });
       const grant = state.lifecycle?.current;
       if (!grant) {
         await blockLivePublication(session, work.work_id, executionId, ['CREDENTIALS_WITHDRAWN']);
@@ -2265,7 +2257,7 @@ function conductorOf(deps: ConductorDependencies) {
      */
     const gateCorrection = async (input: {
       invocationId: string;
-      prompt: string;
+      prompt: BuilderPrompt;
       session: SessionRef | null;
       grant: NonNullable<NonNullable<typeof state.lifecycle>['current']>;
       /** The kind of correction, with what its push is made of: the push its gate allowed, or the publication it corrects. */
@@ -2333,6 +2325,7 @@ function conductorOf(deps: ConductorDependencies) {
     ): Promise<DescriptionCorrected> =>
       gateCorrection({
         ...request,
+        prompt: fixedPrompt(request.prompt),
         activation: { kind: 'descriptionCorrection', publication },
         freshEvent: 'description-correction-fresh-session',
         startedEvent: 'description-correction-started',
@@ -2511,8 +2504,6 @@ function conductorOf(deps: ConductorDependencies) {
       schedule: bootSchedule(ports.sandbox.bootDuration),
       executionId,
       branch: execution.request.branch,
-      remote: publicationRemote(work.repository.repository),
-      publication: publicationPreservation(),
       checkoutPath: guestCheckoutPath,
       scope: activitySignal,
       effects: {
@@ -2708,13 +2699,22 @@ function conductorOf(deps: ConductorDependencies) {
           }
         : {};
     /**
+     * The one place where a prompt meets its push: the table (`builder-activation.ts`) decides the family of the push of the launch's kind,
+     * the Execution and the launch fill it in (`pushOf`), and the prompt is written for that same push, the one the activation receives.
+     */
+    const prompted = (launch: BuilderLaunch) => {
+      const policies = builderActivationPolicies(activationOf(launch));
+      const pushPolicy = pushOf(policies.push, launch);
+      return { policies, pushPolicy, prompt: launch.prompt(pushPolicy) };
+    };
+    /**
      * The one assembly of every Builder activation of this Execution: the table (`builder-activation.ts`) decides the policies of its kind,
      * and the Execution fills them in (its tools, Budget, MCP Profiles, Ticket, push target and review rounds). ADR 0011: on a sandbox that
      * starts from the branch a working Builder may publish work in progress at ANY time, with its one push (HEAD to the Work branch, no
      * force); the head named there is unused by that push.
      */
     const activateBuilder = async (launch: BuilderLaunch) => {
-      const policies = builderActivationPolicies(activationOf(launch));
+      const { policies, pushPolicy, prompt } = prompted(launch);
       const invocation = {
         context: {
           workId: work.work_id,
@@ -2725,10 +2725,10 @@ function conductorOf(deps: ConductorDependencies) {
           bootRef: launch.boot,
           phaseId: policies.phaseId,
         },
-        prompt: launch.prompt,
+        prompt,
         signal: activitySignal,
         factoryBase: execution.request.base,
-        ...grantedBy(policies, launch),
+        ...grantedBy(policies, launch, pushPolicy),
         ...(launch.continuation ? { continuation: { session: launch.continuation } } : {}),
       };
       const delivery = { credential: launch.credential };
@@ -2740,7 +2740,7 @@ function conductorOf(deps: ConductorDependencies) {
       return launch.kind === 'working' ? { kind: 'working', publication, phase: workingPhaseOf(launch.continuation) } : { kind: launch.kind, publication };
     };
     /** The policies the table gives, filled from the Execution. */
-    const grantedBy = (policies: BuilderActivationPolicies, launch: BuilderLaunch) => {
+    const grantedBy = (policies: BuilderActivationPolicies, launch: BuilderLaunch, pushPolicy: PushPolicy) => {
       const { request } = execution;
       const rounds = 'rounds' in launch ? launch.rounds : { first: state.firstRound, findings: delivered };
       return {
@@ -2749,7 +2749,7 @@ function conductorOf(deps: ConductorDependencies) {
         ...(policies.budget && request.policies.builderBudget ? { builderBudget: { ...request.policies.builderBudget } } : {}),
         ...(policies.mcp && request.policies.mcp ? { mcp: request.policies.mcp } : {}),
         ...(policies.ticket ? { ticketDocument: ticketDocumentOf(work.ticket, request) } : {}),
-        pushPolicy: pushOf(policies.push, launch),
+        pushPolicy,
         ...(policies.handoff ? handoffPolicy(rounds.first, rounds.findings) : {}),
       };
     };
@@ -2779,16 +2779,18 @@ function conductorOf(deps: ConductorDependencies) {
       if (!publication) throw new Error('BUILDER_ACTIVATION_PUSH_MISSING');
       return publicationPush(publication, { remote, visualEvidenceWork: visualEvidenceOf(configured) ? work.work_id : null });
     };
-    const launchBuilder = (text: string, continuation: SessionRef | null) =>
-      activateBuilder({
-        kind: 'working',
-        invocationId: execution.invocationId,
-        environment: state.environment!,
-        boot: state.boot!,
-        prompt: text,
-        continuation,
-        credential: state.grant!.delivery,
-      });
+    /** The working activation of this Execution, with its plan's prompt. */
+    const workingLaunch = (prompt: BuilderPrompt, continuation: SessionRef | null): BuilderLaunch => ({
+      kind: 'working',
+      invocationId: execution.invocationId,
+      environment: state.environment!,
+      boot: state.boot!,
+      prompt,
+      continuation,
+      credential: state.grant!.delivery,
+    });
+    const launchBuilder = (prompt: BuilderPrompt, continuation: SessionRef | null) => activateBuilder(workingLaunch(prompt, continuation));
+    const workingPrompt = (prompt: BuilderPrompt, continuation: SessionRef | null) => prompted(workingLaunch(prompt, continuation)).prompt;
     /** What the planned swap of this Execution's boot touches besides the boot clock (`boot-rotation.ts`). */
     const swapEffects: SwapEffects = {
       beginSwap: input => beginSwap(session, work.work_id, executionId, input),
@@ -2822,7 +2824,7 @@ function conductorOf(deps: ConductorDependencies) {
           invocationId,
           environment: state.environment!,
           boot: next,
-          prompt,
+          prompt: fixedPrompt(prompt),
           continuation: continued,
           credential: credential.delivery,
           rounds: { first, findings },
@@ -2910,6 +2912,7 @@ function conductorOf(deps: ConductorDependencies) {
       readWorks: () => deps.readWorks(),
       questionRecorded: () => deps.questionRecorded?.(),
       launchBuilder,
+      workingPrompt,
       startCommitted: confirmed => startCommitted(confirmed),
       armTimeout,
       stopTimer: () => timerStop.abort(),

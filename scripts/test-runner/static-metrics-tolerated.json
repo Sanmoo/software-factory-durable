@@ -53,8 +53,8 @@
     {
       "file": "src/control/durable/activation-plan.ts",
       "function": "createActivationPlan > activationPlan",
-      "complexity": 101,
-      "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 124. A função saiu de `createDispatcher` em `src/control/durable/dispatch.ts` para `createActivationPlan` no módulo `activation-plan.ts`, sem mudar (#712). Baixou com o orçamento de 15.000 bytes do pedido do Builder, que saiu com as suas reduções (#861)."
+      "complexity": 100,
+      "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 124. A função saiu de `createDispatcher` em `src/control/durable/dispatch.ts` para `createActivationPlan` no módulo `activation-plan.ts`, sem mudar (#712). Baixou com o orçamento de 15.000 bytes do pedido do Builder, que saiu com as suas reduções (#861), e com o prompt do plano escrito para o push que a Activation recebe (#1153)."
     },
     {
       "file": "src/control/durable/activation-plan.ts",

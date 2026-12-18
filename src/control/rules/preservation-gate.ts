@@ -1,4 +1,4 @@
-import { branchStateLabel, pushCommand, type CheckpointOutcome, type PreservationObservation } from '../../contracts/index.js';
+import { branchStateLabel, pushCommand, type CheckpointOutcome, type PreservationObservation, type PushPolicy } from '../../contracts/index.js';
 import type {
   AcceptedMergeMethods,
   FactoryAppIdentity,
@@ -13,6 +13,7 @@ import { reconciliationInForce } from './reconciliation.js';
 import { pushedByApp, type PushActivity } from './publication.js';
 import { githubWaitDefaultSeconds, isGitHubWait } from './github-wait.js';
 import { rebaseOnly } from './checks.js';
+import type { BuilderPrompt } from './builder-activation.js';
 import {
   checkpointRefusal,
   checkpointUnkept,
@@ -22,7 +23,6 @@ import {
   mergeCommitRefusalCode,
   publicationPreservationLines,
   unpublishedRefusal,
-  type PublicationPreservation,
   type GateDecision,
   type GateLease,
   type GateRefusal,
@@ -241,22 +241,21 @@ const refusedLine = ({ refusal, attempt }: { refusal: GateRefusal; attempt: numb
     ? `The gate refused, once and without counting toward the loss: ${refusal.code}: ${refusal.detail}`
     : `The gate refused (refusal ${attempt} of ${gateRefusalLimit}; after ${gateRefusalLimit} in a row this environment is ended and what is not on origin is LOST): ${refusal.code}: ${refusal.detail}`;
 /**
- * The refusal returned to the Builder, in the same return of control, for correction. It names the reason, the ONE push the Builder
- * Host allows in this activation, and says that publishing work in progress needs no pull request and never authorizes versioning
- * secrets or improper data. In a Publication Execution (`publication`) nothing is committed: it asks for the verified head on origin,
- * with the Publication push.
+ * The refusal returned to the Builder, in the same return of control, for correction. It names the reason and the ONE push the Builder
+ * Host allows in this activation (`push`, the one its activation receives), and its text follows the family of that push: under the push
+ * of work in progress it asks to commit that work, says how the push is leased and that publishing work in progress needs no pull request
+ * and never authorizes versioning secrets or improper data; under the Publication push (a Publication Execution) nothing is committed: it
+ * asks for the verified head on origin.
  */
-function gateCorrectionPrompt(input: {
+export function gateCorrectionPrompt(input: {
   occasion: PreservationOccasion;
   refusal: GateRefusal;
   attempt: number;
   branch: string;
   /** The branch the Work started over, which a rebase replays its commits onto. */ base: string;
   /** The remote token of the push, for the fetch of a human tip or of the base. */ remote: string;
-  push: string;
-  /** The origin tip the push is leased on, when Control read one. */ lease?: GateLease | null;
+  push: PushPolicy;
   pullRequest: boolean;
-  publication?: PublicationPreservation | null;
 }): string {
   return [
     `Factory preservation gate: ${occasionText[input.occasion]}. This environment keeps NO disk: whatever is not on the Work branch ${input.branch} on origin is lost.`,
@@ -272,16 +271,21 @@ function gateCorrectionPrompt(input: {
             `refs/heads/${input.base} && git -C /workspace/checkout rebase FETCH_HEAD replays your own commits without the merge commit; resolve any conflict yourself in them.`,
         ]
       : []),
-    ...(input.publication ? publicationPreservationLines(input.publication) : wipCorrectionLines(input)),
+    ...(input.push.wip ? wipCorrectionLines(input) : publicationPreservationLines(input.push)),
     'Do not continue the implementation, do not ask questions and do not hand off for review in this activation.',
   ].join('\n');
 }
 
-/** The steps of a correction of the work in progress: commit it, then the one push of the Work branch, leased as the gate read it. */
-const wipCorrectionLines = (input: { branch: string; remote: string; push: string; lease?: GateLease | null; pullRequest: boolean }) => [
+/**
+ * The origin tip a push of work in progress is leased on, as the gate read it (`correctionPushPolicy`): human when the push checks it as
+ * an ancestor first. None for a push without a lease.
+ */
+const leaseOf = (push: PushPolicy): GateLease | null => (push.expected === null ? null : { sha: push.expected, human: push.ancestor !== undefined });
+/** The steps of a correction of the work in progress: commit it, then the one push of the Work branch, leased as its push is. */
+const wipCorrectionLines = (input: { branch: string; remote: string; push: PushPolicy; pullRequest: boolean }) => [
   '- Commit what belongs to the work as work in progress (a WIP commit is fine), delete or ignore what is disposable, and apply or drop every stash.',
-  `- Then publish with exactly this command, ALONE as its own bash call (any other push is refused): ${input.push}`,
-  ...leaseLines(input),
+  `- Then publish with exactly this command, ALONE as its own bash call (any other push is refused): ${pushCommand(input.push)}`,
+  ...leaseLines({ ...input, lease: leaseOf(input.push) }),
   input.pullRequest ? '- Do not open, close or edit pull requests here.' : '- No pull request is needed to publish work in progress; do not open one here.',
   'This procedure does not authorize committing secrets, credentials or data that must not be versioned. If the work cannot be published safely, do not commit it: ' +
     'report the impediment instead of forcing the commit (say what blocks it as your final message) and end your turn.',
@@ -322,10 +326,13 @@ export function verifiedHeads(publication: Pick<PublicationView, 'verified' | 'a
 }
 /** Control's own read of the Work branch on `origin`: its tip (`unknown` when the read did not conclude), the comparison from `compareFrom`, the push activity when asked. */
 export type GateOriginRead = { origin: OriginObservation; comparison: OriginComparison | null; activity: PushActivity | undefined };
-/** The correction activation to launch: its invocation, instruction and the one push it allows, for the session that returned control. */
+/**
+ * The correction activation to launch: its invocation, the push the gate allows it outside a Publication Execution and its instruction,
+ * written for the push the activation receives, for the session that returned control.
+ */
 export type GateCorrection<Grant> = {
   invocationId: string;
-  prompt: string;
+  prompt: BuilderPrompt;
   pushPolicy: ReturnType<typeof correctionPushPolicy>;
   session: SessionRef | null;
   grant: Grant;
@@ -429,14 +436,14 @@ export function preservationGate<Grant>({
   branch,
   base,
   remote,
-  publication = null,
+  publication = false,
   effects,
 }: {
   branch: string;
   base: string;
   remote: string;
-  /** In a Publication Execution, the Publication a correction asks for instead of the work in progress. */
-  publication?: PublicationPreservation | null;
+  /** A Publication Execution, which only publishes the verified head. */
+  publication?: boolean;
   effects: GateEffects<Grant>;
 }) {
   /**
@@ -489,20 +496,9 @@ export function preservationGate<Grant>({
       return true;
     }
     const pushPolicy = correctionPushPolicy({ branch, head: input.head, remote, lease });
-    const push = pushCommand(pushPolicy);
     const pullRequest = await effects.pullRequest();
-    const prompt = gateCorrectionPrompt({
-      occasion: input.occasion,
-      refusal: input.refusal,
-      attempt: input.attempt,
-      branch,
-      base,
-      remote,
-      push,
-      lease,
-      pullRequest,
-      publication,
-    });
+    const { occasion, refusal, attempt } = input;
+    const prompt: BuilderPrompt = push => gateCorrectionPrompt({ occasion, refusal, attempt, branch, base, remote, push, pullRequest });
     if ((await effects.recordCorrection({ invocationId })) === 'stale') return false;
     const corrected = await effects.correct({ invocationId, prompt, pushPolicy, session: returned.session, grant });
     await effects.recordCorrection({ invocationId, ...correctionEnd(corrected) });

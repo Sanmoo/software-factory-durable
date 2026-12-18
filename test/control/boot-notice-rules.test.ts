@@ -16,7 +16,7 @@ import { continuationPrompt, recoveryContext } from '../../src/control/rules/con
 import { recoveryPrompt } from '../../src/control/rules/questions.js';
 import { interruptionRecoveryPrompt } from '../../src/control/rules/recovery.js';
 import { reconciliationPrompt } from '../../src/control/rules/divergence.js';
-import { publicationPrompt } from '../../src/control/rules/publication.js';
+import { publicationRequest as publicationPrompt } from './publication-request.js';
 
 // v2 ticket 08 (V2-11; MVP §5.5, §10.1): pure rules of the resume in a new boot of a sandbox without a persistent disk. Continuity is a
 // fact of `origin` (Control's own read), the notice is fixed text, and every resume prompt of this profile says what really exists.

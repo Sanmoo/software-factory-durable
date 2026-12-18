@@ -2,7 +2,6 @@ import type { CheckpointOutcome, PreservationObservation } from '../../src/contr
 import type { AcceptedMergeMethods, OriginObservation } from '../../src/control/types.js';
 import type { OriginComparison } from '../../src/control/rules/boot-notice.js';
 import type { PushActivity } from '../../src/control/rules/publication.js';
-import type { PublicationPreservation } from '../../src/control/rules/preservation.js';
 import {
   preservationGate,
   type GateCorrected,
@@ -83,8 +82,8 @@ export type GateWorld = {
   checkpoint?: CheckpointOutcome;
   /** The records of the checkpoint and of the check after it fail. */
   failedRecords?: boolean;
-  /** The Publication a Publication Execution preserves; none when absent. */
-  publication?: PublicationPreservation;
+  /** A Publication Execution; an ordinary one when absent. */
+  publication?: boolean;
 };
 
 /** The gate of one Execution over `world`, and the log of its calls. */
@@ -98,7 +97,8 @@ export function gateOver(world: GateWorld) {
     compares: [] as [string, string][],
     checks: [] as Parameters<GateEffects<string>['recordCheck']>[0][],
     corrections: [] as Parameters<GateEffects<string>['recordCorrection']>[0][],
-    launched: [] as GateCorrection<string>[],
+    /** Each correction launched, with its prompt written for the push the gate allows it (an ordinary Execution's). */
+    launched: [] as (Omit<GateCorrection<string>, 'prompt'> & { prompt: string })[],
     checkpoints: [] as Parameters<GateEffects<string>['checkpoint']>[0][],
     checkpointRecords: [] as CheckpointOutcome[],
     sleeps: [] as number[],
@@ -157,7 +157,7 @@ export function gateOver(world: GateWorld) {
       return 'recorded';
     },
     correct: async request => {
-      log.launched.push(request);
+      log.launched.push({ ...request, prompt: request.prompt(request.pushPolicy) });
       return { status: 'completed', code: null, session: request.session, ...world.correct?.(request) };
     },
     sleep: async ms => {
@@ -178,7 +178,7 @@ export function gateOver(world: GateWorld) {
       log.events.push([event, detail]);
     },
   };
-  return { log, gate: preservationGate({ branch, base, remote, effects, publication: world.publication ?? null }) };
+  return { log, gate: preservationGate({ branch, base, remote, effects, publication: world.publication ?? false }) };
 }
 
 /** The decision of one check of what the guest shows, with Control's own read of `origin` answering `origin`, as the single check records it. */

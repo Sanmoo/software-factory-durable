@@ -1,4 +1,4 @@
-import { pushCommand, type CheckpointOutcome } from '../../contracts/index.js';
+import { pushCommand, type CheckpointOutcome, type PushPolicy } from '../../contracts/index.js';
 import type { PreservationOccasion, PreservationView } from '../types.js';
 
 // The facts of the preservation gate its callers share with it (preservation-gate.ts runs the gate): its refusals, the Factory's
@@ -96,18 +96,17 @@ export const correctionPushPolicy = (input: { branch: string; head: string; remo
 export const gateCorrectionPush = (branch: string, remote: string, lease: GateLease | null = null) =>
   pushCommand(correctionPushPolicy({ branch, head: 'HEAD', remote, lease }));
 
-/** The Publication a Publication Execution preserves: its verified head, the remote tip its push leases and the exact command of that push. */
-export type PublicationPreservation = { head: string; expected: string | null; command: string };
 /**
- * What an activation that preserves the work of a Publication Execution is asked: nothing to commit, since the Execution only publishes
- * the verified head, and the Publication push, the only one its Builder Host allows. Its lease is the Publication's, never one read again.
+ * What an activation that preserves the work of a Publication Execution is asked, under its Publication push (`push`, not work in
+ * progress): nothing to commit, since the Execution only publishes the verified head, and that push, the only one its Builder Host allows.
+ * Its lease is the Publication's, never one read again.
  */
-export function publicationPreservationLines(publication: PublicationPreservation): string[] {
-  const leased = publication.expected === null ? 'while the Work branch does not exist on origin' : `while origin is still at ${publication.expected}`;
+export function publicationPreservationLines(push: PushPolicy): string[] {
+  const leased = push.expected === null ? 'while the Work branch does not exist on origin' : `while origin is still at ${push.expected}`;
   return [
-    `- This Execution only publishes the verified commit ${publication.head}: do not commit, amend, rebase or reset anything, and keep HEAD at ${publication.head}. ` +
+    `- This Execution only publishes the verified commit ${push.head}: do not commit, amend, rebase or reset anything, and keep HEAD at ${push.head}. ` +
       'Restore every modified file, remove every untracked file that is not ignored and drop every stash.',
-    `- If the Work branch on origin is not at ${publication.head} yet, publish it with exactly this command, ALONE as its own bash call (any other push is refused): ${publication.command}`,
+    `- If the Work branch on origin is not at ${push.head} yet, publish it with exactly this command, ALONE as its own bash call (any other push is refused): ${pushCommand(push)}`,
     `- That push replaces the Work branch only ${leased}, the tip the Factory recorded for this publication. If it is rejected, never fetch to retry with another lease: end your turn; the Factory decides.`,
     '- Do not open, close or edit pull requests here.',
   ];
