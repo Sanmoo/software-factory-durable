@@ -1,4 +1,4 @@
-import { branchStateLabel, type CheckpointOutcome, type PreservationObservation } from '../../contracts/index.js';
+import { branchStateLabel, pushCommand, type CheckpointOutcome, type PreservationObservation } from '../../contracts/index.js';
 import type {
   AcceptedMergeMethods,
   FactoryAppIdentity,
@@ -16,7 +16,7 @@ import { rebaseOnly } from './checks.js';
 import {
   checkpointRefusal,
   checkpointUnkept,
-  gateCorrectionPush,
+  correctionPushPolicy,
   gateRefusalLimit,
   mergeCommitDetail,
   mergeCommitRefusalCode,
@@ -210,19 +210,6 @@ const checkpointable = (observation: PreservationObservation, code: GateRefusalC
 const checkpointPublished = (observation: Observed, origin: OriginObservation | null): string | null =>
   origin?.state === 'present' ? origin.sha : observation.remote.state === 'present' ? observation.remote.sha : null;
 
-/**
- * What the Builder Host allows in a correction activation (`pushPolicy`): HEAD to the Work branch, leased on the tip Control read; over a
- * human tip, also the ancestor the push checks first. `head` is the HEAD the refusal saw. In a Publication Execution the activation gets
- * the Publication push instead (`builder-activation.ts`), the one its instruction names.
- */
-const correctionPushPolicy = (input: { branch: string; head: string; remote: string; lease: GateLease | null }) => ({
-  branch: input.branch,
-  head: input.head,
-  expected: input.lease?.sha ?? null,
-  remote: input.remote,
-  wip: true as const,
-  ...(input.lease?.human ? { ancestor: input.lease.sha } : {}),
-});
 /** The lines of the instruction about the lease: integrate a human tip, never replace it; else publish only while origin is at the tip read. */
 function leaseLines(input: { branch: string; remote: string; lease?: GateLease | null | undefined }): string[] {
   const { lease } = input;
@@ -482,7 +469,8 @@ export function preservationGate<Grant>({
       await effects.recordCorrection({ invocationId, status: 'not-started', code: 'CREDENTIALS_WITHDRAWN' });
       return true;
     }
-    const push = gateCorrectionPush(branch, remote, lease);
+    const pushPolicy = correctionPushPolicy({ branch, head: input.head, remote, lease });
+    const push = pushCommand(pushPolicy);
     const pullRequest = await effects.pullRequest();
     const prompt = gateCorrectionPrompt({
       occasion: input.occasion,
@@ -497,7 +485,6 @@ export function preservationGate<Grant>({
       publication,
     });
     if ((await effects.recordCorrection({ invocationId })) === 'stale') return false;
-    const pushPolicy = correctionPushPolicy({ branch, head: input.head, remote, lease });
     const corrected = await effects.correct({ invocationId, prompt, pushPolicy, session: returned.session, grant });
     await effects.recordCorrection({ invocationId, status: corrected.status, code: corrected.code });
     returned.session = corrected.session;

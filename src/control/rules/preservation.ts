@@ -1,4 +1,4 @@
-import type { CheckpointOutcome } from '../../contracts/index.js';
+import { pushCommand, type CheckpointOutcome } from '../../contracts/index.js';
 import type { PreservationOccasion, PreservationView } from '../types.js';
 
 // The facts of the preservation gate its callers share with it (preservation-gate.ts runs the gate): its refusals, the Factory's
@@ -76,16 +76,25 @@ export const discardDetail = (occasion: PreservationOccasion, commit: string, di
   `${occasion}: ${commit} does not contain the refused HEAD(s) ${discarded.join(', ')}: their commits are lost`.slice(0, 512);
 
 /**
+ * What the Builder Host allows in a correction activation (`pushPolicy`): HEAD to the Work branch, leased on the tip Control read; over a
+ * human tip, also the ancestor the push checks first. `head` is the HEAD the refusal saw. In a Publication Execution the activation gets
+ * the Publication push instead (`builder-activation.ts`), the one its instruction names.
+ */
+export const correctionPushPolicy = (input: { branch: string; head: string; remote: string; lease: GateLease | null }) => ({
+  branch: input.branch,
+  head: input.head,
+  expected: input.lease?.sha ?? null,
+  remote: input.remote,
+  wip: true as const,
+  ...(input.lease?.human ? { ancestor: input.lease.sha } : {}),
+});
+/**
  * The ONE push of a correction activation: HEAD to the Work branch, with a lease on the origin tip Control read (`lease`), else without
  * force. Over a human tip it first checks in the guest that the tip is an ancestor of HEAD, so a result that dropped it never leaves.
- * The Builder Host allows exactly this text (`allowedWipPush`).
+ * It is the text of the correction's own policy (`pushCommand`), which does not name a head: the Builder commits first.
  */
-export function gateCorrectionPush(branch: string, remote: string, lease: GateLease | null = null) {
-  const push = lease
-    ? `git -C /workspace/checkout push --force-with-lease=refs/heads/${branch}:${lease.sha} ${remote} HEAD:refs/heads/${branch}`
-    : `git -C /workspace/checkout push ${remote} HEAD:refs/heads/${branch}`;
-  return lease?.human ? `git -C /workspace/checkout merge-base --is-ancestor ${lease.sha} HEAD && ${push}` : push;
-}
+export const gateCorrectionPush = (branch: string, remote: string, lease: GateLease | null = null) =>
+  pushCommand(correctionPushPolicy({ branch, head: 'HEAD', remote, lease }));
 
 /** The Publication a Publication Execution preserves: its verified head, the remote tip its push leases and the exact command of that push. */
 export type PublicationPreservation = { head: string; expected: string | null; command: string };

@@ -4,6 +4,7 @@ import {
   type ExplainedRef,
   protectionUnavailableOnPlanCode,
   publicationMarkerPrefix,
+  pushCommand,
   treatmentMarks,
   unknownTreatmentDetail,
   visualEvidenceCommand,
@@ -1407,15 +1408,12 @@ export function publicationPrompt(input: {
   /** The repository has Visual evidence on (ADR 0021): the request carries the evidence step and its exact command; absent: off. */
   visualEvidence?: boolean;
 }): string {
-  const lease = input.expectedRemote.state === 'absent' ? '' : input.expectedRemote.sha;
   // Ticket 18 (real run q18-v3): the remote is the CONFIGURED repository's URL, never the guest-writable checkout's `origin` (it may be
   // missing or point elsewhere); the delivered publish grant authenticates github.com HTTPS for this command only.
   // Ticket 21: the Builder push policy receives the SAME token (Control passes it explicitly; default = this configured URL form).
   const remote = input.remote ?? `https://github.com/${input.repository}.git`;
-  const pushCommand = fenced(
-    `git -C ${input.checkout} push --force-with-lease=refs/heads/${input.branch}:${lease} ${remote} ${input.head}:refs/heads/${input.branch}`,
-  );
-  const push = pushStep(input, pushCommand);
+  const expected = input.expectedRemote.state === 'absent' ? null : input.expectedRemote.sha;
+  const push = pushStep(input, fenced(pushCommand({ branch: input.branch, head: input.head, expected, remote })));
   const { reference, link } = publicationTicketWording(input.ticket);
   const facts = [
     `Factory facts (authoritative): Work ${input.workId}; ${reference}; repository ${input.repository}; base ${input.base}; ` +

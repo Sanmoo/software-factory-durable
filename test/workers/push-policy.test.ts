@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { allowedVisualEvidencePush, allowedPush, allowedWipPush, pushDenied } from '../../src/workers/push-policy.js';
-import { visualEvidenceCommand } from '../../src/contracts/index.js';
+import { allowedVisualEvidencePush, pushDenied } from '../../src/workers/push-policy.js';
+import { pushCommand as allowedPush, pushCommand as allowedWipPush, visualEvidenceCommand } from '../../src/contracts/index.js';
 
 const branch = 'factory/3-0b9c6a52';
 const factory = 'd'.repeat(40);
