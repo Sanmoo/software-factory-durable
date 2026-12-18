@@ -11,7 +11,7 @@ import {
   classifyInterruption,
   dispatchGate,
   endDecision,
-  harnessQuotaHold,
+  harnessWaitHold,
   harnessQuotaWait,
   harnessRateStreak,
   harnessRateWait,
@@ -36,7 +36,7 @@ import {
   withoutCessationBlock,
 } from '../../src/control/rules/recovery.js';
 import { reviewNotStarted } from '../../src/control/rules/review.js';
-import { heldRoundStop, quotaLimitedReview, quotaWaitOf, retryDecision, reviewerCredential, roundStopOf } from '../../src/control/rules/review-recovery.js';
+import { heldRoundStop, harnessLimitedReview, quotaWaitOf, retryDecision, reviewerCredential, roundStopOf } from '../../src/control/rules/review-recovery.js';
 
 // Rules level (Q11), ticket 26: deterministic functions over canonical inputs; every instant is supplied by the test (no clock, no I/O).
 const t0 = Date.parse('2026-11-14T10:00:00.000Z');
@@ -899,18 +899,15 @@ test('the quota limit of the Harness waits until the reset it gave, or a fixed i
   });
   const now = '2026-12-03T12:00:00.000Z';
   const works = [wait('credentials/a.json', '2026-12-03T13:00:00.000Z'), wait('credentials/a.json', '2026-12-03T14:00:00.000Z')];
-  assert.equal(harnessQuotaHold(works, ['credentials/a.json'], now)?.notBefore, '2026-12-03T14:00:00.000Z', 'the latest reset of the credential');
-  assert.equal(harnessQuotaHold(works, ['credentials/b.json'], now), null, 'another credential is not affected');
-  assert.equal(harnessQuotaHold(works, ['credentials/a.json'], '2026-12-03T14:00:00.000Z'), null, 'the reset came');
-  assert.equal(harnessQuotaHold([wait(null, '2026-12-03T13:00:00.000Z')], [null], now)?.credential, null);
-  assert.ok(
-    harnessQuotaHold([wait('credentials/a.json', '2026-12-03T13:00:00.000Z', 'cancelled')], ['credentials/a.json'], now),
-    'whatever became of its Work',
-  );
-  assert.equal(harnessQuotaHold([wait('credentials/a.json', '2026-12-03T13:00:00.000Z', 'open', 'SANDBOX_CAPACITY')], ['credentials/a.json'], now), null);
-  assert.equal(harnessQuotaHold([{ bootDeferral: null }], ['credentials/a.json'], now), null);
+  assert.equal(harnessWaitHold(works, ['credentials/a.json'], now)?.notBefore, '2026-12-03T14:00:00.000Z', 'the latest reset of the credential');
+  assert.equal(harnessWaitHold(works, ['credentials/b.json'], now), null, 'another credential is not affected');
+  assert.equal(harnessWaitHold(works, ['credentials/a.json'], '2026-12-03T14:00:00.000Z'), null, 'the reset came');
+  assert.equal(harnessWaitHold([wait(null, '2026-12-03T13:00:00.000Z')], [null], now)?.credential, null);
+  assert.ok(harnessWaitHold([wait('credentials/a.json', '2026-12-03T13:00:00.000Z', 'cancelled')], ['credentials/a.json'], now), 'whatever became of its Work');
+  assert.equal(harnessWaitHold([wait('credentials/a.json', '2026-12-03T13:00:00.000Z', 'open', 'SANDBOX_CAPACITY')], ['credentials/a.json'], now), null);
+  assert.equal(harnessWaitHold([{ bootDeferral: null }], ['credentials/a.json'], now), null);
   // An Execution uses the credentials of its Builder and of its Reviewers: a wait of any of them holds it.
-  assert.equal(harnessQuotaHold(works, ['credentials/b.json', 'credentials/a.json'], now)?.credential, 'credentials/a.json');
+  assert.equal(harnessWaitHold(works, ['credentials/b.json', 'credentials/a.json'], now)?.credential, 'credentials/a.json');
 });
 
 test('the Harness quota of a reviewer is never retried; the round names the roles it stopped and the latest reset they gave', () => {
@@ -927,24 +924,24 @@ test('the Harness quota of a reviewer is never retried; the round names the role
   });
   const clean = { state: 'ended', opinion: { conclusion: 'clean', code: null } };
   const round = (standards: object, spec: object) => ({ reviewers: { standards, spec } }) as never;
-  assert.deepEqual(quotaLimitedReview([round(clean, quota('2026-12-04T19:00:00.000Z'))]), {
+  assert.deepEqual(harnessLimitedReview([round(clean, quota('2026-12-04T19:00:00.000Z'))]), {
     role: 'spec',
     code: 'WORKER_HARNESS_QUOTA_LIMIT',
     resetsAt: '2026-12-04T19:00:00.000Z',
   });
   // Two roles stopped: the wait is the first one's, with ITS reset (the other's credential waits at its next round).
-  assert.deepEqual(quotaLimitedReview([round(quota('2026-12-04T20:00:00.000Z'), quota('2026-12-04T19:00:00.000Z'))]), {
+  assert.deepEqual(harnessLimitedReview([round(quota('2026-12-04T20:00:00.000Z'), quota('2026-12-04T19:00:00.000Z'))]), {
     role: 'standards',
     code: 'WORKER_HARNESS_QUOTA_LIMIT',
     resetsAt: '2026-12-04T20:00:00.000Z',
   });
   assert.deepEqual(
-    quotaLimitedReview([round(quota(), clean)]),
+    harnessLimitedReview([round(quota(), clean)]),
     { role: 'standards', code: 'WORKER_HARNESS_QUOTA_LIMIT', resetsAt: null },
     'an API key gives no reset',
   );
-  assert.equal(quotaLimitedReview([round(quota(), clean), round(clean, clean)]), null, 'only the last round counts');
-  assert.equal(quotaLimitedReview([]), null);
+  assert.equal(harnessLimitedReview([round(quota(), clean), round(clean, clean)]), null, 'only the last round counts');
+  assert.equal(harnessLimitedReview([]), null);
 
   // The round stops on the quota with the reset and the stopped role's credential; a refused credential comes first.
   const credentialOf = (role: string) => `credentials/${role}.json`;
@@ -962,7 +959,7 @@ test('the Harness quota of a reviewer is never retried; the round names the role
   assert.equal(heldRoundStop(held('REVIEW_DELIVERY_FAILED'), 'e'), null);
   // A reviewer's rate limit stops the round the same way, after a used-up quota of the other role; its run is counted at the hold.
   const rate = { state: 'ended', opinion: { conclusion: 'failure', code: 'WORKER_HARNESS_RATE_LIMIT' } };
-  assert.deepEqual(quotaLimitedReview([round(rate, quota())]), { role: 'spec', code: 'WORKER_HARNESS_QUOTA_LIMIT', resetsAt: null });
+  assert.deepEqual(harnessLimitedReview([round(rate, quota())]), { role: 'spec', code: 'WORKER_HARNESS_QUOTA_LIMIT', resetsAt: null });
   const rateStop = roundStopOf([round(rate, clean)], false, credentialOf);
   assert.deepEqual([rateStop?.[0], rateStop?.[2]], ['WORKER_HARNESS_RATE_LIMIT', { resetsAt: null, credential: 'credentials/standards.json' }]);
   assert.match(rateStop![1], /rate limit of credentials\/standards\.json held it; .* redone by itself after the rate wait, charging nothing/);
@@ -1041,7 +1038,11 @@ test('the run of rate limits of a credential comes from the Executions every Wor
     end: { at, code, ...(credentials ? { credentials } : {}) },
     held: null,
   });
-  const work = (...executions: object[]) => ({ previousExecutions: executions.slice(0, -1), execution: executions.at(-1) ?? null }) as never;
+  const work = (...executions: object[]) =>
+    ({
+      previousExecutions: executions.slice(0, -1).map((item, index) => ({ ...item, executionId: `e${index}` })),
+      execution: executions.length ? { ...executions.at(-1), executionId: `e${executions.length - 1}` } : null,
+    }) as never;
   const a = 'credentials/a.json';
   assert.equal(harnessRateStreak([], a), 0, 'none yet');
   // The latest rate limit of the credential, in any Work, gives the run; another credential's does not count.
@@ -1072,11 +1073,11 @@ test('the quota hold of a credential is its latest reset in any order, and the f
   const credentials = ['credentials/a.json', 'credentials/b.json'];
   const later = wait('credentials/a.json', '2026-12-03T14:00:00.000Z');
   const earlier = wait('credentials/b.json', '2026-12-03T13:00:00.000Z');
-  assert.equal(harnessQuotaHold([later, earlier], credentials, now)?.credential, 'credentials/a.json');
-  assert.equal(harnessQuotaHold([earlier, later], credentials, now)?.credential, 'credentials/a.json');
+  assert.equal(harnessWaitHold([later, earlier], credentials, now)?.credential, 'credentials/a.json');
+  assert.equal(harnessWaitHold([earlier, later], credentials, now)?.credential, 'credentials/a.json');
   const tied = wait('credentials/b.json', '2026-12-03T14:00:00.000Z');
-  assert.equal(harnessQuotaHold([later, tied], credentials, now)?.credential, 'credentials/a.json');
-  assert.equal(harnessQuotaHold([tied, later], credentials, now)?.credential, 'credentials/b.json');
+  assert.equal(harnessWaitHold([later, tied], credentials, now)?.credential, 'credentials/a.json');
+  assert.equal(harnessWaitHold([tied, later], credentials, now)?.credential, 'credentials/b.json');
 });
 
 test('a reviewer role without a credential of its own uses the unnamed one', () => {
@@ -1109,7 +1110,7 @@ test('a stopped review round tells the operator why and what to run next', () =>
     ],
   );
   // A quota stop recorded as a failure carries no opinion, so no reset: the round waits the fixed interval on the unnamed credential.
-  assert.deepEqual(quotaLimitedReview([round(clean, failed('WORKER_HARNESS_QUOTA_LIMIT'))]), {
+  assert.deepEqual(harnessLimitedReview([round(clean, failed('WORKER_HARNESS_QUOTA_LIMIT'))]), {
     role: 'spec',
     code: 'WORKER_HARNESS_QUOTA_LIMIT',
     resetsAt: null,

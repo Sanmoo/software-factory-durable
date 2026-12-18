@@ -159,7 +159,7 @@ const endedWithout429 = ({ end }: RecordedExecution, credential: string | null) 
  * it, unless an Execution of the credential ended without a 429 after it. A used-up quota is not part of the run.
  */
 export function harnessRateStreak(works: readonly Pick<WorkView, 'execution' | 'previousExecutions'>[], credential: string | null): number {
-  const executions = works.flatMap(work => [...(work.previousExecutions ?? []), ...(work.execution ? [work.execution] : [])]);
+  const executions = works.flatMap(executionsOf);
   const latest = executions
     .map(execution => rateLimitOf(execution, credential))
     .reduce<ReturnType<typeof rateLimitOf>>((last, item) => (item && (!last || item.at > last.at) ? item : last), null);
@@ -171,7 +171,7 @@ export function harnessRateStreak(works: readonly Pick<WorkView, 'execution' | '
  * `notBefore`): the latest one still running, whatever became of the Work that met it (the wait is the credential's, not only its Work's).
  * Null: none.
  */
-export function harnessQuotaHold(works: readonly Pick<WorkView, 'bootDeferral'>[], credentials: readonly (string | null)[], now: string) {
+export function harnessWaitHold(works: readonly Pick<WorkView, 'bootDeferral'>[], credentials: readonly (string | null)[], now: string) {
   const running = works.flatMap(({ bootDeferral: wait }) =>
     wait && isHarnessWait(wait.code) && credentials.includes(wait.credential ?? null) && wait.notBefore > now ? [wait] : [],
   );

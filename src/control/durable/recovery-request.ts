@@ -1,7 +1,7 @@
 import { availableOf, counterOf, exhaustionCodes, exhaustionImpediment, initialBudget } from '../rules/budget.js';
 import { bootCapacityWait, harnessRateCode, harnessQuotaWait, harnessRateWait, isHarnessWait, recoveryBackoff, recoveryRequest } from '../rules/recovery.js';
 import type { WorkRecord } from './work-record.js';
-import type { HarnessQuota } from '../types.js';
+import type { HarnessWait } from '../types.js';
 
 /**
  * Inside a commit (ticket 26, spec §4.4): an interrupted Execution whose failure is a transient operational one returns the Work to its SAME
@@ -146,7 +146,7 @@ export function applyBootDeferral(work: WorkRecord, input: { executionId: string
 }
 
 /** The wait of a Harness limit at `atMs`: until the reset the Harness gave, else the fixed interval (quota) or the rate wait of its run. */
-function harnessWaitOf(code: string, quota: HarnessQuota | undefined, atMs: number) {
+function harnessWaitOf(code: string, quota: HarnessWait | undefined, atMs: number) {
   const reset = quota?.resetsAt ? Date.parse(quota.resetsAt) : Number.NaN;
   const given = Number.isFinite(reset) && reset > atMs;
   if (code !== harnessRateCode || given) return { ...harnessQuotaWait(given ? reset : null, atMs), given };
@@ -162,10 +162,10 @@ function harnessWaitDetail(code: string, credential: string | null, notBefore: s
 /**
  * Inside a commit: the Harness ran out of the quota of the role's credential, or its provider limited the rate of that credential with the
  * quota left. The Work keeps its queue position behind the persisted wait, until the reset the Harness gave, else the fixed interval (quota)
- * or the rate wait that grows with the rate limits in a row of the credential (`HarnessQuota.streak`); the wait is the credential's
- * (`harnessQuotaHold`). No budget unit is touched and nothing blocks.
+ * or the rate wait that grows with the rate limits in a row of the credential (`HarnessWait.streak`); the wait is the credential's
+ * (`harnessWaitHold`). No budget unit is touched and nothing blocks.
  */
-export function applyHarnessWait(work: WorkRecord, input: { executionId: string; code: string; quota: HarnessQuota | undefined; at: string }) {
+export function applyHarnessWait(work: WorkRecord, input: { executionId: string; code: string; quota: HarnessWait | undefined; at: string }) {
   const credential = input.quota?.credential ?? null;
   const rate = input.code === harnessRateCode;
   const streak = rate ? (input.quota?.streak ?? 0) : 0;
