@@ -38,6 +38,7 @@ const activityRow = (item: Activity) =>
   html`<tr>
     <td>${item.executionId}</td>
     <td>${item.role}</td>
+    <td>${item.activation ?? '—'}</td>
     <td>${item.round}</td>
     <td>${item.attempt}</td>
     <td>${measurements[item.measurement] ?? item.measurement}</td>
@@ -57,6 +58,7 @@ function tokensOf(work: WorkUsage): Html {
         <tr>
           <th>Execução</th>
           <th>Papel</th>
+          <th>Ativação</th>
           <th>Rodada</th>
           <th>Tentativa</th>
           <th>Medição</th>
@@ -235,7 +237,7 @@ const placed = new Set([
     'budget.grants',
     // The cost ceiling is drawn whole by the budget block above (its spend, its ceiling, its grant and its mark).
     'budget.cost',
-    ...['executionId', 'role', 'round', 'attempt', 'measurement', 'tokens', 'cost'].map(key => `activities.*.${key}`),
+    ...['executionId', 'role', 'activation', 'round', 'attempt', 'measurement', 'tokens', 'cost'].map(key => `activities.*.${key}`),
   ].map(key => `works.*.${key}`),
   ...counters,
   ...['total', 'page', 'resources', 'environmentBuilds', 'at', 'limitations', 'slots', 'triage'],

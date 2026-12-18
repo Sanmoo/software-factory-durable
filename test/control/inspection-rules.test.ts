@@ -1376,6 +1376,7 @@ test('usage subjects: the Builder session of each Execution, and each reviewer t
     {
       executionId: 'e-1',
       role: 'builder',
+      activation: 'working',
       round: null,
       attempt: null,
       invocationId: 'e-1-inv',
@@ -1426,6 +1427,7 @@ test('usage subjects: the Builder session of each Execution, and each reviewer t
     {
       executionId: 'e-2',
       role: 'builder',
+      activation: 'working',
       round: null,
       attempt: null,
       invocationId: 'e-2-inv',
@@ -1445,6 +1447,7 @@ test('a lost Builder is looked up in the last boot that lost it, only when it en
   assert.deepEqual(usageSubjects(work({ execution: ended, losses }))[0], {
     executionId: 'e-1',
     role: 'builder',
+    activation: 'working',
     round: null,
     attempt: null,
     invocationId: 'e-1-inv',
@@ -2042,4 +2045,108 @@ test('the transition lists the Executions still running under a replaced Factory
     { work_id: 'w-reserved-old', executionId: 'reserved-old', commit: previous },
   ]);
   assert.deepEqual(definitionTransitions([], inForce), [], 'nothing to show without a Work in progress');
+});
+
+/** An ended Execution that published in its own boot: its working session recorded by its end, and the publication activation of the boot. */
+function publishedInBoot(publication: Record<string, unknown>, overrides: Record<string, unknown> = {}): ExecutionView {
+  return basisExecution('e-1', {
+    dispatch: { intent: 'prepare-start-activate', phase: 'stopped', environment: 'env-1', boot: 'boot-1', updatedAt: at },
+    end: { at, outcome: 'completed', code: null, cessation: 'confirmed', session: { ref: 'ref-w', sha256: 'sha-w', sessionId: 'sid-w' } },
+    review: {
+      rounds: [{ round: 1, reviewers: { standards: { state: 'ended', invocationId: 'rs', receiptId: 'x', opinion: { session: { file: '/s/s.jsonl' } } } } }],
+    },
+    inBootPublication: { invocationId: 'pub-inv', head: 'h', branch: 'b', requestedAt: at, ...publication },
+    ...overrides,
+  });
+}
+const publicationSession = { ref: 'ref-p', sha256: 'sha-p', sessionId: 'sid-p' };
+
+test('usage subjects: the publication of the boot is a Builder activity of its own, `bootPublication`, after the reviewers; the working session is `working`', () => {
+  const owner = work({ execution: publishedInBoot({ outcome: { at, status: 'completed', code: null }, session: publicationSession }) });
+  const subjects = usageSubjects(owner);
+  assert.deepEqual(
+    subjects.map(item => [item.role, item.activation, item.invocationId]),
+    [
+      ['builder', 'working', 'e-1-inv'],
+      ['standards', undefined, 'rs'],
+      ['builder', 'bootPublication', 'pub-inv'],
+    ],
+  );
+  assert.deepEqual(subjects[2], {
+    executionId: 'e-1',
+    role: 'builder',
+    activation: 'bootPublication',
+    round: null,
+    attempt: null,
+    invocationId: 'pub-inv',
+    outcome: 'completed',
+    session: { sessionId: 'sid-p', mode: 'new' },
+    missing: null,
+  });
+  // Read by the reference and the hash the publication recorded, never from the working session nor its Records copy.
+  assert.deepEqual(sessionLocator(owner, subjects[2]!), { ref: 'ref-p', sha256: 'sha-p' });
+  assert.deepEqual(sessionLocator(owner, subjects[0]!), { ref: 'ref-w', sha256: 'sha-w' });
+});
+
+test('a measured publication activity says its kind of activation, and sums only the entries no earlier activity counted', () => {
+  const entry = (id: string, cost: number) => ({
+    id,
+    provider: 'p',
+    model: 'm',
+    outcome: 'ok',
+    tokens: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0, total: 2 },
+    cost,
+  });
+  const owner = work({ execution: publishedInBoot({ outcome: { at, status: 'completed', code: null }, session: publicationSession }) });
+  const [working, , publication] = usageSubjects(owner);
+  const counted = new Set<string>();
+  const first = usageActivity(working!, { state: 'read', sessionId: 'sid-w', malformed: 0, entries: [entry('a', 1)] } as UsageObservation, counted);
+  // The publication session as the Description gate left it: the entries the publication wrote, carried again by the correction that continued it.
+  const continued = { state: 'read', sessionId: 'sid-p', malformed: 0, entries: [entry('p1', 0.18), entry('p2', 0.02)] } as UsageObservation;
+  const published = usageActivity(publication!, continued, counted);
+  assert.deepEqual([first.activation, published.activation, published.cost?.total, published.entries], ['working', 'bootPublication', 0.2, 2]);
+  assert.deepEqual(usageActivity(publication!, continued, counted).cost?.total, 0, 'entries already counted are never summed twice');
+  const reviewer = usageActivity(subject({ role: 'spec', round: 1 }), null, new Set());
+  assert.equal('activation' in reviewer, false, 'a Reviewer has no kind of Builder activation');
+});
+
+test('a publication recorded without its session is looked up by its invocation in the boot of the Execution, or in the boot that lost it', () => {
+  const old = work({ execution: publishedInBoot({ outcome: { at, status: 'completed', code: null } }) });
+  const searched = usageSubjects(old)[2]!;
+  assert.deepEqual(
+    [searched.activation, searched.session, searched.missing, searched.unreturned],
+    ['bootPublication', { sessionId: null, mode: 'new' }, null, true],
+  );
+  assert.deepEqual(sessionLocator(old, searched), { invocation: { executionId: 'e-1', invocationId: 'pub-inv' } });
+  // The boot was lost while it published: the session is looked up in that boot and measured as ended by the loss.
+  const lost = work({
+    execution: publishedInBoot({}, { end: { at, outcome: 'failure', code: 'BOOT_LOST', cessation: 'confirmed' } }),
+    losses: [{ executionId: 'e-1', boot: 'boot-1' } as never],
+  });
+  const lostSubject = usageSubjects(lost).find(item => item.activation === 'bootPublication')!;
+  assert.deepEqual([lostSubject.lost, lostSubject.missing], [{ boot: 'boot-1' }, null]);
+  assert.deepEqual(sessionLocator(lost, lostSubject), { invocation: { executionId: 'e-1', invocationId: 'pub-inv' } });
+  // Without a boot to look in, it is not measured, with the codes that already exist; while the Execution runs, nothing is recorded yet.
+  const unbooted = work({
+    execution: publishedInBoot(
+      { outcome: { at, status: 'completed', code: null } },
+      { dispatch: { intent: 'x', phase: 'stopped', environment: null, boot: null, updatedAt: at } },
+    ),
+  });
+  assert.deepEqual(usageSubjects(unbooted)[2]!.missing, { state: 'unknown', code: 'SESSION_NOT_RECORDED' });
+  const running = work({ execution: publishedInBoot({}, { end: null, state: 'started' }) });
+  assert.deepEqual(usageSubjects(running).at(-1)!.missing, { state: 'unknown', code: 'SESSION_NOT_RECORDED' });
+  const refused = work({ execution: publishedInBoot({ outcome: { at, status: 'not-started', code: 'PUBLICATION_ACTIVATION_FAILED' } }) });
+  assert.deepEqual(usageSubjects(refused)[2]!.missing, { state: 'absent', code: 'NOT_STARTED' });
+});
+
+test('the Records copy of the working session is never the copy of the publication session of the same Execution', () => {
+  const retention = {
+    sessions: [{ id: 'session:e-1', executionId: 'e-1', role: 'builder', state: 'preserved', sha256: 'sha-w', sourceRef: 's' }],
+    removals: [],
+  };
+  const owner = work({ execution: publishedInBoot({ outcome: { at, status: 'completed', code: null } }), retention } as never);
+  const [working, , publication] = usageSubjects(owner);
+  assert.equal(sessionCopy(owner, working!, sessionLocator(owner, working!)).copy?.name, 'e-1');
+  assert.deepEqual(sessionCopy(owner, publication!, sessionLocator(owner, publication!)), { copy: null, removal: null });
 });

@@ -1,7 +1,16 @@
 import { impediment } from '../rules/impediment-owner.js';
 import { createHash, randomUUID } from 'node:crypto';
 import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context';
-import type { ControlInput, ControlReceipt, DescriptionGateView, DivergenceView, ExecutionView, PublicationDiscovery, PublicationView } from '../types.js';
+import type {
+  ControlInput,
+  ControlReceipt,
+  DescriptionGateView,
+  DivergenceView,
+  ExecutionView,
+  PublicationDiscovery,
+  PublicationView,
+  SessionRef,
+} from '../types.js';
 import {
   failingReconciliation,
   lostCommit,
@@ -430,6 +439,19 @@ export async function settleLivePublication(
     const execution = work.execution;
     if (!execution || execution.executionId !== executionId || !execution.inBootPublication || execution.inBootPublication.outcome) return 'stale' as const;
     execution.inBootPublication.outcome = { at: new Date().toISOString(), ...outcome };
+    return 'recorded' as const;
+  });
+}
+
+/**
+ * The session the publication of the boot left, as the responses of its Description gate left it, recorded before the end of its Execution
+ * as the end records the working session: its usage is the Work's, read by this reference and hash.
+ */
+export async function recordLivePublicationSession(session: Session, work_id: string, executionId: string, left: SessionRef) {
+  return onWork(session, work_id, work => {
+    const execution = work.execution;
+    if (!execution || execution.executionId !== executionId || !execution.inBootPublication || execution.end) return 'stale' as const;
+    execution.inBootPublication.session = copy(left);
     return 'recorded' as const;
   });
 }

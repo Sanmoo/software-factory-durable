@@ -6,6 +6,7 @@ import { budgetExhaustedCode } from './budget-continuation.js';
 import { awaitsAnswer } from './questions.js';
 import { readyForHumanReview } from './readiness.js';
 import { executionsOf } from './executions.js';
+import type { BuilderActivationKind } from './builder-activation.js';
 import type {
   BootConsumptionView,
   ChainExecutionView,
@@ -537,6 +538,8 @@ const add = (a: TokenUsage, b: TokenUsage): TokenUsage => ({
 export type UsageSubject = {
   executionId: string;
   role: InspectionRole;
+  /** The kind of Builder activation whose session this is: `working` for the session the end records; absent for a Reviewer. */
+  activation?: BuilderActivationKind;
   round: number | null;
   attempt: number | null;
   invocationId: string | null;
@@ -567,14 +570,7 @@ export function usageActivity(
   removedByCleanup: boolean | 'expired' | 'removed' = false,
 ): UsageActivityView {
   subject = withCleanupRemoval(subject, observation, removedByCleanup);
-  const base = {
-    executionId: subject.executionId,
-    role: subject.role,
-    round: subject.round,
-    attempt: subject.attempt,
-    invocationId: subject.invocationId,
-    outcome: subject.outcome,
-  };
+  const base = activityBase(subject);
   if (subject.missing || !observation || observation.state !== 'read') {
     const code = subject.missing?.code ?? (observation && observation.state !== 'read' ? observation.code : 'USAGE_OBSERVATION_NOT_COMPOSED');
     const state: EvidenceState = subject.missing?.state ?? (observation?.state === 'lost' ? 'absent' : 'unknown');
@@ -633,6 +629,17 @@ export function usageActivity(
           : null,
   };
 }
+
+/** What names an activity in the views: its Execution, role and kind of Builder activation, round, attempt, invocation and outcome. */
+const activityBase = (subject: UsageSubject) => ({
+  executionId: subject.executionId,
+  role: subject.role,
+  ...(subject.activation ? { activation: subject.activation } : {}),
+  round: subject.round,
+  attempt: subject.attempt,
+  invocationId: subject.invocationId,
+  outcome: subject.outcome,
+});
 
 /** Why a measured session is not plainly complete, or how it ended; null when nothing is to say. */
 function measuredCode(subject: UsageSubject, malformed: number, partial: boolean): string | null {
@@ -703,18 +710,52 @@ export function combineAggregates(parts: UsageAggregate[]): UsageAggregate {
   };
 }
 
-/** The role activities of a Work, oldest first: each Builder Execution and each reviewer attempt (failures included when they ran). */
+/**
+ * The role activities of a Work, oldest first, in the order their activations ran: the working session of each Builder Execution, each
+ * reviewer attempt (failures included when they ran), then the session that published in the boot.
+ */
 export function usageSubjects(work: Work): UsageSubject[] {
   const subjects: UsageSubject[] = [];
   for (const execution of executionsOf(work)) {
-    subjects.push(builderSubject(work, execution));
-    for (const reviewRound of execution.review?.rounds ?? [])
-      for (const role of ['standards', 'spec'] as const) {
-        const reviewer = reviewRound.reviewers?.[role];
-        if (!reviewer || reviewer.state === 'not-required' || reviewer.source === 'carried') continue;
-        subjects.push(reviewerSubject(execution, reviewRound.round, role, reviewer));
-      }
+    subjects.push(builderSubject(work, execution), ...reviewerSubjects(execution));
+    if (execution.inBootPublication) subjects.push(publicationSubject(work, execution, execution.inBootPublication));
   }
+  return subjects;
+}
+
+type InBootPublication = NonNullable<ExecutionView['inBootPublication']>;
+
+/**
+ * The session that published in the boot, as its Description gate left it: read by its recorded reference and hash. A publication recorded
+ * without it is looked up by its invocation once the Execution ended: in the boot a recorded loss took, else in the boot of the Execution.
+ */
+function publicationSubject(work: Work, execution: ExecutionView, publication: InBootPublication): UsageSubject {
+  const base = {
+    executionId: execution.executionId,
+    role: 'builder' as const,
+    activation: 'bootPublication' as const,
+    round: null,
+    attempt: null,
+    invocationId: publication.invocationId,
+    outcome: publication.outcome?.status ?? 'started',
+  };
+  if (publication.outcome?.status === 'not-started') return { ...base, session: null, missing: { state: 'absent', code: 'NOT_STARTED' } };
+  if (publication.session) return { ...base, session: { sessionId: publication.session.sessionId, mode: 'new' }, missing: null };
+  const loss = lossOf(work, execution, true);
+  if (loss) return { ...base, session: { sessionId: null, mode: 'new' }, missing: null, lost: { boot: loss.boot } };
+  if (execution.end && execution.dispatch.boot) return { ...base, session: { sessionId: null, mode: 'new' }, missing: null, unreturned: true };
+  return { ...base, session: null, missing: { state: 'unknown', code: 'SESSION_NOT_RECORDED' } };
+}
+
+/** Each reviewer attempt of an Execution that ran: one carried from an earlier round is not a new activity. */
+function reviewerSubjects(execution: ExecutionView): UsageSubject[] {
+  const subjects: UsageSubject[] = [];
+  for (const reviewRound of execution.review?.rounds ?? [])
+    for (const role of ['standards', 'spec'] as const) {
+      const reviewer = reviewRound.reviewers?.[role];
+      if (!reviewer || reviewer.state === 'not-required' || reviewer.source === 'carried') continue;
+      subjects.push(reviewerSubject(execution, reviewRound.round, role, reviewer));
+    }
   return subjects;
 }
 
@@ -750,6 +791,7 @@ function builderSubject(work: Work, execution: ExecutionView): UsageSubject {
   return {
     executionId: execution.executionId,
     role: 'builder',
+    activation: 'working',
     round: null,
     attempt: null,
     invocationId: execution.invocationId,
@@ -827,12 +869,18 @@ export function sessionLocator(work: Work, subject: UsageSubject): SessionLocato
 }
 
 /** The Builder's recorded session ref; for a lost boot (finding A7), its invocation to look the session up by. */
-function builderLocator(
-  execution: ExecutionView,
-  subject: UsageSubject,
-): { ref: string; sha256: string } | { invocation: { executionId: string; invocationId: string } } | null {
+function builderLocator(execution: ExecutionView, subject: UsageSubject): SessionLocator | null {
+  if (subject.activation === 'bootPublication') return publicationLocator(execution, subject);
   if (execution.end?.session) return { ref: execution.end.session.ref, sha256: execution.end.session.sha256 };
   return subject.lost || subject.unreturned ? { invocation: { executionId: execution.executionId, invocationId: execution.invocationId } } : null;
+}
+
+/** The session the publication of the boot recorded; without one, its invocation to look the session up by. */
+function publicationLocator(execution: ExecutionView, subject: UsageSubject): SessionLocator | null {
+  const publication = execution.inBootPublication;
+  if (!publication) return null;
+  if (publication.session) return { ref: publication.session.ref, sha256: publication.session.sha256 };
+  return subject.lost || subject.unreturned ? { invocation: { executionId: execution.executionId, invocationId: publication.invocationId } } : null;
 }
 
 /**
@@ -845,8 +893,7 @@ export function sessionCopy(
   subject: UsageSubject,
   locator: SessionLocator | null,
 ): { copy: { name: string; sha256: string; usage?: { sha256: string } } | null; removal: 'expired' | 'removed' | null } {
-  const sessions = work.retention?.sessions ?? [];
-  const preserved = sessions.find(
+  const preserved = copiedSessions(work, subject).find(
     item =>
       item.executionId === subject.executionId &&
       item.state === 'preserved' &&
@@ -863,6 +910,9 @@ export function sessionCopy(
     removal: removal ? (removal.origin === 'retention' ? 'expired' : 'removed') : null,
   };
 }
+
+/** Only the working session of the Builder has a Records copy: the copy of an Execution is never the session another activation left. */
+const copiedSessions = (work: Work, subject: UsageSubject) => (subject.activation === 'bootPublication' ? [] : (work.retention?.sessions ?? []));
 
 /** Ticket 30: a capture id the Work's retention or explicit cleanup removed (`log:<id>`): `expired` / `removed`, else null. */
 export function captureRemoval(work: Work, capture: string): 'expired' | 'removed' | null {

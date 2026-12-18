@@ -62,6 +62,7 @@ import type { RetrospectorActivationText } from './rules/retro-prompt.js';
 import type { RetroResultError } from './rules/retro-result.js';
 import type { ConversationPublication, ConversationState } from './rules/conversation.js';
 import type { NewCycleRefusalCode } from './rules/new-cycle.js';
+import type { BuilderActivationKind } from './rules/builder-activation.js';
 import type { PublicationMode, RouteFallback } from './rules/triage-publication.js';
 import type {
   ActivationDelivery,
@@ -1006,6 +1007,11 @@ export type ExecutionView = {
     pullRequest: number | null;
     requestedAt: string;
     outcome?: { at: string; status: 'completed' | 'failure' | 'not-started'; code: string | null };
+    /**
+     * The session the publication left, as the responses of its Description gate left it (the working session is the end's): its usage
+     * is the Work's. Absent on a publication recorded without it, whose session is looked up by its invocation in the boot.
+     */
+    session?: WorkerSessionRef | null;
     /** The Description gate of this publication, as {@link DescriptionGateView} records it. */
     descriptionGate?: DescriptionGateView;
   };
@@ -3278,6 +3284,8 @@ export type UsageEntryObservation = {
 export type UsageActivityView = {
   executionId: string;
   role: InspectionRole;
+  /** The kind of Builder activation whose session this is (`working` for the session the end of the Execution records); a Reviewer has none. */
+  activation?: BuilderActivationKind;
   round: number | null;
   attempt: number | null;
   invocationId: string | null;

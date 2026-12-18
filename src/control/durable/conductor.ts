@@ -115,6 +115,7 @@ import {
   evaluateLivePublication,
   recordDescription,
   settleLivePublication,
+  recordLivePublicationSession,
   publicationRemote,
 } from './publication.js';
 import { purposeOf } from './execution.js';
@@ -2242,8 +2243,20 @@ function conductorOf(deps: ConductorDependencies) {
       const invocationId = randomUUID();
       const request = await beginLivePublication(session, work.work_id, executionId, invocationId);
       if (request === 'stale') return;
-      const published = await runPublication({ invocationId, prompt, grant, publication: request });
-      if (published !== undefined) await gateDescription({ checkoutPath, publication: request, session: published });
+      await publishGated(checkoutPath, { invocationId, prompt, grant, publication: request });
+    };
+    /**
+     * The publication activation, then the Description gate of what it published; the session it left, as the corrections of the gate left
+     * it, is recorded for the usage of the Work, as the end records the working session.
+     */
+    const publishGated = async (
+      checkoutPath: string,
+      input: Parameters<typeof runPublication>[0] & { publication: PublicationTarget & { marker: string; base: string } },
+    ) => {
+      const published = await runPublication(input);
+      if (published === undefined) return;
+      const left = await gateDescription({ checkoutPath, publication: input.publication, session: published });
+      if (left) await recordLivePublicationSession(session, work.work_id, executionId, left);
     };
     /**
      * The Builder activation a gate refusal is returned to, in THIS Execution and boot (own invocation, no handoff). It goes to the session
@@ -2336,14 +2349,15 @@ function conductorOf(deps: ConductorDependencies) {
      * The Description gate of the publication the Builder made in this boot (`description-gate.ts`): Control reads the description of the
      * own pull request with the same discovery read the ordinary pass makes and, when it is outside the conformance rules, returns the reasons
      * to the session that published (a fresh one when it cannot be continued) until the description conforms or three refusals in a row block
-     * the publication as the ordinary discovery does, Impediment and Question included.
+     * the publication as the ordinary discovery does, Impediment and Question included. It gives back the session as its corrections left it.
      */
     const gateDescription = async (input: {
       checkoutPath: string;
       /** The publication the gate checks: its marker, its verified commit, the branch and base it targets and the remote tip its push leases. */
       publication: PublicationTarget & { marker: string; base: string };
       session: SessionRef | null;
-    }) => {
+    }): Promise<SessionRef | null> => {
+      let left = input.session;
       const facts = {
         workId: work.work_id,
         repository: work.repository.repository,
@@ -2361,25 +2375,31 @@ function conductorOf(deps: ConductorDependencies) {
         recordCorrection: correction => recordDescription(session, work.work_id, executionId, { kind: 'correction', ...correction }),
         recordBlocked: reasons => recordDescription(session, work.work_id, executionId, { kind: 'blocked', reasons }),
         grant: () => state.lifecycle?.current ?? null,
-        correct: request => correctDescription(request, input.publication),
+        correct: async request => {
+          const corrected = await correctDescription(request, input.publication);
+          left = corrected.session;
+          return corrected;
+        },
         wait,
         checkStop: ownerStop.check,
         id: randomUUID,
         activity,
       }).gate({ session: input.session, prompt: (request: DescriptionCorrectionRefusal) => descriptionCorrectionPrompt({ ...request, facts }) });
       observe(work.work_id, `publication-description-${outcome.outcome}`, 'code' in outcome ? [outcome.code] : []);
+      return left;
     };
     /**
      * The Description gate of the publication THIS Execution carries out in an Execution of its own: the same loop and the same instruction as
      * the gate of the boot that verified the content, over the publication the Execution was admitted with, and with the push of that
      * publication. Its count belongs to this publication, so a later publication Execution counts from zero.
      */
-    const gatePublishedDescription = (session: SessionRef | null) =>
-      gateDescription({
+    const gatePublishedDescription = async (session: SessionRef | null) => {
+      await gateDescription({
         checkoutPath: state.prepared!.checkout.path,
         publication: execution.request.publication!,
         session,
       });
+    };
     /** The discovery read of the own publication, reduced to what it decided about the description of the own pull request. */
     const descriptionRead = async (): Promise<DescriptionCheck> => {
       try {
