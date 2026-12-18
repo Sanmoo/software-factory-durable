@@ -1019,7 +1019,7 @@ test('a transient failure of the return to draft is repeated by itself too', asy
   assert.deepEqual(await h.ask(), []);
 });
 
-// Recovery of a Work stuck as #1095 was: real Control + Pi Durable + temporary SQLite (checks, readiness, publication discovery and the
+// Recovery of a Work stuck on a publication blocked only because its ready pull request is out of draft: real Control + Pi Durable + temporary SQLite (checks, readiness, publication discovery and the
 // Factory's Questions as they run together); GitHub, Sandbox and Workers doubled. The Work is published and marked ready by the Factory,
 // then stopped and left as the controller of that day left it; the controller is started again over the same storage.
 const stuckHead = 'd'.repeat(40);
@@ -1120,7 +1120,7 @@ async function stuckWork(t: { after(fn: () => Promise<void>): void }, failedOn: 
       basis: failedBasis,
     };
     readiness.effects.push({
-      effectId: 'conversion-1095',
+      effectId: 'conversion-not-applied',
       action: 'convert-to-draft',
       reason: 'READINESS_LOST:CORRECTION_OPEN',
       basis: failedBasis,
@@ -1135,7 +1135,7 @@ async function stuckWork(t: { after(fn: () => Promise<void>): void }, failedOn: 
       neverSent: false,
       headMismatch: null,
     });
-    stuck.correction = { correctionId: 'correction-1095', reason: 'human feedback', openedAt: at, consumed: true, trigger: 'human-feedback', reasons: [] };
+    stuck.correction = { correctionId: 'correction-open', reason: 'human feedback', openedAt: at, consumed: true, trigger: 'human-feedback', reasons: [] };
     Object.assign(stuck.publication!, { state: 'blocked', reasons: ['PULL_REQUEST_NOT_DRAFT'], nextStep: 'blocked', updatedAt: at });
     stuck.impediments.push(impediment({ code: 'PUBLICATION_BLOCKED', scope: 'work', since: at, nextStep: 'blocked' }));
   }, BACKGROUND_CONTEXT);
@@ -1179,7 +1179,7 @@ async function assertRecovered(h: Awaited<ReturnType<typeof stuckWork>>) {
   assert.deepEqual([work.publication!.state, work.impediments.map(item => item.code)], ['published', []]);
 }
 
-test('a Work stuck as #1095 (Correction open, publication blocked only because its ready pull request is out of draft) leaves the impasse without a manual conversion', async t => {
+test('a Work with a Correction open and its publication blocked only because its ready pull request is out of draft leaves the impasse without a manual conversion', async t => {
   const h = await stuckWork(t, 'an earlier head');
   await h.settle(
     async () => (await h.work()).publication?.state === 'published' && (await h.questions()).every(item => item.state === 'withdrawn'),
@@ -1195,7 +1195,7 @@ test('a Work stuck as #1095 (Correction open, publication blocked only because i
   );
 });
 
-test('a Work stuck as #1095 whose conversion failed on the same basis waits for the decision; continue on the conversion Question unblocks it', async t => {
+test('a Work blocked only because its ready pull request is out of draft, whose conversion failed on the same basis, waits for the decision; continue on the conversion Question unblocks it', async t => {
   const h = await stuckWork(t, 'the same basis');
   await h.settle(async () => (await h.questions()).every(item => item.publication.state === 'published'), 'the Questions are on the Ticket');
   await h.cycles(3);

@@ -844,6 +844,11 @@ export function markReconciliationExecution(work: WorkRecord, execution: Executi
   Object.assign(inForce, { state: 'executing', executionId: execution.executionId });
 }
 
+/** The Factory's Questions about a blocked publication, withdrawn once something else decided the block (inside the caller's commit). */
+async function withdrawPublicationQuestions(tx: Tx, work: WorkRecord, origin: 'local-cli' | 'controller-readiness', at: string) {
+  for (const stop of [publicationImpediment, guestEffectImpediment] as const) await withdrawFactoryQuestion(tx, work, { stop }, origin, at);
+}
+
 /**
  * The ONE pending re-evaluation of a blocked publication (inside the caller's commit): the Factory's Questions about the block are withdrawn
  * and the next discovery pass re-reads the remote (complete read required) and applies the discovery rule. Nothing is published by it.
@@ -855,7 +860,7 @@ export async function requestReevaluation(
   at: string,
 ) {
   const publication = work.publication!;
-  for (const stop of [publicationImpediment, guestEffectImpediment] as const) await withdrawFactoryQuestion(tx, work, { stop }, request.origin, at);
+  await withdrawPublicationQuestions(tx, work, request.origin, at);
   publication.reevaluation = {
     request_id: request.request_id,
     reason: request.reason,
@@ -904,13 +909,10 @@ export async function acceptPublicationReevaluation(
     } else {
       const eligible = reevaluationEligibility(publication, work.preservation ?? null);
       const at = new Date().toISOString();
-      // The Factory's Question about this block, if any, is withdrawn: the command decided it.
-      const withdraw = async () => {
-        for (const stop of [publicationImpediment, guestEffectImpediment] as const) await withdrawFactoryQuestion(tx, work, { stop }, 'local-cli', at);
-      };
       if (!eligible.ok) receipt = refuse(eligible.code);
       else if (eligible.liveBasis) {
-        await withdraw();
+        // The Factory's Question about this block, if any, is withdrawn: the command decided it.
+        await withdrawPublicationQuestions(tx, work, 'local-cli', at);
         // A6: a Work already blocked with its verified commit on the own branch: the request itself lifts the block (nothing is read here).
         work.history.push({ at, event: 'publication-reevaluation-requested', origin: 'local-cli', detail: input.request_id });
         liftLiveBlock(work, at, `reevaluation:${input.request_id}`);

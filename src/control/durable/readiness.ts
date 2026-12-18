@@ -250,13 +250,15 @@ export async function recordAttempt(
  * `factory reevaluate-publication` asks it (inside the caller's commit).
  */
 async function reevaluateReturnedDraft(tx: Tx, work: WorkRecord, effect: ReadinessEffect, at: string) {
-  if (effect.state !== 'confirmed' || effect.action !== 'convert-to-draft' || !outOfDraftBlock(work)) return;
+  // An operator's re-evaluation already pending reads the same remote: it is kept, never replaced.
+  if (effect.state !== 'confirmed' || effect.action !== 'convert-to-draft' || !outOfDraftBlock(work) || work.publication?.reevaluation?.state === 'pending')
+    return;
   const request = { request_id: `readiness-${effect.effectId}`, reason: 'PULL_REQUEST_NOT_DRAFT: returned to draft', origin: 'controller-readiness' as const };
   await requestReevaluation(tx, work, request, at);
 }
 
 /**
- * "Confirmar efeito" (spec §3.4): settles the conversion from an INDEPENDENT read of the flag; an unknown read keeps it pending (read again).
+ * "Confirmar efeito": settles the conversion from an INDEPENDENT read of the flag; an unknown read keeps it pending (read again).
  * A pull request returned to draft while its publication is blocked only because it was out of draft has the publication read again.
  */
 export async function settleConversion(
