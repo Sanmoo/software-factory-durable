@@ -334,6 +334,8 @@ test('production Builder prompt is per session mode and names ONLY the tools tha
     preservation: { phaseId: 'builder-preservation', tools: builderToolNames({ ...policies, handoff: false }) },
     // v2 ticket 09: the swap notice continues the working session without the handoff tool.
     swapNotice: { phaseId: 'builder-swap-notice', tools: builderToolNames({ ...policies, handoff: false }) },
+    // The reconciliation of a human change has the working session's policies; its own instructions come in the activation's message.
+    reconciliation: { phaseId: 'builder-reconciliation', tools: builderToolNames({ ...policies, handoff: true }) },
   };
   const named = (prompt: string) =>
     ['write', 'bash', 'read', 'edit', 'ask_user', 'handoff'].filter(
@@ -352,6 +354,7 @@ test('production Builder prompt is per session mode and names ONLY the tools tha
   assert.equal(productionBuilderPrompt(sessions.preservation), productionProfile.prompts.builderPreservation);
   assert.match(productionProfile.prompts.builderPreservation, /Never commit secrets[\s\S]*report the impediment/);
   assert.equal(productionBuilderPrompt(sessions.swapNotice), productionProfile.prompts.builderSwapNotice);
+  assert.equal(productionBuilderPrompt(sessions.reconciliation), productionProfile.prompts.builder);
   assert.match(productionProfile.prompts.builderSwapNotice, /planned boot swap[\s\S]*Never commit secrets[\s\S]*you continue the work afterwards/);
   assert.match(productionProfile.prompts.builderPublication, /publish-only session the Factory requested/);
   assert.match(productionProfile.prompts.builderPublication, /Never merge, approve, mark ready/);
@@ -360,11 +363,13 @@ test('production Builder prompt is per session mode and names ONLY the tools tha
   // The mode is the activation phase Control sets, never message text; any other combination has no production prompt (refused before launch).
   assert.throws(() => productionBuilderPrompt({ phaseId: 'builder-publication', tools: sessions.implementation.tools }), /BUILDER_SESSION_MODE_UNSUPPORTED/);
   assert.throws(() => productionBuilderPrompt({ phaseId: 'builder-initial', tools: sessions.publication.tools }), /BUILDER_SESSION_MODE_UNSUPPORTED/);
-  assert.throws(
-    () => productionBuilderPrompt({ phaseId: 'builder-reconciliation', tools: sessions.implementation.tools }),
-    /BUILDER_SESSION_MODE_UNSUPPORTED/,
-    'no prompt for a mode not yet defined',
-  );
+  for (const tools of [sessions.publication.tools, sessions.preservation.tools])
+    assert.throws(
+      () => productionBuilderPrompt({ phaseId: 'builder-reconciliation', tools }),
+      /BUILDER_SESSION_MODE_UNSUPPORTED/,
+      'a reconciliation without handoff or edit has no prompt',
+    );
+  assert.throws(() => productionBuilderPrompt({ phaseId: 'builder-unknown', tools: sessions.implementation.tools }), /BUILDER_SESSION_MODE_UNSUPPORTED/);
   for (const phaseId of ['builder-recovery', 'builder-continuation'])
     assert.equal(productionBuilderPrompt({ phaseId, tools: sessions.implementation.tools }), productionProfile.prompts.builder);
 });

@@ -90,6 +90,8 @@ export type Activation = {
   pushPolicy?: unknown;
   /** The whole Ticket the activation serves with read_ticket. */
   ticket?: string | undefined;
+  /** The Builder system prompt the composition's `builderPrompt` chose for this session, when the doubles are given one. */
+  systemPrompt?: string;
 };
 /** One Builder activation: an implementation with one review round + the closing capture (ticket 13), or a direct publication. */
 export type Script =
@@ -267,6 +269,12 @@ export function executionDoubles(
      * (default: none). The predicate sees each reviewer invocation, so a test can pick the rounds of one Execution.
      */
     reviewerIncomplete?: (review: { role: string; round: number; executionId: string }) => boolean;
+    /**
+     * The Builder system prompt of the composition under test (production: `productionBuilderPrompt`). As the real Workers do, it is
+     * chosen for each Builder activation from its phase and the exact tool set of its policies, before launch: a refusal rejects the
+     * activation and nothing is launched (default: none, no system prompt recorded).
+     */
+    builderPrompt?: (session: { phaseId: string; tools: string[] }) => string;
   } = {},
 ) {
   const calls: { kind: string; detail?: unknown }[] = [];
@@ -462,6 +470,14 @@ export function executionDoubles(
             close() {},
           };
         }
+        const policies = {
+          skillPack: invocation.skillPack,
+          copyOutput: invocation.copyOutput,
+          editSourceMaxBytes: invocation.editSourceMaxBytes,
+          handoff: invocation.handoff !== undefined,
+          ticket: invocation.ticketDocument !== undefined,
+        };
+        const systemPrompt = options.builderPrompt?.({ phaseId: invocation.context.phaseId, tools: builderToolNames(policies) });
         const script = scripts.shift() ?? { kind: 'implement', head: 'd'.repeat(40) };
         const activation: Activation = {
           prompt: invocation.prompt,
@@ -474,17 +490,12 @@ export function executionDoubles(
           token: delivery?.credential?.token ?? '',
           pushPolicy: invocation.pushPolicy ?? null,
           ticket: invocation.ticketDocument,
+          ...(systemPrompt === undefined ? {} : { systemPrompt }),
         };
         calls.push({ kind: 'activate', detail: activation });
         lastBranch = /branch=(\S+)/.exec(invocation.prompt)?.[1] ?? lastBranch;
         // The recorded profile is the one of THIS activation's policies, as the real Workers record it (a correction or a swap notice has no handoff).
-        const session = sessionRef(++sessions, {
-          skillPack: invocation.skillPack,
-          copyOutput: invocation.copyOutput,
-          editSourceMaxBytes: invocation.editSourceMaxBytes,
-          handoff: invocation.handoff !== undefined,
-          ticket: invocation.ticketDocument !== undefined,
-        });
+        const session = sessionRef(++sessions, policies);
         if (script.kind === 'hang') {
           guest.head = script.head;
           const completed = new Promise<never>((_resolve, reject) => {
