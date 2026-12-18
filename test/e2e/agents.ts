@@ -8,7 +8,7 @@ import type { GhPort } from '../../src/platform/github/index.js';
 import { createSandbox, type InvestigationAgent, type BootWorkerLauncher, type ReadResult, type ToolCall } from '../../src/sandbox/index.js';
 import { createRecords } from '../../src/records/index.js';
 import { readTicketTool, recordedTicketNote } from '../../src/workers/index.js';
-import { gate, instructedMarker, summary } from '../control/publication-doubles.js';
+import { gate, instructedMarker, summary, workflowPatchSectionOf } from '../control/publication-doubles.js';
 import { builderGh } from '../entrypoints/github-world-fixture.js';
 import type { FakeGuest, lambdaGuestFake } from '../sandbox/lambda-guest-fake.js';
 
@@ -160,18 +160,6 @@ function listedSection(prompt: string, header: string, kept: (line: string) => b
   const listed = lines.slice(start + 1).filter(kept);
   if (!listed.length) throw new Error(`${empty}: ${prompt}`);
   return listed;
-}
-
-/** The section of the Workflow patch a publication call gives whole, which the description copies; nothing when the call gives none. */
-function workflowPatchSectionOf(prompt: string): string[] {
-  const lines = prompt.split('\n');
-  const start = lines.findIndex(line => line.startsWith('Workflow patch ('));
-  if (start < 0) return [];
-  const fence = lines[start + 1]!;
-  return lines.slice(
-    start + 2,
-    lines.findIndex((line, at) => at > start + 1 && line === fence),
-  );
 }
 
 /**

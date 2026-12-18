@@ -68,6 +68,17 @@ export const usageDouble =
   };
 /** The reason the scripted Builder gives for a gate it declares as failed or not run (the PR section must carry it). */
 export const failedGateReason = 'duas asserções falham no smoke';
+/** The section of the Workflow patch a publication request gives whole, which the description copies; empty when the request gives none. */
+export function workflowPatchSectionOf(prompt: string): string[] {
+  const lines = prompt.split('\n');
+  const start = lines.findIndex(line => line.startsWith('Workflow patch ('));
+  if (start < 0) return [];
+  const fence = lines[start + 1]!;
+  return lines.slice(
+    start + 2,
+    lines.findIndex((line, at) => at > start + 1 && line === fence),
+  );
+}
 export const gate = (outcome: DeclaredGate['outcome']): DeclaredGate => ({
   id: 't1',
   source: '/artifacts/spec/v1/ticket.json#validation',

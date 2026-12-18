@@ -1365,12 +1365,6 @@ export type DescriptionGateView = {
   blocked?: { at: string; reasons: string[] };
 };
 /**
- * Publication dimension of a Work (spec §3.3/§9.1, ticket 14). `not-publishable`: the basis Execution's content is not verified (its
- * reasons; nothing is requested); `awaiting-discovery`: the next safe read decides; `requested`: discovery found nothing and a publication
- * activation of the Builder is queued; `published`: the own draft PR is linked (opening never ends the Ticket/Work); `blocked`: repeating or
- * linking would be unsafe (unknown PR/change, several candidates, outcome not confirmed after an attempt...), explicit operator decision.
- */
-/**
  * The Workflow patch of a Work (`rules/workflow-patch.ts`): what the capture of a verified basis read from the artifact area, the tree of
  * `.github/workflows` at that head, and when the branch received a workflow change after it (`applied`; null while it has not).
  */
@@ -1385,6 +1379,12 @@ export type WorkflowPatchView = {
   recordedAt: string;
   applied: { executionId: string; head: string; at: string } | null;
 };
+/**
+ * Publication dimension of a Work (spec §3.3/§9.1, ticket 14). `not-publishable`: the basis Execution's content is not verified (its
+ * reasons; nothing is requested); `awaiting-discovery`: the next safe read decides; `requested`: discovery found nothing and a publication
+ * activation of the Builder is queued; `published`: the own draft PR is linked (opening never ends the Ticket/Work); `blocked`: repeating or
+ * linking would be unsafe (unknown PR/change, several candidates, outcome not confirmed after an attempt...), explicit operator decision.
+ */
 export type PublicationView = {
   /** `diverged` = the Factory's own head lost a commit someone else pushed: blocked until that commit is pushed back (re-read each cycle);
    * `reconciling` = the Factory incorporates a human change and a reconciliation Execution is queued/running; `base-changed` = the own PR's base was changed by
