@@ -686,6 +686,10 @@ test('the substitute after a loss at the end of the boot is told, with the code,
   );
   assert.match(substitute.prompt, /Compare what the Ticket asks with what \S+ holds on origin/);
   assert.equal(substitute.prompt.includes('Lost commits: none'), false);
+  // The Operator sees it on the Work's history, once.
+  const unreadOf = async (harnessed: Harness) =>
+    (await harnessed.work())!.history.flatMap(item => (item.event === 'lost-session-unread' ? [[item.executionId, item.detail]] : []));
+  assert.deepEqual(await unreadOf(h), [[failed.executionId, 'SESSION_ALTERED']]);
   // A reader that fails is a code too.
   const broken = await harness(t, {
     lostSession: async () => {
@@ -694,4 +698,5 @@ test('the substitute after a loss at the end of the boot is told, with the code,
   });
   const after = await lostWithUnpublishedCommit(broken);
   assert.ok(after.substitute.prompt.includes(`(LOST_SESSION_READ_FAILED)`));
+  assert.deepEqual(await unreadOf(broken), [[after.failed.executionId, 'LOST_SESSION_READ_FAILED: Error: EIO']]);
 });

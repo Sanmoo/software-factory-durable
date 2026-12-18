@@ -40,3 +40,17 @@ export async function recordChannelReportUnread(session: Session, work_id: strin
     return 'recorded' as const;
   });
 }
+
+/**
+ * The Builder session of an Execution a substitute inherits could not be read for its lost commits: the fact is on the Work's history,
+ * once per Execution and code, and the substitute's package says the list is unknown.
+ */
+export async function recordLostSessionUnread(session: Session, work_id: string, executionId: string, detail: string) {
+  return guardedChange(session, work_id, workExists, work => {
+    const bounded = detail.slice(0, 256);
+    if (!work.history.some(item => item.event === 'lost-session-unread' && item.executionId === executionId && item.detail === bounded)) {
+      work.history.push({ at: new Date().toISOString(), event: 'lost-session-unread', origin: 'controller-dispatch', executionId, detail: bounded });
+    }
+    return 'recorded' as const;
+  });
+}
