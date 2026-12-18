@@ -169,8 +169,9 @@ export type ChecksTrackerOptions = {
  */
 /**
  * The explanation of a full read (none for a light read that found nothing new). GitHub's rebase of a Stacked Work after its Base's merge, once adopted, is explained against the record it
- * became (trunk, new head). shortcut: a refused candidate reads its signals again on each full read (bounded by the schedule); record the
- * refusal if that costs.
+ * became (trunk, new head). shortcut: a refused candidate reads its signals again on each full read (bounded by the schedule); its reasons
+ * reach the Work's history only when they change. The checks adopt GitHub's rebase and retarget only: the Factory's own push is the
+ * Discovery's, which re-reads a base change on each cycle.
  */
 async function explain(input: {
   session: Session;

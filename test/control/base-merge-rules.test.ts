@@ -481,10 +481,8 @@ test("the Factory's own push adopted on the trunk is repaired onto the merge com
       baseMerge: { ...retargeted.publication.baseMerge, to: { branch: 'main', head: pushed }, ownPush: true as const },
     },
   };
-  assert.deepEqual(
-    [baseMergedReason(own, [deliveredBase], at)?.headSha, baseMergedReason(own, [deliveredBase], at)?.baseTip, baseMergedReason(own, [deliveredBase], at)?.upstream],
-    [pushed, mergeCommit, baseHead],
-  );
+  const reason = baseMergedReason(own, [deliveredBase], at);
+  assert.deepEqual([reason?.code, reason?.headSha, reason?.baseTip, reason?.upstream], ['BASE_MERGED', pushed, mergeCommit, baseHead]);
   const moved = { ...own, publication: { ...own.publication, pullRequest: { headSha: 'b'.repeat(40) } } };
   assert.equal(baseMergedReason(moved, [deliveredBase], at), null, 'the pull request moved past the adopted head');
 });
