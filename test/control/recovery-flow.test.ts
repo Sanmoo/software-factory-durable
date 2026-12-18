@@ -421,7 +421,7 @@ test('the Harness quota limit waits for its reset, charges nothing, holds every 
   assert.equal(h.current().doubles.calls('activate').length, 1, 'no Builder of the credential started');
   for (const work of [first, second]) {
     assert.ok(work.dispatch.reasons.includes('HARNESS_QUOTA_WAIT'), work.dispatch.reasons.join());
-    assert.deepEqual(work.dispatch.quotaWait, { until: resetsAt, credential: null });
+    assert.deepEqual(work.dispatch.quotaWait, { code: 'WORKER_HARNESS_QUOTA_LIMIT', until: resetsAt, credential: null });
   }
   // The reset came: both return by themselves, and the paid overage of the Execution that ran in it is recorded.
   h.current().doubles.jumpCalendar(3600_000);
@@ -438,6 +438,66 @@ test('the Harness quota limit waits for its reset, charges nothing, holds every 
     ['recovery', 'WORKER_HARNESS_QUOTA_LIMIT', 0],
   );
   assert.equal(first.dispatch.quotaWait, undefined);
+});
+
+const rateCode = 'WORKER_HARNESS_RATE_LIMIT';
+/** The rate waits of the Work, oldest first, as its history records them. */
+const rateWaits = (work: WorkView) => work.history.flatMap(item => (item.event === 'harness-rate-wait' ? [{ at: item.at, detail: item.detail }] : []));
+
+test("the provider's rate limit waits 60 s, charges nothing, holds every Builder of the credential and lets them return by themselves", async t => {
+  const h = await harness(t, { issues: [3, 4] });
+  await h.start([{ kind: 'fail', code: rateCode }, { kind: 'complete' }, { kind: 'complete' }]);
+  await idle(h, 1);
+  await h.rounds(3);
+  let [first, second] = [await h.work(3), await h.work(4)];
+  assert.deepEqual(
+    [first.execution!.end!.code, first.pendingRecovery, first.impediments, first.queue.pending, first.budget!.recoveries.consumed],
+    [rateCode, null, [], true, 0],
+    'neither a recovery nor a Blocker',
+  );
+  const deferral = first.bootDeferral!;
+  assert.deepEqual([deferral.code, deferral.waitSeconds, Date.parse(deferral.notBefore) - Date.parse(deferral.requestedAt)], [rateCode, 60, 60_000]);
+  assert.equal(rateWaits(first).length, 1);
+  assert.match(
+    rateWaits(first)[0]!.detail,
+    /WORKER_HARNESS_RATE_LIMIT; the provider's rate limit of the Builder credential waits until .* \(60 s, rate limit 1 in a row\); nothing charged/,
+  );
+  // The wait is the credential's: the other Work does not start either, and both say until when and whose credential.
+  assert.equal(h.current().doubles.calls('activate').length, 1, 'no Builder of the credential started');
+  for (const work of [first, second]) {
+    assert.ok(work.dispatch.reasons.includes('HARNESS_RATE_WAIT'), work.dispatch.reasons.join());
+    assert.deepEqual(work.dispatch.quotaWait, { code: rateCode, until: deferral.notBefore, credential: null });
+  }
+  // The wait ended: both return by themselves, and the interrupted Builder resumes its work as a recovery that charges nothing.
+  h.current().doubles.jumpCalendar(61_000);
+  await h.until(
+    async () => (await h.work(3)).execution?.end?.outcome === 'completed' && (await h.work(4)).execution?.end?.outcome === 'completed',
+    'both done',
+  );
+  [first, second] = [await h.work(3), await h.work(4)];
+  assert.deepEqual([first.execution!.mode, first.execution!.interruption?.code, first.budget!.recoveries.consumed], ['recovery', rateCode, 0]);
+  assert.equal(first.dispatch.quotaWait, undefined);
+});
+
+test('rate limits in a row of the credential wait 60, 120, 240, 480 and 960 s, then the fixed hour; an Execution ended without a 429 starts over', async t => {
+  const h = await harness(t, { issues: [3, 4] });
+  const fail = { kind: 'fail' as const, code: rateCode };
+  await h.start([fail, fail, fail, fail, fail, fail, { kind: 'complete' }, fail, { kind: 'complete' }]);
+  // The waits of the credential, oldest first, whichever of its Works met them.
+  const waits = async () =>
+    [...rateWaits(await h.work(3)), ...rateWaits(await h.work(4))]
+      .sort((a, b) => a.at.localeCompare(b.at))
+      .map(item => Number(/\((\d+) s, rate limit/.exec(item.detail)?.[1]));
+  for (let n = 1; n <= 6; n++) {
+    await h.until(async () => (await waits()).length === n, `rate wait ${n}`);
+    h.current().doubles.jumpCalendar((await waits()).at(-1)! * 1000 + 1000);
+  }
+  assert.deepEqual(await waits(), [60, 120, 240, 480, 960, 3600]);
+  // The next Execution of the credential completes: the next rate limit waits the shortest wait again.
+  await h.until(async () => (await waits()).length === 7, 'a rate limit after a completed Execution');
+  assert.equal((await waits()).at(-1), 60);
+  const [first, second] = [await h.work(3), await h.work(4)];
+  assert.deepEqual([first.budget!.recoveries.consumed, second.budget!.recoveries.consumed], [0, 0], 'no wait charged a recovery');
 });
 
 test('AC7: an administrative stop is clean only after confirmed cessation and persistence; it continues in a new Execution without a recovery charge', async t => {

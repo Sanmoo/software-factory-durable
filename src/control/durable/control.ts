@@ -99,7 +99,7 @@ import { dispatchBlockers, selectNext, type StackDependencies } from '../rules/d
 import { budgetCounters, costCeilingView, durationView, executionTimeoutSeconds, maxGrantAmount } from '../rules/budget.js';
 import { grantBudget, openCorrection, requestOperationalRecovery } from './budget.js';
 import { reconcileBoot, unsettled } from './recovery.js';
-import { dispatchGate, harnessQuotaHold } from '../rules/recovery.js';
+import { dispatchGate, harnessWaitHold, harnessRateCode } from '../rules/recovery.js';
 import { reviewerRoles } from '../rules/review.js';
 import { reviewerCredential } from '../rules/review-recovery.js';
 import { impediment, ownedImpediment } from '../rules/impediment-owner.js';
@@ -273,15 +273,17 @@ const triggers = new WeakMap<
   { correction(work_id: string, reason: string): Promise<string>; recovery(work_id: string, reason: string): Promise<string> }
 >();
 /** Opens a correction of a Work (charged once at its confirmed start); `refused` while an Execution is active or the Work is not current. */
-type QuotaHold = ReturnType<typeof harnessQuotaHold>;
+type HarnessWaitHold = ReturnType<typeof harnessWaitHold>;
 /** The Harness credentials an Execution uses: its Builder's and, with reviews, each Reviewer's (null: the unnamed one). */
 const executionCredentials = (execution: AdapterExecutionPorts | undefined) => [
   execution?.builderCredential ?? null,
   ...(execution?.reviews ? reviewerRoles.map(role => reviewerCredential(execution.reviewerCredentials, role)) : []),
 ];
-/** The Harness quota wait a held Work shows: until when, and whose credential. */
-const quotaWaitView = (reasons: string[], quota: QuotaHold) =>
-  quota && reasons.includes('HARNESS_QUOTA_WAIT') ? { quotaWait: { until: quota.notBefore, credential: quota.credential ?? null } } : {};
+/** The dispatch reason of a Harness wait: a used-up quota, or a rate limit of the provider. */
+const harnessWaitReason = (quota: NonNullable<HarnessWaitHold>) => (quota.code === harnessRateCode ? 'HARNESS_RATE_WAIT' : 'HARNESS_QUOTA_WAIT');
+/** The Harness wait a held Work shows: its code, until when, and whose credential. */
+const quotaWaitView = (reasons: string[], quota: HarnessWaitHold) =>
+  quota && reasons.includes(harnessWaitReason(quota)) ? { quotaWait: { code: quota.code, until: quota.notBefore, credential: quota.credential ?? null } } : {};
 
 export async function requestCorrection(control: Control, work_id: string, reason: string): Promise<string> {
   return triggers.get(control)?.correction(work_id, reason) ?? 'refused';
@@ -616,15 +618,15 @@ export async function openControl(input: {
       });
     }
   };
-  // Boot facts of THIS run (ticket 26): a repository whose host Git cache was being prepared stays blocked (a fetch/clone may still run).
-  // The Harness quota wait of a credential the Execution uses (its Builder's or a Reviewer's), which holds every Work's start until its reset.
+  // Boot facts of THIS run: a repository whose host Git cache was being prepared stays blocked (a fetch/clone may still run).
+  // The Harness wait (quota or rate) of a credential the Execution uses (its Builder's or a Reviewer's), which holds every Work's start until it ends.
   const credentials = executionCredentials(options.execution);
-  const quotaHold = (works: readonly WorkRecord[]) => harnessQuotaHold(works, credentials, new Date(calendar.now()).toISOString());
-  const runBlockers = (work: WorkRecord, quota: QuotaHold): string[] => [
+  const quotaHold = (works: readonly WorkRecord[]) => harnessWaitHold(works, credentials, new Date(calendar.now()).toISOString());
+  const runBlockers = (work: WorkRecord, quota: HarnessWaitHold): string[] => [
     ...(recovery?.cachePreparing.includes(work.repository.repositoryId) ? ['CACHE_RECONCILIATION_REQUIRED'] : []),
     ...(backoffRunning(work, calendar.now()) ? ['RECOVERY_BACKOFF'] : []),
     ...(bootDeferralRunning(work, calendar.now()) ? ['BOOT_CAPACITY_WAIT'] : []),
-    ...(quota ? ['HARNESS_QUOTA_WAIT'] : []),
+    ...(quota ? [harnessWaitReason(quota)] : []),
   ];
   const configuredRepository = (repository: string) => options.access?.repositories.find(scope => scope.repository.toLowerCase() === repository.toLowerCase());
   /** The Base a Work may stack over: under the repository's `stackedPullRequests` and GitHub's native stacks there, whatever its tracker. */
@@ -951,7 +953,7 @@ export async function openControl(input: {
       ? [repairDraftWait]
       : [];
   // Work-level reasons preventing a start now; the dependency evaluation must belong to the repository's current polling round.
-  const blockers = (work: WorkRecord, quota: QuotaHold) => [
+  const blockers = (work: WorkRecord, quota: HarnessWaitHold) => [
     ...dispatchBlockers({ impediments: work.impediments, evaluation: work.dependencies.latest, currentAttempt: poller?.currentAttempt(work) ?? null }),
     ...runBlockers(work, quota),
     ...repairDraftBlocker(work),
@@ -962,7 +964,7 @@ export async function openControl(input: {
    */
   const costOf = async (work: WorkRecord): Promise<CostCeilingView | null> =>
     work.budget?.cost ? costCeilingView(work.budget.cost, await workSpend(work, options.execution)) : null;
-  const present = (work: WorkRecord, paused: boolean, quota: QuotaHold, cost?: CostCeilingView | null): WorkView => {
+  const present = (work: WorkRecord, paused: boolean, quota: HarnessWaitHold, cost?: CostCeilingView | null): WorkView => {
     const impediments: Impediment[] = [
       ...work.impediments.map(ownedImpediment),
       ...(paused

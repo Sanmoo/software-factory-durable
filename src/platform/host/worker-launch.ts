@@ -173,6 +173,7 @@ const harnessFailureCodes = {
   'credential-refused': 'WORKER_CREDENTIAL_REFUSED',
   'model-not-found': 'WORKER_MODEL_NOT_FOUND',
   'quota-limit': 'WORKER_HARNESS_QUOTA_LIMIT',
+  'rate-limit': 'WORKER_HARNESS_RATE_LIMIT',
   'provider-refused': 'WORKER_PROVIDER_REFUSED',
 } as const satisfies Record<(typeof harnessFailures)[number], string>;
 /** An own interrupted Builder: its budget count, a Harness or provider failure or a byte limit, else a plain interruption. */

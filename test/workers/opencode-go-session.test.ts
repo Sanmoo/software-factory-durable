@@ -34,6 +34,10 @@ const builder = (n: number): ToolContext => ({
   bootRef: `boot-go-${n}`,
   phaseId: 'p',
 });
+/** The bodies of the provider's 429: the plan's limit ran out, or the provider refused the call for its rate or capacity. */
+const goUsageLimit = '{"error":{"type":"GoUsageLimitError","message":"Usage limit reached","metadata":{"limitName":"rolling"}}}';
+const goUsageLimitEnveloped = '{"type":"error","error":{"type":"GoUsageLimitError","message":"Usage limit reached"}}';
+const rateLimitExceeded = '{"error":{"type":"rate_limit_exceeded","message":"[rate_limit_exceeded] Rate limit exceeded. Please retry after a brief wait."}}';
 const files: Record<string, string> = { '/artifacts/review/r1/index.json': '{"entries":[]}', '/artifacts/review/r2/index.json': '{"entries":[]}' };
 const verdict = JSON.stringify({
   role: 'spec',
@@ -227,13 +231,23 @@ test(
       [`Bearer ${syntheticKey}`],
     );
     t.mock.restoreAll();
-    // Without an answer of the usage endpoint the quota still closes it, and the wait takes the fixed interval (no reset).
-    opencodeGoApi(t, [{ status: 429, body: '{"error":{"message":"Usage limit reached"}}' }]);
+    // The provider says the plan's limit ran out: without an answer of the usage endpoint it is still the quota, at the fixed interval.
+    opencodeGoApi(t, [{ status: 429, body: goUsageLimit }]);
     const { result: unanswered } = await reviewerRound(t, await worker('boot-go', 'quota2'), credentialFile, 1, []);
     assert.ok('opinion' in unanswered && unanswered.opinion);
     assert.deepEqual([unanswered.opinion.code, unanswered.opinion.quotaResetsAt], ['WORKER_HARNESS_QUOTA_LIMIT', undefined]);
   },
 );
+
+test('a rate limit of the provider with quota left closes the Reviewer as a rate limit, never as a used-up quota', { timeout: remainingMs() }, async t => {
+  const { credentialFile } = await opencodeGoInstallation(t);
+  const { worker } = await installation(t);
+  const api = opencodeGoApi(t, [{ status: 429, body: rateLimitExceeded }], { usage: { rolling: { status: 'ok', percent: 11 } } });
+  const { result } = await reviewerRound(t, await worker('boot-go', 'rate1'), credentialFile, 1, []);
+  assert.ok('opinion' in result && result.opinion);
+  assert.deepEqual([result.opinion.code, result.opinion.quotaResetsAt], ['WORKER_HARNESS_RATE_LIMIT', undefined]);
+  assert.equal(api.requests.length, 1, 'never retried inside the session');
+});
 
 /** A Builder activation by import on opencode-go, with its records under its worker directory. */
 async function builderActivation(t: TestContext, paths: { directory: string; profile: string }, credentialFile: string, n: number, extra: object = {}) {
@@ -302,11 +316,7 @@ test(
     const cases: [number, string, object][] = [
       [401, '{"error":{"message":"Invalid credential"}}', { harnessFailure: 'credential-refused', cause: refusal(401, 'Invalid credential') }],
       [404, '{"error":{"message":"Unknown model"}}', { harnessFailure: 'provider-refused', cause: refusal(404, 'Unknown model') }],
-      [
-        429,
-        '{"error":{"message":"Usage limit reached"}}',
-        { harnessFailure: 'quota-limit', quotaResetsAt: '2026-12-10T05:00:00.000Z', cause: refusal(429, 'Usage limit reached') },
-      ],
+      [429, goUsageLimit, { harnessFailure: 'quota-limit', quotaResetsAt: '2026-12-10T05:00:00.000Z', cause: refusal(429, 'Usage limit reached') }],
     ];
     for (const [status, body, expected] of cases) {
       opencodeGoApi(t, [{ status, body }], usage);
@@ -315,6 +325,38 @@ test(
       const { harnessFailure, quotaResetsAt, cause, providerUnavailable } = result;
       assert.deepEqual({ harnessFailure, cause, ...(quotaResetsAt ? { quotaResetsAt } : {}) }, expected, String(status));
       assert.equal(providerUnavailable, undefined, String(status));
+      t.mock.restoreAll();
+    }
+  },
+);
+
+test(
+  "a Builder's 429 is a used-up quota when the body says the plan's limit ran out or a meter is rate-limited, else a rate limit, whatever the usage endpoint failed",
+  { timeout: remainingMs() },
+  async t => {
+    const { credentialFile } = await opencodeGoInstallation(t);
+    const { worker } = await installation(t);
+    const exhausted = { usage: { rolling: { status: 'ok', percent: 11 }, weekly: { status: 'rate-limited', resetsAt: '2026-12-21T00:00:00Z' } } };
+    const left = { usage: { rolling: { status: 'ok', percent: 11 }, weekly: { status: 'ok', percent: 30 }, monthly: { status: 'ok', percent: 64 } } };
+    const message = 'Rate limit exceeded. Please retry after a brief wait.';
+    const cases: [string, string, object | undefined, string, string | undefined][] = [
+      ['GoUsageLimitError, meter rate-limited', goUsageLimit, exhausted, 'quota-limit', '2026-12-21T00:00:00.000Z'],
+      ['GoUsageLimitError, usage endpoint failed', goUsageLimit, undefined, 'quota-limit', undefined],
+      ['enveloped GoUsageLimitError, usage endpoint failed', goUsageLimitEnveloped, undefined, 'quota-limit', undefined],
+      ['no GoUsageLimitError, meter rate-limited', rateLimitExceeded, exhausted, 'quota-limit', '2026-12-21T00:00:00.000Z'],
+      ['no GoUsageLimitError, no meter rate-limited', rateLimitExceeded, left, 'rate-limit', undefined],
+      ['no GoUsageLimitError, usage endpoint failed (404)', rateLimitExceeded, undefined, 'rate-limit', undefined],
+      ['no GoUsageLimitError, usage endpoint answered an invalid body', rateLimitExceeded, { meters: [] }, 'rate-limit', undefined],
+    ];
+    let n = 500;
+    for (const [label, body, usage, expected, resetsAt] of cases) {
+      const api = opencodeGoApi(t, [{ status: 429, body }], usage);
+      const result = (await builderActivation(t, await worker(`boot-r${n}`, `r${n}`), credentialFile, n++)) as Record<string, unknown>;
+      assert.equal(result.status, 'interrupted', label);
+      assert.deepEqual([result.harnessFailure, result.quotaResetsAt], [expected, resetsAt], label);
+      if (expected === 'rate-limit')
+        assert.deepEqual(result.cause, { kind: 'provider-refusal', status: 429, message: `[rate_limit_exceeded] ${message}` }, label);
+      assert.deepEqual([api.requests.length, api.usageRequests.length], [1, 1], `${label}: the session ends at the 429, and the usage endpoint is asked once`);
       t.mock.restoreAll();
     }
   },

@@ -2,7 +2,7 @@
 // start of an Execution made uncertain by a restart, a Builder's Question lost or not recorded) ask no one's judgement: the way out is
 // always to try again, so the Factory lifts them by itself, in one operational recovery, once nothing of the previous Execution can still
 // act. No I/O, clock or randomness.
-import { harnessQuotaCode, reviewerRetryLimitCode } from './recovery.js';
+import { isHarnessWait, reviewerRetryLimitCode } from './recovery.js';
 import type { BlockedRequestView } from '../types.js';
 
 export type SelfRecoveryFacts = {
@@ -82,11 +82,11 @@ function lossesOf(facts: SelfRecoveryFacts): SelfRecovery['losses'] {
 }
 
 /**
- * A failure resumes in a recovery (the Harness quota waits for its reset instead), and so does a Question lost at the end; an end bound to
+ * A failure resumes in a recovery (a Harness wait, of the quota or the rate, waits instead), and so does a Question lost at the end; an end bound to
  * a recorded Question waits for its answer.
  */
 function resumedEnd(end: NonNullable<ExecutionFacts['end']>): string | null {
-  if (end.outcome === 'failure') return end.code === harnessQuotaCode ? null : (end.code ?? 'CONTROLLER_CRASH');
+  if (end.outcome === 'failure') return isHarnessWait(end.code) ? null : (end.code ?? 'CONTROLLER_CRASH');
   return end.outcome === 'question' && !end.questionId ? end.code : null;
 }
 

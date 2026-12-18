@@ -699,8 +699,11 @@ export type ExecutionPorts = {
   /** Ticket 17: removal of OWN environments and preservation of their evidence after a confirmed delivery. Absent = no environment cleanup. */
   cleanup?: CleanupPorts;
 };
-/** A Harness quota limit: the reset the Harness gave (null: none) and the credential whose quota ran out (null: the unnamed one). */
-export type HarnessQuota = { resetsAt: string | null; credential: string | null };
+/**
+ * A Harness wait (a used-up quota, or a rate limit of the provider with the quota left): the reset the Harness gave (null: none) and the
+ * credential it holds (null: the unnamed one). `streak`, of a rate limit only: how many rate limits of that credential came right before it.
+ */
+export type HarnessWait = { resetsAt: string | null; credential: string | null; streak?: number };
 export type CredentialWithdrawal =
   'ended' | 'external-wait' | 'cancelled' | 'held' | 'refused' | 'owner-stopped' | 'controller-restart' | 'timeout' | 'delivered';
 /**
@@ -950,12 +953,15 @@ export type ExecutionView = {
     mcpCalls?: Record<string, number>;
     /** a request of the Builder's Harness ran in the subscription's paid overage, in some activation of the Execution. */
     overage?: true;
-    /** the quota limit that ended it: the reset the Harness gave (null: none) and the credential of the role it stopped. */
-    quota?: HarnessQuota;
+    /** the quota or rate limit that ended it: the reset the Harness gave (null: none) and the credential of the role it stopped. */
+    quota?: HarnessWait;
+    /** the Harness credentials the Execution used (its Builder's and, once it reviewed, its Reviewers'): an end without a 429 starts their
+     * run of rate limits over. Absent: not recorded. */
+    credentials?: (string | null)[];
   } | null;
   /** `detail` (ticket 50): what the Sandbox said about the refusal (changed identity fields, divergent seed file). */
-  /** `quota`: a hold by `WORKER_HARNESS_QUOTA_LIMIT` in a review round, the reset and credential its wait takes. */
-  held: { code: string; phase: string; at: string; nextStep: string; detail?: string; quota?: HarnessQuota } | null;
+  /** `quota`: a hold by `WORKER_HARNESS_QUOTA_LIMIT` or `WORKER_HARNESS_RATE_LIMIT` in a review round, the reset and credential its wait takes. */
+  held: { code: string; phase: string; at: string; nextStep: string; detail?: string; quota?: HarnessWait } | null;
   completion: { automatic: false; reason: string };
   /** Review rounds of this Execution; absent when reviews are not composed. Reviewers never hold a Slot of their own.
    * `firstRound` continues the round numbers of earlier Executions of the Work; `verification` is Control's presence/correlation
@@ -2386,8 +2392,9 @@ export type WorkView = {
     reasons: string[];
     /** The capacity wait behind `BOOT_CAPACITY_WAIT`, with its cause as the sandbox or its service gave it (Operator decision 5: the cause stays visible). */
     capacityWait?: { code: string; cause: string | null; notBefore: string; waitSeconds: number; attempt: number };
-    /** the Harness quota wait behind `HARNESS_QUOTA_WAIT`: until when, and the credential whose quota ran out (null: unnamed). */
-    quotaWait?: { until: string; credential: string | null };
+    /** the Harness wait behind `HARNESS_QUOTA_WAIT` (a used-up quota) or `HARNESS_RATE_WAIT` (a rate limit of the provider): its code,
+     * until when, and the credential it holds (null: unnamed). */
+    quotaWait?: { code: string; until: string; credential: string | null };
   };
   execution: ExecutionView | null;
   branch: string | null;
@@ -2491,9 +2498,10 @@ export type WorkView = {
     requestedAt: string;
     notBefore: string;
     waitSeconds: number;
+    /** the index of this wait in its run: of capacity refusals in a row, or (`WORKER_HARNESS_RATE_LIMIT`) of rate limits in a row of the credential. */
     attempt: number;
     /** v2 (Operator decision 5): the cause the sandbox gave for the refusal, when it gave one (the reason shown for the wait). */ detail?: string | null;
-    /** a Harness quota wait (`WORKER_HARNESS_QUOTA_LIMIT`) holds every role of this credential (`ExecutionPorts.builderCredential`, `reviewerCredentials`). */
+    /** a Harness wait (`WORKER_HARNESS_QUOTA_LIMIT`, `WORKER_HARNESS_RATE_LIMIT`) holds every role of this credential (`ExecutionPorts.builderCredential`, `reviewerCredentials`). */
     credential?: string | null;
   } | null;
   /** Ticket 50: operator remedy accepted with a retry, applied by the NEXT preparation (recreate the divergent artifact seeds) or, ticket 47, the
@@ -2760,7 +2768,13 @@ export type WorkView = {
     | { at: string; event: 'review-retry-limit-decided'; origin: 'local-cli' | 'jira-comment'; executionId: string; detail: string }
     /** Ticket 50: operator retry of a refused boot/preparation; capacity wait; remedy applied by a preparation (correlated with the Execution). */
     | { at: string; event: 'blocked-start-retried'; origin: 'local-cli'; executionId: string; detail: string }
-    | { at: string; event: 'boot-deferred' | 'harness-quota-wait' | 'start-remedy-applied'; origin: 'controller-recovery'; executionId: string; detail: string }
+    | {
+        at: string;
+        event: 'boot-deferred' | 'harness-quota-wait' | 'harness-rate-wait' | 'start-remedy-applied';
+        origin: 'controller-recovery';
+        executionId: string;
+        detail: string;
+      }
     /** The Factory lifted internal losses of the Execution by itself (the lifted Impediment codes). */
     | { at: string; event: 'internal-loss-recovered'; origin: 'controller-recovery'; executionId: string; detail: string }
     /** Ticket 47: how the environment's previous boot was stopped (`<boot>:clean|forced:<reason>`), recorded with the next boot. */

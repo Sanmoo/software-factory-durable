@@ -507,11 +507,21 @@ O que a API responde decide o que acontece com o Trabalho:
 - **Chave recusada ou sem assinatura** (401, 403): o Trabalho bloqueia com `WORKER_CREDENTIAL_REFUSED` (no Revisor,
   `REVIEWER_CREDENTIAL_REFUSED`), com a mensagem da API e o próximo passo: `factory login --provider opencode-go`, ou
   conferir a assinatura Go da workspace.
-- **Cota esgotada** (429): o Go tem limites de 5 horas, semanal e mensal. A fábrica consulta o endpoint de uso
-  (`https://opencode.ai/inference/go/v1/usage`) com a mesma chave e espera até o `resetsAt` mais distante entre os
-  medidores em `rate-limited`; sem essa resposta, espera o intervalo fixo da espera de cota. Como
-  `WORKER_HARNESS_QUOTA_LIMIT` no Claude Code, a espera não gasta Recuperação e vale para todos os papéis da mesma
-  credencial.
+- **429**: a sessão do worker termina no 429, sem nova tentativa, e a fábrica consulta o endpoint de uso
+  (`https://opencode.ai/inference/go/v1/usage`) com a mesma chave. A consulta tem três resultados: um medidor em
+  `rate-limited` (com o `resetsAt` mais distante entre eles), nenhum medidor em `rate-limited`, ou a consulta falhou
+  (status não-ok, corpo inválido, tempo esgotado ou exceção). Nos dois casos abaixo a espera não gasta Recuperação, o
+  Trabalho mantém a posição na fila e volta sozinho, e ela vale para todos os papéis da mesma credencial; o `factory show`
+  (`quotaWait`) e o Painel mostram o fim da espera e a credencial.
+  - **Cota esgotada** (`WORKER_HARNESS_QUOTA_LIMIT`, motivo `HARNESS_QUOTA_WAIT`): o corpo traz `error.type` igual a
+    `GoUsageLimitError` (o Go tem limites de 5 horas, semanal e mensal), ou a consulta mostra um medidor em
+    `rate-limited`. A espera vai até o reset do medidor; sem reset, espera o intervalo fixo da espera de cota, como no
+    Claude Code.
+  - **Limite de ritmo** (`WORKER_HARNESS_RATE_LIMIT`, motivo `HARNESS_RATE_WAIT`): qualquer outro 429, inclusive quando
+    a consulta falhou, que nunca muda o tipo do 429. A espera cresce a cada limite de ritmo seguido da mesma credencial:
+    60 s, 120 s, 240 s, 480 s e 960 s; do sexto seguido em diante, o intervalo fixo. Uma Execution da credencial que
+    termina sem 429 recomeça a contagem, e uma cota esgotada não soma a ela. Num Revisor, o limite de ritmo para a
+    rodada de revisão com a mesma espera.
 - **Outra recusa permanente** (outro 4xx, como modelo desconhecido ou bloqueado pela região): o Trabalho bloqueia com
   `WORKER_PROVIDER_REFUSED` (no Revisor, `REVIEWER_PROVIDER_REFUSED`), com a mensagem da API e o próximo passo:
   conferir o modelo e a configuração de privacidade da workspace.

@@ -44,7 +44,20 @@ const capture = (round: number, content: string, closing = false): HandoffEvent 
 });
 /** Reviewer behaviour of ONE attempt: a verdict, a transient failure, a completion whose opinion is only in Records, or a config refusal. */
 type Behaviour =
-  'clean' | 'fail' | 'budget' | 'invalid' | 'credential' | 'quota' | 'lost' | 'lost-unreadable' | 'config' | 'rate-limited' | 'unread' | 'limited' | string[];
+  | 'clean'
+  | 'fail'
+  | 'budget'
+  | 'invalid'
+  | 'credential'
+  | 'quota'
+  | 'rate'
+  | 'lost'
+  | 'lost-unreadable'
+  | 'config'
+  | 'rate-limited'
+  | 'unread'
+  | 'limited'
+  | string[];
 type Role = 'standards' | 'spec';
 
 function opinionOf(invocation: Invocation, findings: string[], conclusion?: ReviewOpinion['conclusion'], code: string | null = null): ReviewOpinion {
@@ -342,6 +355,12 @@ function doubles(
               status: 'success' as const,
               receipt: receipt(invocation).receipt,
               opinion: { ...opinionOf(invocation, [], 'failure', 'WORKER_HARNESS_QUOTA_LIMIT'), quotaResetsAt: script.quotaResetsAt! },
+            };
+          if (behaviour === 'rate')
+            return {
+              status: 'success' as const,
+              receipt: receipt(invocation).receipt,
+              opinion: opinionOf(invocation, [], 'failure', 'WORKER_HARNESS_RATE_LIMIT'),
             };
           if (behaviour === 'invalid' || behaviour === 'credential')
             return {
@@ -1034,7 +1053,11 @@ test('the Harness quota of a reviewer makes the Work wait for its reset, charges
   assert.deepEqual(work.bootDeferral && [work.bootDeferral.code, work.bootDeferral.notBefore], ['WORKER_HARNESS_QUOTA_LIMIT', resetsAt]);
   const shown = await h.control.inspect({ kind: 'show', work_id: work.work_id });
   assert.ok('work' in shown && shown.work.dispatch.reasons.includes('HARNESS_QUOTA_WAIT'), JSON.stringify('work' in shown && shown.work.dispatch));
-  assert.deepEqual('work' in shown && shown.work.dispatch.quotaWait, { until: resetsAt, credential: 'credentials/spec.json' }, 'the Reviewer credential');
+  assert.deepEqual(
+    'work' in shown && shown.work.dispatch.quotaWait,
+    { code: 'WORKER_HARNESS_QUOTA_LIMIT', until: resetsAt, credential: 'credentials/spec.json' },
+    'the Reviewer credential',
+  );
   // Before the reset nothing starts; at the reset the round is redone alone, the valid Standards opinion carried.
   h.execution.jumpCalendar(3600_000);
   assert.equal(activations(h.execution.kinds).length, 3);
@@ -1056,6 +1079,41 @@ test('the Harness quota of a reviewer makes the Work wait for its reset, charges
   );
   const round = after.execution!.review!.rounds[0]!;
   assert.deepEqual([round.reviewers.standards.source, round.reviewers.spec.opinion?.conclusion], ['carried', 'clean']);
+});
+
+test("a reviewer's rate limit stops the round with the same wait: 60 s of its credential, nothing charged, then only the missing role reviews again", async t => {
+  const h = await harness(t, {
+    captures: [capture(1, '1', true)],
+    capturesOf: activation => [capture(activation, '1', true)],
+    behaviour: (role, round) => (role === 'spec' && round === 1 ? 'rate' : 'clean'),
+    credentials: { builderCredential: 'credentials/builder.json', reviewerCredentials: { spec: 'credentials/spec.json' } },
+  });
+  const work = await h.settle('rate wait settled', value => value.execution?.state === 'ended' && value.execution.slot.held === false);
+  assert.deepEqual(activations(h.execution.kinds), ['activate-builder', 'activate-standards-r1a1', 'activate-spec-r1a1'], 'never retried');
+  assert.deepEqual(
+    [work.execution!.held?.code, work.execution!.end?.code, work.impediments, work.pendingRecovery, work.budget!.recoveries.consumed],
+    ['WORKER_HARNESS_RATE_LIMIT', 'WORKER_HARNESS_RATE_LIMIT', [], null, 0],
+    'neither a Blocker nor a recovery',
+  );
+  const deferral = work.bootDeferral!;
+  assert.deepEqual([deferral.code, deferral.waitSeconds, deferral.credential], ['WORKER_HARNESS_RATE_LIMIT', 60, 'credentials/spec.json']);
+  const shown = await h.control.inspect({ kind: 'show', work_id: work.work_id });
+  assert.ok('work' in shown && shown.work.dispatch.reasons.includes('HARNESS_RATE_WAIT'), JSON.stringify('work' in shown && shown.work.dispatch));
+  assert.deepEqual(
+    'work' in shown && shown.work.dispatch.quotaWait,
+    { code: 'WORKER_HARNESS_RATE_LIMIT', until: deferral.notBefore, credential: 'credentials/spec.json' },
+    'the Reviewer credential',
+  );
+  h.execution.jumpCalendar(61_000);
+  const after = await h.settle(
+    'reviewed again',
+    value => value.execution?.executionId !== work.execution!.executionId && value.execution?.end?.outcome === 'completed',
+  );
+  assert.deepEqual(activations(h.execution.kinds).slice(3), ['activate-builder', 'activate-spec-r2a1']);
+  assert.deepEqual(
+    [after.execution!.mode, after.execution!.interruption?.code, after.budget!.recoveries.consumed],
+    ['recovery', 'WORKER_HARNESS_RATE_LIMIT', 0],
+  );
 });
 
 const notPublishable = (h: Awaited<ReturnType<typeof harness>>) =>
