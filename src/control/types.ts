@@ -2207,8 +2207,8 @@ export type ReadinessEvaluation = {
 };
 /**
  * One draft/ready conversion, a Factory (controller) effect: intent committed BEFORE the remote mutation, the attempt outside any commit, an
- * independent observation (discovery) and the durable confirmation. Never repeated implicitly: a `not-applied` conversion of the same basis
- * needs an operator authorization (or a new basis).
+ * independent observation (discovery) and the durable confirmation. A `not-applied` conversion of the same basis is repeated by itself only
+ * after a transient failure, a bounded number of times; otherwise it needs an operator authorization (or a new basis).
  */
 export type ReadinessEffect = {
   effectId: string;

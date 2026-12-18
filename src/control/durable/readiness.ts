@@ -39,8 +39,8 @@ import { withdrawFactoryQuestion } from './questions.js';
 import { baseHeadOf } from './repair.js';
 import type { Session } from './store.js';
 
-// Ticket 16 (spec §3.4, §9.2 steps 6-7, §9.3): internal readiness of the linked own PR and its draft/ready conversion, a CONTROLLER effect:
-// evaluation from current evidence (ticket 15's explanation, ticket 14's publication/verification), a fresh recheck immediately before any
+// Internal readiness of the linked own PR and its draft/ready conversion, a CONTROLLER effect:
+// evaluation from current evidence (the checks explanation, the publication and its verification), a fresh recheck immediately before any
 // conversion, durable intent BEFORE the mutation, the mutation outside any commit, an independent observation and the durable confirmation.
 // An uncertain conversion is discovered (the flag is read) before anything else; only a transient failure is repeated by itself, a bounded
 // number of times (readinessAction). Runs in the existing

@@ -318,7 +318,7 @@ function implicitRepetition(effects: readonly ReadinessEffect[], failed: Readine
 }
 
 /**
- * Spec §9.3: which conversion applies to the OBSERVED flag. Ready → mark ready, whoever placed the draft (a person who wants to hold the PR
+ * Which conversion applies to the OBSERVED flag. Ready → mark ready, whoever placed the draft (a person who wants to hold the PR
  * requests changes or cancels the Work); confirmed loss → back to draft only when the Factory placed ready; unknown → nothing (no flag
  * oscillation on a network failure). A not-applied conversion of the same basis is repeated by itself only after a transient failure, up to
  * `transientRepetitions` times in the same direction; otherwise it needs an authorization.
