@@ -2,11 +2,11 @@ import { createHash } from 'node:crypto';
 import { lstat, mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { z } from 'zod';
-import { failureDetailLimit, isFailureDetail, type ProposalIdentity } from '../../contracts/index.js';
+import { failureDetail, failureDetailLimit, isFailureDetail, type ProposalIdentity } from '../../contracts/index.js';
 import type { ArtifactSeed } from '../artifact-seeds.js';
 import type { EvidenceExport } from '../evidence-export.js';
 import { guestRepositoryDirectory } from './guest-programs.js';
-import type { GuestExecRequest, LambdaChannel } from './transport.js';
+import type { GuestExecRequest, GuestExecResult, LambdaChannel } from './transport.js';
 
 /**
  * v2 ticket 06 (Operator decisions 1A, 2b-A, 2c; V2-08, V2-26, V2-34): what replaces the HOST reads of the workspace when the adapter has
@@ -198,7 +198,7 @@ export const seedProgram = (name: string, files: readonly { path: string; data: 
   );
 
 /** The last line of a program's stdout is its answer; anything else is no answer (never a guessed one). */
-function answerOf(result: Awaited<ReturnType<LambdaChannel['exec']>>): unknown {
+function answerOf(result: GuestExecResult): unknown {
   if (result.status !== 'exited' || result.exitCode !== 0) return null;
   const line = result.stdout.trimEnd().split('\n').at(-1) ?? '';
   try {
@@ -206,6 +206,17 @@ function answerOf(result: Awaited<ReturnType<LambdaChannel['exec']>>): unknown {
   } catch {
     return null;
   }
+}
+
+/**
+ * Why a program gave no answer the host can read, as the `detail` of its failure: what the exec answered (`lost` and the transport's
+ * detail, `closed`, the code of a refusal) or the exit status of a program that ended without a valid answer.
+ */
+function execCause(result: GuestExecResult): string {
+  if (result.status === 'exited') return `exit:${result.exitCode}`;
+  if (result.status === 'refused') return failureDetail(`refused: ${result.code}`);
+  if (result.status === 'lost') return failureDetail(result.detail ? `lost: ${result.detail}` : 'lost');
+  return 'closed';
 }
 
 const code = z.string().regex(/^[A-Z_]{1,64}$/);
@@ -228,8 +239,9 @@ function identityOf(answer: unknown) {
  */
 export async function observeLambdaProposal(channel: LambdaChannel, round: number, roots: GuestRoots = defaultRoots): Promise<ProposalIdentity> {
   if (!Number.isInteger(round) || round < 1 || round > 99) return { status: 'refused', code: 'PROPOSAL_ROUND_INVALID' };
-  const parsed = identityOf(answerOf(await channel.exec(proposalIdentityProgram(round, roots))));
-  if (!parsed.success) return { status: 'unavailable', code: 'PROPOSAL_IDENTITY_UNAVAILABLE' };
+  const result = await channel.exec(proposalIdentityProgram(round, roots));
+  const parsed = identityOf(answerOf(result));
+  if (!parsed.success) return { status: 'unavailable', code: 'PROPOSAL_IDENTITY_UNAVAILABLE', detail: execCause(result) };
   const { data } = parsed;
   if (data.status === 'observed') return { ...data, observedAt: new Date().toISOString() };
   return { status: data.status, code: data.code, ...(data.detail ? { detail: data.detail } : {}) };
@@ -244,12 +256,13 @@ export async function verifyLambdaPreservedSource(
   channel: LambdaChannel,
   reference: string,
   roots: GuestRoots = defaultRoots,
-): Promise<{ status: 'verified' | 'invalid'; code: string }> {
+): Promise<{ status: 'verified' | 'invalid'; code: string; detail?: string }> {
   const match = /^\/artifacts\/(spec|instructions)\/(v[1-9][0-9]{0,3})\/([^#]+)$/.exec(reference.split('#')[0]!);
   if (!match || match[3]!.split('/').some(part => part === '' || part === '.' || part === '..'))
     return { status: 'invalid', code: 'AUTHORIZATION_REFERENCE_INVALID' };
-  const parsed = sourceSchema.safeParse(answerOf(await channel.exec(preservedSourceProgram({ kind: match[1]!, version: match[2]!, file: match[3]! }, roots))));
-  return parsed.success ? parsed.data : { status: 'invalid', code: 'PRESERVED_SOURCE_UNAVAILABLE' };
+  const result = await channel.exec(preservedSourceProgram({ kind: match[1]!, version: match[2]!, file: match[3]! }, roots));
+  const parsed = sourceSchema.safeParse(answerOf(result));
+  return parsed.success ? parsed.data : { status: 'invalid', code: 'PRESERVED_SOURCE_UNAVAILABLE', detail: execCause(result) };
 }
 
 const relativePath = z

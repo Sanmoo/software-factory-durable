@@ -683,6 +683,10 @@ test('a proposal identity that cannot be read keeps its cause: the round records
   assert.deepEqual(unavailable.concluded, ['r1:incomplete:unknown:PROPOSAL_IDENTITY_UNAVAILABLE(NO_CURRENT_BOOT)']);
   assert.ok(unavailable.nextStep.includes('the review did not start: `PROPOSAL_IDENTITY_UNAVAILABLE` (`NO_CURRENT_BOOT`)'), unavailable.nextStep);
 
+  // The channel drops during the read: the exec answers lost, and that cause reaches the round's history.
+  const lost = await failed({ status: 'unavailable', code: 'PROPOSAL_IDENTITY_UNAVAILABLE', detail: 'lost: connection reset by peer' });
+  assert.deepEqual(lost.concluded, ['r1:incomplete:unknown:PROPOSAL_IDENTITY_UNAVAILABLE(lost: connection reset by peer)']);
+
   // A refusal with a code of its own is told by that code.
   const refused = await failed({ status: 'refused', code: 'ENVIRONMENT_REF_INVALID' });
   assert.deepEqual(refused.before, { status: 'refused', code: 'ENVIRONMENT_REF_INVALID' });

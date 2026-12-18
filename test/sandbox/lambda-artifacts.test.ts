@@ -13,7 +13,7 @@ import {
   verifyLambdaPreservedSource,
   type GuestRoots,
 } from '../../src/sandbox/lambda/artifacts.js';
-import type { LambdaChannel } from '../../src/sandbox/index.js';
+import type { GuestExecResult, LambdaChannel } from '../../src/sandbox/index.js';
 import { remainingMs } from '../runner/budget.js';
 
 // v2 ticket 06 (Operator decisions 1A, 2b-A, 2c): the fixed programs that replace the host reads of the workspace, run with the LOCAL
@@ -98,6 +98,43 @@ test('the proposal identity is unavailable without the round index and refused f
   assert.deepEqual(await observeLambdaProposal(channel, 1, { ...disk.roots, python: '/nonexistent/python3' }), {
     status: 'unavailable',
     code: 'PROPOSAL_IDENTITY_UNAVAILABLE',
+    detail: 'exit:127',
+  });
+});
+
+test('an identity the channel did not bring keeps what the exec answered as its detail: lost and its detail, closed, the refusal code, the exit code', async t => {
+  const disk = await guestDisk(t);
+  const answering = (result: GuestExecResult): LambdaChannel => ({
+    async exec() {
+      return result;
+    },
+    close() {},
+  });
+  const unavailable = (detail: string) => ({ status: 'unavailable', code: 'PROPOSAL_IDENTITY_UNAVAILABLE', detail });
+  assert.deepEqual(
+    await observeLambdaProposal(answering({ status: 'lost', detail: 'channel ended:\nconnection reset\u0007' }), 1, disk.roots),
+    unavailable('lost: channel ended: connection reset'),
+  );
+  assert.deepEqual(await observeLambdaProposal(answering({ status: 'lost' }), 1, disk.roots), unavailable('lost'));
+  assert.deepEqual(await observeLambdaProposal(answering({ status: 'closed' }), 1, disk.roots), unavailable('closed'));
+  assert.deepEqual(
+    await observeLambdaProposal(answering({ status: 'refused', code: 'UNREACHABLE', detail: 'no answer' }), 1, disk.roots),
+    unavailable('refused: UNREACHABLE'),
+  );
+  assert.deepEqual(
+    await observeLambdaProposal(answering({ status: 'exited', exitCode: 0, stdout: 'not an identity\n', stderr: '' }), 1, disk.roots),
+    unavailable('exit:0'),
+  );
+  assert.deepEqual(
+    await observeLambdaProposal(answering({ status: 'lost', detail: 'y'.repeat(400) }), 1, disk.roots),
+    unavailable(`lost: ${'y'.repeat(250)}`),
+    'the host cuts its own cause at the contract limit',
+  );
+  // The read of a preserved source keeps the same cause.
+  assert.deepEqual(await verifyLambdaPreservedSource(answering({ status: 'lost', detail: 'reset' }), '/artifacts/spec/v1/ticket.json', disk.roots), {
+    status: 'invalid',
+    code: 'PRESERVED_SOURCE_UNAVAILABLE',
+    detail: 'lost: reset',
   });
 });
 
