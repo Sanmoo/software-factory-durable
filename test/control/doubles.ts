@@ -178,7 +178,7 @@ export type Remote = {
   incompleteInputs?: number;
   /** Ticket 15: readPullRequest observations by PR number (absent = unavailable GITHUB_NOT_FOUND_OR_HIDDEN). */
   pullRequests?: Record<number, PullRequestObservation>;
-  /** Ticket 16: setDraft outcomes consumed one per call (absent = applied). `unknown-*`: the caller learns nothing; whether the flag changed is
+  /** setDraft outcomes consumed one per call (absent = applied). `unknown-*`: the caller learns nothing; whether the flag changed is
    * decided here. An applied conversion changes `pullRequests[n].pullRequest.draft` (the next readPullRequest observes it). `known-failure`:
    * a GraphQL error with `type` (FORBIDDEN); `graphql-error`: one without `type`, with GitHub's message `draftErrorMessage`. */
   drafts?: ('applied' | 'known-failure' | 'graphql-error' | 'unknown-applied' | 'unknown-not-applied')[];
