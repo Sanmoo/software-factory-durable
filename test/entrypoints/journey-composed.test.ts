@@ -691,7 +691,8 @@ test('composed: one owner run of the production composition carries ONE Ticket f
   assert.ok(shown.work.history.length > 0);
 
   // The only GitHub writes: the Claim and the Question comments, the Builder's push + draft PR, ONE controller ready conversion, ONE own-branch
-  // atomic deletion.
+  // atomic deletion and, once the cycle ended, the admission label taken off the Ticket (waited for: it comes in a later pass of the Control).
+  await settle('the label left the Ticket', value => value?.labelExit?.state === 'confirmed');
   const trace = await world.trace();
   const writes = trace.filter(entry => entry.method !== 'GET' && !entry.endpoint.includes('access_tokens') && entry.endpoint !== '/installation/token');
   assert.deepEqual(
@@ -704,6 +705,7 @@ test('composed: one owner run of the production composition carries ONE Ticket f
       '/repos/acme/project/pulls',
       'graphql',
       '/graphql',
+      '/repos/acme/project/issues/3/labels/ready-for-agent',
     ],
   );
   assert.match(writes[4]!.body!, /markPullRequestReadyForReview/);
