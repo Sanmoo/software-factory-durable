@@ -69,6 +69,10 @@ test('every refusal of a check carries its exact diagnostic, bounded to 400 char
     return decision.outcome === 'refused' ? decision.detail : decision.commit;
   };
   assert.equal(await detail({ status: 'unavailable', code: 'CHANNEL_CLOSED' }), 'the guest workspace could not be observed (CHANNEL_CLOSED)');
+  assert.equal(
+    await detail({ status: 'unavailable', code: 'CHECKOUT_CREDENTIAL_UNAVAILABLE', detail: 'GITHUB_RATE_LIMITED HTTP 429: API rate limit exceeded' }),
+    'the guest workspace could not be observed (CHECKOUT_CREDENTIAL_UNAVAILABLE: GITHUB_RATE_LIMITED HTTP 429: API rate limit exceeded)',
+  );
   assert.equal((await detail({ status: 'unavailable', code: 'x'.repeat(500) })).length, 400);
   assert.equal(await detail(guest({ modified: 2 })), '2 tracked path(s) with uncommitted changes');
   assert.equal(await detail(guest({ untracked: 3 })), '3 untracked file(s) not ignored');

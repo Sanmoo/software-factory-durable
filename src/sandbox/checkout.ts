@@ -1,7 +1,7 @@
 import { execFile, spawn } from 'node:child_process';
 import { lstat, mkdir, mkdtemp, open, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { branchNamePattern, type RepositoryFetchCredentials } from '../contracts/index.js';
+import { branchNamePattern, credentialFailureDetail, type RepositoryFetchCredentials } from '../contracts/index.js';
 
 /** Work-owned checkout request: one repository, its configured base and the Work's own branch. */
 export type CheckoutRequest = { repository: string; repositoryId: number; installationId: number; base: string; branch: string };
@@ -30,7 +30,9 @@ type CacheRequest = Pick<CheckoutRequest, 'repository' | 'repositoryId' | 'insta
 type FetchedBase = { cache: string; home: string; gitLock: string; baseCommit: string; fetchCredentialRevocation: string };
 /** A per-attempt copy of one candidate repository for a Triager, created under the attempt's clones directory. */
 export type InvestigationCloneRequest = CacheRequest & { directory: string; name: string };
-export type InvestigationCloneResult = { status: 'success'; path: string; commit: string } | { status: 'failure' | 'indeterminate'; code: string };
+/** `detail`: the cause, one line of at most 256 characters, when the code alone does not tell it (the fetch credential that did not come). */
+export type InvestigationCloneResult =
+  { status: 'success'; path: string; commit: string } | { status: 'failure' | 'indeterminate'; code: string; detail?: string };
 /** The commit identities one investigation clone holds (its history), read on the Host for the Factory to check a reference. */
 export type InvestigationCloneCommits = { status: 'success'; commits: string[] } | { status: 'failure'; code: string };
 
@@ -38,6 +40,7 @@ class CheckoutFailure extends Error {
   constructor(
     readonly status: 'failure' | 'indeterminate',
     readonly code: string,
+    readonly detail?: string,
   ) {
     super(code);
   }
@@ -219,8 +222,8 @@ export function createCheckouts(options: {
     let token: string;
     try {
       token = (await options.fetch.fetch({ repository: request.repository, installationId: request.installationId, workflows: false })).token;
-    } catch {
-      throw new CheckoutFailure('failure', 'CHECKOUT_FETCH_CREDENTIAL_UNAVAILABLE');
+    } catch (error) {
+      throw new CheckoutFailure('failure', 'CHECKOUT_FETCH_CREDENTIAL_UNAVAILABLE', credentialFailureDetail(error));
     }
     // Used by ONE fetch only: self-revoked right after it (success or failure), once; only the outcome kind is kept (ticket 20 review).
     let revocation: Promise<string> | undefined;
@@ -361,7 +364,7 @@ export function createCheckouts(options: {
         return await sequenced(request.repositoryId, home => first(request, home, fetched => investigationClone(request, fetched)));
       } catch (error) {
         return error instanceof CheckoutFailure
-          ? { status: error.status, code: error.code }
+          ? { status: error.status, code: error.code, ...(error.detail === undefined ? {} : { detail: error.detail }) }
           : { status: 'indeterminate', code: 'CHECKOUT_PREPARATION_UNAVAILABLE' };
       }
     },

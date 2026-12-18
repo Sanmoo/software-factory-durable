@@ -24,7 +24,7 @@ export class AccessFailure extends Error {
 }
 
 /** GitHub's `message` of an answer, bounded; undefined when the body is not GitHub's JSON error. */
-function githubMessageOf(body: string): string | undefined {
+export function githubMessageOf(body: string): string | undefined {
   try {
     const parsed = z.object({ message: z.string() }).safeParse(JSON.parse(body));
     return parsed.success ? parsed.data.message.slice(0, 512) : undefined;
