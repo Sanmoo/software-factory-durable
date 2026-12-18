@@ -53,6 +53,7 @@ import {
   blockedRequestToken,
   blocksReturnedFailure,
   classifyInterruption,
+  harnessRateCode,
   isHarnessWait,
   returnedFailureRecovery,
   reviewIncompleteCode,
@@ -60,7 +61,7 @@ import {
 import { applyContinuationRequest, applyHarnessWait, applyRecoveryRequest, backoffRunning, bootDeferralRunning } from './recovery-request.js';
 import { budgetEndProgress, budgetExhaustedCode, originProgress } from '../rules/budget-continuation.js';
 import { impediment, type ImpedimentCode } from '../rules/impediment-owner.js';
-import type { CheckoutFingerprint, InterruptionCause, UsageQueryResult } from '../../contracts/index.js';
+import type { CheckoutFingerprint, InterruptionCause, SdkError, UsageQueryResult } from '../../contracts/index.js';
 import { settleCancellation } from '../rules/cycles.js';
 
 /** Ticket 25: after a Slot/reservation release, a cancelled Work's cancellation becomes `ceased` when nothing of it can still act. */
@@ -868,9 +869,22 @@ type HarnessFacts = {
   usageQuery?: UsageQueryResult | undefined;
   credential?: string | undefined;
   rateStreak?: number | undefined;
+  sdkError?: SdkError | undefined;
 };
+/** The wait facts a quota or rate limit keeps besides its reset and credential: its run, the wait its provider asked for, the usage
+ * endpoint's answer and, for a Claude Code rate limit, the SDK error class that ended the session. */
+const harnessQuotaFacts = (code: string | null, facts: HarnessFacts) => ({
+  ...(facts.rateStreak !== undefined ? { streak: facts.rateStreak } : {}),
+  ...(facts.retryAfterSeconds !== undefined ? { retryAfterSeconds: facts.retryAfterSeconds } : {}),
+  ...(facts.usageQuery ? { usageQuery: facts.usageQuery } : {}),
+  ...(code === harnessRateCode && facts.sdkError ? { sdkError: facts.sdkError } : {}),
+});
+/** The 429 its cause carries, when the cause is a provider refusal. */
+const providerRefusalOf = (cause: InterruptionCause | undefined) =>
+  cause?.kind === 'provider-refusal' ? { providerRefusal: { status: cause.status, message: cause.message } } : {};
 /** What the Builder's Harness said at the end: paid overage, and for a quota or rate limit its reset, the wait its provider asked for, the
- * usage endpoint's answer, the 429 its cause carries, the Builder's credential and its run. */
+ * usage endpoint's answer, the 429 its cause carries, the Builder's credential and its run; a rate limit keeps the SDK error class that
+ * ended the session. */
 const harnessEnd = (code: string | null, facts: HarnessFacts, cause?: InterruptionCause) => ({
   ...(facts.overage ? { overage: facts.overage } : {}),
   ...(isHarnessWait(code)
@@ -878,10 +892,8 @@ const harnessEnd = (code: string | null, facts: HarnessFacts, cause?: Interrupti
         quota: {
           resetsAt: facts.quotaResetsAt ?? null,
           credential: facts.credential ?? null,
-          ...(facts.rateStreak !== undefined ? { streak: facts.rateStreak } : {}),
-          ...(facts.retryAfterSeconds !== undefined ? { retryAfterSeconds: facts.retryAfterSeconds } : {}),
-          ...(facts.usageQuery ? { usageQuery: facts.usageQuery } : {}),
-          ...(cause?.kind === 'provider-refusal' ? { providerRefusal: { status: cause.status, message: cause.message } } : {}),
+          ...harnessQuotaFacts(code, facts),
+          ...providerRefusalOf(cause),
         },
       }
     : {}),

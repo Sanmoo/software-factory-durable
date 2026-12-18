@@ -13,8 +13,10 @@ import {
   isWorkerRefusal,
   qualificationRequestsV1,
   reviewerBudgetV1,
+  sdkErrors,
   sessionFormats,
   type InterruptionCause,
+  type SdkError,
   type UsageQueryResult,
 } from '../../contracts/index.js';
 import {
@@ -191,14 +193,20 @@ function builderInterruptedCode(result: {
   if (result.providerUnavailable) return 'WORKER_PROVIDER_UNAVAILABLE';
   return result.limitExceeded ? limitCodes[result.limitExceeded] : 'WORKER_INTERRUPTED';
 }
+/** The wait facts a quota or rate limit carries: the wait its provider asked for and the usage endpoint's answer. */
+const limitedWaitFacts = (limited: boolean, result: { retryAfterSeconds?: number | undefined; usageQuery?: UsageQueryResult | undefined }) => ({
+  ...(limited && result.retryAfterSeconds !== undefined ? { retryAfterSeconds: result.retryAfterSeconds } : {}),
+  ...(limited && result.usageQuery ? { usageQuery: result.usageQuery } : {}),
+});
 /** The failure of an own interrupted Builder keeps its code and carries the cause its worker knew, if any, the quota's reset, the wait the
- * provider asked for and the usage endpoint's answer with a quota or rate limit. */
+ * provider asked for and the usage endpoint's answer with a quota or rate limit, and the SDK error class of a rate limit. */
 function builderInterrupted(
   result: Parameters<typeof builderInterruptedCode>[0] & {
     cause?: InterruptionCause | undefined;
     quotaResetsAt?: string | undefined;
     retryAfterSeconds?: number | undefined;
     usageQuery?: UsageQueryResult | undefined;
+    sdkError?: SdkError | undefined;
   },
 ) {
   const limited = result.harnessFailure === 'quota-limit' || result.harnessFailure === 'rate-limit';
@@ -206,8 +214,8 @@ function builderInterrupted(
     code: builderInterruptedCode(result),
     ...(result.cause ? { cause: result.cause } : {}),
     ...(result.harnessFailure === 'quota-limit' && result.quotaResetsAt ? { quotaResetsAt: result.quotaResetsAt } : {}),
-    ...(limited && result.retryAfterSeconds !== undefined ? { retryAfterSeconds: result.retryAfterSeconds } : {}),
-    ...(limited && result.usageQuery ? { usageQuery: result.usageQuery } : {}),
+    ...limitedWaitFacts(limited, result),
+    ...(result.harnessFailure === 'rate-limit' && result.sdkError ? { sdkError: result.sdkError } : {}),
   };
 }
 /** The MCP calls per server an own Builder's result reported, and whether it ran in paid overage, whatever the result is (none for any other). */
@@ -257,6 +265,7 @@ const completedSchema = z.discriminatedUnion('status', [
     quotaResetsAt: z.iso.datetime().optional(),
     retryAfterSeconds: retryAfterSecondsSchema,
     usageQuery: usageQueryResultSchema.optional(),
+    sdkError: z.enum(sdkErrors).optional(),
     mcpCalls: mcpCallsSchema.optional(),
     overage: overageSchema,
   }),
@@ -506,6 +515,7 @@ function superviseWorker(
             quotaResetsAt: z.iso.datetime().optional(),
             retryAfterSeconds: retryAfterSecondsSchema,
             usageQuery: usageQueryResultSchema.optional(),
+            sdkError: z.enum(sdkErrors).optional(),
             limitExceeded: z.enum(['tool-bytes', 'context', 'provider-bytes']).optional(),
             cause: interruptionCauseField,
             mcpCalls: mcpCallsSchema.optional(),

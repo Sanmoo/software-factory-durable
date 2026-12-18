@@ -47,10 +47,12 @@ import {
   harnessOf,
   runtimeProfileOf,
   harnesses,
+  sdkErrors,
   sessionFormats,
   type Harness,
   type InterruptionCause,
   type ReviewOpinion,
+  type SdkError,
   type StartProfile,
   type UsageQueryResult,
 } from '../contracts/index.js';
@@ -171,6 +173,8 @@ export type WorkerCompletion = (
       quotaResetsAt?: string;
       retryAfterSeconds?: number;
       usageQuery?: UsageQueryResult;
+      /** A rate limit of the provider: the SDK error class (`rate_limit` or `overloaded`) that ended the session. */
+      sdkError?: SdkError;
     }
   | { status: 'question'; receipt: { workId: string; id: string }; question: WorkerQuestion & { acknowledged: boolean }; session?: WorkerSessionRef }
   /** v2 ticket 09 (V2-13): the Builder yielded at a call boundary after a `boot-swap` directive; nothing of its work is concluded.
@@ -213,7 +217,11 @@ const saysBuilderFacts = (completion: z.infer<typeof completionSchema>) =>
     completion.mcpCalls ||
     completion.overage ||
     (completion.status === 'failure' &&
-      (completion.sessionAbsent || completion.quotaResetsAt || completion.retryAfterSeconds !== undefined || completion.usageQuery !== undefined)),
+      (completion.sessionAbsent ||
+        completion.quotaResetsAt ||
+        completion.retryAfterSeconds !== undefined ||
+        completion.usageQuery !== undefined ||
+        completion.sdkError)),
   );
 const startSchema = z.strictObject({ receipt: reference, invocation: z.strictObject({ executionId: z.string(), invocationId: z.string() }) });
 type Started = z.infer<typeof startSchema> & { harness: Harness; profile: StartProfile };
@@ -241,6 +249,7 @@ const completionSchema = z.discriminatedUnion('status', [
     quotaResetsAt: z.iso.datetime().optional(),
     retryAfterSeconds: retryAfterSecondsSchema,
     usageQuery: usageQueryResultSchema.optional(),
+    sdkError: z.enum(sdkErrors).optional(),
     mcpCalls,
     overage,
   }),

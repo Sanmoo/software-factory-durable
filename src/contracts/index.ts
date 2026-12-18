@@ -273,6 +273,9 @@ export const branchStateLabel = (branch: string | null, head: string) => (branch
 export const protectionUnavailableOnPlanCode = 'BASE_PROTECTION_UNAVAILABLE_ON_PLAN';
 /** Reviewer roles bound by the Host (spec §5.6/§6.4); never chosen by a model. */
 export type ReviewerRole = 'standards' | 'spec';
+/** The SDK error class a Harness reports of a request that failed: its rate limit, or the provider with no capacity. */
+export const sdkErrors = ['rate_limit', 'overloaded'] as const;
+export type SdkError = (typeof sdkErrors)[number];
 /** One finding identifiable by its basis: a documented rule (preserved instruction), a requirement (preserved request) or a heuristic. */
 export type ReviewFinding = {
   id: string;
@@ -331,6 +334,8 @@ export type ReviewOpinion = {
   retryAfterSeconds?: number;
   /** A 429 of the model's provider: the result of the usage endpoint query the wait used, when it was asked. */
   usageQuery?: UsageQueryResult;
+  /** `WORKER_HARNESS_RATE_LIMIT`: the SDK error class (`rate_limit` or `overloaded`) that ended the session. */
+  sdkError?: SdkError;
   /** A refusal of the model's provider (`WORKER_CREDENTIAL_REFUSED`, `WORKER_PROVIDER_REFUSED`, or the 429 of a quota or rate limit): its HTTP
    * status and its own message. */
   providerRefusal?: { status: number; message: string };

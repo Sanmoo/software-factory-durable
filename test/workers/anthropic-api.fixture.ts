@@ -6,9 +6,12 @@ type ToolUse = { name: string; input: Record<string, unknown> };
 /**
  * One scripted assistant turn: a text answer that ends the turn, one tool call, or several in the same response; `model` answers as another
  * model than the one asked; `overage`, the answer ran in the subscription's paid overage. `quota`: the subscription's quota rejects the
- * request, with its reset (epoch seconds). `modelNotFound`: the API does not know the model asked (404).
+ * request, with its reset (epoch seconds). `spendLimit`: the API key reached its spend cap (`enforced_spend_limit_reached`) and the API
+ * rejects the request without a retry. `modelNotFound`: the API does not know the model asked (404).
  */
-export type ScriptedTurn = ({ text: string } | { toolUse: ToolUse } | { toolUses: ToolUse[] } | { quota: number } | { modelNotFound: true }) & {
+export type ScriptedTurn = (
+  { text: string } | { toolUse: ToolUse } | { toolUses: ToolUse[] } | { quota: number } | { spendLimit: true } | { modelNotFound: true }
+) & {
   model?: string;
   overage?: true;
 };
@@ -58,6 +61,21 @@ export async function anthropicApi(turns: readonly ScriptedTurn[]): Promise<Anth
         // The model stays unknown: the binary's retries get the same answer.
         next--;
         return fail(404, 'not_found_error');
+      }
+      if ('spendLimit' in turn) {
+        // The spend cap of an API key: a 429 carrying the error code that says it is a limit, not a temporary throttle, and never retried.
+        response.writeHead(429, { 'content-type': 'application/json', 'x-should-retry': 'false' });
+        response.end(
+          JSON.stringify({
+            type: 'error',
+            error: {
+              type: 'rate_limit_error',
+              message: 'test double: enforced_spend_limit_reached',
+              details: { error_code: 'enforced_spend_limit_reached' },
+            },
+          }),
+        );
+        return;
       }
       const unified = 'anthropic-ratelimit-unified';
       if ('quota' in turn)

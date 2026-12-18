@@ -170,6 +170,24 @@ test('a quota the subscription ran out of ends a Reviewer on Claude Code with it
   assert.equal(run.harness.requests, 1, 'never retried');
 });
 
+test('a final rate_limit the binary did not retry ends a Reviewer on Claude Code as a quota limit without a reset', { timeout: remainingMs() }, async t => {
+  const run = await reviewInProcess(t, [{ fail: 'rate_limit' }], { files, review: review([]) });
+  assert.deepEqual([...ended(run), run.result.opinion.quotaResetsAt], ['interrupted', 'failure', 'WORKER_HARNESS_QUOTA_LIMIT', undefined]);
+  assert.equal('sdkError' in run.result.opinion, false, 'a quota wait keeps no SDK error class');
+});
+
+test('a rate limit of the provider ends a Reviewer on Claude Code with the rate failure code and the SDK error class', { timeout: remainingMs() }, async t => {
+  for (const [error, requests] of [
+    ['rate_limit', 2],
+    ['overloaded', 2],
+  ] as const) {
+    const run = await reviewInProcess(t, [{ retries: [error], fail: error }], { files, review: review([]) });
+    assert.deepEqual([...ended(run), run.result.opinion.sdkError], ['interrupted', 'failure', 'WORKER_HARNESS_RATE_LIMIT', error]);
+    assert.equal(run.result.opinion.quotaResetsAt, undefined);
+    assert.equal(run.harness.requests, requests, `the retry and the final request of ${error}`);
+  }
+});
+
 // The budget of a Reviewer on Claude Code: the numbers of `reviewer-v1`, with the relaxations of the Builder's on this Harness.
 const reads = (count: number) => Array.from({ length: count }, (_, item) => use(`checkout/f${item}`));
 

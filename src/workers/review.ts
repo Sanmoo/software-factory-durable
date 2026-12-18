@@ -6,6 +6,7 @@ import {
   effectDescriptionLimit,
   reviewVerdictLimits as limits,
   reviewerResubmissionsPerAttempt,
+  sdkErrors,
   verdictRefusalCodes,
   type InterruptionCause,
   type ReviewerRole,
@@ -13,6 +14,7 @@ import {
   type ReviewerNote,
   type ReviewOpinion,
   type ReviewResubmission,
+  type SdkError,
   type UsageQueryResult,
   type VerdictFieldOverLimit,
   type VerdictRefusalCode,
@@ -405,6 +407,9 @@ const quotaReset = ({ closedBy, quotaResetsAt }: { closedBy?: string | undefined
 /** The wait the provider asked for with the quota or rate limit that closed the session. */
 const retryAfter = ({ closedBy, retryAfterSeconds }: { closedBy?: string | undefined; retryAfterSeconds?: number | undefined }) =>
   (closedBy === 'quota' || closedBy === 'rate') && retryAfterSeconds !== undefined ? { retryAfterSeconds } : {};
+/** The SDK error class that ended a session closed by its provider's rate limit. */
+const sdkErrorOf = ({ closedBy, sdkError }: { closedBy?: string | undefined; sdkError?: SdkError | undefined }) =>
+  closedBy === 'rate' && sdkError ? { sdkError } : {};
 /** The provider's status and message of the refusal that closed the session (its 429 too, for the wait's history). */
 const refusal = ({ providerRefusal }: { providerRefusal?: InterruptionCause | undefined }) =>
   providerRefusal?.kind === 'provider-refusal' ? { providerRefusal: { status: providerRefusal.status, message: providerRefusal.message } } : {};
@@ -434,6 +439,8 @@ export function composeOpinion(input: {
   retryAfterSeconds?: number | undefined;
   /** What the usage endpoint answered at the 429 that closed the session with a quota or rate limit. */
   usageQuery?: UsageQueryResult | undefined;
+  /** The SDK error class (`rate_limit` or `overloaded`) that closed it by the provider's rate limit. */
+  sdkError?: SdkError | undefined;
   /** The refusal of the model's provider that closed it, with its own message. */
   providerRefusal?: InterruptionCause | undefined;
   /** The resubmission requests this attempt made, oldest first (empty or absent: all its final messages were Opinions). */
@@ -464,7 +471,14 @@ export function composeOpinion(input: {
   });
   if (input.status !== 'completed') {
     const [conclusion, code] = closedOpinion(input.closedBy);
-    return { ...failed(conclusion, code), ...quotaReset(input), ...retryAfter(input), ...usageQueryOf(input), ...refusal(input) };
+    return {
+      ...failed(conclusion, code),
+      ...quotaReset(input),
+      ...retryAfter(input),
+      ...sdkErrorOf(input),
+      ...usageQueryOf(input),
+      ...refusal(input),
+    };
   }
   const check = checkVerdict(input.finalText);
   if (!check.success) return { ...failed('failure', 'REVIEW_VERDICT_INVALID'), ...overLimit(check.issues) };
@@ -592,6 +606,7 @@ export const opinionSchema = z.strictObject({
   quotaResetsAt: z.iso.datetime().optional(),
   retryAfterSeconds: count.optional(),
   usageQuery: usageQueryResultSchema.optional(),
+  sdkError: z.enum(sdkErrors).optional(),
   providerRefusal: z.strictObject({ status: z.number().int().min(400).max(499), message: z.string().max(effectDescriptionLimit) }).optional(),
   recordedAt: z.iso.datetime(),
 });

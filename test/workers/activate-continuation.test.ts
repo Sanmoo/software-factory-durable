@@ -95,3 +95,26 @@ test('AC1/AC2: a reviewer never continues a session nor reports one; a malformed
   await assert.rejects(reviewer.completed, /WORKER_EXECUTION_UNCERTAIN/, 'a reviewer completion carrying a session is uncertain, never adopted');
   reviewer.close();
 });
+
+test('a Builder completion the Harness rate limit ended carries its code and SDK error class through the facade; a reviewer cannot carry one', async t => {
+  const failure = { status: 'failure', code: 'WORKER_HARNESS_RATE_LIMIT', sdkError: 'overloaded' };
+  const o = await owner(t, failure);
+  const handle = await createWorkers({ root: o.root, profile, knownSecrets: [] }).activate({
+    context,
+    prompt: 'x',
+    signal: new AbortController().signal,
+  });
+  await handle.started;
+  assert.deepEqual(await handle.completed, failure);
+  handle.close();
+  const reported = await owner(t, failure);
+  const reviewer = await createWorkers({
+    root: reported.root,
+    profile,
+    knownSecrets: [],
+    profiles: { builder: profile, standards: profile, spec: profile },
+  }).activate({ context: { ...context, role: 'spec', invocationId: 'spec-5' }, prompt: 'review', signal: new AbortController().signal });
+  await reviewer.started;
+  await assert.rejects(reviewer.completed, /WORKER_EXECUTION_UNCERTAIN/, 'only a Builder completion carries a Builder fact');
+  reviewer.close();
+});

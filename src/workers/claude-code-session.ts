@@ -16,7 +16,14 @@ import type { PromptTemplate, ToolDefinition } from '#factory-pi';
 import { formatSkillsForPrompt } from '#factory-pi-core/skills.js';
 import { createSyntheticSourceInfo } from '#factory-pi-core/source-info.js';
 import { expandPromptTemplate } from '#factory-pi-prompt-templates';
-import { claudeCodeProfileId, defaultWorkerThinkingLevel, effectDescriptionLimit, effectTextWithheld, type InterruptionCause } from '../contracts/index.js';
+import {
+  claudeCodeProfileId,
+  defaultWorkerThinkingLevel,
+  effectDescriptionLimit,
+  effectTextWithheld,
+  type InterruptionCause,
+  type SdkError,
+} from '../contracts/index.js';
 import { profileSessionsDirectory, profileUsageRecord } from '../platform/host/index.js';
 import type { createRecords, OutputReference } from '../records/index.js';
 import type { ToolProjection } from '../sandbox/index.js';
@@ -210,7 +217,9 @@ export function refusalOf(message: SDKMessage, expected: readonly string[], mode
   return undefined;
 }
 
-export type HarnessFailure = 'credential-refused' | 'model-not-found' | 'quota-limit' | 'provider-unavailable';
+export type HarnessFailure = 'credential-refused' | 'model-not-found' | 'quota-limit' | 'rate-limit' | 'provider-unavailable';
+/** How a request to the model failed: its Harness failure and, for a rate limit of its provider, the SDK error class that ended it. */
+export type HarnessRequestFailure = { failure: HarnessFailure; sdkError?: SdkError };
 const harnessFailures: Partial<Record<SDKAssistantMessageError, HarnessFailure>> = {
   authentication_failed: 'credential-refused',
   oauth_org_not_allowed: 'credential-refused',
@@ -219,20 +228,42 @@ const harnessFailures: Partial<Record<SDKAssistantMessageError, HarnessFailure>>
   billing_error: 'credential-refused',
   cloud_credential_error: 'credential-refused',
   model_not_found: 'model-not-found',
-  rate_limit: 'quota-limit',
-  overloaded: 'provider-unavailable',
   server_error: 'provider-unavailable',
 };
 
 /**
- * The failure of a request to the model this message reports, by the class the binary gives it. A refused credential or an unknown model
- * ends the session at its first retry, since repeating cannot fix it; a transient failure only once the binary gave up retrying.
+ * The failures of a session's requests to the model, by the class the binary gives each message. A refused credential or an unknown model
+ * ends the session at its first retry, since repeating cannot fix it; a transient provider failure only once the binary gave up retrying. A
+ * `rate_limit` that ends the session is the credential's quota when the subscription rejected it (a `rate_limit_event` `rejected`) or when
+ * the binary did not retry it (a quota or spend cap, which brings no event); a `rate_limit` the binary retried and gave up on, and an
+ * `overloaded` (the provider with no capacity), are the provider's rate limit, keeping the SDK error class that ended the session.
  */
-export function harnessFailureOf(message: SDKMessage): HarnessFailure | undefined {
-  if (message.type === 'assistant' && message.error) return harnessFailures[message.error];
-  if (message.type !== 'system' || message.subtype !== 'api_retry') return undefined;
-  const failure = harnessFailures[message.error];
-  return failure === 'provider-unavailable' || failure === 'quota-limit' ? undefined : failure;
+export function harnessClassifier() {
+  let rejected = false;
+  let retriedRateLimit = false;
+  const retry = (error: SDKAssistantMessageError): HarnessRequestFailure | undefined => {
+    if (error === 'rate_limit') retriedRateLimit = true;
+    if (error === 'rate_limit' || error === 'overloaded') return undefined;
+    const failure = harnessFailures[error];
+    return failure === undefined || failure === 'provider-unavailable' ? undefined : { failure };
+  };
+  const answer = (error: SDKAssistantMessageError): HarnessRequestFailure | undefined => {
+    if (error === 'rate_limit') return rejected || !retriedRateLimit ? { failure: 'quota-limit' } : { failure: 'rate-limit', sdkError: 'rate_limit' };
+    if (error === 'overloaded') return { failure: 'rate-limit', sdkError: 'overloaded' };
+    const failure = harnessFailures[error];
+    return failure === undefined ? undefined : { failure };
+  };
+  return (message: SDKMessage): HarnessRequestFailure | undefined => {
+    if (message.type === 'rate_limit_event') {
+      if (message.rate_limit_info.status === 'rejected') rejected = true;
+      return undefined;
+    }
+    if (message.type === 'system' && message.subtype === 'api_retry') return retry(message.error);
+    if (message.type !== 'assistant') return undefined;
+    if (message.error) return answer(message.error);
+    retriedRateLimit = false;
+    return undefined;
+  };
 }
 
 /**
@@ -586,17 +617,18 @@ export function sessionTurns(
   modelId: string,
   halted: () => boolean,
   halt: () => void,
-  fail: (failure: HarnessFailure) => void,
+  fail: (failure: HarnessRequestFailure) => void,
   observed: (message: SDKMessage) => void,
 ) {
   const messages = session[Symbol.asyncIterator]();
   let sessionId: string | undefined;
   let response: string | undefined;
   const quota: { resetsAt?: string; overage?: true } = {};
+  const classify = harnessClassifier();
   const observe = (message: SDKMessage) => {
     observed(message);
     Object.assign(quota, quotaOf(message));
-    const failure = harnessFailureOf(message);
+    const failure = classify(message);
     if (failure) return fail(failure);
     const refusal = refusalOf(message, announced, modelId);
     if (refusal) throw new Error(refusal);
@@ -773,7 +805,7 @@ async function activation(options: Options, invocation: Invocation, receipt: Out
   const announced = roleTools.tools.map(definition => announcedToolName(definition.name));
   const halted = () => roleTools.gate?.suspended() === true || roleTools.asked() !== undefined || roleTools.yielded();
   const stop = () => roleTools.swap() || halted();
-  let failure: HarnessFailure | undefined;
+  let failure: HarnessRequestFailure | undefined;
   // The binary writes a continued session in place until it exits: the session is reported only after every binary ended.
   const exits: Promise<unknown>[] = [];
   // The session, resuming `resume` when given; opened again, new, when the binary could not resume a Reviewer's copy.
@@ -898,7 +930,11 @@ const completedNormally = (signal: AbortSignal, ended: Awaited<ReturnType<typeof
   !signal.aborted && ended?.interrupted === false && ended.result?.subtype === 'success';
 
 /** The Harness failures that close a Reviewer's session with their own opinion code; any other one is a plain interruption. */
-const reviewerClosures: Partial<Record<HarnessFailure, 'credential' | 'quota'>> = { 'credential-refused': 'credential', 'quota-limit': 'quota' };
+const reviewerClosures: Partial<Record<HarnessFailure, 'credential' | 'quota' | 'rate'>> = {
+  'credential-refused': 'credential',
+  'quota-limit': 'quota',
+  'rate-limit': 'rate',
+};
 
 /** The Reviewer's opinion, composed and preserved as on the Pi, from how its session ended, its last message and the reads the Host observed. */
 async function reviewerOpinion(
@@ -936,6 +972,7 @@ async function reviewerOpinion(
     resubmissions,
     ...(closedBy && { closedBy }),
     quotaResetsAt: 'quotaResetsAt' in ends ? ends.quotaResetsAt : undefined,
+    ...('sdkError' in ends ? { sdkError: ends.sdkError } : {}),
   });
   return { status, sessionFile: session.file, opinion: await recordOpinion(options.records, invocation.context, composed) };
 }
@@ -950,7 +987,7 @@ function outcome(
   yielded: boolean,
   completed: boolean,
   cause: InterruptionCause | undefined,
-  failure: HarnessFailure | undefined,
+  failure: HarnessRequestFailure | undefined,
   quota: { resetsAt?: string; overage?: true },
   closure: BudgetClosure | undefined,
 ) {
@@ -961,9 +998,16 @@ function outcome(
   return { status: 'interrupted' as const, ...closure, ...(cause ? { cause } : {}), ...failed(failure, quota.resetsAt), ...overage };
 }
 
-/** The failure of a request to the model as the result says it: a transient provider failure, or the Harness's own with the quota's reset. */
-function failed(failure: HarnessFailure | undefined, resetsAt: string | undefined) {
-  if (failure === 'provider-unavailable') return { providerUnavailable: true as const };
+/**
+ * The failure of a request to the model as the result says it: a transient provider failure, or the Harness's own with the quota's reset or
+ * the SDK error class of a rate limit.
+ */
+function failed(failure: HarnessRequestFailure | undefined, resetsAt: string | undefined) {
   if (!failure) return {};
-  return { harnessFailure: failure, ...(failure === 'quota-limit' && resetsAt ? { quotaResetsAt: resetsAt } : {}) };
+  if (failure.failure === 'provider-unavailable') return { providerUnavailable: true as const };
+  return {
+    harnessFailure: failure.failure,
+    ...(failure.failure === 'quota-limit' && resetsAt ? { quotaResetsAt: resetsAt } : {}),
+    ...(failure.failure === 'rate-limit' && failure.sdkError ? { sdkError: failure.sdkError } : {}),
+  };
 }

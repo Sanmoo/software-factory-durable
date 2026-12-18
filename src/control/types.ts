@@ -33,6 +33,7 @@ import type {
   ReviewFinding,
   ReviewOpinion,
   ReviewerNote,
+  SdkError,
   RevocationResult,
   LostSessionRead,
   LostSessionRequest,
@@ -706,6 +707,7 @@ export type ExecutionPorts = {
  * `retryAfterSeconds`: the wait the provider's 429 asked for (`Retry-After`), which prevails over the reset and the rate wait.
  * `providerRefusal`: the 429's HTTP status and its message (filtered and bounded by the worker); `usageQuery`: the usage endpoint's answer.
  * Both are kept for the wait's history event.
+ * `sdkError`, of a Claude Code rate limit: the SDK error class (`rate_limit` or `overloaded`) that ended the session.
  */
 export type HarnessWait = {
   resetsAt: string | null;
@@ -714,6 +716,7 @@ export type HarnessWait = {
   retryAfterSeconds?: number;
   providerRefusal?: { status: number; message: string };
   usageQuery?: UsageQueryResult;
+  sdkError?: SdkError;
 };
 export type CredentialWithdrawal =
   'ended' | 'external-wait' | 'cancelled' | 'held' | 'refused' | 'owner-stopped' | 'controller-restart' | 'timeout' | 'delivered';

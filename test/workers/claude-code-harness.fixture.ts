@@ -3,11 +3,10 @@ import { randomUUID } from 'node:crypto';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { mock, type TestContext } from 'node:test';
-import type { Options, SDKMessage, SDKUserMessage } from '@anthropic-ai/claude-agent-sdk';
+import type { Options, SDKAssistantMessageError, SDKMessage, SDKUserMessage } from '@anthropic-ai/claude-agent-sdk';
 import { createSandbox, type ToolContext } from '../../src/sandbox/index.js';
 import { skillPackGuestFiles } from '../../src/workers/skill-pack.js';
 import { nativeOwner } from '../sandbox/native-owner.fixture.js';
-import type { ScriptedTurn } from './anthropic-api.fixture.js';
 import { context, guestDisk, modelId, pack } from './claude-code-guest.fixture.js';
 import { attemptShell, triagerAttempt, type TriagerAttemptOptions } from './claude-code-triager.fixture.js';
 import { retrospectorAttempt, type RetrospectorAttemptOptions } from './claude-code-retrospector.fixture.js';
@@ -18,12 +17,24 @@ import { recordTicketDocument } from '../../src/workers/read-ticket.js';
 // transport and Records. The binary's own behaviour (its inventory, resume, retries, process lifetime) is proved against the binary itself
 // in the process tests; the double runs no hook and resumes no session.
 
+type HarnessToolUse = { name: string; input: Record<string, unknown> };
 /**
- * A scripted response, a request the binary retries with this error class until the session ends (ten attempts at most), or a request that
- * takes this long before answering. As the first turn only, `announce` replaces the inventory the binary announces, or with `null` ends the
- * binary before it announces a session.
+ * One scripted answer of a request: a text answer, one tool call, several in the same response, the subscription's quota rejected (with its
+ * reset, or `null` when it gave none), or a request that ends with the final error class of the SDK; `retries` are the error classes the
+ * binary retried before that answer; `model` answers as another model than the one asked; `overage`, the answer ran in the subscription's
+ * paid overage. `retry` is a request the binary retries with this error class until the session ends (ten attempts at most); `waitMs`, a
+ * request that takes this long before answering; and as the first turn only, `announce` replaces the inventory the binary announces, or with
+ * `null` ends the binary before it announces a session.
  */
-export type HarnessTurn = ScriptedTurn | { retry: string } | { waitMs: number } | { announce: string[] | null };
+export type HarnessTurn =
+  | (({ text: string } | { toolUse: HarnessToolUse } | { toolUses: HarnessToolUse[] } | { quota: number | null } | { fail: SDKAssistantMessageError }) & {
+      retries?: readonly SDKAssistantMessageError[];
+      model?: string;
+      overage?: true;
+    })
+  | { retry: SDKAssistantMessageError }
+  | { waitMs: number }
+  | { announce: string[] | null };
 type SdkTool = { name: string; handler(args: unknown, extra: unknown): Promise<{ content: unknown[]; isError?: boolean }> };
 
 /** What the doubled Harness saw: the session options, each request to the model, and each tool call with its result. */
@@ -68,10 +79,20 @@ function doubledQuery(turns: HarnessTurn[], log: HarnessLog) {
             await new Promise(resolve => setTimeout(resolve, turn.waitMs));
             continue;
           }
+          for (const [index, error] of (turn.retries ?? []).entries()) {
+            if (signal.aborted) return;
+            log.requests++;
+            yield message({ type: 'system', subtype: 'api_retry', error, attempt: index + 1 });
+          }
           log.requests++;
           const id = `msg_${log.requests}`;
+          if ('fail' in turn) {
+            yield message({ type: 'assistant', error: turn.fail, parent_tool_use_id: null, message: { id, model: '<synthetic>', content: [] } });
+            return;
+          }
           if ('quota' in turn) {
-            yield message({ type: 'rate_limit_event', rate_limit_info: { status: 'rejected', resetsAt: turn.quota } });
+            const resetsAt = turn.quota === null ? {} : { resetsAt: turn.quota };
+            yield message({ type: 'rate_limit_event', rate_limit_info: { status: 'rejected', ...resetsAt } });
             yield message({ type: 'assistant', error: 'rate_limit', parent_tool_use_id: null, message: { id, model: '<synthetic>', content: [] } });
             return;
           }

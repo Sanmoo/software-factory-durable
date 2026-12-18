@@ -128,6 +128,14 @@ suite('a Builder on Claude Code at the worker process boundary', { concurrency: 
     assert.equal(run.api.messages().length, 1);
   });
 
+  test('a 429 enforced_spend_limit_reached of the API key ends the activation as a quota limit, without retrying', { timeout: remainingMs() }, async t => {
+    const run = await launch(t, [{ spendLimit: true }]);
+    assert.equal(run.code, 0);
+    const result = run.messages.find(message => message.kind === 'worker-result');
+    assert.deepEqual([result?.status, result?.harnessFailure, result?.quotaResetsAt], ['interrupted', 'quota-limit', undefined], JSON.stringify(run.messages));
+    assert.equal(run.api.messages().length, 1, 'the binary does not retry a spend limit of the key');
+  });
+
   test('a Builder whose request ran in the paid overage of the subscription says so in its result', { timeout: remainingMs() }, async t => {
     const run = await launch(t, [{ text: 'done', overage: true }], { subscription: true });
     assert.equal(run.code, 0);

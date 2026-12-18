@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import type { HookInput, SDKMessage } from '@anthropic-ai/claude-agent-sdk';
 import { readClaudeCodeCredential, saveClaudeCodeCredential } from '../../src/workers/claude-code.js';
-import { harnessFailureOf, quotaOf, refusalOf, toolGuard } from '../../src/workers/claude-code-session.js';
+import { harnessClassifier, quotaOf, refusalOf, toolGuard } from '../../src/workers/claude-code-session.js';
 
 const announced = ['mcp__factory__bash', 'mcp__factory__write'];
 const init = (tools: string[], model = 'claude-factory-test') => ({ type: 'system', subtype: 'init', tools, model, session_id: 's' }) as unknown as SDKMessage;
@@ -20,9 +20,16 @@ test('an announced inventory other than the derived set, or another model, refus
   assert.equal(refusalOf(answer('claude-other'), announced, 'claude-factory-test'), 'WORKER_MODEL_MISMATCH');
 });
 
-test('a failed request is classified by the class the binary gives it: credential, model, or transient provider failure', () => {
+test('a failed request is classified by the class the binary gives it, and a rate limit by the evidence the session gives', () => {
   const answer = (error: string) => ({ type: 'assistant', error, message: { model: '<synthetic>' } }) as unknown as SDKMessage;
   const retry = (error: string) => ({ type: 'system', subtype: 'api_retry', error }) as unknown as SDKMessage;
+  const rejected = (resetsAt?: number) =>
+    ({ type: 'rate_limit_event', rate_limit_info: { status: 'rejected', ...(resetsAt === undefined ? {} : { resetsAt }) } }) as unknown as SDKMessage;
+  const answered = () => ({ type: 'assistant', message: { model: 'claude-factory-test', content: [] } }) as unknown as SDKMessage;
+  const classify = (messages: SDKMessage[]) => {
+    const seen = harnessClassifier();
+    return messages.map(message => seen(message));
+  };
   for (const error of [
     'authentication_failed',
     'oauth_org_not_allowed',
@@ -31,20 +38,30 @@ test('a failed request is classified by the class the binary gives it: credentia
     'billing_error',
     'cloud_credential_error',
   ]) {
-    assert.equal(harnessFailureOf(answer(error)), 'credential-refused', error);
-    assert.equal(harnessFailureOf(retry(error)), 'credential-refused', `the first retry of ${error}`);
+    assert.deepEqual(classify([answer(error)]), [{ failure: 'credential-refused' }], error);
+    assert.deepEqual(classify([retry(error)]), [{ failure: 'credential-refused' }], `the first retry of ${error}`);
   }
-  assert.equal(harnessFailureOf(answer('model_not_found')), 'model-not-found');
-  assert.equal(harnessFailureOf(retry('model_not_found')), 'model-not-found');
-  // The quota limit ends the session once the binary gave up; with an API key it retries a 429 first, as any limit of the minute.
-  assert.equal(harnessFailureOf(answer('rate_limit')), 'quota-limit');
-  assert.equal(harnessFailureOf(retry('rate_limit')), undefined);
-  for (const error of ['overloaded', 'server_error']) {
-    assert.equal(harnessFailureOf(answer(error)), 'provider-unavailable', error);
-    assert.equal(harnessFailureOf(retry(error)), undefined, `the binary retries ${error}`);
+  assert.deepEqual(classify([answer('model_not_found')]), [{ failure: 'model-not-found' }]);
+  assert.deepEqual(classify([retry('model_not_found')]), [{ failure: 'model-not-found' }]);
+  // A rate_limit is the credential's quota when the subscription rejected it or when the binary did not retry it; the retried one is the
+  // provider's rate limit, as an overloaded is.
+  assert.deepEqual(classify([answer('rate_limit')]), [{ failure: 'quota-limit' }]);
+  assert.deepEqual(classify([rejected(), answer('rate_limit')]), [undefined, { failure: 'quota-limit' }]);
+  assert.deepEqual(classify([rejected(1796346048), answer('rate_limit')]), [undefined, { failure: 'quota-limit' }]);
+  assert.deepEqual(classify([retry('rate_limit'), answer('rate_limit')]), [undefined, { failure: 'rate-limit', sdkError: 'rate_limit' }]);
+  assert.deepEqual(
+    classify([retry('rate_limit'), answered(), answer('rate_limit')]),
+    [undefined, undefined, { failure: 'quota-limit' }],
+    'a later response without error ends the retries before it',
+  );
+  assert.deepEqual(classify([retry('overloaded'), answer('overloaded')]), [undefined, { failure: 'rate-limit', sdkError: 'overloaded' }]);
+  assert.deepEqual(classify([answer('overloaded')]), [{ failure: 'rate-limit', sdkError: 'overloaded' }]);
+  for (const error of ['server_error']) {
+    assert.deepEqual(classify([answer(error)]), [{ failure: 'provider-unavailable' }], error);
+    assert.deepEqual(classify([retry(error), answer(error)]), [undefined, { failure: 'provider-unavailable' }], `the binary retries ${error}`);
   }
-  for (const error of ['invalid_request', 'unknown', 'max_output_tokens']) assert.equal(harnessFailureOf(answer(error)), undefined, error);
-  assert.equal(harnessFailureOf({ type: 'assistant', message: { model: 'claude-factory-test' } } as unknown as SDKMessage), undefined);
+  for (const error of ['invalid_request', 'unknown', 'max_output_tokens']) assert.deepEqual(classify([answer(error)]), [undefined], error);
+  assert.deepEqual(classify([{ type: 'assistant', message: { model: 'claude-factory-test' } } as unknown as SDKMessage]), [undefined]);
   // The binary's own message for a failed request is not an answer from another model.
   assert.equal(refusalOf(answer('authentication_failed'), announced, 'claude-factory-test'), undefined);
 });

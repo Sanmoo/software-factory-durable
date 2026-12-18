@@ -125,6 +125,26 @@ test('#670: a refusal after the start notice still ends the Execution with its c
   });
 });
 
+test('a Builder the Harness rate limit interrupted completes with its code and the SDK error class; the secret receiver lets the result pass', async t => {
+  const completed = await launchWith(t, child =>
+    ended(child, started, {
+      kind: 'worker-result',
+      status: 'interrupted',
+      receipt: started.receipt,
+      harnessFailure: 'rate-limit',
+      sdkError: 'overloaded',
+    }),
+  );
+  assert.deepEqual(
+    {
+      status: 'status' in completed ? completed.status : null,
+      code: 'code' in completed ? completed.code : null,
+      sdkError: 'sdkError' in completed ? completed.sdkError : null,
+    },
+    { status: 'failure', code: 'WORKER_HARNESS_RATE_LIMIT', sdkError: 'overloaded' },
+  );
+});
+
 test('#789: a Builder that yields for a boot swap without a session the owner can observe completes `boot-swap` with the concrete reason', async t => {
   const receipt = started.receipt;
   const yielded = { kind: 'worker-result', status: 'boot-swap', receipt, sessionTools: ['ask_user', 'bash', 'ticket_note', 'write'] };
