@@ -23,6 +23,8 @@ import {
   mergeCommitRefusalCode,
   publicationPreservationLines,
   unpublishedRefusal,
+  workflowsDetail,
+  workflowsRefusalCode,
   type GateDecision,
   type GateLease,
   type GateRefusal,
@@ -58,6 +60,16 @@ function localRefusal(observation: Extract<PreservationObservation, { status: 'o
     };
   return null;
 }
+/**
+ * Ticket #1155: what a repository that does not let the Factory change workflows refuses, before anything of the remote is looked at: a
+ * commit to send (one the Work branch on origin does not hold yet) that changes `.github/workflows/`. With `workflows` true, or a listing the
+ * guest did not make, no path is checked.
+ */
+function workflowsRefusal(observation: Observed, workflows: boolean): GateRefusal | null {
+  const listed = observation.workflows;
+  if (workflows || listed?.state !== 'listed' || listed.changed === 0) return null;
+  return { code: workflowsRefusalCode, detail: workflowsDetail(listed.changed, listed.since, observation.head) };
+}
 /** What the remote refuses: a HEAD that is not the Work branch tip the guest and Control both see. */
 function remoteRefusal(observation: Extract<PreservationObservation, { status: 'observed' }>, origin: OriginObservation | null): GateRefusal | null {
   const { head, remote } = observation;
@@ -75,18 +87,21 @@ function gateDecision({
   observation,
   origin,
   branch,
+  workflows,
 }: {
   observation: PreservationObservation;
   origin: OriginObservation | null;
   /** The Work branch to require, or null to ignore the checkout branch (the checkpoint already published HEAD on it). */
   branch: string | null;
+  /** Whether the repository lets the Factory change workflows. */
+  workflows: boolean;
 }): GateDecision {
   if (observation.status !== 'observed')
     return refusedDecision(
       'GATE_OBSERVATION_UNAVAILABLE',
       `the guest workspace could not be observed (${observation.code}${observation.detail ? `: ${observation.detail}` : ''})`,
     );
-  const local = localRefusal(observation, branch);
+  const local = localRefusal(observation, branch) ?? workflowsRefusal(observation, workflows);
   if (local) return refusedFrom(local);
   const remote = remoteRefusal(observation, origin);
   if (remote) return refusedFrom(remote);
@@ -190,6 +205,8 @@ type Observed = Extract<PreservationObservation, { status: 'observed' }>;
 /** The HEAD a refusal saw outside origin (local commits, or a branch not yet on origin), if any. */
 const unpublishedHeads = (observation: PreservationObservation): string[] =>
   observation.status === 'observed' && !(observation.remote.state === 'present' && observation.remote.sha === observation.head) ? [observation.head] : [];
+/** The bound of the commits to send whose workflow paths the guest listed; null when it listed none. */
+const listedSince = (observation: Observed) => (observation.workflows?.state === 'listed' ? observation.workflows.since : null);
 /** The HEAD the guest showed; null when it could not be observed. */
 const headOf = (observation: PreservationObservation) => (observation.status === 'observed' ? observation.head : null);
 /**
@@ -252,6 +269,8 @@ const refusedLine = ({ refusal, attempt }: { refusal: GateRefusal; attempt: numb
  */
 export function gateCorrectionPrompt(input: {
   occasion: PreservationOccasion;
+  /** `permitted` false when the repository does not let the Factory change workflows; `since` bounds the commits the push would send. */
+  workflows: { permitted: boolean; since: string | null };
   refusal: GateRefusal;
   attempt: number;
   branch: string;
@@ -274,9 +293,31 @@ export function gateCorrectionPrompt(input: {
             `refs/heads/${input.base} && git -C /workspace/checkout rebase FETCH_HEAD replays your own commits without the merge commit; resolve any conflict yourself in them.`,
         ]
       : []),
+    // A Publication Execution only publishes the verified head: it rewrites no commit, so the refusal detail is all it is told.
+    ...(input.refusal.code === workflowsRefusalCode && input.push.wip ? workflowsCorrectionLines(input.workflows.since) : []),
     ...(input.push.wip ? wipCorrectionLines(input) : publicationPreservationLines(input.push)),
     'Do not continue the implementation, do not ask questions and do not hand off for review in this activation.',
   ].join('\n');
+}
+
+/**
+ * Ticket #1155: the steps of a correction of commits to send that change `.github/workflows/`: keep the change as a patch, take it out of the
+ * Builder's own commits, never touch a commit that is someone else's, and leave the change to the Question of the workflow instruction.
+ */
+function workflowsCorrectionLines(since: string | null): string[] {
+  const from = since ?? '<the Work branch tip on origin, or the base commit>';
+  return [
+    '- This repository does not let the Factory change workflows (workflows: false): GitHub refuses to publish a change under .github/workflows/. ' +
+      `The commits that hold it: git -C /workspace/checkout log --name-only --format=%H ${from}..HEAD -- .github/workflows/`,
+    `- First keep the change as a patch outside the checkout: git -C /workspace/checkout diff ${from} HEAD -- .github/workflows/ > /artifacts/workflow.patch`,
+    '- Take the change under .github/workflows/ out of YOUR OWN commits among them and keep the rest of your work committed: rewrite them without those ' +
+      `paths (for example, when every one of them is yours: git -C /workspace/checkout reset --soft ${from}, then ` +
+      `git -C /workspace/checkout restore --source=${from} --staged --worktree -- .github/workflows/, and commit again).`,
+    '- Never remove or rewrite a commit that is not yours (one someone else pushed, or one the Factory incorporated into the Work branch): if a commit ' +
+      "that changes .github/workflows/ is someone else's, stop: change nothing, say so in your final message and end your turn.",
+    '- The workflow change is never committed: it reaches the Ticket only as the Question with the cause, the patch and the two ways out that the ' +
+      "Factory's workflow instruction describes, asked from your Builder session, never in this activation.",
+  ];
 }
 
 /**
@@ -285,8 +326,11 @@ export function gateCorrectionPrompt(input: {
  */
 const leaseOf = (push: PushPolicy): GateLease | null => (push.expected === null ? null : { sha: push.expected, human: push.ancestor !== undefined });
 /** The steps of a correction of the work in progress: commit it, then the one push of the Work branch, leased as its push is. */
-const wipCorrectionLines = (input: { branch: string; remote: string; push: PushPolicy; pullRequest: boolean }) => [
+const wipCorrectionLines = (input: { branch: string; remote: string; push: PushPolicy; pullRequest: boolean; workflows: { permitted: boolean } }) => [
   '- Commit what belongs to the work as work in progress (a WIP commit is fine), delete or ignore what is disposable, and apply or drop every stash.',
+  ...(input.workflows.permitted
+    ? []
+    : ['- This repository does not let the Factory change workflows: never commit a change under .github/workflows/ (GitHub refuses to publish it).']),
   `- Then publish with exactly this command, ALONE as its own bash call (any other push is refused): ${pushCommand(input.push)}`,
   ...leaseLines({ ...input, lease: leaseOf(input.push) }),
   input.pullRequest ? '- Do not open, close or edit pull requests here.' : '- No pull request is needed to publish work in progress; do not open one here.',
@@ -440,6 +484,7 @@ export function preservationGate<Grant>({
   base,
   remote,
   publication = false,
+  workflows = true,
   effects,
 }: {
   branch: string;
@@ -447,6 +492,11 @@ export function preservationGate<Grant>({
   remote: string;
   /** A Publication Execution, which only publishes the verified head. */
   publication?: boolean;
+  /**
+   * Ticket #1155: whether the repository lets the Factory change workflows (`workflows` of its configuration). False: a commit to send that
+   * changes `.github/workflows/` is refused; true: no path is checked.
+   */
+  workflows?: boolean;
   effects: GateEffects<Grant>;
 }) {
   /**
@@ -458,11 +508,11 @@ export function preservationGate<Grant>({
   async function checkWithBranch(lease: GateLease | null, leasing: boolean, expectedBranch: string | null): Promise<GateCheck> {
     const observation = await effects.observe();
     // gateDecision never accepts an origin it was not given: everything the guest itself reports as not preserved is refused here.
-    const unread = gateDecision({ observation, origin: null, branch: expectedBranch }) as Extract<GateDecision, { outcome: 'refused' }>;
+    const unread = gateDecision({ observation, origin: null, branch: expectedBranch, workflows }) as Extract<GateDecision, { outcome: 'refused' }>;
     if (!originRefusals.includes(unread.code)) return { observation, decision: unread, origin: null };
     const compareFrom = lease?.human ? lease.sha : undefined;
     const { origin, comparison, activity } = await effects.readOrigin({ compareFrom, activity: leasing && capturesLease(unread, lease) });
-    const decision = leaseDivergence(gateDecision({ observation, origin, branch: expectedBranch }), origin, lease?.sha ?? null);
+    const decision = leaseDivergence(gateDecision({ observation, origin, branch: expectedBranch, workflows }), origin, lease?.sha ?? null);
     return { observation, decision: humanTipCheck(decision, lease, comparison), origin, activity };
   }
   const check = (lease: GateLease | null = null, leasing = false) => checkWithBranch(lease, leasing, branch);
@@ -488,6 +538,8 @@ export function preservationGate<Grant>({
     attempt: number;
     refusal: GateRefusal;
     head: string;
+    /** The bound of the commits the push would send, as the guest listed their workflow paths; null when it listed none. */
+    since: string | null;
     lease: GateLease | null;
     returned: { session: SessionRef | null };
   }): Promise<boolean> {
@@ -501,7 +553,8 @@ export function preservationGate<Grant>({
     const pushPolicy = correctionPushPolicy({ branch, head: input.head, remote, lease });
     const pullRequest = await effects.pullRequest();
     const { occasion, refusal, attempt } = input;
-    const prompt: BuilderPrompt = push => gateCorrectionPrompt({ occasion, refusal, attempt, branch, base, remote, push, pullRequest });
+    const prompt: BuilderPrompt = push =>
+      gateCorrectionPrompt({ occasion, workflows: { permitted: workflows, since: input.since }, refusal, attempt, branch, base, remote, push, pullRequest });
     if ((await effects.recordCorrection({ invocationId })) === 'stale') return false;
     const corrected = await effects.correct({ invocationId, prompt, pushPolicy, session: returned.session, grant });
     await effects.recordCorrection({ invocationId, ...correctionEnd(corrected) });
@@ -589,7 +642,10 @@ export function preservationGate<Grant>({
       }
       if (endsReturn(attempt, refusal)) break;
       // A workspace that could not even be observed is nothing the Builder can correct: it is only checked again.
-      if (observation.status === 'observed' && !(await correct({ occasion, attempt, refusal, head: observation.head, lease, returned })))
+      if (
+        observation.status === 'observed' &&
+        !(await correct({ occasion, attempt, refusal, head: observation.head, since: listedSince(observation), lease, returned }))
+      )
         return { outcome: 'stale' };
       // The merge commit refusal never counts toward the loss.
       if (merge) attempt -= 1;

@@ -1,7 +1,7 @@
 import { test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { observeLambdaPreservation, preservationGateProgram } from '../../src/sandbox/lambda/preservation.js';
@@ -132,4 +132,58 @@ test('the preservation program carries no secret in its text, and a value the ho
     await observeLambdaPreservation(localChannel(), { remote: g.origin, branch: 'factory/3-0123abcd', token: 't', directory: join(g.root, 'missing') }),
     { status: 'unavailable', code: 'PRESERVATION_OBSERVATION_FAILED' },
   );
+});
+
+// Ticket #1155: asked with the Execution's base commit (the repository does not let the Factory change workflows), the program also lists
+// the `.github/workflows/` paths changed in the commits the push would send: those the Work branch on origin does not hold yet, or those
+// since the base when the branch does not exist there.
+test('asked with the base commit, the program counts the workflow paths of the commits the push would send, never of those already on origin', async t => {
+  const g = await guest(t);
+  const base = g.head();
+  const observe = (remote = g.origin) =>
+    observeLambdaPreservation(localChannel(), { remote, branch: 'factory/3-0123abcd', token: 'unused-locally', directory: g.checkout, workflowsBase: base });
+  const workflows = async (remote?: string) => {
+    const observed = await observe(remote);
+    return observed.status === 'observed' ? observed.workflows : 'unavailable';
+  };
+  assert.deepEqual(await workflows(), { state: 'listed', changed: 0, since: base });
+  // A human commit on the Work branch that changes a workflow, already on origin and incorporated: nothing to send.
+  await mkdir(join(g.checkout, '.github', 'workflows'), { recursive: true });
+  await writeFile(join(g.checkout, '.github', 'workflows', 'ci.yml'), 'on: push\n');
+  g.git(g.checkout, 'add', '.');
+  g.git(g.checkout, 'commit', '--quiet', '-m', 'ci: a human workflow');
+  g.git(g.checkout, 'push', '--quiet', 'origin', 'HEAD:refs/heads/factory/3-0123abcd');
+  const published = g.head();
+  assert.deepEqual(await workflows(), { state: 'listed', changed: 0, since: published });
+  // The Builder's own commits on top: one changes two workflow files (one of them a new one), the other none.
+  await writeFile(join(g.checkout, '.github', 'workflows', 'ci.yml'), 'on: pull_request\n');
+  await writeFile(join(g.checkout, '.github', 'workflows', 'new.yml'), 'on: push\n');
+  g.git(g.checkout, 'add', '.');
+  g.git(g.checkout, 'commit', '--quiet', '-m', 'ci: change the workflows');
+  await writeFile(join(g.checkout, 'a.txt'), 'two\n');
+  g.git(g.checkout, 'commit', '--quiet', '-am', 'feat: code');
+  assert.deepEqual(await workflows(), { state: 'listed', changed: 2, since: published });
+  // The Work branch absent on origin: every commit since the base is to send, the human one included.
+  g.git(g.origin, 'update-ref', '-d', 'refs/heads/factory/3-0123abcd');
+  assert.deepEqual(await workflows(), { state: 'listed', changed: 2, since: base });
+  // A tip on origin the guest does not hold (someone pushed after the clone): the guest cannot tell, so it counts since the base.
+  const elsewhere = join(g.root, 'elsewhere');
+  g.git(g.root, 'clone', '--quiet', g.origin, elsewhere);
+  g.git(elsewhere, 'checkout', '--quiet', '-b', 'factory/3-0123abcd', base);
+  await writeFile(join(elsewhere, 'b.txt'), 'b\n');
+  g.git(elsewhere, 'add', '.');
+  g.git(elsewhere, 'commit', '--quiet', '-m', 'someone else');
+  g.git(elsewhere, 'push', '--quiet', 'origin', 'HEAD:refs/heads/factory/3-0123abcd');
+  assert.deepEqual(await workflows(), { state: 'listed', changed: 2, since: base });
+  // An origin that does not answer tells nothing of what the push would send.
+  assert.deepEqual(await workflows(join(g.root, 'nowhere.git')), { state: 'unknown' });
+  // Not asked (workflows allowed): the observation is the one it always was.
+  const unasked = await g.observe();
+  assert.equal(unasked.status === 'observed' && 'workflows' in unasked, false);
+});
+
+test('a base commit that is not a commit name yields no program', () => {
+  const request = { remote: 'https://github.com/acme/project.git', branch: 'factory/3-0123abcd', token: 't' };
+  assert.equal(preservationGateProgram({ ...request, workflowsBase: 'main; rm -rf /' }), null);
+  assert.ok(preservationGateProgram({ ...request, workflowsBase: 'c'.repeat(40) })!.script.includes(`'${'c'.repeat(40)}'`));
 });

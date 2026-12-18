@@ -5,7 +5,15 @@ import type { AdapterExecutionPorts, ConfiguredRepository, ExecutionView, Sessio
 import { preservedReviewContext } from '../rules/review-recovery.js';
 import { answerAuthorLabel, recoveryPrompt, type KnownContext } from '../rules/questions.js';
 import { withNotice, type RecreatedContext } from '../rules/boot-notice.js';
-import { continuationPrompt, initialPrompt, recoveryContext, scopeSection, sessionDecision, ticketBriefSection } from '../rules/continuation.js';
+import {
+  continuationPrompt,
+  initialPrompt,
+  recoveryContext,
+  scopeSection,
+  sessionDecision,
+  ticketBriefSection,
+  workflowsSection,
+} from '../rules/continuation.js';
 import { publicationFindings, publicationPrompt, publicationRepair, publicationReviewerNotes, usesVisualEvidence } from '../rules/publication.js';
 import { lostCommit, reconciliationDivergence, reconciliationInForce } from '../rules/reconciliation.js';
 import { reconciliationNotice, reconciliationPrompt, reconciliationTip } from '../rules/divergence.js';
@@ -79,6 +87,8 @@ export function observedSessionPolicies(policies: ExecutionView['request']['poli
 }
 /** Whether the configuration in force has Visual evidence on for the repository (a repository no longer configured has it off). */
 export const visualEvidenceOf = (configured: ConfiguredRepository | undefined) => Boolean(configured) && usesVisualEvidence(configured?.visualEvidence);
+/** Ticket #1155: whether the configuration in force lets the Factory change workflows in the repository; unknown when it is no longer configured. */
+const workflowsOf = (configured: ConfiguredRepository | undefined) => configured?.workflows;
 
 /**
  * The activation plan of an Execution: it depends only on the dispatcher's dependencies, the store and the
@@ -303,7 +313,15 @@ export function createActivationPlan(deps: {
         [...(reconciling ? [reconciling, ''] : []), instruction, ...(updates.length ? ['', ...scopeSection(updates)] : []), ...(repair ?? [])].join('\n');
       const brief = ticketBriefSection(ticketBriefOf(work.ticket, execution.request));
       const prompt: BuilderPrompt = packaged
-        ? push => framed(withNotice(recreated, [packaged(push), ...brief, ...(summary ? ['', summary] : [])]).join('\n'))
+        ? push =>
+            framed(
+              withNotice(recreated, [
+                packaged(push),
+                ...brief,
+                ...workflowsSection(workflowsOf(scopeFor(prepared, work))),
+                ...(summary ? ['', summary] : []),
+              ]).join('\n'),
+            )
         : fixedPrompt(
             framed(
               interruptionRecoveryPrompt({
@@ -324,6 +342,7 @@ export function createActivationPlan(deps: {
                 recreated,
                 ticket: ticketBriefOf(work.ticket, execution.request),
                 cause: endCause(previous),
+                workflows: workflowsOf(scopeFor(prepared, work)),
               }),
             ),
           );
@@ -375,6 +394,7 @@ export function createActivationPlan(deps: {
         reviewRounds: Boolean(ports.reviews?.rounds),
         ticket: ticketBriefOf(work.ticket, execution.request),
         visualEvidence: visualEvidenceOf(scopeFor(prepared, work)),
+        workflows: workflowsOf(scopeFor(prepared, work)),
       });
       return { kind: 'ready', prompt: fixedPrompt(withNotice(recreated, [initial, ...moved]).join('\n')), resume: null, decision: null, continuation: null };
     }
@@ -419,6 +439,7 @@ export function createActivationPlan(deps: {
         reviewRounds: Boolean(ports.reviews?.rounds),
         ...(repair ? { repair } : {}),
         recreated,
+        workflows: workflowsOf(scopeFor(prepared, work)),
       });
       if (continued.kind === 'insufficient') return { kind: 'insufficient', reasons: continued.reasons };
       return { kind: 'ready', prompt: fixedPrompt(continued.prompt), resume, decision, continuation: recorded };
@@ -471,6 +492,7 @@ export function createActivationPlan(deps: {
       ...(repair ? { repair } : {}),
       recreated,
       ticket: ticketBriefOf(work.ticket, execution.request),
+      workflows: workflowsOf(scopeFor(prepared, work)),
       // Ticket 53: a replacement session gets EVERY answered Question of the Work (ticket 48's bounded block), not only the current answer.
       summary: allAnswered.length
         ? workSummary(current, execution, {

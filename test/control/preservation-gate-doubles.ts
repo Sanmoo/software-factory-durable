@@ -84,6 +84,8 @@ export type GateWorld = {
   failedRecords?: boolean;
   /** A Publication Execution; an ordinary one when absent. */
   publication?: boolean;
+  /** Whether the repository lets the Factory change workflows (`workflows` of its configuration); true when absent. */
+  workflows?: boolean;
 };
 
 /** The gate of one Execution over `world`, and the log of its calls. */
@@ -178,12 +180,12 @@ export function gateOver(world: GateWorld) {
       log.events.push([event, detail]);
     },
   };
-  return { log, gate: preservationGate({ branch, base, remote, effects, publication: world.publication ?? false }) };
+  return { log, gate: preservationGate({ branch, base, remote, effects, publication: world.publication ?? false, workflows: world.workflows ?? true }) };
 }
 
 /** The decision of one check of what the guest shows, with Control's own read of `origin` answering `origin`, as the single check records it. */
-export async function decide(observation: PreservationObservation, origin: OriginObservation = tip(head)) {
-  const { log, gate } = gateOver({ observations: [observation], origins: [origin] });
+export async function decide(observation: PreservationObservation, origin: OriginObservation = tip(head), world: Partial<GateWorld> = {}) {
+  const { log, gate } = gateOver({ observations: [observation], origins: [origin], ...world });
   await gate.checkOnce('boot-end');
   return log.checks[0]!.decision;
 }

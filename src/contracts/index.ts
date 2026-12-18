@@ -444,6 +444,12 @@ export type PreservationObservation =
       untracked: number;
       stashes: number;
       remote: { state: 'present'; sha: string } | { state: 'absent' } | { state: 'unavailable' };
+      /**
+       * Ticket #1155, only when the gate asked for it (the repository does not let the Factory change workflows): how many paths under
+       * `.github/workflows/` the commits the push would send change, those of `since..HEAD` (`since`: the Work branch tip on origin when
+       * the guest holds it, else the Execution's base commit); `unknown` when the guest could not tell which commits those are.
+       */
+      workflows?: { state: 'listed'; changed: number; since: string } | { state: 'unknown' };
     }
   /** `detail`: the cause, one line of at most 256 characters, when the code alone does not tell it (e.g. the credential failure). */
   | { status: 'unavailable'; code: string; detail?: string };

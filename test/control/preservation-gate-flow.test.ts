@@ -386,6 +386,32 @@ test('an unreachable remote is refused under its own reason, returned to the Bui
   assert.equal(h.kinds().filter(kind => kind === 'start').length, 1);
 });
 
+test('with workflows false, commits to send that change .github/workflows/ are refused as WORKFLOWS_CHANGE_NOT_PERMITTED, and three in a row are a loss with that cause', async t => {
+  const remote: Remote = { pulls: {}, issues: [remoteIssue(3)], refs: { main } };
+  const noop: Script = { kind: 'publish', publish: () => {}, end: 'success' };
+  const h = await harness(t, remote, () => [ask(), noop, noop]);
+  h.guest.workflowsChanged = 1;
+  await h.settle('loss recorded', value => value?.losses?.length === 1 && !value.execution?.slot.held);
+  const lost = (await h.work())!;
+  const execution = lost.execution!;
+  assert.deepEqual(
+    execution.preservationGate?.attempts.map(item => [item.outcome, item.code]),
+    [
+      ['refused', 'WORKFLOWS_CHANGE_NOT_PERMITTED'],
+      ['refused', 'WORKFLOWS_CHANGE_NOT_PERMITTED'],
+      ['refused', 'WORKFLOWS_CHANGE_NOT_PERMITTED'],
+    ],
+  );
+  // The repository of the scope does not let the Factory change workflows: every observation is asked with the Execution's base commit.
+  const gates = h.execution.calls.filter(call => call.kind === 'gate').map(call => (call.detail as { workflowsBase?: string }).workflowsBase);
+  assert.deepEqual(gates, [execution.request.baseCommit, execution.request.baseCommit, execution.request.baseCommit]);
+  assert.match(correctionsOf(h)[0]!.prompt, /Never remove or rewrite a commit that is not yours/);
+  assert.deepEqual([execution.end?.outcome, execution.end?.code], ['failure', 'PRESERVATION_GATE_REFUSED']);
+  const [loss] = lost.losses!;
+  assert.equal(loss!.cause, 'preservation-gate-refused');
+  assert.match(loss!.reason!, /refused 3 time\(s\) in a row before question \(last: WORKFLOWS_CHANGE_NOT_PERMITTED: 1 path\(s\) under \.github\/workflows\//);
+});
+
 const correctionsOf = (h: { activations(): Activation[] }) => h.activations().filter(item => item.phaseId === 'builder-preservation');
 
 const human = '1'.repeat(40),

@@ -38,6 +38,12 @@ async function installation(t: TestContext, profile: Record<string, unknown> = {
       lambdaTransport: guest.transport,
       lambdaBootClock: clock,
       lambdaImageWait: { intervalSeconds: 10, maxSeconds: 900, sleep: clock.sleep },
+      // The reduced credential of the preservation gate's `ls-remote`: the one `origin` accepts.
+      repositoryFetch: {
+        fetch: async () => ({ token: builderToken, expiresAt: '2099-01-01T00:00:00Z' }),
+        revoke: async () => ({ kind: 'revoked' as const, nextStep: 'none' }),
+      },
+      remoteUrl: () => remote,
     });
   const sandbox = compose();
   const prepared = await sandbox.prepare({ workId, configuration, environment: pinned });
@@ -573,4 +579,41 @@ test('a boot stopped as a loss keeps the loss marker holder armed for the termin
     ended.disk.executions.filter(item => item.program.startsWith('loss-marker-')).map(item => item.program),
     ['loss-marker-arm', 'loss-marker-disarm'],
   );
+});
+
+test('asked with the base commit, the preservation observation counts the workflow paths of the commits origin does not hold yet', async t => {
+  const { guest, sandbox, environment, started, microvm } = await installation(t);
+  const boot = await started();
+  const inside = guest.guestOf(microvm().microvmId)!;
+  const human = '2'.repeat(40);
+  let tip: string | null = human;
+  guest.world.origins[remote]!.tip = () => tip;
+  // A human workflow commit origin holds, and two commits of the Builder that origin does not hold.
+  inside.workflowChanges = [
+    { commit: human, paths: ['.github/workflows/ci.yml'] },
+    { commit: '3'.repeat(40), paths: ['.github/workflows/ci.yml', '.github/workflows/new.yml'] },
+    { commit: '4'.repeat(40), paths: ['.github/workflows/new.yml'] },
+  ];
+  const observe = (workflowsBase?: string) =>
+    sandbox.preservationGate({ environment, boot, repository: 'acme/shop', installationId: 7, branch: 'factory/work-1', workflowsBase });
+  const listed = async (workflowsBase?: string) => {
+    const observed = await observe(workflowsBase);
+    assert.equal(observed.status, 'observed', JSON.stringify(observed));
+    return observed.status === 'observed' ? observed.workflows : null;
+  };
+  assert.deepEqual(await listed(startingCommit), { state: 'listed', changed: 2, since: human });
+  tip = null;
+  assert.deepEqual(await listed(startingCommit), { state: 'listed', changed: 2, since: startingCommit });
+  guest.world.origins[remote]!.tip = () => {
+    throw new Error('no answer');
+  };
+  assert.deepEqual(await listed(startingCommit), { state: 'unknown' });
+  // Not asked (the repository lets the Factory change workflows): the program lists nothing and says nothing of workflows.
+  assert.equal(await listed(), undefined);
+  const programs = inside.executions.filter(item => item.program === 'preservation-gate');
+  assert.deepEqual(
+    programs.map(item => item.script.includes('.github/workflows/')),
+    [true, true, true, false],
+  );
+  assert.ok(programs.every(item => !item.script.includes(builderToken)));
 });

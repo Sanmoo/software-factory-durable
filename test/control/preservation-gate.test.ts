@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { PreservationObservation } from '../../src/contracts/index.js';
 import type { PreservationOccasion } from '../../src/control/types.js';
-import { ownMergesOf, verifiedHeads } from '../../src/control/rules/preservation-gate.js';
+import { gateCorrectionPrompt, ownMergesOf, verifiedHeads } from '../../src/control/rules/preservation-gate.js';
+import { gateLossReason, workflowsRefusalCode } from '../../src/control/rules/preservation.js';
 import { activityOf, app, base, branch, compared, decide, gateOver, guest, head, other, pushed, remote, tip } from './preservation-gate-doubles.js';
 
 // The preservation gate through its interface, over doubles of every effect: what one check decides, and the loop that returns a
@@ -1049,4 +1050,94 @@ test('the merge commits of the own range come from the comparison of exactly the
   assert.deepEqual(ownMergesOf({ state: 'unknown', code: 'X' }, other, head), notRead);
   assert.deepEqual(ownMergesOf(comparison([commit(merged, true)]), wip, head), notRead, 'another base tip');
   assert.deepEqual(ownMergesOf(comparison([commit(merged, true)]), other, wip), notRead, 'another branch tip');
+});
+
+// Ticket #1155: the workflow barrier. With `workflows: false` the guest lists the `.github/workflows/` paths changed in the commits the
+// push would send, and a commit to send that changes one is refused before the gate reads origin.
+const workflowCommits = (changed: number, since = other) => ({ workflows: { state: 'listed' as const, changed, since } });
+const workflowDetail = (changed: number) =>
+  `${changed} path(s) under .github/workflows/ changed in the commits the push would send (${other}..${head}): ` +
+  'this repository does not let the Factory change workflows (workflows: false)';
+
+test('with workflows false, a commit to send that changes .github/workflows/ is refused as WORKFLOWS_CHANGE_NOT_PERMITTED, before origin is read', async () => {
+  for (const remoteState of [{ state: 'present' as const, sha: other }, { state: 'absent' as const }, { state: 'present' as const, sha: head }]) {
+    const { log, gate } = gateOver({ observations: [guest({ remote: remoteState, ...workflowCommits(2) })], workflows: false });
+    const checked = await gate.checkOnce('boot-end');
+    assert.deepEqual(log.checks[0]!.decision, { outcome: 'refused', code: 'WORKFLOWS_CHANGE_NOT_PERMITTED', detail: workflowDetail(2) });
+    assert.deepEqual(log.reads, [], 'the refusal comes before any read of origin');
+    // No Factory checkpoint publishes a workflow change: GitHub would refuse that push too.
+    assert.deepEqual([checked.outcome, log.checkpoints], ['checked', []]);
+  }
+});
+
+test('with workflows false, a workflow commit already on the Work branch on GitHub is not refused: only the commits to send count', async () => {
+  // The guest lists nothing to send under .github/workflows/ (for example a human commit the Builder incorporated): the gate goes on as before.
+  assert.deepEqual(await decide(guest(workflowCommits(0)), tip(head), { workflows: false }), { outcome: 'accepted', commit: head });
+  const unpublished = await decide(guest({ remote: { state: 'present', sha: other }, ...workflowCommits(0) }), tip(other), { workflows: false });
+  assert.equal(unpublished.outcome === 'refused' && unpublished.code, 'HEAD_NOT_PUBLISHED');
+  // A listing the guest could not make refuses nothing by path.
+  assert.deepEqual(await decide(guest({ workflows: { state: 'unknown' } }), tip(head), { workflows: false }), { outcome: 'accepted', commit: head });
+});
+
+test('with workflows true the gate checks no path', async () => {
+  assert.deepEqual(await decide(guest(workflowCommits(3)), tip(head), { workflows: true }), { outcome: 'accepted', commit: head });
+  assert.deepEqual(await decide(guest(workflowCommits(3))), { outcome: 'accepted', commit: head });
+});
+
+test('the local state is still refused first, and with workflows false every correction says never to commit a workflow change', async () => {
+  const { log, gate } = gateOver({ observations: [guest({ modified: 1, ...workflowCommits(1) }), guest()], workflows: false });
+  assert.deepEqual(await gate.gate('question', returned()), { outcome: 'accepted' });
+  assert.deepEqual(codes(log), ['WORKSPACE_MODIFIED', head]);
+  assert.match(log.launched[0]!.prompt, /never commit a change under \.github\/workflows\//);
+  const allowed = gateOver({ observations: [guest({ modified: 1 }), guest()] });
+  await allowed.gate.gate('question', returned());
+  assert.doesNotMatch(allowed.log.launched[0]!.prompt, /\.github\/workflows/, 'with workflows true nothing is said about workflows');
+});
+
+test('the WORKFLOWS_CHANGE_NOT_PERMITTED refusal counts toward the limit, and the loss after three records it as its cause', async () => {
+  const { log, gate } = gateOver({ observations: [guest({ remote: { state: 'absent' }, ...workflowCommits(1) })], workflows: false });
+  const outcome = await gate.gate('ci-wait', returned());
+  assert.deepEqual(outcome, {
+    outcome: 'lost',
+    occasion: 'ci-wait',
+    refusal: { code: 'WORKFLOWS_CHANGE_NOT_PERMITTED', detail: workflowDetail(1) },
+    refusals: 3,
+  });
+  assert.deepEqual(codes(log), ['WORKFLOWS_CHANGE_NOT_PERMITTED', 'WORKFLOWS_CHANGE_NOT_PERMITTED', 'WORKFLOWS_CHANGE_NOT_PERMITTED']);
+  assert.equal(log.launched.length, 2);
+  assert.match(log.launched[0]!.prompt, /refusal 1 of 3.*WORKFLOWS_CHANGE_NOT_PERMITTED/);
+  assert.match(log.launched[1]!.prompt, /refusal 2 of 3.*WORKFLOWS_CHANGE_NOT_PERMITTED/);
+  assert.match(gateLossReason(outcome as Extract<typeof outcome, { outcome: 'lost' }>), /\(last: WORKFLOWS_CHANGE_NOT_PERMITTED: /);
+});
+
+test("the correction of a workflow change takes it out of the Builder's own commits and never removes or rewrites a commit that is not the Builder's", async () => {
+  const { log, gate } = gateOver({ observations: [guest({ remote: { state: 'absent' }, ...workflowCommits(1) }), guest()], workflows: false });
+  await gate.gate('question', returned());
+  const prompt = log.launched[0]!.prompt;
+  assert.match(prompt, /does not let the Factory change workflows/);
+  assert.ok(prompt.includes(`git -C /workspace/checkout log --name-only --format=%H ${other}..HEAD -- .github/workflows/`));
+  assert.match(prompt, /Take the change under \.github\/workflows\/ out of YOUR OWN commits/);
+  assert.match(prompt, /Never remove or rewrite a commit that is not yours/);
+  assert.match(prompt, /someone else's, stop: change nothing, say so in your final message/);
+  assert.match(prompt, /Question with the cause, the patch and the two ways out/);
+  // It publishes with the ordinary correction command: nothing of origin was read, so no lease was taken.
+  assert.ok(prompt.includes(plainPush));
+});
+
+test('in a Publication Execution, which never rewrites the verified head, the workflow refusal asks for no rewrite of commits', () => {
+  // A Publication Execution's correction is written for the Publication push its activation receives.
+  const prompt = gateCorrectionPrompt({
+    occasion: 'ci-wait',
+    workflows: { permitted: false, since: other },
+    refusal: { code: workflowsRefusalCode, detail: `1 path(s) under .github/workflows/ changed in ${other}..${head}` },
+    attempt: 1,
+    branch,
+    base,
+    remote,
+    push: { branch, head, expected: null, remote },
+    pullRequest: true,
+  });
+  assert.match(prompt, /WORKFLOWS_CHANGE_NOT_PERMITTED/);
+  assert.doesNotMatch(prompt, /out of YOUR OWN commits/);
+  assert.match(prompt, /do not commit, amend, rebase or reset anything/);
 });

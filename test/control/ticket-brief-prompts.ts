@@ -31,14 +31,16 @@ const common = {
   previousExecutionId: 'e-1',
   skillDirectory: '/artifacts/factory/skill-pack/factory-skills-v19',
 };
-export const promptsOf = (ticket: TicketBrief) => {
-  const initial = initialPrompt({ ...common, ticketUrl: ticket.url, reviews: true, scopeUpdates: [], ticket });
+/** `workflows`: whether the repository lets the Factory change workflows (absent: the configuration is not given). */
+export const promptsOf = (ticket: TicketBrief, { workflows }: { workflows?: boolean | undefined } = {}) => {
+  const initial = initialPrompt({ ...common, ticketUrl: ticket.url, reviews: true, scopeUpdates: [], ticket, workflows });
   const recovered = recoveryPrompt({
     ...common,
     ticketUrl: ticket.url,
     question: null,
     answer: { text: 'sim', author: 'operator', origin: 'local-cli' },
     ticket,
+    workflows,
   });
   const reconciled = reconciliationPrompt({
     ...common,
@@ -54,7 +56,15 @@ export const promptsOf = (ticket: TicketBrief) => {
   return {
     initial,
     recovery: recovered,
-    interruption: interruptionRecoveryPrompt({ ...common, ticketUrl: ticket.url, reason: 'OPERATIONAL_RECOVERY', code: 'BOOT_LOST', reviews: true, ticket }),
+    interruption: interruptionRecoveryPrompt({
+      ...common,
+      ticketUrl: ticket.url,
+      reason: 'OPERATIONAL_RECOVERY',
+      code: 'BOOT_LOST',
+      reviews: true,
+      ticket,
+      workflows,
+    }),
     reconciliation: reconciled,
   };
 };

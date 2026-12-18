@@ -15,7 +15,7 @@ import { blockedRecoveryOwner, catalogedFailure, failurePhases, impediment } fro
 import { preservationClaim, recreatedClaim, withNotice, type RecreatedContext } from './boot-notice.js';
 import { gateRefusedCode } from './preservation.js';
 import { notPublishableImpediment } from './dependencies.js';
-import { ticketBriefSection, type TicketBrief } from './continuation.js';
+import { ticketBriefSection, workflowsSection, type TicketBrief } from './continuation.js';
 
 /** Persisted waits of the operational recoveries of one Work (spec §4.4): 5/15/45 s, the last one repeated for explicitly granted extra units. */
 export const recoveryWaitsSeconds = [5, 15, 45] as const;
@@ -988,6 +988,8 @@ export function interruptionRecoveryPrompt(input: {
   ticket?: TicketBrief | null;
   /** The cause the previous Builder's Host recorded at its end; absent when unknown (nothing is invented). */
   cause?: InterruptionCause | undefined;
+  /** Whether the configuration in force lets the Factory change workflows (`workflowsSection`). */
+  workflows?: boolean | undefined;
 }): string {
   const why =
     input.reason === 'ADMINISTRATIVE_STOP'
@@ -1012,6 +1014,7 @@ export function interruptionRecoveryPrompt(input: {
       'repeating anything, and never repeat a tool call blindly.',
     `Read ${input.skillDirectory}/skills/implement/SKILL.md with the read tool and follow its instructions, resuming from the preserved state.`,
     ...ticketBriefSection(input.ticket),
+    ...workflowsSection(input.workflows),
     ...(input.summary ? ['', input.summary] : []),
     '',
     'Reason recorded by the Factory:',

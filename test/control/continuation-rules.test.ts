@@ -10,9 +10,10 @@ import {
   sessionDecision,
   ticketBriefSection,
   ticketSummaryChars,
+  workflowsSection,
 } from '../../src/control/rules/continuation.js';
 import { recoveryPrompt } from '../../src/control/rules/questions.js';
-import { assertTicketBriefInPrompts, issue, readWhole } from './ticket-brief-prompts.js';
+import { assertTicketBriefInPrompts, issue, promptsOf, readWhole } from './ticket-brief-prompts.js';
 
 // Rule level (R): pure decisions of ticket 11 (spec §5.5/§6.1/§6.2/§11.3). No I/O.
 const ref = {
@@ -472,4 +473,52 @@ test('the issue section of a Builder prompt: reference, title, the beginning of 
   ]);
   assert.deepEqual(ticketBriefSection(null), []);
   assert.equal(ticketSummaryChars, 1000);
+});
+
+// Ticket #1155: the workflow instruction of the Builder in a repository that does not let the Factory change workflows.
+test('with workflows false, every first prompt of a Builder session forbids committing workflow changes and asks for the Question with the cause, the patch and the two ways out', () => {
+  const forbidden = promptsOf(issue, { workflows: false });
+  for (const prompt of [forbidden.initial, forbidden.recovery, forbidden.interruption]) {
+    assert.ok(prompt.includes('this repository does not let the Factory change GitHub Actions workflows (workflows: false)'));
+    assert.ok(prompt.includes('Never commit a change under .github/workflows/'));
+    assert.ok(prompt.includes('ask ONE Question with ask_user at the start, before implementing anything else'));
+    assert.ok(prompt.includes('- the cause: this repository does not allow the Factory to change workflows;'));
+    assert.ok(prompt.includes('- the workflow change as a patch: a unified diff of the files under .github/workflows/'));
+    assert.ok(prompt.includes('(1) the developer applies the patch themselves and answers `end`'));
+    assert.ok(
+      prompt.includes(
+        '(2) the operator grants the permission `workflows: write` to the Factory GitHub App and declares `workflows: true` for this repository in ' +
+          'the repository of the Factory Definition, and the developer answers so that the Factory tries again',
+      ),
+    );
+    assert.ok(prompt.includes('Do not check or state the current permission of the App or the current configuration.'));
+  }
+  assert.deepEqual(workflowsSection(false), ['', ...forbidden.initial.split('\n').slice(-6)], 'the section closes the initial prompt');
+  // Allowed, or a configuration the Factory does not know: nothing is said about workflows.
+  for (const workflows of [true, undefined]) {
+    const allowed = promptsOf(issue, { workflows });
+    for (const prompt of [allowed.initial, allowed.recovery, allowed.interruption]) assert.ok(!prompt.includes('.github/workflows'));
+  }
+});
+
+test('a continuation after an answer tells the session that workflows are now allowed only when the configuration in force says so', () => {
+  const continued = (workflows: boolean | undefined) => {
+    const result = continuationPrompt({
+      executionId: 'e2',
+      previousExecutionId: 'e1',
+      skillDirectory: '/s',
+      answer: { questionId: 'q1', text: 'workflows enabled, try again', author: 'Sanmoo', origin: 'github-comment' },
+      scopeUpdates: [],
+      workflows,
+    });
+    assert.ok(result.kind === 'prompt');
+    return result.prompt;
+  };
+  assert.ok(
+    continued(true).endsWith(
+      'Workflows: the configuration in force lets the Factory change workflows (workflows: true): commit a change under .github/workflows/ ' +
+        'like any other, whatever an earlier instruction of this session said.',
+    ),
+  );
+  for (const workflows of [false, undefined]) assert.ok(!continued(workflows).includes('Workflows:'));
 });
