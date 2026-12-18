@@ -5,7 +5,16 @@ import type { ControlStatus, QuestionView, RefusedTicketView, ShowView } from '.
 import { remainingMs } from '../runner/budget.js';
 import { failedGateReason } from '../control/publication-doubles.js';
 import { previousDefinitionLine } from '../dashboard/previous-definition.js';
-import { incorporatedHead, repairHead, verdictText, type AgentName, type HarnessFailure, type ReviewAnswer, type Treatment } from './agents.js';
+import {
+  incorporatedHead,
+  repairHead,
+  verdictText,
+  workflowPatchText,
+  type AgentName,
+  type HarnessFailure,
+  type ReviewAnswer,
+  type Treatment,
+} from './agents.js';
 import { FactoryWorld, triageLabels, type ListedWork } from './world.js';
 
 // The steps of the features in features/. A "Quando" acts as the developer, the operator (CLI, Painel or the machine), another person, an
@@ -100,6 +109,17 @@ export const terms = {
   'como próximo passo': (work: ListedWork, command: string) => work.impediments.some(impediment => impediment.nextStep.includes(command)),
   // An Impediment of the Work that the operator resolves.
   'Bloqueio do operador': (work: ListedWork) => work.impediments.some(impediment => impediment.owner === 'operator'),
+  // The Block of a Workflow patch the Work branch has not received yet: the developer resolves it.
+  'Bloqueio do Patch de workflow': (work: ListedWork) =>
+    work.impediments.some(impediment => impediment.code === 'WORKFLOWS_PATCH_NOT_APPLIED' && impediment.owner === 'developer'),
+  // The factory's Notice on the PR (its marker first) of a Workflow patch: the cause and the two ways out, the developer's push and the
+  // operator's permission followed by a Repair.
+  'Aviso do Patch de workflow': (comment: string) =>
+    /^<!-- software-factory:notice:[0-9a-f-]+ -->\n/.test(comment) &&
+    comment.includes('This repository does not let the Software Factory change workflows (`workflows: false`)') &&
+    comment.includes('1. apply the patch with a push of yours to the branch') &&
+    comment.includes('2. the operator grants the permission `workflows: write` to the Software Factory GitHub App and declares `workflows: true`') &&
+    comment.includes('`/factory repair apply the Workflow patch`'),
   // The factory's Notice on the Ticket (its marker first) that names the operator as who resolves it.
   'Aviso para o operador': (comment: string) =>
     /^<!-- software-factory:notice:[0-9a-f-]+ -->\n/.test(comment) && comment.includes('Who resolves it: the operator of the Software Factory installation.'),
@@ -1751,6 +1771,37 @@ Then('o Ticket continua com um único Aviso da cessação não confirmada', asyn
   await this.fullCycle();
   const notices = (await this.ticketComments()).filter(terms['Aviso da cessação não confirmada']);
   assert.equal(notices.length, 1, `o Ticket tem ${notices.length} Avisos da cessação não confirmada`);
+});
+Given('um repositório que não deixa a fábrica alterar workflows', function (this: FactoryWorld) {
+  this.configureRepository({ workflows: false });
+});
+When('o Builder entrega uma proposta com a mudança de workflow como Patch de workflow', async function (this: FactoryWorld) {
+  await (await this.factory()).agents.builderProposesWithWorkflowPatch(this.until.bind(this));
+});
+When('o Builder incorpora o push do desenvolvedor e entrega outra proposta', async function (this: FactoryWorld) {
+  await (await this.factory()).agents.builderIncorporatesWorkflowPatch(this.until.bind(this));
+});
+When('o desenvolvedor faz push do Patch de workflow na branch do Trabalho', function (this: FactoryWorld) {
+  return this.developerPushesWorkflowPatch();
+});
+Then('o PR traz o Patch de workflow numa seção própria', async function (this: FactoryWorld) {
+  const body = (await this.pullRequest()).body ?? '';
+  const section = body.slice(body.indexOf('## Patch de workflow'));
+  assert.ok(body.includes('## Patch de workflow') && section.includes(workflowPatchText), `o PR não traz o Patch de workflow na sua seção: ${body}`);
+});
+Then('o PR recebe um Aviso da fábrica com a causa e as duas saídas', function (this: FactoryWorld) {
+  return this.until(
+    () => 'o PR não recebeu o Aviso do Patch de workflow',
+    async () => ((await this.pullRequestComments()).some(terms['Aviso do Patch de workflow']) ? true : undefined),
+  );
+});
+Then('o PR continua com um único Aviso do Patch de workflow', async function (this: FactoryWorld) {
+  await this.fullCycle();
+  const notices = (await this.pullRequestComments()).filter(terms['Aviso do Patch de workflow']);
+  assert.equal(notices.length, 1, `o PR tem ${notices.length} Avisos do Patch de workflow`);
+});
+Then('a CLI mostra o Trabalho com o Bloqueio do Patch de workflow', function (this: FactoryWorld) {
+  return shown(this, 'com o Bloqueio do Patch de workflow', terms['Bloqueio do Patch de workflow']);
 });
 Then('a CLI mostra o Trabalho com um Bloqueio do operador', function (this: FactoryWorld) {
   return shown(this, 'com um Bloqueio do operador', terms['Bloqueio do operador']);

@@ -2,7 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join, relative, sep } from 'node:path';
 import type { RetrospectorPorts, TriagePorts } from '../../src/control/index.js';
-import { reviewContextPath, type ReviewOpinion } from '../../src/contracts/index.js';
+import { reviewContextPath, workflowPatchPath, type ReviewOpinion } from '../../src/contracts/index.js';
 import { workerRuntimeDirectory } from '../../src/platform/host/index.js';
 import type { GhPort } from '../../src/platform/github/index.js';
 import { createSandbox, type InvestigationAgent, type BootWorkerLauncher, type ReadResult, type ToolCall } from '../../src/sandbox/index.js';
@@ -69,6 +69,26 @@ export const repairHead = '5'.repeat(40);
 export const incorporatedHead = '6'.repeat(40);
 /** The commit of the proposal the Builder delivers after fixing a finding. */
 export const fixedHead = '7'.repeat(40);
+/** The Workflow patch the narrated Builder writes in its artifact area: a change of the repository's CI workflow it does not commit. */
+export const workflowPatchText = [
+  'diff --git a/.github/workflows/ci.yml b/.github/workflows/ci.yml',
+  '--- a/.github/workflows/ci.yml',
+  '+++ b/.github/workflows/ci.yml',
+  '@@ -1,1 +1,2 @@',
+  ' on: pull_request',
+  '+  merge_group:',
+  '',
+].join('\n');
+/** The developer's commit that applies the Workflow patch on the Work branch. */
+export const workflowPatchCommit = '3'.repeat(40);
+/** The commit of the proposal that incorporates the developer's commit of the Workflow patch. */
+export const incorporatedPatchHead = '8'.repeat(40);
+/** The Workflow patch as the capture of the Proposal reads it from the artifact area. */
+const workflowPatchRead = {
+  bytes: Buffer.byteLength(workflowPatchText),
+  sha256: createHash('sha256').update(workflowPatchText).digest('hex'),
+  text: workflowPatchText,
+};
 const page = '# Factory smoke\n\nValidation: test -f docs/FACTORY_SMOKE.md\n';
 /** The page a proposal at `commit` holds: each new commit of a Repair changes it. */
 const pageAt = (commit: string) => (commit === proposalHead ? page : page.replace('# Factory smoke', `# Factory smoke (${commit.slice(0, 7)})`));
@@ -107,6 +127,8 @@ interface AgentTools {
   receipt: { workId: string; id: string };
   /** The capture of a round: the guest holds the proposal at `commit`, and the Builder waits for the directive the factory delivers after it. */
   capture(round: number, extra: object, commit?: string): Promise<Record<string, unknown>>;
+  /** What every later capture of this call also reads (the Workflow patch in the artifact area, the tree of the workflow directory). */
+  reads(fields: Record<string, unknown>): void;
   /** The relay the factory hands the Builder for its Questions. */
   relay: Parameters<BootWorkerLauncher>[4];
 }
@@ -138,6 +160,18 @@ function listedSection(prompt: string, header: string, kept: (line: string) => b
   const listed = lines.slice(start + 1).filter(kept);
   if (!listed.length) throw new Error(`${empty}: ${prompt}`);
   return listed;
+}
+
+/** The section of the Workflow patch a publication call gives whole, which the description copies; nothing when the call gives none. */
+function workflowPatchSectionOf(prompt: string): string[] {
+  const lines = prompt.split('\n');
+  const start = lines.findIndex(line => line.startsWith('Workflow patch ('));
+  if (start < 0) return [];
+  const fence = lines[start + 1]!;
+  return lines.slice(
+    start + 2,
+    lines.findIndex((line, at) => at > start + 1 && line === fence),
+  );
 }
 
 /**
@@ -216,6 +250,7 @@ export function narratedAgents(input: {
     let delivered: ((directive: Record<string, unknown>) => void) | undefined;
     // The closing capture of a turn holds the commit its last proposal captured.
     let guestCommit = proposalHead;
+    let read: Record<string, unknown> = {};
     const tools: AgentTools = {
       call,
       receipt,
@@ -223,6 +258,9 @@ export function narratedAgents(input: {
       bash: (command, handler) => {
         input.guests.world.commands[command] = (guest, run) => handler(guest, run.environment);
         return call({ name: 'bash', command });
+      },
+      reads(fields) {
+        read = { ...read, ...fields };
       },
       async capture(round, extra, commit = guestCommit) {
         guestCommit = commit;
@@ -248,10 +286,12 @@ export function narratedAgents(input: {
           delivered = resolve;
         });
         const handoff = request.handoff!;
+        // The capture checks the commit someone else pushed, which the call names, as an ancestor of HEAD: the narrated Builder keeps it.
+        const preserved = handoff.preserve ? { preserved: { commit: handoff.preserve, ancestor: true } } : {};
         onHandoff({
           round,
           status: 'captured',
-          summary: { ...summary(round, commit, branch, true), indexSha256, base: handoff.baseCommit, mergeBase: handoff.baseCommit },
+          summary: { ...summary(round, commit, branch, true), indexSha256, base: handoff.baseCommit, mergeBase: handoff.baseCommit, ...preserved, ...read },
           ...extra,
         });
         return directive;
@@ -595,6 +635,39 @@ export function narratedAgents(input: {
     },
 
     /**
+     * The Builder, told that the repository does not let the factory change workflows, does not commit the workflow change the Ticket asks
+     * for: it writes it as the Workflow patch in its artifact area and hands its proposal to review. The step fails when the factory's call
+     * does not tell the Builder to deliver the Workflow patch.
+     */
+    async builderProposesWithWorkflowPatch(until: Until) {
+      const call = await take(until, 'o Builder');
+      if (!call.request.prompt.includes(`write it as the Workflow patch at ${workflowPatchPath}`))
+        throw new Error(`a chamada da fábrica ao Builder (${call.phaseId}) não pede o Patch de workflow`);
+      await call.act(async tools => {
+        tools.reads({ workflowPatch: workflowPatchRead, workflowsTree: null });
+        const round = call.request.handoff?.rounds?.first ?? 1;
+        afterReviews(tools, call, tools.capture(round, { declarations: { treatments: [], gates: [gate('passed')] } }), round);
+        return 'waits';
+      });
+    },
+
+    /**
+     * The Builder of the incorporation of the developer's commit of the Workflow patch keeps that commit and hands its proposal to review:
+     * the workflow directory of its head holds the patch. The step fails when the factory did not call it to incorporate that commit.
+     */
+    async builderIncorporatesWorkflowPatch(until: Until) {
+      const call = await take(until, 'o Builder');
+      if (call.phaseId !== 'builder-reconciliation' || !call.request.prompt.includes(workflowPatchCommit))
+        throw new Error(`o Builder foi chamado para ${call.phaseId}, não para incorporar o commit ${workflowPatchCommit}`);
+      await call.act(async tools => {
+        tools.reads({ workflowPatch: workflowPatchRead, workflowsTree: '2'.repeat(40) });
+        const round = call.request.handoff?.rounds?.first ?? 1;
+        afterReviews(tools, call, tools.capture(round, { declarations: { treatments: [], gates: [gate('passed')] } }, incorporatedPatchHead), round);
+        return 'waits';
+      });
+    },
+
+    /**
      * The Builder registers a Nota do Builder through its own tool, then hands its proposal to review at `commit`. The step fails when the
      * tool refuses the note or the factory did not call the Builder to do the work.
      */
@@ -815,6 +888,7 @@ export function narratedAgents(input: {
           ...(findings.length ? ['## Achados dos Revisores', ...findings] : []),
           ...(notes.length ? ['## Observações dos Revisores', ...notes] : []),
           ...(gates.length ? ['## Gates declarados', ...gates] : []),
+          ...workflowPatchSectionOf(prompt),
         ].join('\n');
         await push(tools, command, () => verified);
         // The update of the own pull request: the Builder runs the instruction's `gh api` PATCH, which sends the file's text as the body.
