@@ -1019,7 +1019,7 @@ test('a transient failure of the return to draft is repeated by itself too', asy
   assert.deepEqual(await h.ask(), []);
 });
 
-// Recovery of a Work stuck on a publication blocked only because its ready pull request is out of draft: real Control + Pi Durable + temporary SQLite (checks, readiness, publication discovery and the
+// Recovery of a Work stuck on a publication blocked because its ready pull request is out of draft: real Control + Pi Durable + temporary SQLite (checks, readiness, publication discovery and the
 // Factory's Questions as they run together); GitHub, Sandbox and Workers doubled. The Work is published and marked ready by the Factory,
 // then stopped and left as the controller of that day left it; the controller is started again over the same storage.
 const stuckHead = 'd'.repeat(40);
@@ -1105,14 +1105,17 @@ async function stuckWork(t: { after(fn: () => Promise<void>): void }, failedOn: 
   await settle(async () => (await work())?.readiness?.flag.factory === 'ready', 'published and marked ready by the Factory');
   const workId = (await work()).work_id;
   await stop();
-  // As the controller of that day left it: a Correction open, the conversion back to draft not applied, the Repair's publication refused
-  // only because the pull request is out of draft (the verified head is already on it), and the two Questions asked.
+  // As the controller of that day left it: the conversion back to draft not applied by a typed GraphQL error (never repeated by itself),
+  // the Correction closed with its publication blocked because the pull request is out of draft and by a head not verified that is stale
+  // (the discovery read the branch at an earlier head, before the verified one was pushed; the preservation gate then confirmed the verified
+  // head on the own branch, and it is the pull request's head), and the two Questions asked.
   const store = await openStore(storagePath);
   await store.session.commit(async tx => {
     const stuck = (await tx.doc(works, workId, null)).work!;
     const at = new Date().toISOString();
     const readiness = stuck.readiness!;
-    const failedBasis = { ...readiness.latest.basis, ...(failedOn === 'an earlier head' ? { headSha: 'c'.repeat(40) } : {}) };
+    const earlierHead = 'c'.repeat(40);
+    const failedBasis = { ...readiness.latest.basis, ...(failedOn === 'an earlier head' ? { headSha: earlierHead } : {}) };
     readiness.latest = {
       ...readiness.latest,
       decision: 'not-ready',
@@ -1128,15 +1131,36 @@ async function stuckWork(t: { after(fn: () => Promise<void>): void }, failedOn: 
       state: 'not-applied',
       authorization: null,
       sendingAt: at,
-      attempt: { at, outcome: 'known-failure', code: 'GITHUB_GRAPHQL_ERROR', revocation: 'confirmed', headSha: null },
+      attempt: { at, outcome: 'known-failure', code: 'GITHUB_GRAPHQL_FORBIDDEN', revocation: 'confirmed', headSha: null },
       observation: { at, draft: false, headSha: failedBasis.headSha, code: null },
       settledAt: at,
       contradictions: 0,
       neverSent: false,
       headMismatch: null,
     });
-    stuck.correction = { correctionId: 'correction-open', reason: 'human feedback', openedAt: at, consumed: true, trigger: 'human-feedback', reasons: [] };
-    Object.assign(stuck.publication!, { state: 'blocked', reasons: ['PULL_REQUEST_NOT_DRAFT'], nextStep: 'blocked', updatedAt: at });
+    stuck.correction = null;
+    const publication = stuck.publication!;
+    const reasons = ['PUBLISHED_HEAD_NOT_VERIFIED', 'PULL_REQUEST_NOT_DRAFT'];
+    const read = {
+      at,
+      observedAt: at,
+      trigger: 'verified' as const,
+      outcome: 'blocked' as const,
+      reasons,
+      branch: { state: 'present' as const, sha: earlierHead },
+      candidates: [],
+    };
+    Object.assign(publication, { state: 'blocked', reasons, nextStep: 'blocked', updatedAt: at, discoveries: [...publication.discoveries, read] });
+    assert.equal(publication.verified?.head, stuckHead);
+    stuck.preservation = {
+      commit: stuckHead,
+      branch: publication.branch,
+      confirmedAt: at,
+      executionId: 'preserved',
+      boot: 'boot-1',
+      occasion: 'boot-end',
+      heads: [earlierHead, stuckHead],
+    };
     stuck.impediments.push(impediment({ code: 'PUBLICATION_BLOCKED', scope: 'work', since: at, nextStep: 'blocked' }));
   }, BACKGROUND_CONTEXT);
   await settleFactoryQuestions(
@@ -1179,7 +1203,7 @@ async function assertRecovered(h: Awaited<ReturnType<typeof stuckWork>>) {
   assert.deepEqual([work.publication!.state, work.impediments.map(item => item.code)], ['published', []]);
 }
 
-test('a Work with a Correction open and its publication blocked only because its ready pull request is out of draft leaves the impasse without a manual conversion', async t => {
+test('a Work whose closed Correction left its publication blocked because its ready pull request is out of draft and by a stale head not verified leaves the impasse without a manual conversion', async t => {
   const h = await stuckWork(t, 'an earlier head');
   await h.settle(
     async () => (await h.work()).publication?.state === 'published' && (await h.questions()).every(item => item.state === 'withdrawn'),
@@ -1195,7 +1219,7 @@ test('a Work with a Correction open and its publication blocked only because its
   );
 });
 
-test('a Work blocked only because its ready pull request is out of draft, whose conversion failed on the same basis, waits for the decision; continue on the conversion Question unblocks it', async t => {
+test('such a Work whose conversion failed on the same basis by an error never repeated by itself waits for the decision; continue on the conversion Question unblocks it', async t => {
   const h = await stuckWork(t, 'the same basis');
   await h.settle(async () => (await h.questions()).every(item => item.publication.state === 'published'), 'the Questions are on the Ticket');
   await h.cycles(3);
