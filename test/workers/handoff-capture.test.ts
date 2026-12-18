@@ -543,3 +543,34 @@ test('AC5: changing only the bytes of an image changes both the patchId and the 
   assert.notEqual(amended.content.sha256, first.content.sha256, 'the content identity of the proposal follows the bytes of the image');
   assert.notEqual(amended.patchId, first.patchId, 'and so does the identity of the patch, computed with the binary content');
 });
+
+test('the capture reads the Workflow patch the Builder wrote in the artifact area, and the tree of the workflow directory at HEAD', async t => {
+  const f = await fixture(t);
+  const without = JSON.parse(run(f));
+  assert.equal(without.workflowPatch, undefined, 'no Workflow patch without the file');
+  assert.equal(without.workflowsTree, null, 'HEAD has no workflow directory');
+  const patch = 'diff --git a/.github/workflows/ci.yml b/.github/workflows/ci.yml\n+on: pull_request\n';
+  await writeFile(join(f.artifacts, 'workflow.patch'), patch);
+  const withPatch = JSON.parse(run(f, '2'));
+  assert.deepEqual(withPatch.workflowPatch, { bytes: Buffer.byteLength(patch), sha256: sha(patch), text: patch });
+  assert.deepEqual(parseHandoffSummary(JSON.stringify(withPatch), 2, f.base).workflowPatch, withPatch.workflowPatch);
+  const index = JSON.parse(await readFile(join(f.artifacts, 'review', 'r2', 'index.json'), 'utf8'));
+  assert.deepEqual(index.workflowPatch, withPatch.workflowPatch, 'the reviewers see it in the index');
+  // A workflow change on the branch (the developer applies the patch) moves the tree the capture reports.
+  await mkdir(join(f.checkout, '.github', 'workflows'), { recursive: true });
+  await writeFile(join(f.checkout, '.github', 'workflows', 'ci.yml'), 'on: pull_request\n');
+  git(f.checkout, 'add', '.github');
+  git(f.checkout, 'commit', '-q', '-m', 'apply the workflow patch');
+  const applied = JSON.parse(run(f, '3'));
+  assert.equal(applied.workflowsTree, git(f.checkout, 'rev-parse', 'HEAD:.github/workflows'));
+});
+
+test('a Workflow patch too large for the capture, or not UTF-8 text, is recorded by its size and hash alone', async t => {
+  const f = await fixture(t);
+  const large = '+x\n'.repeat(12000);
+  await writeFile(join(f.artifacts, 'workflow.patch'), large);
+  assert.deepEqual(JSON.parse(run(f)).workflowPatch, { bytes: Buffer.byteLength(large), sha256: sha(large), text: null });
+  const binary = Buffer.from([0xff, 0xfe, 0x00]);
+  await writeFile(join(f.artifacts, 'workflow.patch'), binary);
+  assert.deepEqual(JSON.parse(run(f, '2')).workflowPatch, { bytes: 3, sha256: sha(binary), text: null });
+});

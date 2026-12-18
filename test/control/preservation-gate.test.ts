@@ -1119,7 +1119,10 @@ test("the correction of a workflow change takes it out of the Builder's own comm
   assert.match(prompt, /Take the change under \.github\/workflows\/ out of YOUR OWN commits/);
   assert.match(prompt, /Never remove or rewrite a commit that is not yours/);
   assert.match(prompt, /someone else's, stop: change nothing, say so in your final message/);
-  assert.match(prompt, /Question with the cause, the patch and the two ways out/);
+  // The same way as the workflow instruction: the Workflow patch in the artifact area, read with the delivery of the Proposal.
+  assert.match(prompt, /it reaches the pull request as the Workflow patch at \/artifacts\/workflow\.patch/);
+  assert.match(prompt, /reads with the delivery of your Proposal/);
+  assert.doesNotMatch(prompt, /Question with the cause, the patch and the two ways out/);
   // It publishes with the ordinary correction command: nothing of origin was read, so no lease was taken.
   assert.ok(prompt.includes(plainPush));
 });

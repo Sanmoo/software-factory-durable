@@ -1,4 +1,11 @@
-import { branchStateLabel, pushCommand, type CheckpointOutcome, type PreservationObservation, type PushPolicy } from '../../contracts/index.js';
+import {
+  branchStateLabel,
+  pushCommand,
+  workflowPatchPath,
+  type CheckpointOutcome,
+  type PreservationObservation,
+  type PushPolicy,
+} from '../../contracts/index.js';
 import type {
   AcceptedMergeMethods,
   FactoryAppIdentity,
@@ -302,21 +309,22 @@ export function gateCorrectionPrompt(input: {
 
 /**
  * The steps of a correction of commits to send that change `.github/workflows/`: keep the change as a patch, take it out of the
- * Builder's own commits, never touch a commit that is someone else's, and leave the change to the Question of the workflow instruction.
+ * Builder's own commits, never touch a commit that is someone else's, and leave the change to the Workflow patch the Factory reads with the
+ * delivery of the Proposal (the same way as the workflow instruction).
  */
 function workflowsCorrectionLines(since: string | null): string[] {
   const from = since ?? '<the Work branch tip on origin, or the base commit>';
   return [
     '- This repository does not let the Factory change workflows (workflows: false): GitHub refuses to publish a change under .github/workflows/. ' +
       `The commits that hold it: git -C /workspace/checkout log --name-only --format=%H ${from}..HEAD -- .github/workflows/`,
-    `- First keep the change as a patch outside the checkout: git -C /workspace/checkout diff ${from} HEAD -- .github/workflows/ > /artifacts/workflow.patch`,
+    `- First keep the change as a patch outside the checkout: git -C /workspace/checkout diff ${from} HEAD -- .github/workflows/ > ${workflowPatchPath}`,
     '- Take the change under .github/workflows/ out of YOUR OWN commits among them and keep the rest of your work committed: rewrite them without those ' +
       `paths (for example, when every one of them is yours: git -C /workspace/checkout reset --soft ${from}, then ` +
       `git -C /workspace/checkout restore --source=${from} --staged --worktree -- .github/workflows/, and commit again).`,
     '- Never remove or rewrite a commit that is not yours (one someone else pushed, or one the Factory incorporated into the Work branch): if a commit ' +
       "that changes .github/workflows/ is someone else's, stop: change nothing, say so in your final message and end your turn.",
-    '- The workflow change is never committed: it reaches the Ticket only as the Question with the cause, the patch and the two ways out that the ' +
-      "Factory's workflow instruction describes, asked from your Builder session, never in this activation.",
+    `- The workflow change is never committed: it reaches the pull request as the Workflow patch at ${workflowPatchPath}, which the Factory ` +
+      'reads with the delivery of your Proposal and publishes in a section of its own, as the workflow instruction of your Builder session says.',
   ];
 }
 

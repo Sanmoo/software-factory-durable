@@ -1,7 +1,7 @@
 import type { ExecutionView, SessionObservation, SessionRef } from '../types.js';
 import { preservationClaim, recreatedClaim, withNotice, type RecreatedContext } from './boot-notice.js';
 import type { BoundedComments } from './ticket-comments.js';
-import { visualEvidenceDirectory } from '../../contracts/index.js';
+import { visualEvidenceDirectory, workflowPatchPath } from '../../contracts/index.js';
 
 // Pure rules of ticket 11 (spec §5.5/§6.1/§6.2/§11.3): concrete scope updates, the continue/replace session decision, the sufficiency of
 // the recovery context and the `continue` message. No I/O, clock or randomness: callers supply every fact.
@@ -271,10 +271,12 @@ export function ticketBriefSection(brief: TicketBrief | null | undefined): strin
 
 /**
  * The workflow instruction of a Builder session in a repository that does not let the Factory change workflows (`workflows`
- * false in its configuration): no commit under `.github/workflows/`, and a Ticket that asks for such a change gets, at the start, ONE
- * Question with the cause, the change as a patch and the two ways out. It never reads nor states the current state of the App or of the
- * configuration. Nothing when the repository lets the Factory change workflows (or its configuration is unknown). `question` false: the
- * prohibition only, for a session that incorporates a human change and never asks a Question.
+ * false in its configuration): no commit under `.github/workflows/`. A Ticket that asks for a workflow change together with other changes
+ * gets its workflow change as the Workflow patch, a file of the artifact area the Factory reads with the delivery of the Proposal and
+ * publishes in the pull request; a Ticket that asks only for a workflow change gets, at the start, ONE Question with the cause, the change as
+ * a patch and the two ways out. It never reads nor states the current state of the App or of the configuration. Nothing when the repository
+ * lets the Factory change workflows (or its configuration is unknown). `question` false: the prohibition only, for a session that
+ * incorporates a human change and never asks a Question.
  */
 export function workflowsSection(workflows: boolean | undefined, { question = true }: { question?: boolean } = {}): string[] {
   if (workflows !== false) return [];
@@ -286,8 +288,14 @@ export function workflowsSection(workflows: boolean | undefined, { question = tr
   if (!question) return prohibition;
   return [
     ...prohibition,
-    'If the Ticket asks for a change under .github/workflows/ (alone or with other changes), ask ONE Question with ask_user at the start, ' +
-      'before implementing anything else, that states:',
+    'If the Ticket asks for a change under .github/workflows/ together with other changes, implement the other changes as usual and do not ' +
+      `commit the workflow change: write it as the Workflow patch at ${workflowPatchPath}, a unified diff of the files under .github/workflows/ ` +
+      '(make the change in the checkout, stage those files and take git diff --cached -- .github/workflows/, which includes new files, then ' +
+      'unstage them and restore them to HEAD, deleting the new ones, so the checkout keeps no workflow change), before you hand off your ' +
+      'Proposal. The Factory reads that file with the delivery of your Proposal and publishes it in the pull request, in a section of its own; ' +
+      'ask no Question about it.',
+    'If the Ticket asks ONLY for a change under .github/workflows/, ask ONE Question with ask_user at the start, before implementing anything ' +
+      'else, that states:',
     '- the cause: this repository does not allow the Factory to change workflows;',
     '- the workflow change as a patch: a unified diff of the files under .github/workflows/, as git diff prints it (make the change in the ' +
       'checkout without committing it, take the diff, then restore those files, so the checkout keeps no workflow change; when the patch does ' +

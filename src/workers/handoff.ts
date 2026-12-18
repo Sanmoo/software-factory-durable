@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { branchNamePattern, branchStateLabel, type ProposalHandoff } from '../contracts/index.js';
+import { branchNamePattern, branchStateLabel, workflowPatchLimits, type ProposalHandoff } from '../contracts/index.js';
 
 /**
  * GUEST-ONLY constant program (never model-supplied, never run by the Factory on a host tree). The Builder worker HOST runs it through the
@@ -223,6 +223,26 @@ def latest(kind):
         if complete and (best is None or int(match.group(1)) > best[0]):
             best = (int(match.group(1)), {"version": name, "sources": artifacts_view + "/" + kind + "/" + name + "/sources.json", "sha256": digest(data)})
     return best and best[1]
+# The Workflow patch the Builder wrote with this delivery (a regular file of the artifact area, never a symlink), and the tree of the
+# workflow directory at HEAD, so Control can tell when the branch received a workflow change after it.
+stage = "workflow-patch"
+workflows_tree = text(git("rev-parse", "-q", "--verify", "HEAD:.github/workflows", ok=(0, 1, 128))).strip() or None
+workflow_patch = None
+patch_path = os.path.join(artifacts, "workflow.patch")
+try:
+    patch_info = os.lstat(patch_path)
+except FileNotFoundError:
+    patch_info = None
+if patch_info is not None and stat.S_ISREG(patch_info.st_mode) and patch_info.st_size > 0:
+    with open(patch_path, "rb") as handle:
+        patch_data = handle.read()
+    try:
+        patch_text = patch_data.decode("utf-8")
+    except UnicodeDecodeError:
+        patch_text = None
+    if patch_text is not None and len(json.dumps(patch_text)) > ${workflowPatchLimits.textJsonBytes}:
+        patch_text = None
+    workflow_patch = {"bytes": len(patch_data), "sha256": digest(patch_data), "text": patch_text}
 summary = {"version": 1, "round": int(rnd), "index": view + "/index.json", "head": head, "branch": branch, "base": base, "mergeBase": merge_base,
            "counts": counts, "patches": patches, "spec": latest("spec"), "instructions": latest("instructions"),
            "changed": changed[:20], "changedTruncated": len(changed) > 20, "content": content,
@@ -230,6 +250,9 @@ summary = {"version": 1, "round": int(rnd), "index": view + "/index.json", "head
            "patchId": patch_id}
 if preserved is not None:
     summary["preserved"] = preserved
+summary["workflowsTree"] = workflows_tree
+if workflow_patch is not None:
+    summary["workflowPatch"] = workflow_patch
 if own_changed is not None:
     summary["ownChanged"] = own_changed[:20]
     summary["ownChangedTruncated"] = len(own_changed) > 20
@@ -306,6 +329,8 @@ export const handoffSummarySchema = z.strictObject({
   ownChangedTruncated: z.boolean().optional(),
   content: z.strictObject({ sha256, clean: z.boolean(), headMatches: z.boolean() }).optional(),
   preserved: z.strictObject({ commit: z.string().regex(hex40), ancestor: z.boolean() }).optional(),
+  workflowPatch: z.strictObject({ bytes: patchBytes, sha256, text: z.string().max(workflowPatchLimits.textJsonBytes).nullable() }).optional(),
+  workflowsTree: z.string().regex(hex40).nullable().optional(),
 });
 const fieldSegment = (segment: PropertyKey) =>
   typeof segment === 'number' ? String(segment) : typeof segment === 'string' && /^[A-Za-z0-9_$-]{1,32}$/.test(segment) ? segment : '?';
