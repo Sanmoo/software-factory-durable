@@ -1384,7 +1384,11 @@ async function goStandIn(t: { after: (fn: () => Promise<void>) => void }) {
     event({ Action: 'skip', Test: 'TestPlain' }),
     'case ",$FACTORY_TEST_HOST_LACKS," in',
     '*,unprivileged-namespaces,*)',
-    event({ Action: 'output', Test: 'TestRootfs', Output: '    doctor_test.go:5: this host lacks unprivileged-namespaces (not coverage): runs tools in a chroot\n' }),
+    event({
+      Action: 'output',
+      Test: 'TestRootfs',
+      Output: '    doctor_test.go:5: this host lacks unprivileged-namespaces (not coverage): runs tools in a chroot\n',
+    }),
     event({ Action: 'skip', Test: 'TestRootfs' }),
     event({ Action: 'pass' }),
     'exit 0;;',
