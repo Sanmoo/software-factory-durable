@@ -8,7 +8,6 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { factorySkillPackIds } from '../../src/contracts/skill-pack.js';
 import { openControl, openStore } from './flow-storage.js';
 import type { Control, ControlStatus, RetroOptions, RetroPorts, RetroSettings, RetroSummaryView, RetrosView } from '../../src/control/types.js';
 import { works, type WorkRecord } from '../../src/control/durable/work-record.js';
@@ -19,6 +18,7 @@ import {
   createRetroSessions,
   runRetrospectorAgent,
   type RetrospectorConfiguration,
+  productionSkillPack,
 } from '../../src/workers/index.js';
 import { readRetroDocument, type RetroDocument } from '../../src/control/durable/retro.js';
 import { createInProcessInvestigationEnvironment } from '../sandbox/investigation-in-process.js';
@@ -182,7 +182,7 @@ export async function retroWorld(
   const retrospector = createRetrospector({
     root,
     profile: options.profile?.(root) ?? profile,
-    skillPack: factorySkillPackIds.at(-1)!,
+    skillPack: productionSkillPack().id,
     agent: bootstrap => ({ executable: process.execPath, argv: [bootstrap], env: { PATH: '/usr/bin:/bin' } }),
   });
   const clones = createInvestigationClones({

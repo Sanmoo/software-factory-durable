@@ -5,7 +5,10 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { piProfileId } from '../../src/contracts/index.js';
 import { recordWorkerLaunch, workerRuntimeDirectory } from '../../src/platform/host/index.js';
-import { createWorkers } from '../../src/workers/index.js';
+import { createWorkers, productionSkillPack } from '../../src/workers/index.js';
+
+// The pack the Workers load: the one pack of the release.
+const productionPack = productionSkillPack().id;
 
 // The session a Builder left in its boot when an administrative stop ended it before its completion, found by its launch record and
 // described with the profile this facade launches Builders with: the same `observe` then judges it compatible for the next activation.
@@ -19,7 +22,7 @@ test('the left session of a stopped Builder is found by its launch record, with 
   const invocation = { workId: 'work-1', executionId: 'e-1', invocationId: 'builder-e-1' };
   await recordWorkerLaunch(worker, { ...invocation, role: 'builder' });
   const header = `${JSON.stringify({ type: 'session', version: 3, id: 's-1', cwd: '/workspace' })}\n`;
-  const launch = { skillPack: 'factory-skills-v4' as const, handoff: false };
+  const launch = { skillPack: productionPack, handoff: false };
   const workers = createWorkers({
     root,
     knownSecrets: [],

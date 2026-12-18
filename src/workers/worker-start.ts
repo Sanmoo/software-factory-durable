@@ -5,7 +5,7 @@ import { profileSessionsDirectory } from '../platform/host/index.js';
 import type { ToolContext } from '../sandbox/index.js';
 import type { createRecords } from '../records/index.js';
 import { createHash } from 'node:crypto';
-import { loadSkillPack, skillPacks, type SkillPackId } from './skill-pack.js';
+import { loadSkillPack, skillPack, type SkillPackId } from './skill-pack.js';
 import type { ReviewInput } from './review.js';
 import type { WorkerSessionRef } from './session-ref.js';
 import type { McpSources } from './mcp-selection.js';
@@ -128,7 +128,7 @@ export async function startWorker(
   if ((builderPolicy(invocation) && reviewer) || ((invocation.review !== undefined || invocation.modelBudget === 'reviewer-v1') && !reviewer))
     throw new Error('WORKER_POLICY_ROLE_DENIED');
   // The exact verified pack identity enters the start receipt; drift refuses the start before any model/tool.
-  const pack = invocation.skillPack ? await loadSkillPack(skillPacks[invocation.skillPack].directory, invocation.skillPack) : undefined;
+  const pack = invocation.skillPack ? await loadSkillPack(skillPack(invocation.skillPack).directory, invocation.skillPack) : undefined;
   if (pack && pack.id !== invocation.skillPack) throw new Error('WORKER_SKILL_PACK_DRIFT');
   const { phaseId, ...context } = invocation.context;
   const { format, ...receipt } = harness.startReceipt(profile);

@@ -1,8 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { join } from 'node:path';
 import type { TestContext } from 'node:test';
-import { factorySkillPackIds } from '../../src/contracts/skill-pack.js';
-import { createRetrospector, retrospectorAttemptDirectory, type RetrospectorHost } from '../../src/workers/index.js';
+import { createRetrospector, productionSkillPack, retrospectorAttemptDirectory, type RetrospectorHost } from '../../src/workers/index.js';
 import {
   attemptProfile,
   attemptShell,
@@ -63,7 +62,7 @@ export async function retrospectorAttempt(t: TestContext, options: RetrospectorA
   };
   const retrospector = createRetrospector({
     root,
-    skillPack: factorySkillPackIds.at(-1)!,
+    skillPack: productionSkillPack().id,
     profile: attemptProfile('You are the Factory Retrospector of this test.', credentialFile, options.baseUrl),
     agent: investigationAgentStart('claude-code-retrospector-child.js', temporary),
   });

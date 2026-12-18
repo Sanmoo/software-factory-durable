@@ -100,14 +100,24 @@ test('controller composition permits only the approved shared configuration boot
   );
 });
 
-test('architecture gate admits the skill pack contract module as the one other public entry of contracts, and no other deep contracts import', async () => {
+test('architecture gate enters contracts by its index alone: a deep contracts import is rejected', async () => {
   const admitted = await analyze({
-    'src/contracts/index.ts': 'export interface Entry { id: string }',
-    'src/contracts/skill-pack.ts': "export const factorySkillPackIds = ['factory-skills-v1'] as const;",
-    'src/workers/skill-pack.ts': "import { factorySkillPackIds } from '../contracts/skill-pack.js'; export const ids = factorySkillPackIds;",
+    'src/contracts/index.ts': "export { skillPackIdPattern } from './skill-pack.js';",
+    'src/contracts/skill-pack.ts': 'export const skillPackIdPattern = /^factory-skills-[0-9a-f]{12}$/;',
+    'src/workers/skill-pack.ts': "import { skillPackIdPattern } from '../contracts/index.js'; export const pattern = skillPackIdPattern;",
   });
   assert.equal(admitted.status, 0);
   assert.deepEqual(admitted.violations, []);
+  await rejects(
+    {
+      'src/contracts/index.ts': "export { skillPackIdPattern } from './skill-pack.js';",
+      'src/contracts/skill-pack.ts': 'export const skillPackIdPattern = /^factory-skills-[0-9a-f]{12}$/;',
+      'src/workers/skill-pack.ts': "import { skillPackIdPattern } from '../contracts/skill-pack.js'; export const pattern = skillPackIdPattern;",
+    },
+    'public-entry:contracts',
+    'src/workers/skill-pack.ts',
+    'src/contracts/skill-pack.ts',
+  );
   await rejects(
     {
       'src/contracts/index.ts': 'export interface Entry { id: string }',

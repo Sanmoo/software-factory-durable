@@ -17,6 +17,7 @@ import { applyLabel, remoteIssue, type RemoteIssue } from '../control/doubles.js
 import { call, hang, investigationClock, triageWorld, turnTokens } from '../control/triage-investigation-fixture.js';
 import { until } from '../runner/budget.js';
 import { operators } from './triage-cli-fixture.js';
+import { productionSkillPack } from '../../src/workers/index.js';
 
 // What the operator sees of the Triage requests, through the CLI's `main` in-process over the real controller socket; the CLI as a
 // process only where the process adds its own part (the read answer on stdout with exit 0, the refused cleanup with its identity).
@@ -100,7 +101,7 @@ test('`triages`, `triage` and `status` show each request by metadata only; the c
   const [attempt] = detail.request.attemptRecords;
   assert.deepEqual(
     [attempt!.code, attempt!.capacity, attempt!.skillPack?.id, attempt!.toolCalls, attempt!.transcript, attempt!.mcp],
-    ['VERDICT_RECORDED', 'released', 'factory-skills-v13', { request_clone: 1, concluir_triagem: 1 }, 'recorded', { active: [], calls: {} }],
+    ['VERDICT_RECORDED', 'released', productionSkillPack().id, { request_clone: 1, concluir_triagem: 1 }, 'recorded', { active: [], calls: {} }],
   );
   assert.deepEqual([detail.latest, detail.previous, detail.request.details.state], [true, [], 'protected']);
   const byTicket = await cli('triage', 'acme/project#7');

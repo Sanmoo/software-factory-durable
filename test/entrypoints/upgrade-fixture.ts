@@ -74,7 +74,7 @@ export async function fakeRelease(
     production: {
       id: productionProfile.id,
       sdkProfileId: options.legacyPi ? legacyPiProfile.id : productionProfile.sdkProfileId,
-      builder: { skillPack: options.skillPack ?? 'factory-skills-v5' },
+      builder: { skillPack: options.skillPack ?? 'factory-skills-0123456789ab' },
     },
     qualification: { status: 'unqualified', statement: 'synthetic' },
     metadata: {
@@ -113,6 +113,7 @@ export async function installation(
   const storage = options.previousStorage === true ? storageDeclarations.current : (options.previousStorage ?? false);
   const previous = await fakeRelease(root, 'mvp-32.1', {
     storage,
+    // A pack of the numbered era, which the target release does not carry.
     skillPack: 'factory-skills-v4',
     // The selected release of an existing installation is older: its manifest still lists its entries and the patched Pi SDK it ran.
     legacyFiles: true,

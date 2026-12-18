@@ -9,13 +9,16 @@ import { test } from 'node:test';
 import { SessionManager } from '#factory-pi';
 import { nativeOwner } from '../sandbox/native-owner.fixture.js';
 import { piProfileId } from '../../src/contracts/index.js';
-import { createWorkers, type WorkerQuestion } from '../../src/workers/index.js';
+import { createWorkers, productionSkillPack, type WorkerQuestion } from '../../src/workers/index.js';
 import { builderToolNames } from '../../src/workers/session-ref.js';
 import { copyPreservedSession, launchToolNames, observePreservedSession, observePreservedSessionOutcome } from '../../src/platform/host/index.js';
 import { skillPackContinues } from '../../src/workers/skill-pack.js';
 import type { ToolContext } from '../../src/sandbox/index.js';
 import { remainingMs } from '../runner/budget.js';
 import { askBuilder, context, installation, provider } from './session-continuation.fixture.js';
+
+// The pack the Workers load: the one pack of the release.
+const productionPack = productionSkillPack().id;
 
 // I-local: new Node24 worker entrypoint + REAL Pi SDK SessionManager/AgentSession + real Records/Protocol owner transport + real Host
 // confined session reads/copies and the real Workers facade `observe`. Substituted: the provider HTTP boundary (offline fixtures), the
@@ -46,7 +49,7 @@ async function runWorker(
     recordsRoot,
     knownSecrets: ['synthetic-secret'],
     prompt,
-    skillPack: 'factory-skills-v4' as const,
+    skillPack: productionPack,
     profile: { id: piProfileId, directory: paths.profile, systemPrompt: 'Builder continuation fixture.', ...provider },
     ...extra,
   };
@@ -89,9 +92,9 @@ test(
     const launch = {
       context: { role: 'builder' },
       profile: { id: piProfileId, providerId: 'offline-fixture', modelId: 'reader' },
-      skillPack: 'factory-skills-v4',
+      skillPack: productionPack,
     };
-    const planned = { skillPack: 'factory-skills-v4' as const, handoff: false };
+    const planned = { skillPack: productionPack, handoff: false };
     const ref = (await observePreservedSession(root, first.sessions, asked.result.sessionFile, asked.result.sessionTools, launch))!;
     assert.ok(ref, 'observed');
     assert.match(ref.ref, /^r\/bootA\/w-aaaa\/profile\/sessions\/[^/]+\.jsonl$/);
@@ -107,7 +110,7 @@ test(
           sdkProfile: piProfileId,
           providerId: 'offline-fixture',
           modelId: 'reader',
-          skillPack: 'factory-skills-v4',
+          skillPack: productionPack,
           tools: ['ask_user', 'bash', 'read', 'ticket_note', 'write'],
         },
       ],
@@ -154,18 +157,18 @@ test(
       (await claudeCode.observe({ workId: 'continue-work', executionId: 'exec-1', invocationId: 'builder-1', session: ref, next: planned })).session,
       { state: 'incompatible', code: 'SESSION_PROFILE_CHANGED', differences: ['harness', 'sdkProfile', 'providerId', 'modelId'] },
     );
-    // finding 2: the PACK decides whether it defines the continue protocol (v1-v3 do not); an explicit pack is required.
-    assert.equal(await skillPackContinues('factory-skills-v4'), true);
-    for (const older of ['factory-skills-v1', 'factory-skills-v2', 'factory-skills-v3'] as const) assert.equal(await skillPackContinues(older), false, older);
-    const v3Session = { ...ref, profile: { ...ref.profile, skillPack: 'factory-skills-v3', tools: ['ask_user', 'bash', 'read', 'ticket_note', 'write'] } };
-    const v3Observed = await workers.observe({
+    // finding 2: the PACK decides whether it defines the continue protocol; an explicit pack is required.
+    assert.equal(await skillPackContinues(productionPack), true);
+    // A session recorded with a pack the release no longer carries goes on in a substitute session on the pack of the release.
+    const olderPackSession = { ...ref, profile: { ...ref.profile, skillPack: 'factory-skills-v38' } };
+    const olderObserved = await workers.observe({
       workId: 'continue-work',
       executionId: 'exec-1',
       invocationId: 'builder-1',
-      session: v3Session,
-      next: { skillPack: 'factory-skills-v3', handoff: false },
+      session: olderPackSession,
+      next: planned,
     });
-    assert.deepEqual(v3Observed.session, { state: 'incompatible', code: 'SESSION_CONTINUATION_UNSUPPORTED', differences: ['continuation'] });
+    assert.deepEqual(olderObserved.session, { state: 'incompatible', code: 'SESSION_PROFILE_CHANGED', differences: ['skillPack'] });
     assert.deepEqual(
       (await workers.observe({ workId: 'continue-work', executionId: 'exec-1', invocationId: 'builder-1', session: ref, next: planned })).session.state,
       'compatible',
@@ -176,7 +179,7 @@ test(
       'a plan without a pack cannot continue',
     );
     // finding 5: the Host derives the tool set from the LAUNCH policy, not from the worker's claim; a contradicting claim withholds the session.
-    assert.deepEqual(ref.profile.tools, launchToolNames({ context: { role: 'builder' }, skillPack: 'factory-skills-v4', handoff: false }));
+    assert.deepEqual(ref.profile.tools, launchToolNames({ context: { role: 'builder' }, skillPack: productionPack, handoff: false }));
     assert.equal(
       await observePreservedSession(root, first.sessions, asked.result.sessionFile, ['bash', 'write'], launch),
       undefined,

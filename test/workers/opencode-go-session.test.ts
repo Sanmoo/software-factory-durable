@@ -7,12 +7,16 @@ import { copyPreservedSession, observePreservedSession, prepareReviewerContinuat
 import { piProfileId } from '../../src/contracts/index.js';
 import { createRecords } from '../../src/records/index.js';
 import { sessionUsage } from '../../src/workers/harness/index.js';
+import { productionSkillPack } from '../../src/workers/index.js';
 import { containsSecret } from '../../src/workers/secret-scan.js';
 import { nativeOwner } from '../sandbox/native-owner.fixture.js';
 import { createWorkerSession } from './pi-session.fixture.js';
 import { installation } from './session-continuation.fixture.js';
 import { filesHolding, opencodeGoApi, opencodeGoInstallation, opencodeGoProfile, ownerSecrets, syntheticKey, type Step } from './opencode-go-api.fixture.js';
 import { remainingMs } from '../runner/budget.js';
+
+// The pack the Workers load: the one pack of the release.
+const productionPack = productionSkillPack().id;
 
 // I-local: native Pi SDK sessions with the opencode-go provider of the Pi catalog and the key of the installation's credential file; doubled
 // ONLY the OpenCode Go API (chat completions and usage) and the VM exec. Not evidence of the real API.
@@ -254,7 +258,7 @@ async function builderActivation(t: TestContext, paths: { directory: string; pro
     context: builder(n),
     prompt: `Implement the Ticket (ACTIVATION-${n}).`,
     signal: f.authority.signal,
-    skillPack: 'factory-skills-v4',
+    skillPack: productionPack,
     modelBudget: 'builder-v1',
     ...extra,
   });
@@ -271,7 +275,7 @@ test('a Builder continuation reopens the preserved session with the opencode-go 
   const launch = {
     context: { role: 'builder' },
     profile: { id: piProfileId, providerId: 'opencode-go', modelId: 'deepseek-v4.1-flash' },
-    skillPack: 'factory-skills-v4',
+    skillPack: productionPack,
   };
   const tools = 'sessionTools' in asked ? asked.sessionTools : [];
   const ref = (await observePreservedSession(root, first.sessions, asked.sessionFile, tools, launch))!;

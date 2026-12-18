@@ -21,7 +21,14 @@ import type {
 } from '../../src/control/types.js';
 import { readTriageVerdictText } from '../../src/control/durable/triage-requests.js';
 import { createInvestigationClones, type InvestigationAgent } from '../../src/sandbox/index.js';
-import { createTriager, createTriagerDetails, runTriagerAgent, type McpRegistration, type TriagerConfiguration } from '../../src/workers/index.js';
+import {
+  createTriager,
+  createTriagerDetails,
+  productionSkillPack,
+  runTriagerAgent,
+  type McpRegistration,
+  type TriagerConfiguration,
+} from '../../src/workers/index.js';
 import { until } from '../runner/budget.js';
 import { createInProcessInvestigationEnvironment } from '../sandbox/investigation-in-process.js';
 import { githubDoubles, manualClock, scope, type Remote } from './doubles.js';
@@ -241,7 +248,7 @@ export async function triageWorld(
   const triager = createTriager({
     root,
     profile: options.profile?.(root) ?? profile,
-    skillPack: 'factory-skills-v13',
+    skillPack: productionSkillPack().id,
     ...(options.mcp ? { mcp: options.mcp } : {}),
     agent: bootstrap => ({ executable: process.execPath, argv: [bootstrap], env: { PATH: '/usr/bin:/bin' } }),
   });

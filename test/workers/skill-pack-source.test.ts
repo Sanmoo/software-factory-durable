@@ -2,22 +2,20 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { factorySkillPackIds } from '../../src/contracts/skill-pack.js';
 import {
   loadSkillPack,
+  productionSkillPack,
   retrospectorActivationFields,
   retrospectorActivationPrompt,
   skillPackContinues,
-  skillPacks,
   triagerActivationFields,
   triagerActivationPrompt,
 } from '../../src/workers/skill-pack.js';
+import { skillPackDirectoryMarker, skillPackSource } from '../../scripts/skill-pack/materialize.ts';
 
-// The rules of the pack the source holds, the one a new Work gets. A published version is its git tree and never changes
-// (skill-pack-versions.test.ts), so its texts need no test of their own: a change to a skill edits the rules here, and a rule that
-// disappears from the source fails here.
-const current = factorySkillPackIds.at(-1)!;
-const directory = skillPacks[current].directory;
+// The rules of the pack the source holds, the one a new Work gets, read from the pack the build wrote from it: a change to a skill
+// edits the rules here, and a rule that disappears from the source fails here.
+const { id: current, directory } = productionSkillPack();
 const flat = (text: string) => text.replace(/\s+/g, ' ');
 const text = async (path: string) => flat(await readFile(join(directory, path), 'utf8'));
 const assertRules = (body: string, rules: readonly string[]) => {
@@ -25,6 +23,24 @@ const assertRules = (body: string, rules: readonly string[]) => {
 };
 const builderSkills = ['code-review', 'codebase-design', 'environment-diagnostics', 'implement', 'pr', 'tdd'];
 const triagerFiles = ['prompts/triage.md', 'skills/triage/AGENT-BRIEF.md', 'skills/triage/SKILL.md'];
+
+test('the source declares no id, version, guest directory or hash: its prompts name the pack by the marker the build replaces', async () => {
+  const source = JSON.parse(await readFile(join(skillPackSource, 'manifest.json'), 'utf8')) as Record<string, unknown> & { files: Record<string, unknown>[] };
+  assert.deepEqual(
+    ['id', 'version', 'guestDirectory'].filter(field => field in source),
+    [],
+    'the build derives them from the content',
+  );
+  assert.ok(
+    source.files.every(file => !('sha256' in file)),
+    'the build computes the hash of every file',
+  );
+  for (const prompt of ['prompts/implement.md', 'prompts/pr.md']) {
+    const text = await readFile(join(skillPackSource, prompt), 'utf8');
+    assert.ok(text.includes(`${skillPackDirectoryMarker}/skills/`), `${prompt} names the pack by the marker`);
+    assert.doesNotMatch(text, /factory-skills-/, `${prompt} names no pack id`);
+  }
+});
 
 test('the manifest writes the role of every skill and prompt, starts implement and triage only explicitly, and credits every adapted file', async () => {
   const pack = await loadSkillPack(directory, current);

@@ -12,7 +12,7 @@ import {
 import { boundBashTools, bashCallSchema, bashProgressSchema, invalidCallCode, type BashCall, type BashProgress } from './bash-tools.js';
 import { connect, listen, protocolVersion, type Envelope } from '../protocol/index.js';
 import type { TextOutput, RawOutput } from '../records/index.js';
-import { visualEvidenceDirectory } from '../contracts/index.js';
+import { skillPackGuestPathPattern, visualEvidenceDirectory } from '../contracts/index.js';
 import {
   commandLifetime,
   contextSchema,
@@ -165,11 +165,11 @@ const guestCopyAwareReadProgram = guestReadProgram
         raise ValueError()
     while True:`,
   );
-/** Seeded pack file of exactly one known version; no `..`, no empty/dot segments. */
+/** Seeded pack file under the guest directory of a pack id; no `..`, no empty/dot segments. */
 export const skillPackFilePath = z
   .string()
   .max(512)
-  .regex(/^\/artifacts\/factory\/skill-pack\/factory-skills-v[0-9]+\/[A-Za-z0-9._-]+(?:\/[A-Za-z0-9._-]+)*$/)
+  .regex(skillPackGuestPathPattern)
   .refine(path => !path.split('/').some(part => part === '.' || part === '..'));
 const copyPath = z.string().regex(/^\/artifacts\/factory-output-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\.txt$/);
 const failure = (code: string): ReadResult => ({ status: 'failure', code });

@@ -8,10 +8,13 @@ import type { BuilderGrant } from '../../src/contracts/index.js';
 import { createBuilderCredentials, createGitHubAccess } from '../../src/platform/github/index.js';
 import { workerRuntimeDirectory } from '../../src/platform/host/index.js';
 import { listen, protocolVersion, type Envelope } from '../../src/protocol/index.js';
-import { createWorkers } from '../../src/workers/index.js';
+import { createWorkers, productionSkillPack } from '../../src/workers/index.js';
 import { githubDoubles, lambdaSandbox, manualClock, remoteIssue, scope, type Remote } from '../control/doubles.js';
 import { githubWorld } from './github-world-fixture.js';
 import { remainingMs } from '../runner/budget.js';
+
+// The pack the Workers load: the one pack of the release.
+const productionPack = productionSkillPack().id;
 
 // I-local composition (ticket 20): real Control + Pi Durable/SQLite, real GitHub App issuer and gh self-revocation against the synthetic
 // GitHub world (gh + App HTTPS substituted, synthetic secrets), real Workers facade and Protocol to a scripted owner endpoint. The owner
@@ -107,7 +110,7 @@ test(
       },
       polling: { intervalSeconds: 60, clock: time.clock },
       execution: {
-        builder: { skillPack: 'factory-skills-v1', modelBudget: 'builder-v1' },
+        builder: { skillPack: productionPack, modelBudget: 'builder-v1' },
         credentials,
         credentialRenewal: { beforeExpirySeconds: 30.5 },
         workers: createWorkers({ root, profile, knownSecrets: [] }),

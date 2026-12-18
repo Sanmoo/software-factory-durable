@@ -9,8 +9,12 @@ import { createSandbox } from '../../src/sandbox/index.js';
 import { piProfileId } from '../../src/contracts/index.js';
 import { createWorkerSession } from './pi-session.fixture.js';
 import type { TicketCapture } from '../../src/workers/read-ticket.js';
+import { productionSkillPack } from '../../src/workers/index.js';
 import { nativeOwner } from '../sandbox/native-owner.fixture.js';
 import { offlineProvider } from './offline-session.fixture.js';
+
+// The pack the Workers load: the one pack of the release.
+const productionPack = productionSkillPack().id;
 
 // A Builder's planned boot swap: the offline provider, the installation's worker trees and the Builder session by import, shared by the
 // worker process test (session-boot-swap.test.ts) and the session test (session-boot-swap-session.test.ts).
@@ -104,7 +108,7 @@ export async function runSession(
     context: toolContext,
     prompt,
     signal: f.authority.signal,
-    skillPack: 'factory-skills-v4',
+    skillPack: productionPack,
     ...(continuedSession ? { continuedSession } : {}),
     ...served,
   });

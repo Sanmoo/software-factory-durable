@@ -58,8 +58,9 @@ test('check verifies every compatibility point read-only; apply refuses a requir
     ],
   );
   const profiles = checked.checks.find(item => item.id === 'upgrade:profiles')!;
-  assert.equal(profiles.status, 'ok', 'a previous manifest with the patched Pi SDK fields is read, not refused');
+  assert.equal(profiles.status, 'ok', 'a previous manifest with the patched Pi SDK fields and a pack the target does not carry is read, not refused');
   assert.match(profiles.message, /Worker profile changes to pi-1\.8\.0;/);
+  assert.match(profiles.message, /Builder skill pack factory-skills-v4 → factory-skills-0123456789ab;/, 'the switch of pack is reported');
   const stop = checked.checks.find(item => item.id === 'upgrade:stop')!;
   assert.equal(stop.status, 'ok', 'format 1 records no run end: the evidence is the durably settled activity');
   assert.match(stop.message, /no unsettled Execution and no held Slot/);

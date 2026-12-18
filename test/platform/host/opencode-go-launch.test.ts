@@ -26,6 +26,8 @@ mock.module('node:child_process', {
   },
 });
 const { launchWorker } = await import('../../../src/platform/host/index.js');
+// The pack of the release: the one folder the build writes under assets/skill-pack.
+const [productionPack] = await readdir(fileURLToPath(new URL('../../../../assets/skill-pack', import.meta.url)));
 
 const boot = 'boot-78600000-2222-4333-8444-555555555555';
 const environmentRef = `env-${'c'.repeat(64)}`;
@@ -53,7 +55,7 @@ async function launch(t: TestContext, role: 'builder' | 'standards' | 'spec', cr
   };
   const roleInput =
     role === 'builder'
-      ? { skillPack: 'factory-skills-v4' as const, modelBudget: 'builder-v1' as const }
+      ? { skillPack: productionPack, modelBudget: 'builder-v1' as const }
       : {
           modelBudget: 'reviewer-v1' as const,
           review: { round: 1, attempt: 1, handoffIndexSha256: 'e'.repeat(64), required: ['/artifacts/review/r1/index.json'], missing: [] },

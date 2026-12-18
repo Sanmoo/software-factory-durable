@@ -13,8 +13,11 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { triagerAgentStart } from '../../src/entrypoints/controller/composition.js';
 import { createInvestigationClones, createInvestigationEnvironment, investigationEnvironmentRoot, triageOccupantKind } from '../../src/sandbox/index.js';
-import { createTriager, type TriagerCompletion } from '../../src/workers/index.js';
+import { createTriager, productionSkillPack, type TriagerCompletion } from '../../src/workers/index.js';
 import { remainingMs } from '../runner/budget.js';
+
+// The pack the Workers load: the one pack of the release.
+const productionPack = productionSkillPack().id;
 
 const canary = 'ghs_' + 'TRIAGERagentCANARY';
 const git = (cwd: string, ...args: string[]) =>
@@ -126,7 +129,7 @@ test(
     });
     const triager = createTriager({
       root: factoryRoot,
-      skillPack: 'factory-skills-v13',
+      skillPack: productionPack,
       profile: {
         id: 'pi-1.8.0',
         systemPrompt: 'Factory Triager policy.',

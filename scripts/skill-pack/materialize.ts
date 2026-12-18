@@ -1,55 +1,76 @@
-// Builds assets/skill-pack/<id>/, the layout the Workers, the release build and the tests read, from the single source of the current
-// version (assets/skill-pack-source) and the git trees of the published ones (assets/skill-pack-versions.json). A published version is a
-// tree id: content addressed, so it survives the rebase-merge that recreates commits, and it can never be edited, only superseded.
+// Builds assets/skill-pack/<id>/, the one pack the Workers, the release build and the tests read, from its source (assets/skill-pack-source).
+// The id comes from the content of the source, never from a number a change chooses: different contents never share an id, so no
+// published pack is ever edited (docs/adr/0030-skill-pack-id-from-content.md). The build needs no git history.
 // The output is ignored by git and rebuilt whole on every run (npm run build, the test runner's prepare step).
-import { execFileSync } from 'node:child_process';
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync } from 'node:fs';
-import { join } from 'node:path';
+import { createHash } from 'node:crypto';
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { dirname, join, relative, sep } from 'node:path';
 
 export const skillPackSource = 'assets/skill-pack-source';
-export const skillPackVersions = 'assets/skill-pack-versions.json';
 export const skillPackOutput = 'assets/skill-pack';
+/** What a prompt of the source writes in place of the guest directory of the pack, which only the build knows. */
+export const skillPackDirectoryMarker = '{{skill-pack-directory}}';
 
-export type Published = { id: string; tree: string };
+type SourceManifest = Record<string, unknown> & { prompts: { path: string }[]; files: ({ path: string } & Record<string, unknown>)[] };
 
-export function publishedVersions(root: string): Published[] {
-  const parsed = JSON.parse(readFileSync(join(root, skillPackVersions), 'utf8')) as { published?: unknown };
-  const list = parsed.published;
-  if (!Array.isArray(list) || !list.every(item => typeof item?.id === 'string' && /^[0-9a-f]{40}$/.test(String(item?.tree))))
-    throw new Error(`SKILL_PACK_VERSIONS_INVALID: ${skillPackVersions} needs published: [{ id, tree }] with 40-hex tree ids`);
-  return list as Published[];
+/** Every file of the source, by its relative path with `/` separators, in a stable order. */
+const sourceFiles = (source: string): string[] =>
+  readdirSync(source, { recursive: true, withFileTypes: true })
+    .filter(entry => entry.isFile())
+    .map(entry => relative(source, join(entry.parentPath, entry.name)).split(sep).join('/'))
+    .sort();
+
+/** `factory-skills-<12 hex>`: the sha256 of the path and the bytes of every file of the source, each framed by its length. */
+function contentId(source: string, files: readonly string[]): string {
+  const hash = createHash('sha256');
+  for (const path of files) {
+    const bytes = readFileSync(join(source, path));
+    hash.update(`${path}\0${bytes.length}\0`).update(bytes);
+  }
+  return `factory-skills-${hash.digest('hex').slice(0, 12)}`;
 }
 
-const manifestId = (directory: string) => (JSON.parse(readFileSync(join(directory, 'manifest.json'), 'utf8')) as { id?: unknown }).id;
+/** Writes the pack of `source` as `<output>/<id>/`, the only pack of `output`, and returns its id. */
+export function buildSkillPack(source: string, output: string): string {
+  const files = sourceFiles(source);
+  const manifest = JSON.parse(readFileSync(join(source, 'manifest.json'), 'utf8')) as SourceManifest;
+  const declared = ['id', 'version', 'guestDirectory'].filter(field => field in manifest);
+  if (declared.length) throw new Error(`SKILL_PACK_SOURCE_DECLARES_ID: the source manifest declares ${declared.join(', ')}; the build derives them`);
+  const id = contentId(source, files);
+  const guestDirectory = `/artifacts/factory/skill-pack/${id}`;
+  const prompts = new Set(manifest.prompts.map(prompt => prompt.path));
+  const built = new Map(
+    files
+      .filter(path => path !== 'manifest.json')
+      .map(path => {
+        const bytes = readFileSync(join(source, path));
+        return [path, prompts.has(path) ? Buffer.from(bytes.toString('utf8').replaceAll(skillPackDirectoryMarker, guestDirectory)) : bytes];
+      }),
+  );
+  const left = [...built].filter(([, bytes]) => bytes.includes(skillPackDirectoryMarker)).map(([path]) => path);
+  if (left.length) throw new Error(`SKILL_PACK_MARKER_LEFT: ${left.join(', ')} still carry ${skillPackDirectoryMarker}`);
+  const listed = manifest.files.map(({ path, ...rest }) => {
+    const bytes = built.get(path);
+    if (!bytes) throw new Error(`SKILL_PACK_SOURCE_FILE_MISSING: the manifest lists ${path}, which the source does not have`);
+    return { path, sha256: createHash('sha256').update(bytes).digest('hex'), ...rest };
+  });
+  const complete = { id, version: id.slice('factory-skills-'.length), guestDirectory, ...manifest, files: listed };
 
-export function materializeSkillPacks(root: string): string[] {
-  const staging = mkdtempSync(join(root, 'assets', '.skill-pack-'));
+  mkdirSync(dirname(output), { recursive: true });
+  const staging = mkdtempSync(join(dirname(output), '.skill-pack-'));
   try {
-    const ids: string[] = [];
-    for (const { id, tree } of publishedVersions(root)) {
-      let archive: Buffer;
-      try {
-        archive = execFileSync('git', ['archive', '--format=tar', tree], { cwd: root, maxBuffer: 256 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'] });
-      } catch {
-        throw new Error(`SKILL_PACK_TREE_MISSING: ${id} is tree ${tree}, not in this clone (a shallow clone lacks it; fetch the full history)`);
-      }
-      mkdirSync(join(staging, id));
-      execFileSync('tar', ['-x', '-C', join(staging, id)], { input: archive });
-      ids.push(id);
+    for (const [path, bytes] of built) {
+      mkdirSync(dirname(join(staging, id, path)), { recursive: true });
+      writeFileSync(join(staging, id, path), bytes);
     }
-    const current = manifestId(join(root, skillPackSource));
-    if (typeof current !== 'string' || ids.includes(current))
-      throw new Error(`SKILL_PACK_SOURCE_ID_PUBLISHED: ${String(current)} is already a published version`);
-    cpSync(join(root, skillPackSource), join(staging, current), { recursive: true });
-    ids.push(current);
-    for (const id of ids) if (manifestId(join(staging, id)) !== id) throw new Error(`SKILL_PACK_ID_MISMATCH: the manifest of ${id} declares another id`);
-    rmSync(join(root, skillPackOutput), { recursive: true, force: true });
-    renameSync(staging, join(root, skillPackOutput));
-    return ids;
+    writeFileSync(join(staging, id, 'manifest.json'), `${JSON.stringify(complete, null, 2)}\n`);
+    rmSync(output, { recursive: true, force: true });
+    renameSync(staging, output);
+    return id;
   } catch (error) {
     rmSync(staging, { recursive: true, force: true });
     throw error;
   }
 }
 
-if (import.meta.main) console.log(`skill packs: ${materializeSkillPacks(process.cwd()).join(', ')}`);
+if (import.meta.main) console.log(`skill pack: ${buildSkillPack(skillPackSource, skillPackOutput)}`);

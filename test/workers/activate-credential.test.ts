@@ -2,9 +2,12 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { createWorkers } from '../../src/workers/index.js';
+import { createWorkers, productionSkillPack } from '../../src/workers/index.js';
 import { listen, protocolVersion, type Envelope } from '../../src/protocol/index.js';
 import { workerRuntimeDirectory } from '../../src/platform/host/index.js';
+
+// The pack the Workers load: the one pack of the release.
+const productionPack = productionSkillPack().id;
 
 // Real Workers facade + Protocol against a scripted owner endpoint (the real owner side is covered by test/sandbox/owner-credential).
 const boot = 'boot-77777777-2222-4333-8444-555555555555';
@@ -81,7 +84,7 @@ const invocation = (role: 'builder' | 'spec' = 'builder') => ({
   context: { workId, executionId: 'execution', invocationId: 'builder-1', role, environmentRef, bootRef: boot, phaseId: 'phase' },
   prompt: '/implement https://github.com/acme/project/issues/3',
   signal: new AbortController().signal,
-  ...(role === 'builder' ? { skillPack: 'factory-skills-v1' as const, modelBudget: 'builder-v1' as const, copyOutput: true } : {}),
+  ...(role === 'builder' ? { skillPack: productionPack, modelBudget: 'builder-v1' as const, copyOutput: true } : {}),
 });
 
 test('AC5: activate delivers the credential in the host handshake BEFORE the launch, and never inside the launch payload', async t => {
@@ -94,7 +97,7 @@ test('AC5: activate delivers the credential in the host handshake BEFORE the lau
   );
   assert.equal(o.received[0]!.payload.token, token);
   assert.doesNotMatch(JSON.stringify(o.received[1]!.payload), /ghs_synthetic/);
-  assert.equal(o.received[1]!.payload.skillPack, 'factory-skills-v1');
+  assert.equal(o.received[1]!.payload.skillPack, productionPack);
   assert.equal(o.received[1]!.payload.modelBudget, 'builder-v1');
   assert.doesNotMatch(JSON.stringify(invocation()), /ghs_synthetic/, 'the invocation (serializable) never carries the credential');
 });

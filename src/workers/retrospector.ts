@@ -8,7 +8,7 @@ import type { InvestigationAgent, InvestigationShell } from '../sandbox/index.js
 import { agentProfileDirectory, profileSessionsDirectory } from '../platform/host/index.js';
 import { retrospectorSession } from './harness/index.js';
 import type { WithoutDirectory, WorkerProfile } from './harness/types.js';
-import { loadSkillPack, retrospectorActivationPrompt, skillPacks, type RetrospectorActivation, type SkillPackId } from './skill-pack.js';
+import { loadSkillPack, retrospectorActivationPrompt, skillPack, type RetrospectorActivation, type SkillPackId } from './skill-pack.js';
 import type { RetrospectorHost } from './retrospector-tools.js';
 
 export type { RetrospectorHost } from './retrospector-tools.js';
@@ -85,7 +85,7 @@ export function createRetrospector(configuration: RetrospectorConfiguration) {
   return {
     async start(request: { attempt: string }) {
       const directory = checked(request.attempt);
-      const pack = await loadSkillPack(skillPacks[configuration.skillPack].directory, configuration.skillPack);
+      const pack = await loadSkillPack(skillPack(configuration.skillPack).directory, configuration.skillPack);
       for (const path of [
         join(configuration.root, 'retro'),
         join(configuration.root, 'retro', 'a'),
@@ -100,7 +100,7 @@ export function createRetrospector(configuration: RetrospectorConfiguration) {
     },
     async activate(request: { attempt: string; activation: RetrospectorActivation; host: RetrospectorHost }): Promise<ActivatedRetrospector> {
       const directory = checked(request.attempt);
-      const pack = await loadSkillPack(skillPacks[configuration.skillPack].directory, configuration.skillPack);
+      const pack = await loadSkillPack(skillPack(configuration.skillPack).directory, configuration.skillPack);
       const prompt = await retrospectorActivationPrompt(pack, request.activation);
       const profile = agentProfileDirectory(directory);
       const endpoint = join(directory, 't.sock');

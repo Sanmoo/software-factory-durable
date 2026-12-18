@@ -7,7 +7,7 @@ import {
   buildRelease,
   copyTree,
   inventoryTree,
-  verifySkillPackRegistry,
+  verifySingleSkillPack,
   runtimeClosure,
   unaccountedShippedPaths,
   verifyShippedPackages,
@@ -453,23 +453,24 @@ test('service unit: the Painel gets its own unit with the controller hash, resta
   });
 });
 
-test('skill packs shipped are exactly the registered ones (factorySkillPackIds), each verified; unregistered or missing packs refuse', async () => {
+test('the release ships exactly one skill pack, in the folder of an id by content that its manifest declares', async () => {
   await workspace(async root => {
-    await mkdir(join(root, 'packs', 'p1'), { recursive: true });
-    await mkdir(join(root, 'packs', 'p2'));
-    const verified: string[] = [];
-    const verify = async (id: string) => {
-      verified.push(id);
+    const packs = join(root, 'packs');
+    const pack = async (folder: string, id: string) => {
+      await mkdir(join(packs, folder), { recursive: true });
+      await writeFile(join(packs, folder, 'manifest.json'), JSON.stringify({ id }));
     };
-    await verifySkillPackRegistry(join(root, 'packs'), ['p1', 'p2'], verify);
-    assert.deepEqual(verified, ['p1', 'p2']);
-    await assert.rejects(verifySkillPackRegistry(join(root, 'packs'), ['p1', 'p2', 'p3'], verify), /RELEASE_SKILL_PACKS_DRIFT/);
-    await assert.rejects(verifySkillPackRegistry(join(root, 'packs'), ['p1'], verify), /RELEASE_SKILL_PACKS_DRIFT/);
-    await assert.rejects(
-      verifySkillPackRegistry(join(root, 'packs'), ['p1', 'p2'], async () => {
-        throw new Error('WORKER_SKILL_PACK_DRIFT');
-      }),
-      /WORKER_SKILL_PACK_DRIFT/,
-    );
+    await mkdir(packs);
+    await assert.rejects(verifySingleSkillPack(packs), /RELEASE_SKILL_PACKS_DRIFT/, 'no pack');
+    await pack('factory-skills-0123456789ab', 'factory-skills-0123456789ab');
+    assert.equal(await verifySingleSkillPack(packs), 'factory-skills-0123456789ab');
+    await pack('factory-skills-ba9876543210', 'factory-skills-ba9876543210');
+    await assert.rejects(verifySingleSkillPack(packs), /RELEASE_SKILL_PACKS_DRIFT/, 'two packs');
+    await rm(join(packs, 'factory-skills-ba9876543210'), { recursive: true });
+    await pack('factory-skills-0123456789ab', 'factory-skills-ba9876543210');
+    await assert.rejects(verifySingleSkillPack(packs), /RELEASE_SKILL_PACKS_DRIFT/, 'a manifest that declares another id');
+    await rm(join(packs, 'factory-skills-0123456789ab'), { recursive: true });
+    await pack('factory-skills-v38', 'factory-skills-v38');
+    await assert.rejects(verifySingleSkillPack(packs), /RELEASE_SKILL_PACKS_DRIFT/, 'a folder out of the id format');
   });
 });

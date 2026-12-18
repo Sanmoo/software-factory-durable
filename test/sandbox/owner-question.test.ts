@@ -128,7 +128,8 @@ test('real-run fix: the owner refuses pack read paths outside the declared pack 
     bootRef: boot,
   } as unknown as HostedWorkerBoot);
   t.after(() => server.close());
-  const v1 = '/artifacts/factory/skill-pack/factory-skills-v1/skills/implement/SKILL.md';
+  const id = 'factory-skills-0123456789ab';
+  const file = `/artifacts/factory/skill-pack/${id}/skills/implement/SKILL.md`;
   let n = 0;
   const launch = async (payload: Record<string, unknown>) => {
     const channel = await connect(join(actual.workerRuntimeDirectory(root, boot), 'owner'), {
@@ -148,15 +149,20 @@ test('real-run fix: the owner refuses pack read paths outside the declared pack 
     return (await channel.messages[Symbol.asyncIterator]().next()).value!.payload;
   };
   assert.deepEqual(
-    await launch({ skillPack: 'factory-skills-v2', skillPackFiles: [v1] }),
+    await launch({ skillPack: 'factory-skills-ba9876543210', skillPackFiles: [file] }),
     { status: 'failure', code: 'WORKER_LAUNCH_INVALID' },
-    'another version',
+    'another pack',
   );
-  assert.deepEqual(await launch({ skillPackFiles: [v1] }), { status: 'failure', code: 'WORKER_LAUNCH_INVALID' }, 'no pack');
-  assert.deepEqual(await launch({ skillPack: 'factory-skills-v1', skillPackFiles: ['/artifacts/factory/skill-pack/factory-skills-v1/../../spec/x'] }), {
+  assert.deepEqual(await launch({ skillPackFiles: [file] }), { status: 'failure', code: 'WORKER_LAUNCH_INVALID' }, 'no pack');
+  assert.deepEqual(await launch({ skillPack: id, skillPackFiles: [`/artifacts/factory/skill-pack/${id}/../../spec/x`] }), {
     status: 'failure',
     code: 'WORKER_LAUNCH_INVALID',
   });
-  assert.deepEqual(await launch({ skillPack: 'factory-skills-v1', skillPackFiles: [v1] }), { status: 'requested', worker: `builder-${n}` });
+  assert.deepEqual(
+    await launch({ skillPack: 'factory-skills-v1', skillPackFiles: ['/artifacts/factory/skill-pack/factory-skills-v1/skills/implement/SKILL.md'] }),
+    { status: 'failure', code: 'WORKER_LAUNCH_INVALID' },
+    'an id out of the format',
+  );
+  assert.deepEqual(await launch({ skillPack: id, skillPackFiles: [file] }), { status: 'requested', worker: `builder-${n}` });
   assert.equal(relays.length, 1, 'only the consistent launch reached the worker spawn');
 });

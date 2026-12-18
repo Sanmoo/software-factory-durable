@@ -7,12 +7,10 @@ import { dirname, isAbsolute, join, posix, resolve, sep } from 'node:path';
 import { arch, homedir, platform, release as kernelRelease } from 'node:os';
 import { pathToFileURL } from 'node:url';
 import { protocolVersion } from '../protocol/index.js';
-import { controlStorageCompatibility } from '../contracts/index.js';
-import { factorySkillPackIds } from '../contracts/skill-pack.js';
+import { controlStorageCompatibility, skillPackIdPattern } from '../contracts/index.js';
 import { configurationSchemaVersion, factoryDefinitionSchemaVersion } from './configuration.js';
 import {
   applicationRoot,
-  latestContinuationPack,
   parseReleaseManifest,
   productionProfile,
   releaseIdSchema,
@@ -303,11 +301,14 @@ export async function runtimeClosure(project: string) {
   };
 }
 
-/** The skill-pack directory holds exactly the registered ids (no extra, missing or unregistered pack), each passing `verify`. */
-export async function verifySkillPackRegistry<T extends string>(directory: string, ids: readonly T[], verify: (id: T) => Promise<void>) {
-  const present = (await readdir(directory)).sort(compare);
-  if (JSON.stringify(present) !== JSON.stringify([...ids].sort(compare))) fail('RELEASE_SKILL_PACKS_DRIFT');
-  for (const id of ids) await verify(id);
+/** The skill-pack directory holds exactly one pack, in the folder of an id by content whose manifest declares that same id; returns it. */
+export async function verifySingleSkillPack(directory: string): Promise<string> {
+  const present = await readdir(directory);
+  const [id] = present;
+  if (present.length !== 1 || id === undefined || !skillPackIdPattern.test(id)) fail('RELEASE_SKILL_PACKS_DRIFT');
+  const manifest = JSON.parse(await readFile(join(directory, id, 'manifest.json'), 'utf8')) as { id?: unknown };
+  if (manifest.id !== id) fail('RELEASE_SKILL_PACKS_DRIFT');
+  return id;
 }
 
 /** A shipped dependency tree: `root` (release-relative, '' for the top level) holds `node_modules`; `keys` are lock keys relative to it. */
@@ -473,23 +474,13 @@ export async function buildRelease(input: BuildInput) {
   // Emitted JavaScript only: no TypeScript sources, declarations, maps or compiled tests.
   await copyTree(join(project, 'dist/src'), join(releaseDirectory, 'dist/src'), (path, directory) => directory || path.endsWith('.js'));
   await mkdir(join(releaseDirectory, 'assets'), { mode: 0o755 });
-  // Exactly the registered Factory skill packs (factorySkillPackIds): no extra or missing pack, each manifest declaring its own id. Their bytes are
-  // inventoried by the release manifest and verified by the Workers pack loader before any use; the production pack is the same derivation.
-  const packManifest = async (id: string) => {
-    const parsed = JSON.parse(await readFile(join(project, 'assets/skill-pack', id, 'manifest.json'), 'utf8')) as {
-      id?: unknown;
-      capabilities?: { continuation?: unknown };
-    };
-    if (parsed.id !== id) fail('RELEASE_SKILL_PACKS_DRIFT');
-    return parsed;
-  };
-  await verifySkillPackRegistry(join(project, 'assets/skill-pack'), factorySkillPackIds, async id => {
-    await packManifest(id);
-  });
+  // Exactly one skill pack, the one built from the source of this commit, with its manifest declaring the id of its folder. It is the
+  // production pack of every role (docs/adr/0030-skill-pack-id-from-content.md); its bytes are inventoried by the release manifest and
+  // verified by the Workers pack loader before any use.
+  const productionPack = await verifySingleSkillPack(join(project, 'assets/skill-pack'));
   await copyTree(join(project, 'assets/skill-pack'), join(releaseDirectory, 'assets/skill-pack'));
   // v2 ticket 02 (V2-31): the account template the Operator applies for a Lambda installation. Distributed, never applied by the Factory.
   await copyTree(join(project, 'assets/lambda'), join(releaseDirectory, 'assets/lambda'));
-  const builderSkillPack = await latestContinuationPack(factorySkillPackIds, async id => (await packManifest(id)).capabilities?.continuation === true);
   await mkdir(join(releaseDirectory, '.scratch'), { mode: 0o755 });
   await copyTree(join(project, piLink), join(releaseDirectory, piLink));
   await mkdir(join(releaseDirectory, 'docs'), { mode: 0o755 });
@@ -575,7 +566,7 @@ export async function buildRelease(input: BuildInput) {
     agent,
     production: {
       ...productionProfile,
-      builder: { ...productionProfile.builder, skillPack: builderSkillPack },
+      builder: { ...productionProfile.builder, skillPack: productionPack },
       promptSha256: Object.fromEntries(Object.entries(productionProfile.prompts).map(([role, text]) => [role, sha(text)])),
     },
     qualification: {
@@ -616,7 +607,7 @@ export async function buildRelease(input: BuildInput) {
         chord: await versionOf('node_modules/@earendil-works/chord'),
       },
       skillPacks: await Promise.all(
-        factorySkillPackIds.map(async name => {
+        [productionPack].map(async name => {
           const bytes = await readFile(join(project, 'assets/skill-pack', name, 'manifest.json'));
           const parsed = JSON.parse(bytes.toString()) as { id: string; version: string; licenses: unknown; credits: string };
           return { id: parsed.id, version: parsed.version, manifestSha256: sha(bytes), licenses: parsed.licenses, credits: parsed.credits };

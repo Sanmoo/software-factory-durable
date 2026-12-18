@@ -17,7 +17,7 @@ import {
   type Skill,
   type ToolDefinition,
 } from '#factory-pi';
-import { loadSkillPack, skillPackForRole, skillPacks } from './skill-pack.js';
+import { loadSkillPack, skillPack, skillPackForRole } from './skill-pack.js';
 import type { ToolProjection } from '../sandbox/index.js';
 import type { createRecords, OutputReference } from '../records/index.js';
 import { reviewerRead } from './read.js';
@@ -262,14 +262,13 @@ export async function executeSession(options: Options, invocation: Invocation, r
   const apiKey = await registeredApiKey(profile, options.records, options.oauth);
   // Explicit Factory resources only: the verified pack (guest-readable copies under /artifacts) or nothing; never a personal profile.
   // One pack serves every role: the session is offered only the skills and prompts its manifest gives this role.
-  const selected = invocation.skillPack !== undefined ? skillPacks[invocation.skillPack] : undefined;
+  const selected = invocation.skillPack !== undefined ? skillPack(invocation.skillPack) : undefined;
   const loaded = selected ? await loadSkillPack(selected.directory, selected.id) : undefined;
   if (loaded && loaded.id !== selected!.id) throw new Error('WORKER_SKILL_PACK_DRIFT');
-  const pack = loaded ? skillPackForRole(loaded, invocation.context.role) : undefined;
-  const builderSkillPack = selected ?? skillPacks['factory-skills-v2'];
-  const source = (path: string) =>
-    createSyntheticSourceInfo(`${builderSkillPack.guestDirectory}/${path}`, {
-      source: `factory:${builderSkillPack.id}`,
+  const pack = selected && loaded ? { ...skillPackForRole(loaded, invocation.context.role), location: selected } : undefined;
+  const source = (location: { id: string; guestDirectory: string }, path: string) =>
+    createSyntheticSourceInfo(`${location.guestDirectory}/${path}`, {
+      source: `factory:${location.id}`,
       scope: 'temporary',
       origin: 'package',
     });
@@ -277,9 +276,9 @@ export async function executeSession(options: Options, invocation: Invocation, r
     ? pack.skills.map(skill => ({
         name: skill.name,
         description: skill.description,
-        filePath: `${builderSkillPack.guestDirectory}/${skill.path}`,
-        baseDir: `${builderSkillPack.guestDirectory}/${skill.path.replace(/\/SKILL\.md$/, '')}`,
-        sourceInfo: source(skill.path),
+        filePath: `${pack.location.guestDirectory}/${skill.path}`,
+        baseDir: `${pack.location.guestDirectory}/${skill.path.replace(/\/SKILL\.md$/, '')}`,
+        sourceInfo: source(pack.location, skill.path),
         disableModelInvocation: !skill.modelInvocation,
       }))
     : [];
@@ -288,8 +287,8 @@ export async function executeSession(options: Options, invocation: Invocation, r
         name: prompt.name,
         description: prompt.description,
         content: prompt.content,
-        filePath: `${builderSkillPack.guestDirectory}/${prompt.path}`,
-        sourceInfo: source(prompt.path),
+        filePath: `${pack.location.guestDirectory}/${prompt.path}`,
+        sourceInfo: source(pack.location, prompt.path),
       }))
     : [];
   const store = oauth

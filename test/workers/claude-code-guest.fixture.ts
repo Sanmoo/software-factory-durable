@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { TestContext } from 'node:test';
 import type { ToolContext } from '../../src/sandbox/index.js';
-import { skillPacks } from '../../src/workers/skill-pack.js';
+import { productionSkillPack } from '../../src/workers/skill-pack.js';
 import { nativeOwner } from '../sandbox/native-owner.fixture.js';
 
 // What a worker on the Claude Code Harness sees of its guest and installation, shared by the process tests (claude-code-worker.fixture)
@@ -18,8 +18,9 @@ export const context: ToolContext = {
   bootRef: 'cc-boot',
   phaseId: 'cc-phase',
 };
-export const pack = 'factory-skills-v15';
-export const skill = `${skillPacks[pack].guestDirectory}/skills/implement/SKILL.md`;
+const production = productionSkillPack();
+export const pack = production.id;
+export const skill = `${production.guestDirectory}/skills/implement/SKILL.md`;
 export const modelId = 'claude-factory-test';
 
 export const baseCommit = 'a'.repeat(40);
@@ -73,8 +74,8 @@ export function guestDisk(onBash: (command: string) => Promise<void>, onRead: ()
         return reply(0);
       }
       calls.push(`read ${operation}`);
-      const local = operation.startsWith(skillPacks[pack].guestDirectory)
-        ? join(skillPacks[pack].directory, operation.slice(skillPacks[pack].guestDirectory.length + 1))
+      const local = operation.startsWith(production.guestDirectory)
+        ? join(production.directory, operation.slice(production.guestDirectory.length + 1))
         : undefined;
       return reply(0, local ? readFileSync(local) : files.get(operation), true);
     },

@@ -51,7 +51,7 @@ import { reviewerTools } from './reviewer-tools.js';
 import { readTicketTool, ticketTools } from './read-ticket.js';
 import { builderToolNames } from './session-ref.js';
 import type { ClaudeCodeUsageLine } from './harness/claude-code-usage.js';
-import { loadSkillPack, skillPackForRole, skillPacks } from './skill-pack.js';
+import { loadSkillPack, skillPack, skillPackForRole } from './skill-pack.js';
 import { bootSwapRefusal, verifyContinuedCopy, type ClaudeCodeProfile, type Invocation } from './worker-start.js';
 import { builderWrite } from './write.js';
 
@@ -108,7 +108,7 @@ export function toolGuard(allowed: readonly string[]): HookCallbackMatcher {
 /** The Factory prompt with the index of the role's skills (their files are read with `read` in the Sandbox), and the pack's prompt templates. */
 async function factoryPrompts(invocation: Invocation, systemPrompt: string) {
   if (invocation.skillPack === undefined) return { systemPrompt, prompt: invocation.prompt };
-  const selected = skillPacks[invocation.skillPack];
+  const selected = skillPack(invocation.skillPack);
   const loaded = await loadSkillPack(selected.directory, selected.id);
   if (loaded.id !== selected.id) throw new Error('WORKER_SKILL_PACK_DRIFT');
   const pack = skillPackForRole(loaded, invocation.context.role);

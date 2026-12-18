@@ -5,8 +5,11 @@
 import { openControl, type SourceTriage, type TicketSource, type TriageRequestsView } from '../../src/control/index.js';
 import { triagerAgentStart } from '../../src/entrypoints/controller/composition.js';
 import { createInvestigationClones, createInvestigationEnvironment, investigationEnvironmentRoot, triageOccupantKind } from '../../src/sandbox/index.js';
-import { createTriager } from '../../src/workers/index.js';
+import { createTriager, productionSkillPack } from '../../src/workers/index.js';
 import { applyLabel, githubDoubles, manualClock, remoteIssue, scope } from '../control/doubles.js';
+
+// The pack the Workers load: the one pack of the release.
+const productionPack = productionSkillPack().id;
 
 const triage: SourceTriage = { needsTriage: 'needs-triage', needsInfo: 'needs-info', readyForHuman: 'ready-for-human', wontfix: 'wontfix', available: true };
 const source: TicketSource = { tracker: 'github', repository: 'acme/project', discover: true, triage };
@@ -22,7 +25,7 @@ export async function openCrashControl(options: { factoryRoot: string; storagePa
   });
   const triager = createTriager({
     root: options.factoryRoot,
-    skillPack: 'factory-skills-v13',
+    skillPack: productionPack,
     profile: {
       id: 'pi-1.8.0',
       systemPrompt: 'Factory Triager policy.',
