@@ -49,11 +49,11 @@ export type BuilderGrantMetadata = {
   issuedAt: string;
   expiresAt: string;
 };
-/** Active Work/Execution/repository; the composition already binds the authorized configuration. `purpose` is Control's choice for the
- * activity (absent = `builder-start`), never the model's. */
 /**
- * `repository` only identifies the configured repository (name and installation). It never carries `workflows`: the Builder credential
- * projection reads that value from the repository in the Factory Definition in effect, its single source (ticket #1130).
+ * Active Work/Execution/repository; the composition already binds the authorized configuration. `purpose` is Control's choice for the
+ * activity (absent = `builder-start`), never the model's. `repository` only identifies the configured repository (name and installation)
+ * and never carries `workflows`: the Builder credential projection reads that value from the repository in the Factory Definition in
+ * effect, its single source.
  */
 export type BuilderCredentialContext = {
   workId: string;
