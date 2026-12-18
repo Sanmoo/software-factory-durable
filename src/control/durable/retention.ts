@@ -174,19 +174,33 @@ function blocksRemoval(work: WorkRecord, id: string, result: Awaited<ReturnType<
  */
 export async function preserveSessions(session: Session, details: DetailPorts, work: WorkRecord, environment: string): Promise<'preserved' | 'failed'> {
   const executions = [...work.previousExecutions, ...(work.execution ? [work.execution] : [])].filter(item => item.dispatch.environment === environment);
+  const preserve = preserverOf(session, details, work);
+  for (const execution of executions) {
+    const builderRefs = await preserveBuilderSessions(details, work, execution, preserve);
+    if (builderRefs === 'failed') return 'failed';
+    if ((await preserveBootSessions(session, details, work, execution, builderRefs, preserve)) === 'failed') return 'failed';
+  }
+  return 'preserved';
+}
+
+type Execution = WorkRecord['previousExecutions'][number];
+/** Copies one session into Records and records the result; `failed` when that result keeps the environment. */
+type Preserve = (
+  execution: { executionId: string },
+  role: 'builder' | 'reviewer',
+  name: string,
+  source: SessionSource,
+  invocationId?: string,
+) => Promise<'preserved' | 'failed'>;
+
+function preserverOf(session: Session, details: DetailPorts, work: WorkRecord): Preserve {
   type Result = Awaited<ReturnType<DetailPorts['preserveSession']>>;
   // Settled: preserved with its usage record, or lost. A copy preserved without one is copied again (`already`) while its environment exists,
   // so a usage record beside it goes too.
   const done = (id: string) => work.retention?.sessions.some(item => item.id === id && ((item.state === 'preserved' && item.usage) || item.state === 'lost'));
-  const preserve = async (
-    execution: { executionId: string },
-    role: 'builder' | 'reviewer',
-    name: string,
-    source: SessionSource,
-    invocationId: string | null = null,
-  ) => {
+  return async (execution, role, name, source, invocationId) => {
     const id = `session:${name}`;
-    if (done(id)) return 'preserved' as const;
+    if (done(id)) return 'preserved';
     const result: Result = await details
       .preserveSession({ workId: work.work_id, executionId: execution.executionId, ...(name !== execution.executionId ? { name } : {}), session: source })
       .catch((): Result => ({ status: 'failed', code: 'SESSION_PRESERVATION_FAILED' }));
@@ -205,47 +219,61 @@ export async function preserveSessions(session: Session, details: DetailPorts, w
         ? { ...base, sha256: result.sha256, bytes: result.bytes, state: 'preserved', code: null, ...(result.usage ? { usage: result.usage } : {}) }
         : { ...base, sha256: source.sha256, bytes: source.bytes, state: result.status, code: 'code' in result ? result.code : null },
     );
-    return blocksRemoval(work, id, result) ? ('failed' as const) : ('preserved' as const);
+    return blocksRemoval(work, id, result) ? 'failed' : 'preserved';
   };
-  for (const execution of executions) {
-    const recorded = await builderSessionOf(details, work, execution);
-    if (recorded === 'failed') return 'failed';
-    if (recorded && (await preserve(execution, 'builder', execution.executionId, recorded)) === 'failed') return 'failed';
-    const extras = extraBuilderSessions(execution);
-    for (const extra of extras)
-      if (
-        (await preserve(execution, 'builder', builderSessionCopyName(execution.executionId, extra.invocationId), extra.session, extra.invocationId)) ===
-        'failed'
-      )
-        return 'failed';
-    const builderRefs = new Set([recorded?.ref, ...extras.map(extra => extra.session.ref)]);
-    // Supervisor decision (ticket 30): the other agent sessions of the same boot (reviewers) are retained details too, copied first as well.
-    if (!execution.dispatch.boot || !details.runtimeSessions) continue;
-    let found: Awaited<ReturnType<NonNullable<DetailPorts['runtimeSessions']>>>;
-    try {
-      found = await details.runtimeSessions({ boot: execution.dispatch.boot });
-    } catch {
+}
+
+/**
+ * The Builder sessions of one Execution: its working session as `<execution>`, then each other session it recorded as the copy of its
+ * invocation. Gives back their refs, so the boot's other sessions are never copied again as someone else's.
+ */
+async function preserveBuilderSessions(details: DetailPorts, work: WorkRecord, execution: Execution, preserve: Preserve): Promise<Set<string> | 'failed'> {
+  const recorded = await builderSessionOf(details, work, execution);
+  if (recorded === 'failed') return 'failed';
+  if (recorded && (await preserve(execution, 'builder', execution.executionId, recorded)) === 'failed') return 'failed';
+  const refs = new Set(recorded ? [recorded.ref] : []);
+  for (const extra of extraBuilderSessions(execution)) {
+    const name = builderSessionCopyName(execution.executionId, extra.invocationId);
+    if ((await preserve(execution, 'builder', name, extra.session, extra.invocationId)) === 'failed') return 'failed';
+    refs.add(extra.session.ref);
+  }
+  return refs;
+}
+
+/** Supervisor decision (ticket 30): the other agent sessions of the same boot (reviewers) are retained details too, copied first as well. */
+async function preserveBootSessions(
+  session: Session,
+  details: DetailPorts,
+  work: WorkRecord,
+  execution: Execution,
+  builderRefs: Set<string>,
+  preserve: Preserve,
+): Promise<'preserved' | 'failed'> {
+  if (!execution.dispatch.boot || !details.runtimeSessions) return 'preserved';
+  let found: Awaited<ReturnType<NonNullable<DetailPorts['runtimeSessions']>>>;
+  try {
+    found = await details.runtimeSessions({ boot: execution.dispatch.boot });
+  } catch {
+    return 'failed';
+  }
+  for (const source of found.filter(item => !builderRefs.has(item.ref))) {
+    const name = details.reviewerSessionName({ executionId: execution.executionId, ref: source.ref });
+    if ('code' in source) {
+      // Not safely readable (e.g. a symlink or foreign file): never followed or copied; the environment is kept and the record names it.
+      await recordSessionPreservation(session, work.work_id, {
+        id: `session:${name}`,
+        role: 'reviewer',
+        executionId: execution.executionId,
+        sourceRef: source.ref,
+        sha256: '',
+        bytes: 0,
+        at: new Date().toISOString(),
+        state: 'failed',
+        code: source.code,
+      });
       return 'failed';
     }
-    for (const source of found.filter(item => !builderRefs.has(item.ref))) {
-      const name = details.reviewerSessionName({ executionId: execution.executionId, ref: source.ref });
-      if ('code' in source) {
-        // Not safely readable (e.g. a symlink or foreign file): never followed or copied; the environment is kept and the record names it.
-        await recordSessionPreservation(session, work.work_id, {
-          id: `session:${name}`,
-          role: 'reviewer',
-          executionId: execution.executionId,
-          sourceRef: source.ref,
-          sha256: '',
-          bytes: 0,
-          at: new Date().toISOString(),
-          state: 'failed',
-          code: source.code,
-        });
-        return 'failed';
-      }
-      if ((await preserve(execution, 'reviewer', name, source)) === 'failed') return 'failed';
-    }
+    if ((await preserve(execution, 'reviewer', name, source)) === 'failed') return 'failed';
   }
   return 'preserved';
 }
