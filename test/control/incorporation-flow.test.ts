@@ -21,6 +21,7 @@ import {
   instructedMarker,
   withMarker,
   publishWithPatchSection,
+  workflowPatch,
   type Activation,
   type Script,
 } from './publication-doubles.js';
@@ -615,11 +616,6 @@ test('the Notice of a Jira Work told on its own pull request goes through the Gi
 // The Workflow patch: with `workflows: false` the Builder never commits the workflow change; its capture reads the patch from the artifact
 // area, the Factory publishes it in the pull request, keeps it a draft with the Block and tells the Notice there, and the developer's push of
 // the patch, incorporated like any human change, ends the Block.
-const workflowPatch = {
-  bytes: 64,
-  sha256: '9'.repeat(64),
-  text: 'diff --git a/.github/workflows/ci.yml b/.github/workflows/ci.yml\n+  merge_group:\n',
-};
 
 test("a Workflow patch reaches the pull request in its own section, the Block and the Notice keep it a draft, and the developer's push of the patch ends the Block", async t => {
   const remote: Remote = { pulls: {}, issues: [remoteIssue(3)] };
