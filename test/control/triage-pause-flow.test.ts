@@ -4,6 +4,7 @@ import type { ControlReceipt, SourceTriage, TicketSource, TriageRequest } from '
 import { untilHolds } from '../runner/budget.js';
 import { applyLabel, remoteIssue, type RemoteIssue } from './doubles.js';
 import { call, firstPrompt, hang, trackerWrites, triageWorld, type ModelTurn } from './triage-investigation-fixture.js';
+import { productionSkillPack } from '../../src/workers/index.js';
 
 // The Triage requests of a paused installation and of an installation whose release and pack changed
 // between two runs of the controller. Real Control, SQLite and Triager session under a scripted provider; GitHub is the double.
@@ -123,7 +124,7 @@ test('pack change: a request with an attempt left is investigated by the new rel
   assert.deepEqual(
     failed.attempts!.map(attempt => [attempt.release, attempt.skillPack?.id, attempt.end?.code]),
     [
-      ['release-under-test', 'factory-skills-v13', 'TRIAGER_ENDED_WITHOUT_VERDICT'],
+      ['release-under-test', productionSkillPack().id, 'TRIAGER_ENDED_WITHOUT_VERDICT'],
       ['release-next', 'factory-skills-next', 'TRIAGER_ENDED_WITHOUT_VERDICT'],
     ],
   );
@@ -148,7 +149,7 @@ test('pack change: a Verdict recorded under the earlier release and pack is publ
   assert.deepEqual(published!.verdict, recorded.verdict);
   assert.deepEqual(
     published!.attempts!.map(attempt => [attempt.attempt, attempt.release, attempt.skillPack?.id]),
-    [[recorded.verdict!.attempt, 'release-under-test', 'factory-skills-v13']],
+    [[recorded.verdict!.attempt, 'release-under-test', productionSkillPack().id]],
   );
   assert.ok(comments(w, 7)[0]!.body.endsWith(text), 'the text recorded by the earlier pack, whole');
   assert.deepEqual([comments(w, 7).length, w.bodies.length, w.agents.length], [1, 1, 1], 'no new session');

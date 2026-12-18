@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { SourceTriage, TicketSource, TriageDetailView } from '../../src/control/types.js';
-import { activeMcpSources } from '../../src/workers/index.js';
+import { activeMcpSources, productionSkillPack } from '../../src/workers/index.js';
 import { applyLabel, comment, factoryAppId, remoteIssue, scope, type RemoteIssue } from './doubles.js';
 import { card, jiraSource, relabel } from './jira-doubles.js';
 import { call, firstPrompt, repositoryCanary, toolNames, toolResults, trackerWrites, triageWorld } from './triage-investigation-fixture.js';
@@ -115,7 +115,7 @@ test('an invalid Verdict returns its errors to the session; the corrected one is
   assert.ok(!JSON.stringify(request).includes('o cupom é aplicado'), 'the request stays metadata: the Verdict text is not in it');
   // The attempt is over, with its cessation confirmed and its environment removed.
   assert.deepEqual([attempt.end?.code, attempt.end?.cessation], ['VERDICT_RECORDED', { cessationConfirmed: true, evidence: 'unit-inactive' }]);
-  assert.equal(attempt.skillPack?.id, 'factory-skills-v13');
+  assert.equal(attempt.skillPack?.id, productionSkillPack().id);
   assert.deepEqual(w.environment.controls.active(), []);
   assert.deepEqual(githubWrites(w), [], 'nothing is written to the tracker');
   await w.stop();
