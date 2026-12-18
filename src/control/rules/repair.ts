@@ -470,6 +470,17 @@ export const repairablePublication = (
   publication?.state === 'published' ||
   (ownPullRequest && publication?.state === 'not-publishable') ||
   (ontoTrunkOnly(reasons) && notYetPublished(publication));
+/** Why a Repair of a Work with its own pull request waits: the Repair only publishes on a draft. */
+export const repairDraftWait = 'PULL_REQUEST_NOT_DRAFT';
+/**
+ * Whether a Repair waits for its own pull request to be a draft again: the Work is in a state where the readiness pass converts that pull
+ * request (its publication `published`) and the read shows the pull request open and ready, whoever marked it ready. An unread flag decides
+ * nothing; the Repair onto the trunk, without an own pull request to read, never waits here.
+ */
+export const repairAwaitsDraft = (
+  publication: Pick<PublicationView, 'state' | 'pullRequest'> | null | undefined,
+  read: Pick<ChecksEvaluation['pullRequest'], 'number' | 'state' | 'draft'> | null | undefined,
+) => !!read && publication?.state === 'published' && publication.pullRequest?.number === read.number && read.state === 'open' && read.draft === false;
 /** A discovery of the publication still ahead holds an Execution back, except the Repair onto the trunk that replaces that publication. */
 export const discoveryAhead = (publication: { state: string } | null | undefined, repair: { reasons: readonly RepairReason[] } | null | undefined) =>
   publication?.state === 'awaiting-discovery' && !ontoTrunkOnly(repair?.reasons);
