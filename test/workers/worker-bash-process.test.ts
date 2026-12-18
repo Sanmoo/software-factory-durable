@@ -13,7 +13,7 @@ import { remainingMs } from '../runner/budget.js';
 // The process boundary only: a session directory failure is an uncaught fault that ends the process with the refusal code alone. The
 // spill under the worker's TMPDIR, a spill that cannot be opened and every capture failure that interrupts the session run by import in
 // builder-bash-session.test.ts.
-test('new Node24 native Bash/session/host spill: session-failure', { timeout: remainingMs() }, async t => {
+test('a session directory that fails under a native Bash call ends the worker process with the refusal code alone', { timeout: remainingMs() }, async t => {
   const context: ToolContext = {
     workId: 'bash-work',
     executionId: 'bash-exec',
@@ -24,7 +24,7 @@ test('new Node24 native Bash/session/host spill: session-failure', { timeout: re
     phaseId: 'bash-phase',
   };
   const secret = 'segredo-🔒-ação';
-  const source = Buffer.from('head π synthetic-secret synthetic-key ' + secret + '\n' + 'filtered output\n'.repeat(80000) + 'tail π');
+  const source = Buffer.from('head π synthetic-secret synthetic-key ' + secret + '\ntail π');
   let guestCalls = 0;
   const f = await nativeOwner(context, {
     exec(argv, options) {

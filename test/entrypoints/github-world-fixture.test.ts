@@ -84,7 +84,7 @@ test(
   },
 );
 
-test('a request reads its input from stdin and answers with the status and the exit code of gh', { timeout: remainingMs() }, async t => {
+test('a request takes its input and answers with the status and the code gh would exit with', { timeout: remainingMs() }, async t => {
   const world = await githubWorld(t, { issues: [issue(1)], pulls: [] });
   const created = await gh(world, 'POST', '/repos/acme/project/issues/1/comments', { body: 'two words\nand a line' });
   assert.equal(created.code, 0);

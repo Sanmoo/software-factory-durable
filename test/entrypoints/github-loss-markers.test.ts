@@ -5,7 +5,7 @@ import { createCodeRepository } from '../../src/code-repository/index.js';
 import { lostMarkerRef } from '../../src/contracts/index.js';
 import { githubWorld, worldScope, type World } from './github-world-fixture.js';
 
-// v2 ticket 12 (V2-16, V2-02 Remover) adapter evidence over the in-process port of the GitHub world: the loss marker refs of ONE Work are read
+// Adapter evidence over the in-process port of the GitHub world: the loss marker refs of ONE Work are read
 // by a complete listing and deleted one by one, atomically, under a single-use Contents W grant each. Not proof of the real GitHub
 // boundary: `updateRefs` on a ref outside `refs/heads/` never ran against GitHub.
 const workId = '0b0f6c0e-5d0e-4c53-9d53-0a4f6f1f3c11',

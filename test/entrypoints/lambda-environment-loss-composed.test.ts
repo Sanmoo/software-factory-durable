@@ -7,7 +7,8 @@ import type { UsageView, WorkView } from '../../src/control/index.js';
 import { recordWorkerLaunch, workerRuntimeDirectory } from '../../src/platform/host/index.js';
 import { createSandbox, type LambdaServiceFactory, type BootWorkerLauncher, type ReadResult, type ToolCall } from '../../src/sandbox/index.js';
 import { bootMicrovms, type FakeGuest } from '../sandbox/lambda-guest-fake.js';
-import { builderGh, executionsOf, lambdaWorld, observationIntervalSeconds, remoteUrl, runComposedControl, tip } from './composed-fixture.js';
+import { executionsOf, lambdaWorld, observationIntervalSeconds, remoteUrl, runComposedControl, tip } from './composed-fixture.js';
+import { builderGh } from './github-world-fixture.js';
 
 // The loss of a Lambda boot, over the shared composed setup (`composed-fixture.ts`; the journey without loss is
 // `lambda-journey-composed.test.ts`): the environment dying under a running Builder and the substitute session that follows it, up to its

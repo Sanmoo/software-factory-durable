@@ -3,12 +3,11 @@ import { existsSync, writeFileSync } from 'node:fs';
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import type { McpRegistration } from '../../src/workers/index.js';
 import { mcpSource } from '../control/mcp-source-fixture.js';
 import { remainingMs, untilHolds } from '../runner/budget.js';
 import { modelId } from './claude-code-guest.fixture.js';
 import { triageInProcess } from './claude-code-harness.fixture.js';
-import { cartSource, validVerdict, type triagerAttempt } from './claude-code-triager.fixture.js';
+import { cartSource, sourceRegistration, sourceToken, validVerdict, type triagerAttempt } from './claude-code-triager.fixture.js';
 
 // A Triager's attempt on the Claude Code Harness, by import, with the Harness doubled: its tools in the attempt's shell, the Host's clone and
 // Verdict, and the completion it reports. What only the binary or the agent process does is proved in claude-code-triager-process.test.ts.
@@ -110,12 +109,6 @@ test('a binary that ends without announcing a session fails the Triager attempt 
 
 // The active MCP Profiles of a Triager attempt: the MCP client runs in the agent's own process, here the test's. That the binary never
 // sees the server is proved at the agent process boundary in claude-code-triager-mcp.test.ts.
-const sourceToken = 'mcp_' + 'TRIAGERccSOURCEcanary';
-const registration = (url: string): McpRegistration => ({
-  servers: [{ id: 'fonte', url, tokenFile: 'credentials/fonte-token' }],
-  profiles: [{ id: 'investigar-erros', server: 'fonte', tools: ['buscar_erros', 'consultar_trace'] }],
-  active: ['investigar-erros'],
-});
 type Attempt = Awaited<ReturnType<typeof triagerAttempt>>;
 /** The turns of an attempt whose root, known only once the attempt exists, holds the token file the registration names. */
 const withToken =
@@ -130,7 +123,7 @@ test('a result of an MCP tool that carries a registered secret is withheld from 
   const run = await triageInProcess(
     t,
     withToken(() => [call('mcp__fonte__buscar_erros', { consulta: 'cart' }), call('concluir_triagem', validVerdict)]),
-    { mcp: registration(source.url) },
+    { mcp: sourceRegistration(source.url) },
   );
   const { completion } = run;
   assert.ok(completion.status === 'completed' && completion.concluded, JSON.stringify(completion));
@@ -158,7 +151,7 @@ test(
           call('concluir_triagem', validVerdict),
         ];
       }),
-      { mcp: registration(source.url) },
+      { mcp: sourceRegistration(source.url) },
     );
     await untilHolds('the command to run', () => temporary !== undefined && existsSync(join(temporary, 'started')));
     source.mode('ok');

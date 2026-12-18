@@ -12,8 +12,9 @@ import { writeMigratedConfiguration } from './configuration.fixture.js';
 import { crossReferenced, githubWorld, issue, pull } from './github-world-fixture.js';
 
 // What the owner composes for admission, run by import: `config.yaml` read by `readConfiguration`, the PRODUCTION access composition
-// (adapters, App issuer and `gh` transport) and a real Control over Pi Durable/SQLite, restarted on the same storage. The polling clock is
-// driven by the test. Only gh/GitHub (and the App HTTPS endpoints) are the local world fixture: NOT evidence of the real GitHub boundary.
+// (adapters and App issuer, their `gh` invocations answered by the world's in-process port) and a real Control over Pi Durable/SQLite,
+// restarted on the same storage. The polling clock is driven by the test. Only gh/GitHub (and the App HTTPS endpoints) are the local world
+// fixture: NOT evidence of the real GitHub boundary.
 // The CLI over the owner's socket (offline exit, list/show/status views, exit codes, SIGTERM): operational-cli and cli-arguments.
 test('the production access admits one durable Work per eligible Ticket across repeated polling and a restart of the Control', async t => {
   const world = await githubWorld(t, {

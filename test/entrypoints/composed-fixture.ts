@@ -474,8 +474,6 @@ export async function runComposedControl(
 /** All the Executions of a Work, the previous ones first. */
 export const executionsOf = (value: WorkView | undefined) => [...(value?.previousExecutions ?? []), ...(value?.execution ? [value.execution] : [])];
 
-export { builderGh } from './github-world-fixture.js';
-
 /** Every child process the test process creates from now until the test ends: the command of each (`node:child_process` is wrapped). */
 export function childProcesses(t: TestContext): string[] {
   // The default import is the module's mutable exports object; syncing carries each wrapper to the named imports of every module.

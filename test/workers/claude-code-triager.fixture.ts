@@ -23,6 +23,13 @@ export { attemptShell, cartSource };
 
 export const candidate = 'acme/project';
 export const validVerdict = { outcome: 'needs-info', category: 'bug', text: 'Falta a versão em que o total ficou errado.' };
+/** The token of the MCP source of an attempt, and the registration that makes its one Profile active; the token file goes under the attempt's root. */
+export const sourceToken = 'mcp_' + 'TRIAGERccSOURCEcanary';
+export const sourceRegistration = (url: string): McpRegistration => ({
+  servers: [{ id: 'fonte', url, tokenFile: 'credentials/fonte-token' }],
+  profiles: [{ id: 'investigar-erros', server: 'fonte', tools: ['buscar_erros', 'consultar_trace'] }],
+  active: ['investigar-erros'],
+});
 const outcomes = ['ready-for-agent', 'needs-info', 'ready-for-human', 'wontfix'];
 
 export type TriagerAttemptOptions = {

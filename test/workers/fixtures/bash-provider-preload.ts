@@ -17,34 +17,26 @@ globalThis.fetch = async (input: string | URL | Request, init?: RequestInit) => 
   assert.match(body, /"name":"bash"/);
   assert.match(body, /"name":"write"/);
   assert.doesNotMatch(body, /"name":"(?:read|edit)"/);
-  const blocked = body.includes('blocked-bash');
-  assert.ok(++requests <= (blocked ? 1 : 2), 'no next model turn after critical Bash failure');
-  if (requests === 2) assert.match(body, /tail π/);
+  assert.equal(++requests, 1, 'no next model turn after critical Bash failure');
   process.send?.({ kind: 'provider-request', count: requests });
-  const choices =
-    requests === 1
-      ? [
+  const choices = [
+    {
+      index: 0,
+      delta: {
+        role: 'assistant',
+        tool_calls: [
           {
             index: 0,
-            delta: {
-              role: 'assistant',
-              tool_calls: [
-                {
-                  index: 0,
-                  id: 'bash-run',
-                  type: 'function',
-                  function: { name: 'bash', arguments: JSON.stringify({ command: "printf 'syn''thetic-se''cret'; printf 'tail π' >&2" }) },
-                },
-              ],
-            },
-            finish_reason: null,
+            id: 'bash-run',
+            type: 'function',
+            function: { name: 'bash', arguments: JSON.stringify({ command: "printf 'syn''thetic-se''cret'; printf 'tail π' >&2" }) },
           },
-          { index: 0, delta: {}, finish_reason: 'tool_calls' },
-        ]
-      : [
-          { index: 0, delta: { role: 'assistant', content: 'Offline Bash complete.' }, finish_reason: null },
-          { index: 0, delta: {}, finish_reason: 'stop' },
-        ];
+        ],
+      },
+      finish_reason: null,
+    },
+    { index: 0, delta: {}, finish_reason: 'tool_calls' },
+  ];
   const events = choices
     .map(
       choice =>
