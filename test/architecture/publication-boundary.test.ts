@@ -91,10 +91,10 @@ test('AC1/AC5: no controller push/PR-creation path, no Git/gh wrapper or shell p
     1,
     'one fresh pull request mutation grant site',
   );
-  // Ticket 17: updateRefs only deletes ONE ref conditionally (beforeOid, afterOid zero, force false), under the single-use branch-cleanup grant.
-  // v2 ticket 12 (V2-02 Remover): the same closed deletion also takes ONE loss marker ref of the Factory's own namespace
+  // updateRefs only deletes ONE ref conditionally (beforeOid, afterOid zero, force false), under the single-use branch-cleanup grant.
+  // The same closed deletion also takes ONE loss marker ref of the Factory's own namespace
   // (`refs/factory/lost/<work>/<boot>`, checked against the contract's pattern); every other name is a branch under `refs/heads/`, validated
-  // by the one branch name rule of the contracts (`branchNamePattern`, #1103).
+  // by the one branch name rule of the contracts (`branchNamePattern`).
   assert.match(github, /refUpdates: \[\{ name, beforeOid, afterOid: '0'\.repeat\(40\), force: false \}\]/);
   assert.match(github, /import \{[^}]*\bbranchNamePattern\b[^}]*\} from '\.\.\/\.\.\/contracts\/index\.js';/, 'the shared branch name rule');
   assert.match(
@@ -115,8 +115,8 @@ test('AC1/AC5: no controller push/PR-creation path, no Git/gh wrapper or shell p
     /'checks-read': \{ metadata: 'read', contents: 'read', pull_requests: 'read', checks: 'read', statuses: 'read', administration: 'read' \}/,
   );
   // No shell parsing of Builder commands or effect-registration tool for push/PR (Q7): the Workers and Sandbox never look for them.
-  // Ticket 21 review (supervisor/operator decision): ONE Builder-Host REFUSAL policy (`src/workers/push-policy.ts`) allows only the exact leased
-  // push Control names, whose text is generated in ONE place, `pushCommand` (`src/contracts/push-command.ts`, #1165); the policy never
+  // ONE Builder-Host REFUSAL policy (`src/workers/push-policy.ts`) allows only the exact leased
+  // push Control names, whose text is generated in ONE place, `pushCommand` (`src/contracts/push-command.ts`); the policy never
   // publishes, registers effects or wraps git/gh, it only refuses other push forms before the guest sees them.
   // v2 ticket 12 (V2-16): ONE fixed program of the Lambda adapter pushes, from the guest and only when the terminate hook pulls its
   // trigger: the committed HEAD to the boot's loss marker ref. It is not a publication: the ref is no branch, the program takes no
