@@ -68,7 +68,7 @@ export type RetroWorkIndex = {
 };
 
 /** The format the Harness recorded a Builder session in; a record that names none is the Pi's (it predates the Harness). */
-const knownFormat = (format: unknown): SessionFormat =>
+export const knownFormat = (format: unknown): SessionFormat =>
   typeof format === 'string' && (Object.values(sessionFormats) as string[]).includes(format) ? (format as SessionFormat) : sessionFormats.pi;
 
 /** The Builder session the Execution returned, with the ref, hash and format its record names. */

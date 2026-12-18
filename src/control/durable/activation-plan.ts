@@ -1,4 +1,5 @@
-import { sessionFormats, type ChannelReport, type LostSessionRequest, type SessionFormat } from '../../contracts/index.js';
+import type { ChannelReport, LostSessionRequest } from '../../contracts/index.js';
+import { knownFormat } from '../rules/retro-index.js';
 import type { BootRef, EnvironmentRef } from '../../sandbox/index.js';
 import type { AdapterExecutionPorts, ConfiguredRepository, ExecutionView, SessionRef } from '../types.js';
 import { preservedReviewContext } from '../rules/review-recovery.js';
@@ -48,9 +49,6 @@ const environmentLostOf = (previous: ExecutionView, work: WorkRecord | null | un
 const originChangeOf = (continuity: string | undefined) =>
   continuity === 'rewritten' ? 'ORIGIN_HISTORY_REWRITTEN' : continuity === 'restarted' ? 'ORIGIN_BRANCH_ABSENT' : null;
 
-/** The format a recorded Builder session names; a record that names none is the Pi's (it predates the Harness). */
-const recordedFormat = (format: unknown): SessionFormat =>
-  typeof format === 'string' && (Object.values(sessionFormats) as string[]).includes(format) ? (format as SessionFormat) : sessionFormats.pi;
 /**
  * Where the Builder session of one Execution of a substitute's window is: its working copy the retention preserved, the session it
  * recorded, and the boot it was lost in (else the one it ran on) with its invocation, whose launch record names the one it never returned.
@@ -65,7 +63,7 @@ function lostSessionRequest(work: WorkRecord, execution: ExecutionView): LostSes
     executionId: execution.executionId,
     invocationId: execution.invocationId ?? null,
     boot: (work.losses ?? []).findLast(loss => loss.executionId === execution.executionId)?.boot ?? execution.dispatch.boot ?? null,
-    recorded: recorded ? { ref: recorded.ref, sha256: recorded.sha256, format: recordedFormat(recorded.format) } : null,
+    recorded: recorded ? { ref: recorded.ref, sha256: recorded.sha256, format: knownFormat(recorded.format) } : null,
     copy: copy ? { sha256: copy.sha256 } : null,
   };
 }
@@ -97,8 +95,10 @@ export function createActivationPlan(deps: {
   ): Promise<{ report: ChannelReport | null; unread: string | null }>;
   /** The repository's scope in the configuration in force (none: no longer configured). */
   configuredScope(work: WorkRecord): ConfiguredRepository | undefined;
+  /** What the Operator sees of the Work's runtime observations. */
+  observe(work_id: string, outcome: string, reasons: string[]): void;
 }) {
-  const { session, ports, readChannelReport, configuredScope } = deps;
+  const { session, ports, readChannelReport, configuredScope, observe } = deps;
   /** Ticket 48/53: every answered Question of the Work with its accepted answer, oldest first. */
   async function answeredOf(current: WorkRecord | null | undefined): Promise<AnsweredQuestion[]> {
     return current
@@ -500,7 +500,7 @@ export function createActivationPlan(deps: {
   }
   /**
    * The lost commits of a substitute's window, each Builder session read on the host by the trusted details port. A session that port
-   * cannot read, or no port at all, is a code: the package then says the list is unknown, never empty.
+   * cannot read, or no port at all, is a code: the package then says the list is unknown, never empty, and the Operator sees it observed.
    */
   async function substituteLostCommits(work: WorkRecord, earlier: readonly ExecutionView[], lostExecutionId: string): Promise<LostCommits> {
     const window = substituteWindow(earlier, lostExecutionId);
@@ -509,14 +509,18 @@ export function createActivationPlan(deps: {
     const sessions: LostSession[] = [];
     for (const execution of window) {
       const result = read
-        ? await read(lostSessionRequest(work, execution)).catch(() => ({ state: 'unread' as const, code: 'LOST_SESSION_READ_FAILED' }))
+        ? await read(lostSessionRequest(work, execution)).catch((error: unknown) => {
+            observe(work.work_id, 'lost-session-read-failed', [execution.executionId, String(error).slice(0, 200)]);
+            return { state: 'unread' as const, code: 'LOST_SESSION_READ_FAILED' };
+          })
         : { state: 'unread' as const, code: 'LOST_SESSION_READER_ABSENT' };
+      if (result.state === 'unread') observe(work.work_id, 'lost-session-unread', [execution.executionId, result.code]);
       sessions.push({ executionId: execution.executionId, ...result });
     }
     return lostCommits(sessions);
   }
   /**
-   * v2 ticket 13 (V2-18): the package of the substitute session, from Control's records. The channel report of the LOST boot is read and
+   * The package of the substitute session, from Control's records. The channel report of the LOST boot is read and
    * recorded first (only the live dispatch path reads it otherwise: a loss settled by a restarted controller never did); then the boots
    * with their reasons and the accumulated consumption as the sandbox reports them. Of the lost session, only its lost commits come here.
    */
