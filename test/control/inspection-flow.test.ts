@@ -103,19 +103,19 @@ test('AC6/AC7 usage per role/Execution/Work/installation from real sessions: con
     [
       ['e-1', 'complete', 2, 0, null],
       ['e-2', 'complete', 1, 2, null],
-      ['e-3', 'unavailable', 0, 0, 'NOT_STARTED'],
       ['e-4', 'unavailable', 0, 0, 'SESSION_NOT_RECORDED'],
     ],
+    'e-3 was released without a start: it ran no model and is no activity',
   );
   assert.equal(work.activities[1]!.failedOrAborted, 1);
   assert.deepEqual(work.total.tokens, { input: 170, output: 15, cacheRead: 0, cacheWrite: 0, total: 185 });
   assert.deepEqual(work.total.cost, { total: 0.4375, unit: 'sdk-catalog-estimate', currency: null });
-  assert.equal(work.total.measurement, 'partial', 'two activities are not measurable: partial, never complete');
+  assert.equal(work.total.measurement, 'partial', 'an activity that ran is not measurable: partial, never complete');
   assert.deepEqual(work.byRole.standards, { measurement: 'unavailable', activities: 0, measured: 0, unavailable: 0, tokens: null, cost: null });
   assert.deepEqual(work.activities[0]!.models, [{ provider: 'openai-codex', model: 'gpt-5.5' }]);
   assert.deepEqual(work.time, { executions: 4, measuredMs: 1500, lowerBoundMs: 700, unknown: 1, measurement: 'partial' });
   assert.deepEqual([work.budget.corrections?.consumed, work.budget.corrections?.limit], [0, 3]);
-  // The cost counter is summed from the same activities: the known part counts and the two gaps keep it a lower bound.
+  // The cost counter is summed from the same activities: the known part counts and the gap keeps it a lower bound.
   assert.deepEqual(work.budget.cost, {
     limitUsd: 10,
     grantedUsd: 0,
