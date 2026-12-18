@@ -33,10 +33,12 @@ Describe **what** the system should do, not **how** to implement it. The Builder
 The Builder needs to know when it is done. Every brief has concrete, testable acceptance criteria, each one verifiable on its own.
 For a defect, they include how the correction is verified. For a bug with a motivating case (the real, concrete case the Ticket cites
 as the origin of its report), they also include the path that resolves the case once the correction is installed and who performs its
-act, a test that starts from the recorded state of the case, without sensitive data, and shows the case leaving the wrong state by
-that path, and, when the path is not automatic, that the pull request states the act to perform after the installation. When a fact
-already dispenses with resolving the case, "Out of scope" cites the verifiable fact that dispenses with it, and the test from the
-recorded state stays whenever that state is in the Builder's reach.
+act, a test that starts from the recorded state of the case that the Ticket carries, as it is, with all its fields, not from a record
+assembled from a description, and shows the case leaving the wrong state by that path, and, when the path is not automatic, that the
+pull request states the act to perform after the installation. The recorded state is the whole record of the case, as the system
+keeps or shows it, without sensitive data (in the Factory, the whole output of `factory show <work>`); a description or an excerpt
+of it is not the recorded state. When a fact already dispenses with resolving the case, "Out of scope" cites the verifiable fact that
+dispenses with it, and the test from the recorded state stays whenever that state is in the Builder's reach.
 
 - **Good:** "A description over 1024 characters is cut at the last word boundary before 1024 and ends with `...`."
 - **Bad:** "Truncation should work correctly."
@@ -138,8 +140,8 @@ A confirmation is accepted whether it arrives first or on a retry. An order the 
 **Acceptance criteria:**
 
 - [ ] A confirmation delivered on a retry moves its order from `awaiting-payment` to `paid`.
-- [ ] A test starts from the recorded state of order 4821 that the Ticket carries, without customer data, and shows that with the
-      correction replaying its confirmation moves it to `paid`.
+- [ ] A test starts from the whole record of order 4821 that the Ticket carries, as it is, with all its fields and without customer
+      data, and shows that with the correction replaying its confirmation moves it to `paid`.
 - [ ] The pull request states the act to perform after the installation: the Operator runs `payments replay` for order 4821.
 
 **Out of scope:**
@@ -148,4 +150,4 @@ A confirmation is accepted whether it arrives first or on a retry. An order the 
 ```
 
 It names the motivating case, the path that resolves it (an act of the Operator that already exists) and who performs it, a test
-that starts from the recorded state of the case, and the act the pull request states.
+that starts from the whole record of the case as the Ticket carries it, and the act the pull request states.

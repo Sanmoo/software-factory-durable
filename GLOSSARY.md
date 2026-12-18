@@ -214,6 +214,10 @@ Estado que um Parecer recomenda para o Ticket: pronto para agente, precisa de es
 O caso real e concreto que um Ticket de bug cita como origem do relato: na fábrica, um Work, um PR ou uma Pergunta; em outro produto, um pedido, uma requisição ou um registro. O verbo é resolver o caso motivador (_resolve the motivating case_); não é uma Recovery, um Repair nem uma Correction.
 _Avoid_: recuperar o caso (Recovery é outra coisa), caso de origem
 
+**Recorded state** (Estado gravado):
+O registro inteiro de um Caso motivador, como o sistema o guarda ou mostra. Uma descrição dele não é o estado gravado.
+_Avoid_: estado descrito, resumo do estado
+
 **Retrospector**:
 Agente que faz uma Retro sozinho e registra os Candidatos dela.
 
