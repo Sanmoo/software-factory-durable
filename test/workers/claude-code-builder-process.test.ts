@@ -572,7 +572,10 @@ suite('a Builder on Claude Code at the worker process boundary', { concurrency: 
       // Another worker: another profile, so another working directory, configuration and temporary directory.
       const second = await installed.worker('boot-b', 'bbbb');
       const copied = await copyPreservedSession(installed.root, second.sessions, ref, ref.format);
-      const resumed = await launch(t, [{ text: 'done' }], { directory: second.profile, bootstrap: { prompt: 'FACTORY ANSWER: go on.', continuedSession: copied } });
+      const resumed = await launch(t, [{ text: 'done' }], {
+        directory: second.profile,
+        bootstrap: { prompt: 'FACTORY ANSWER: go on.', continuedSession: copied },
+      });
       assert.equal(resultOf(resumed).status, 'completed');
 
       const [request] = resumed.api.messages();
