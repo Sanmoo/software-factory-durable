@@ -827,7 +827,7 @@ test("a Stacked Work adopted onto the trunk after its Base's merge is Delivered 
   );
 });
 
-test('a Stacked Work adopted onto the trunk and left merge-unconfirmed by its merge into the trunk is Delivered on the next read (#1139)', async t => {
+test('a Stacked Work adopted onto the trunk and left merge-unconfirmed by its merge into the trunk is Delivered on the next read', async t => {
   const { h, ids, remote } = await mergedBase(t, githubRebase, { deliveryReads: true });
   mergeOnTrunk(remote);
   // What the Factory recorded before this fix: the merge into the trunk read as a merge on the Base's branch, waiting for a reach never read.

@@ -689,7 +689,7 @@ test("a Stacked Work's merged pull request is delivered only when its merge comm
 });
 
 test('a Stacked Work whose adopted base is the trunk is merged as a direct merge: no reach to the trunk is asked for', () => {
-  // #1163: the adoption of the Base's merge moved the publication onto the trunk and kept the stack.
+  // The adoption of the Base's merge moved the publication onto the trunk and kept the stack.
   const adopted = mergeExpectation({ repository: { repositoryId: 3, base: 'main' }, branch: own.headRef, stack: {}, publication: { base: 'main' } });
   assert.deepEqual(decideMerge(own, adopted, facts({ trunkReach: null })), {
     outcome: 'merged',
