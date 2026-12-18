@@ -1,7 +1,7 @@
 {
-  "id": "factory-skills-v39",
-  "version": "39.0.0",
-  "guestDirectory": "/artifacts/factory/skill-pack/factory-skills-v39",
+  "id": "factory-skills-v40",
+  "version": "40.0.0",
+  "guestDirectory": "/artifacts/factory/skill-pack/factory-skills-v40",
   "capabilities": {
     "continuation": true
   },
@@ -127,7 +127,7 @@
     },
     {
       "path": "prompts/implement.md",
-      "sha256": "ffcef80f049de2548ddcc41ece9fb955549ee01236e5bd8bb4281edbd55c5de1",
+      "sha256": "d74c912933a04fca489228b2c4c1895c5846892b8f1cdf8b35c3515c9fdb25b3",
       "origin": {
         "package": "software-factory",
         "license": "factory-own"
@@ -136,7 +136,7 @@
     },
     {
       "path": "prompts/pr.md",
-      "sha256": "95f9c108d3bcf75e6af26c859a90ddece90601aa7e9d127f01153f888eb86184",
+      "sha256": "81a576213003b696e65212f3cc81538e50ba0f4320c4e3e7828b61e5668cf1cc",
       "origin": {
         "package": "software-factory",
         "license": "factory-own"
