@@ -179,8 +179,11 @@ export type Remote = {
   /** Ticket 15: readPullRequest observations by PR number (absent = unavailable GITHUB_NOT_FOUND_OR_HIDDEN). */
   pullRequests?: Record<number, PullRequestObservation>;
   /** Ticket 16: setDraft outcomes consumed one per call (absent = applied). `unknown-*`: the caller learns nothing; whether the flag changed is
-   * decided here. An applied conversion changes `pullRequests[n].pullRequest.draft` (the next readPullRequest observes it). */
-  drafts?: ('applied' | 'known-failure' | 'unknown-applied' | 'unknown-not-applied')[];
+   * decided here. An applied conversion changes `pullRequests[n].pullRequest.draft` (the next readPullRequest observes it). `known-failure`:
+   * a GraphQL error with `type` (FORBIDDEN); `graphql-error`: one without `type`, with GitHub's message `draftErrorMessage`. */
+  drafts?: ('applied' | 'known-failure' | 'graphql-error' | 'unknown-applied' | 'unknown-not-applied')[];
+  /** GitHub's message of a `graphql-error` conversion (default: GitHub's generic one). */
+  draftErrorMessage?: string;
   /** setGateLabel outcomes consumed one per call (absent = applied). `unknown-*`: the caller learns nothing; whether the label
    * changed is decided here. An applied write changes `pullRequests[n].pullRequest.labels` (the next readPullRequest observes it). */
   gateLabels?: ('applied' | 'known-failure' | 'unknown-applied' | 'unknown-not-applied')[];
@@ -1119,12 +1122,22 @@ export function githubDoubles(remote: Remote) {
               headSha: found?.kind === 'observed' ? found.pullRequest.headSha : 'c'.repeat(40),
               revocation: 'revoked',
             };
+          if (outcome === 'graphql-error')
+            return {
+              kind: 'known-failure' as const,
+              observedAt: observedAt(),
+              code: 'GITHUB_GRAPHQL_ERROR',
+              nextStep: 'synthetic',
+              revocation: 'revoked',
+              message: remote.draftErrorMessage ?? 'Something went wrong while executing your query. Please try again.',
+            };
           return {
             kind: outcome === 'known-failure' ? ('known-failure' as const) : ('unknown' as const),
             observedAt: observedAt(),
             code: outcome === 'known-failure' ? 'GITHUB_GRAPHQL_FORBIDDEN' : 'GITHUB_TRANSPORT_UNAVAILABLE',
             nextStep: 'synthetic',
             revocation: 'revoked',
+            ...(outcome === 'known-failure' ? { message: 'Resource not accessible by integration' } : {}),
           };
         },
         { pr, draft, effect },

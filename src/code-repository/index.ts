@@ -161,9 +161,10 @@ export type PublicationObservation =
 
 /** Outcome of one draft/ready conversion. `applied`: GitHub's answer to the mutation (not yet the independent observation Control requires);
  * `known-failure`: certainly not applied; `unknown`: may have been applied — read the pull request before any repetition. */
+/** `message`: GitHub's own text of the first GraphQL error of a refused conversion (bounded), absent when GitHub gave none. */
 export type DraftConversion =
   | { kind: 'applied'; observedAt: string; draft: boolean; headSha: string; revocation: string }
-  | { kind: 'known-failure' | 'unknown'; observedAt: string; code: string; waitSeconds?: number; nextStep: string; revocation: string };
+  | { kind: 'known-failure' | 'unknown'; observedAt: string; code: string; waitSeconds?: number; nextStep: string; revocation: string; message?: string };
 
 /** Ticket 25: outcome of ONE reopen of the Work's own pull request. `applied`: GitHub's answer (Control still observes the PR independently);
  * `known-failure`: certainly not reopened; `unknown`: may be open — read it before any repetition. */
@@ -491,6 +492,7 @@ export function createCodeRepository(options: { github: GitHubAccess }): CodeRep
         ...(written.waitSeconds !== undefined ? { waitSeconds: written.waitSeconds } : {}),
         nextStep: written.nextStep,
         revocation: written.revocation,
+        ...(written.message !== undefined ? { message: written.message } : {}),
       };
     },
     async setGateLabel(pr, label, present) {

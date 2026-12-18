@@ -315,3 +315,20 @@ test('a mutation answer is applied only for the same node, number, correlation a
   ] as const)
     assert.deepEqual(mutationOutcome(body, field, node, cid), { kind: 'unexpected' }, why);
 });
+
+test("a refused mutation keeps GitHub's message of the first GraphQL error, bounded; an error without a text message keeps only its code", () => {
+  const refused = (errors: unknown[]) => mutationOutcome({ data: { convertPullRequestToDraft: null }, errors }, 'convertPullRequestToDraft', node, cid);
+  assert.deepEqual(refused([{ message: 'Something went wrong while executing your query.' }, { message: 'second' }]), {
+    kind: 'refused',
+    code: 'GITHUB_GRAPHQL_ERROR',
+    message: 'Something went wrong while executing your query.',
+  });
+  assert.deepEqual(refused([{ type: 'FORBIDDEN', message: 'Resource not accessible by integration' }]), {
+    kind: 'refused',
+    code: 'GITHUB_GRAPHQL_FORBIDDEN',
+    message: 'Resource not accessible by integration',
+  });
+  assert.equal((refused([{ message: 'x'.repeat(2000) }]) as { message: string }).message.length, 512, 'bounded');
+  assert.deepEqual(refused([{ message: 42 }]), { kind: 'refused', code: 'GITHUB_GRAPHQL_ERROR' }, 'a message that is not text is left out');
+  assert.deepEqual(refused([{ type: 'FORBIDDEN' }, { message: 'of another error' }]), { kind: 'refused', code: 'GITHUB_GRAPHQL_FORBIDDEN' }, 'only the first');
+});

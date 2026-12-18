@@ -287,10 +287,35 @@ export type ReadinessAction = {
   authorization: string | null;
   awaiting?: Pick<ReadinessEffect, 'effectId' | 'action'>;
 };
+/** The repetitions a transient failure gets by itself, on the same basis and in the same direction, before an authorization is required. */
+export const transientRepetitions = 3;
+/** A conversion GitHub did not apply for a reason that may vanish on the next attempt: a GraphQL error without `type`, or an unknown
+ * outcome (transport loss, 5xx) the independent read showed not applied. A typed GraphQL error and any other known failure are not. */
+const transientFailure = (effect: ReadinessEffect) =>
+  effect.state === 'not-applied' &&
+  !effect.neverSent &&
+  (effect.attempt?.outcome === 'unknown' || (effect.attempt?.outcome === 'known-failure' && effect.attempt.code === 'GITHUB_GRAPHQL_ERROR'));
+/** The latest not-applied conversions of one direction on one basis, newest first, up to the first one that is not (a confirmed one, or
+ * another basis). */
+function notAppliedRun(effects: readonly ReadinessEffect[], action: ReadinessEffect['action'], basis: ReadinessBasis): ReadinessEffect[] {
+  const run: ReadinessEffect[] = [];
+  for (const effect of [...effects].reverse()) {
+    if (effect.action !== action) continue;
+    if (effect.state !== 'not-applied' || !sameBasis(effect.basis, basis)) break;
+    run.push(effect);
+  }
+  return run;
+}
+/** Repeated by itself: every not-applied conversion of the run failed transiently, none was an attempt an operator authorized, and the run
+ * holds at most the first attempt and its repetitions so far. */
+const repeatsByItself = (run: readonly ReadinessEffect[]) =>
+  run.length > 0 && run.length <= transientRepetitions && run.every(effect => transientFailure(effect) && effect.authorization === null);
+
 /**
  * Spec §9.3: which conversion applies to the OBSERVED flag. Ready → mark ready, whoever placed the draft (a person who wants to hold the PR
  * requests changes or cancels the Work); confirmed loss → back to draft only when the Factory placed ready; unknown → nothing (no flag
- * oscillation on a network failure). A not-applied conversion of the same basis is never repeated implicitly.
+ * oscillation on a network failure). A not-applied conversion of the same basis is repeated by itself only after a transient failure, up to
+ * `transientRepetitions` times in the same direction; otherwise it needs an authorization.
  */
 export function readinessAction(input: {
   evaluation: ReadinessEvaluation;
@@ -315,7 +340,7 @@ export function readinessAction(input: {
   if (failed?.state === 'not-applied' && sameBasis(failed.basis, evaluation.basis)) {
     // Provably never sent (crash/abort after the intent, before the request): ONE automatic re-evaluation per basis.
     const unsent = view.effects.filter(item => item.action === wanted && item.neverSent && sameBasis(item.basis, evaluation.basis)).length;
-    if (!(failed.neverSent && unsent <= 1)) {
+    if (!(failed.neverSent && unsent <= 1) && !repeatsByItself(notAppliedRun(view.effects, wanted, evaluation.basis))) {
       const binding = granted?.binding;
       if (granted?.purpose !== 'repeat-conversion' || binding?.kind !== 'not-applied' || binding.effectId !== failed.effectId)
         return { ...none(['CONVERSION_NOT_APPLIED_AUTHORIZATION_REQUIRED']), awaiting: { effectId: failed.effectId, action: failed.action } };
@@ -366,7 +391,7 @@ function blockedStep(evaluation: ReadinessEvaluation, blocked: string[]): string
   if (blocked.includes('OWNERSHIP_DISPUTED'))
     return "The pull request no longer matches the Factory's own (identity, author, branch, repository or base): no conversion in either direction. Operator must inspect it on GitHub.";
   if (blocked.includes('CONVERSION_NOT_APPLIED_AUTHORIZATION_REQUIRED'))
-    return 'The conversion was not applied: it is not repeated implicitly. Inspect the reason; `factory authorize-readiness <work> --reason <text>` authorizes ONE new attempt.';
+    return 'The conversion was not applied, and it is not repeated by itself any more. Inspect the reason; `factory authorize-readiness <work> --reason <text>` authorizes ONE new attempt.';
   if (blocked.includes('DECLARED_GATE_LABEL_PENDING'))
     return evaluation.gateLabel?.wanted
       ? 'The declared gates of the verified content did not all pass: the Factory puts the label `factory:gate-not-passed` on the PR before marking it ready.'

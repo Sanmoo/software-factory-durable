@@ -298,26 +298,31 @@ function asRequested(result: z.infer<typeof mutationResult>, field: PullMutation
 }
 
 /** What a GraphQL mutation answer says: `applied` only for the same node, number and correlation in the requested state; `refused` for
- * GitHub errors without a result (nothing changed); `unexpected` for anything else (it may have applied). */
+ * GitHub errors without a result (nothing changed), with the code of the first error's `type` and its `message` (at most 512 characters)
+ * when it is text; `unexpected` for anything else (it may have applied). */
 export function mutationOutcome(
   body: unknown,
   field: PullMutationField,
   pullRequest: MutatedPull,
   clientMutationId: string,
-): { kind: 'applied'; draft: boolean; headSha: string } | { kind: 'refused'; code: string } | { kind: 'unexpected' } {
+): { kind: 'applied'; draft: boolean; headSha: string } | { kind: 'refused'; code: string; message?: string } | { kind: 'unexpected' } {
   const parsed = z
     .object({
       data: z
         .object({ [field]: mutationResult.nullable() })
         .nullable()
         .optional(),
-      errors: z.array(z.object({ type: z.string().max(64).optional() })).default([]),
+      errors: z.array(z.object({ type: z.string().max(64).optional(), message: z.string().optional().catch(undefined) })).default([]),
     })
     .safeParse(body);
   if (!parsed.success) return { kind: 'unexpected' };
   const result = (parsed.data.data?.[field] ?? null) as z.infer<typeof mutationResult> | null;
   const errors = parsed.data.errors;
-  if (errors[0] && !result) return { kind: 'refused', code: `GITHUB_GRAPHQL_${(errors[0].type ?? 'ERROR').replace(/[^A-Z_]/g, '').slice(0, 40)}` };
+  if (errors[0] && !result) {
+    const code = `GITHUB_GRAPHQL_${(errors[0].type ?? 'ERROR').replace(/[^A-Z_]/g, '').slice(0, 40)}`;
+    const message = errors[0].message;
+    return { kind: 'refused', code, ...(message !== undefined ? { message: message.slice(0, 512) } : {}) };
+  }
   if (!result || errors.length || !asRequested(result, field, pullRequest, clientMutationId)) return { kind: 'unexpected' };
   return { kind: 'applied', draft: result.pullRequest.isDraft, headSha: result.pullRequest.headRefOid };
 }

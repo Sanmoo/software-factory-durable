@@ -25,6 +25,7 @@ import {
   sameBasis,
 } from '../rules/readiness.js';
 import { gateNotPassedLabel } from '../../contracts/index.js';
+import { maskedFailureDetail } from '../rules/execution-phases.js';
 import { checksTarget, recordChecks, type ChecksTarget } from './checks.js';
 import { evaluateWorkDependencies } from './polling.js';
 import type { TicketAccessOf } from './ticket-access.js';
@@ -41,7 +42,8 @@ import type { Session } from './store.js';
 // Ticket 16 (spec §3.4, §9.2 steps 6-7, §9.3): internal readiness of the linked own PR and its draft/ready conversion, a CONTROLLER effect:
 // evaluation from current evidence (ticket 15's explanation, ticket 14's publication/verification), a fresh recheck immediately before any
 // conversion, durable intent BEFORE the mutation, the mutation outside any commit, an independent observation and the durable confirmation.
-// An uncertain conversion is discovered (the flag is read) before anything else; nothing is ever repeated implicitly. Runs in the existing
+// An uncertain conversion is discovered (the flag is read) before anything else; only a transient failure is repeated by itself, a bounded
+// number of times (readinessAction). Runs in the existing
 // owner loop after the checks pass: no broker, scheduler or registry; never a Slot, queue entry, review, approval or merge.
 
 const copy = <T>(value: T): T => JSON.parse(JSON.stringify(value)) as T;
@@ -69,6 +71,9 @@ const onWork = <T>(session: Session, work_id: string, nodeId: string, change: (w
 const baseHeadIn = (base: WorkRecord | null | undefined) => baseHeadOf(base)?.head ?? null;
 const baseOf = (work: WorkRecord, listing: readonly WorkRecord[]) => listing.find(item => item.work_id === work.stack?.base);
 const committedBaseHead = async (tx: Tx, work: WorkRecord) => (work.stack ? baseHeadIn(await loadWork(tx, work.stack.base)) : null);
+/** GitHub's message of a conversion that was not applied, as the history shows it: one line, credentials masked, at most 300 characters. */
+const messageDetail = (message: string | undefined) =>
+  message === undefined ? '' : `:message=${maskedFailureDetail(message.replace(/\s+/g, ' ').trim()).slice(0, 300)}`;
 const history = (work: WorkRecord, event: Extract<WorkRecord['history'][number], { origin: 'controller-readiness' }>['event'], at: string, detail: string) =>
   work.history.push({ at, event, origin: 'controller-readiness', detail: detail.slice(0, 512) });
 
@@ -281,9 +286,11 @@ export async function settleConversion(
       effect.state === 'confirmed' ? 'readiness-confirmed' : 'readiness-not-applied',
       at,
       `${effect.action}:${effect.effectId}:draft=${observation.draft}` +
-        `${effect.neverSent ? ':never-sent' : ''}${effect.headMismatch ? `:head-mismatch=${effect.headMismatch.observed}` : ''}`,
+        `${effect.neverSent ? ':never-sent' : ''}${effect.headMismatch ? `:head-mismatch=${effect.headMismatch.observed}` : ''}` +
+        `${effect.state === 'not-applied' ? messageDetail(effect.attempt?.message) : ''}`,
     );
-    present(view, effect.state === 'not-applied' ? ['CONVERSION_NOT_APPLIED_AUTHORIZATION_REQUIRED'] : []);
+    // A transient failure still within its repetitions blocks nothing: the next pass repeats it.
+    present(view, effect.state === 'not-applied' ? readinessAction({ evaluation: view.latest, view, observed: view.flag.observed }).blocked : []);
     return copy(effect);
   });
 }
@@ -433,6 +440,7 @@ function conversionAttempt(result: Awaited<ReturnType<AccessDependencies['reposi
     code: result.kind === 'applied' ? null : result.code,
     revocation: result.revocation,
     headSha: result.kind === 'applied' ? result.headSha : null,
+    ...(result.kind !== 'applied' && result.message !== undefined ? { message: result.message } : {}),
   };
 }
 
