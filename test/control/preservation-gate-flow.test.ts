@@ -4,7 +4,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { openControl } from './flow-storage.js';
-import type { AdapterExecutionPorts, ExecutionView, ListView, WorkView } from '../../src/control/types.js';
+import type { AdapterExecutionPorts, ExecutionView, ListView, UsageView, WorkView } from '../../src/control/types.js';
 import { githubDoubles, manualClock, remoteIssue, scope, type Remote } from './doubles.js';
 import {
   sessionRef,
@@ -148,6 +148,45 @@ test('a Question on a sandbox without a persistent disk: the dirty workspace is 
     work.history.filter(item => item.event.startsWith('preservation-')).map(item => item.event),
     ['preservation-refused', 'preservation-accepted'],
   );
+});
+
+test('with the continuation refused by the Host, the fresh session that answers a refusal of the preservation gate is a `preservationCorrection` activity in the usage and the cost of the Work', async t => {
+  const remote: Remote = { pulls: {}, issues: [remoteIssue(3)], refs: { main } };
+  // Activations: 1 asks, 2 continues its session (refused by the Host), 3 publishes WIP in a fresh session.
+  const h = await harness(t, remote, guest => [
+    ask(),
+    { kind: 'publish', publish: () => {}, end: 'success', refusesContinuation: true },
+    { kind: 'publish', publish: pushWip(guest, wip), end: 'success' },
+  ]);
+  const sessions: Record<string, { sessionId: string; cost: number }> = {
+    [sessionRef(1).ref]: { sessionId: sessionRef(1).sessionId, cost: 0.4 },
+    [sessionRef(3).ref]: { sessionId: sessionRef(3).sessionId, cost: 0.06 },
+  };
+  h.execution.ports.workers.observeUsage = async ({ session }) => {
+    const found = 'ref' in session ? sessions[session.ref] : undefined;
+    if (!found) return { state: 'unavailable', code: 'SESSION_NOT_DOUBLED' };
+    const tokens = { input: 10, output: 5, cacheRead: 0, cacheWrite: 0, total: 15 };
+    const entry = { id: 'e1', provider: 'p', model: 'm', outcome: 'ok' as const, tokens, cost: found.cost };
+    return { state: 'read', sessionId: found.sessionId, entries: [entry], malformed: 0, integrity: 'verified' };
+  };
+  h.guest.untracked = 1;
+  await h.settle('question ended', released);
+  const [, refused, fresh] = h.activations() as [Activation, Activation, Activation];
+  assert.deepEqual([refused.continuation, fresh.continuation], [{ session: sessionRef(1) }, null]);
+  const execution = (await h.work())!.execution!;
+  const [refusal] = execution.preservationGate!.attempts;
+  assert.deepEqual([refusal!.correction?.status, refusal!.correction?.fresh?.session?.ref], ['completed', sessionRef(3).ref]);
+  // The end still records the session that returned control; the fresh session is an activity of its own.
+  assert.equal(execution.end?.session?.ref, sessionRef(1).ref);
+  const usage = ((await h.control.inspect({ kind: 'usage', work_id: (await h.work())!.work_id })) as UsageView).works[0]!;
+  assert.deepEqual(
+    usage.activities.map(item => [item.role, item.activation, item.invocationId, item.cost?.total]),
+    [
+      ['builder', 'working', execution.invocationId, 0.4],
+      ['builder', 'preservationCorrection', refusal!.correction!.invocationId, 0.06],
+    ],
+  );
+  assert.deepEqual([usage.total.cost?.total, usage.budget.cost?.measurement], [0.46, 'complete']);
 });
 
 test('a checkout off the Work branch is refused with the expected branch and the state found, returned to the Builder, and accepted once it is back', async t => {

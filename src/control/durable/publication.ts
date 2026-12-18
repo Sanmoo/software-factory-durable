@@ -7,6 +7,7 @@ import type {
   DescriptionGateView,
   DivergenceView,
   ExecutionView,
+  GateCorrectionView,
   PublicationDiscovery,
   PublicationView,
   SessionRef,
@@ -941,7 +942,7 @@ export const publicationRemote = (repository: string) => `https://github.com/${r
 /** What the {@link recordDescription} commit records: a refusal of the description, its correction, or the block of three in a row. */
 type DescriptionRecord =
   | { kind: 'refused'; attempt: number; reasons: readonly string[]; pullRequest: { number: number; url: string } }
-  | { kind: 'correction'; invocationId: string; status?: 'completed' | 'failure' | 'question' | 'not-started'; code?: string | null }
+  | ({ kind: 'correction' } & GateCorrectionView)
   | { kind: 'blocked'; reasons: readonly string[] };
 
 /**
@@ -986,6 +987,7 @@ function recordDescriptionAttempt(
     invocationId: input.invocationId,
     ...(input.status ? { status: input.status } : {}),
     ...(input.code !== undefined ? { code: input.code } : {}),
+    ...(input.fresh ? { fresh: { session: input.fresh.session ? copy(input.fresh.session) : null } } : {}),
   };
   setGatedDescription(execution, { ...gated, attempts: [...gated.attempts.slice(0, -1), { ...last, correction }] });
   if (input.status) history(work, 'publication-description-corrected', executionId, `${input.invocationId}:${input.status}`);

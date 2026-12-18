@@ -2307,6 +2307,8 @@ function conductorOf(deps: ConductorDependencies) {
           status: result.status === 'success' ? 'completed' : result.status === 'boot-swap' ? 'failure' : result.status,
           code: result.status === 'failure' ? result.code : null,
           session: correctedSession(continuing, input.session, result),
+          // A fresh session is not the one the Execution records otherwise: it is recorded with the correction, for the usage of the Work.
+          ...(continuing ? {} : { fresh: { session: result.session ?? null } }),
         };
       } finally {
         launched.close();

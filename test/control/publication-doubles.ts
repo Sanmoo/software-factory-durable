@@ -111,7 +111,13 @@ export type Script =
        */
       swaps?: true;
     }
-  | { kind: 'publish'; publish: (remote: Remote, activation: Activation) => void | Promise<void>; end: 'success' | 'failure' | 'receipt-lost' }
+  | {
+      kind: 'publish';
+      publish: (remote: Remote, activation: Activation) => void | Promise<void>;
+      end: 'success' | 'failure' | 'receipt-lost';
+      /** The Host refuses to continue the session this activation is given (an incompatible profile): the next script runs in a fresh one. */
+      refusesContinuation?: true;
+    }
   /** The Builder of a Description gate refusal: it corrects the body of the own pull request, as its `gh api` PATCH would. */
   | { kind: 'describe'; edit: (remote: Remote, activation: Activation) => void; end: 'success' | 'refused' }
   /** v2 ticket 07: the Builder asks the human (no handoff happened) leaving `head` checked out in the guest. */
@@ -577,6 +583,7 @@ export function executionDoubles(
           return { worker: invocation.context.invocationId, started: Promise.resolve(receipt(invocation)), completed, close() {} };
         }
         if (script.kind === 'publish') {
+          if (script.refusesContinuation && invocation.continuation) throw new Error('SESSION_PROFILE_CHANGED');
           const started =
             script.end === 'receipt-lost'
               ? new Promise<never>((_resolve, reject) => setTimeout(() => reject(new Error('WORKER_START_RECEIPT_LOST')), 5))

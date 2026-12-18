@@ -330,8 +330,22 @@ export type GateCorrection<Grant> = {
   session: SessionRef | null;
   grant: Grant;
 };
-/** How the correction activation ended, as its record says it, and the session that returned control as the correction left it. */
-export type GateCorrected = { status: 'completed' | 'failure' | 'question' | 'not-started'; code: string | null; session: SessionRef | null };
+/**
+ * How the correction activation ended, as its record says it, and the session that returned control as the correction left it. `fresh`:
+ * the correction ran in a fresh session (none to continue, or the Host refused the continuation), with the session it left (null: none).
+ */
+export type GateCorrected = {
+  status: 'completed' | 'failure' | 'question' | 'not-started';
+  code: string | null;
+  session: SessionRef | null;
+  fresh?: { session: SessionRef | null };
+};
+/** What the record of a correction holds once it ended: how it ended and, when it ran in a fresh session, that session. */
+export const correctionEnd = (corrected: Omit<GateCorrected, 'session'>) => ({
+  status: corrected.status,
+  code: corrected.code,
+  ...(corrected.fresh ? { fresh: corrected.fresh } : {}),
+});
 /**
  * The world of the gate; no effect rejects but for an interruption. `wait` is the caller's cancellable wait: the loop's checks,
  * comparisons and sleeps end with an interruption, a single check (`check`) has none, because it runs when Control ends the boot itself.
@@ -362,7 +376,12 @@ export type GateEffects<Grant> = {
     /** An acceptance of what the checkpoint published: the commits of the Builder no review round approved (bounded, oldest first). */
     unreviewed?: readonly string[];
   }): Promise<unknown>;
-  recordCorrection(correction: { invocationId: string; status?: GateCorrected['status']; code?: string | null }): Promise<unknown>;
+  recordCorrection(correction: {
+    invocationId: string;
+    status?: GateCorrected['status'];
+    code?: string | null;
+    fresh?: NonNullable<GateCorrected['fresh']>;
+  }): Promise<unknown>;
   /** The Builder's grant in force, null once withdrawn. */
   grant(): Grant | null;
   /** Whether the Work has a pull request, which the correction must not touch. */
@@ -486,7 +505,7 @@ export function preservationGate<Grant>({
     });
     if ((await effects.recordCorrection({ invocationId })) === 'stale') return false;
     const corrected = await effects.correct({ invocationId, prompt, pushPolicy, session: returned.session, grant });
-    await effects.recordCorrection({ invocationId, status: corrected.status, code: corrected.code });
+    await effects.recordCorrection({ invocationId, ...correctionEnd(corrected) });
     returned.session = corrected.session;
     return true;
   }

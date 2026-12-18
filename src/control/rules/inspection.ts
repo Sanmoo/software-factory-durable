@@ -16,6 +16,7 @@ import type {
   DefinitionTransitionView,
   EvidenceState,
   ExecutionView,
+  GateCorrectionView,
   HeldExecutionView,
   HistoryEntryView,
   InspectionFilter,
@@ -712,18 +713,62 @@ export function combineAggregates(parts: UsageAggregate[]): UsageAggregate {
 
 /**
  * The role activities of a Work, oldest first, in the order their activations ran: the working session of each Builder Execution, each
- * reviewer attempt (failures included when they ran), then the session that published in the boot.
+ * reviewer attempt (failures included when they ran), the session that published in the boot, then each fresh session a refusal of a gate
+ * was returned to. A correction that continued a session is measured by that session and is no activity of its own.
  */
 export function usageSubjects(work: Work): UsageSubject[] {
   const subjects: UsageSubject[] = [];
   for (const execution of executionsOf(work)) {
     subjects.push(builderSubject(work, execution), ...reviewerSubjects(execution));
     if (execution.inBootPublication) subjects.push(publicationSubject(work, execution, execution.inBootPublication));
+    subjects.push(...freshCorrections(execution).map(item => correctionSubject(work, execution, item)));
   }
   return subjects;
 }
 
 type InBootPublication = NonNullable<ExecutionView['inBootPublication']>;
+type FreshCorrection = {
+  activation: 'preservationCorrection' | 'descriptionCorrection';
+  at: string;
+  correction: GateCorrectionView & { fresh: NonNullable<GateCorrectionView['fresh']> };
+};
+
+/** The corrections of the gates of an Execution that ran in a fresh session, in the order of the refusals they answered. */
+function freshCorrections(execution: ExecutionView): FreshCorrection[] {
+  const of = (activation: FreshCorrection['activation'], attempts: readonly { at: string; correction?: GateCorrectionView }[] | undefined) =>
+    (attempts ?? []).flatMap(({ at, correction }) => (correction?.fresh ? [{ activation, at, correction: { ...correction, fresh: correction.fresh } }] : []));
+  return [
+    ...of('preservationCorrection', execution.preservationGate?.attempts),
+    ...of('descriptionCorrection', execution.inBootPublication?.descriptionGate?.attempts),
+    ...of('descriptionCorrection', execution.publicationDescriptionGate?.attempts),
+  ].sort((a, b) => a.at.localeCompare(b.at));
+}
+
+/**
+ * The fresh session a refusal of a gate was returned to, as the correction recorded it: read by its reference and hash. A correction that
+ * returned none is looked up by its invocation once the Execution ended: in the boot a recorded loss took, else in the boot of the Execution.
+ */
+function correctionSubject(work: Work, execution: ExecutionView, { activation, correction }: FreshCorrection): UsageSubject {
+  const base = {
+    executionId: execution.executionId,
+    role: 'builder' as const,
+    activation,
+    round: null,
+    attempt: null,
+    invocationId: correction.invocationId,
+    outcome: correction.status ?? 'started',
+  };
+  if (correction.fresh.session) return { ...base, session: { sessionId: correction.fresh.session.sessionId, mode: 'new' }, missing: null };
+  return { ...base, ...searchedSession(work, execution) };
+}
+
+/** A session an activation ran without returning it: looked up by its invocation in a lost boot or in the boot of the ended Execution. */
+function searchedSession(work: Work, execution: ExecutionView): Pick<UsageSubject, 'session' | 'missing' | 'lost' | 'unreturned'> {
+  const loss = lossOf(work, execution, true);
+  if (loss) return { session: { sessionId: null, mode: 'new' }, missing: null, lost: { boot: loss.boot } };
+  if (execution.end && execution.dispatch.boot) return { session: { sessionId: null, mode: 'new' }, missing: null, unreturned: true };
+  return { session: null, missing: { state: 'unknown', code: 'SESSION_NOT_RECORDED' } };
+}
 
 /**
  * The session that published in the boot, as its Description gate left it: read by its recorded reference and hash. A publication recorded
@@ -741,10 +786,7 @@ function publicationSubject(work: Work, execution: ExecutionView, publication: I
   };
   if (publication.outcome?.status === 'not-started') return { ...base, session: null, missing: { state: 'absent', code: 'NOT_STARTED' } };
   if (publication.session) return { ...base, session: { sessionId: publication.session.sessionId, mode: 'new' }, missing: null };
-  const loss = lossOf(work, execution, true);
-  if (loss) return { ...base, session: { sessionId: null, mode: 'new' }, missing: null, lost: { boot: loss.boot } };
-  if (execution.end && execution.dispatch.boot) return { ...base, session: { sessionId: null, mode: 'new' }, missing: null, unreturned: true };
-  return { ...base, session: null, missing: { state: 'unknown', code: 'SESSION_NOT_RECORDED' } };
+  return { ...base, ...searchedSession(work, execution) };
 }
 
 /** Each reviewer attempt of an Execution that ran: one carried from an earlier round is not a new activity. */
@@ -871,6 +913,7 @@ export function sessionLocator(work: Work, subject: UsageSubject): SessionLocato
 /** The Builder's recorded session ref; for a lost boot (finding A7), its invocation to look the session up by. */
 function builderLocator(execution: ExecutionView, subject: UsageSubject): SessionLocator | null {
   if (subject.activation === 'bootPublication') return publicationLocator(execution, subject);
+  if (subject.activation === 'preservationCorrection' || subject.activation === 'descriptionCorrection') return correctionLocator(execution, subject);
   if (execution.end?.session) return { ref: execution.end.session.ref, sha256: execution.end.session.sha256 };
   return subject.lost || subject.unreturned ? { invocation: { executionId: execution.executionId, invocationId: execution.invocationId } } : null;
 }
@@ -881,6 +924,15 @@ function publicationLocator(execution: ExecutionView, subject: UsageSubject): Se
   if (!publication) return null;
   if (publication.session) return { ref: publication.session.ref, sha256: publication.session.sha256 };
   return subject.lost || subject.unreturned ? { invocation: { executionId: execution.executionId, invocationId: publication.invocationId } } : null;
+}
+
+/** The fresh session a correction recorded; without one, its invocation to look the session up by. */
+function correctionLocator(execution: ExecutionView, subject: UsageSubject): SessionLocator | null {
+  const found = freshCorrections(execution).find(item => item.activation === subject.activation && item.correction.invocationId === subject.invocationId);
+  if (!found) return null;
+  const { session } = found.correction.fresh;
+  if (session) return { ref: session.ref, sha256: session.sha256 };
+  return subject.lost || subject.unreturned ? { invocation: { executionId: execution.executionId, invocationId: found.correction.invocationId } } : null;
 }
 
 /**
@@ -912,7 +964,7 @@ export function sessionCopy(
 }
 
 /** Only the working session of the Builder has a Records copy: the copy of an Execution is never the session another activation left. */
-const copiedSessions = (work: Work, subject: UsageSubject) => (subject.activation === 'bootPublication' ? [] : (work.retention?.sessions ?? []));
+const copiedSessions = (work: Work, subject: UsageSubject) => (subject.activation && subject.activation !== 'working' ? [] : (work.retention?.sessions ?? []));
 
 /** Ticket 30: a capture id the Work's retention or explicit cleanup removed (`log:<id>`): `expired` / `removed`, else null. */
 export function captureRemoval(work: Work, capture: string): 'expired' | 'removed' | null {

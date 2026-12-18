@@ -2150,3 +2150,149 @@ test('the Records copy of the working session is never the copy of the publicati
   assert.equal(sessionCopy(owner, working!, sessionLocator(owner, working!)).copy?.name, 'e-1');
   assert.deepEqual(sessionCopy(owner, publication!, sessionLocator(owner, publication!)), { copy: null, removal: null });
 });
+
+/** A refusal of a gate and the correction it was returned to, recorded `minutes` after `at`. */
+const refusalAnswered = (minutes: number, correction: Record<string, unknown>) => ({
+  at: new Date(Date.parse(at) + minutes * 60_000).toISOString(),
+  correction: { status: 'completed', code: null, ...correction },
+});
+const freshSession = (name: string) => ({ ref: `ref-${name}`, sha256: `sha-${name}`, sessionId: `sid-${name}` });
+
+test('usage subjects: each fresh session a gate refusal was returned to is a Builder activity of its own kind; a correction that continued the session is none', () => {
+  const execution = publishedInBoot(
+    {
+      outcome: { at, status: 'completed', code: null },
+      session: publicationSession,
+      descriptionGate: {
+        attempts: [
+          { reasons: ['LOCAL_PATH_AS_LINK'], pullRequest: { number: 4, url: 'u' }, ...refusalAnswered(3, { invocationId: 'desc-continued' }) },
+          {
+            reasons: ['LOCAL_PATH_AS_LINK'],
+            pullRequest: { number: 4, url: 'u' },
+            ...refusalAnswered(4, { invocationId: 'desc-fresh', fresh: { session: freshSession('d') } }),
+          },
+        ],
+      },
+    },
+    {
+      preservationGate: {
+        occasion: 'completed',
+        attempts: [
+          { outcome: 'refused', code: 'WORKSPACE_UNTRACKED', ...refusalAnswered(1, { invocationId: 'pres-fresh', fresh: { session: freshSession('p') } }) },
+          { outcome: 'refused', code: 'WORKSPACE_UNTRACKED', ...refusalAnswered(2, { invocationId: 'pres-continued' }) },
+          { outcome: 'accepted', code: null, at },
+        ],
+      },
+    },
+  );
+  const owner = work({ execution });
+  const subjects = usageSubjects(owner);
+  assert.deepEqual(
+    subjects.map(item => [item.role, item.activation, item.invocationId]),
+    [
+      ['builder', 'working', 'e-1-inv'],
+      ['standards', undefined, 'rs'],
+      ['builder', 'bootPublication', 'pub-inv'],
+      ['builder', 'preservationCorrection', 'pres-fresh'],
+      ['builder', 'descriptionCorrection', 'desc-fresh'],
+    ],
+  );
+  assert.deepEqual(subjects[3], {
+    executionId: 'e-1',
+    role: 'builder',
+    activation: 'preservationCorrection',
+    round: null,
+    attempt: null,
+    invocationId: 'pres-fresh',
+    outcome: 'completed',
+    session: { sessionId: 'sid-p', mode: 'new' },
+    missing: null,
+  });
+  // Each is read by the reference and the hash its correction recorded, never from the Records copy of the working session.
+  assert.deepEqual(sessionLocator(owner, subjects[3]!), { ref: 'ref-p', sha256: 'sha-p' });
+  assert.deepEqual(sessionLocator(owner, subjects[4]!), { ref: 'ref-d', sha256: 'sha-d' });
+  const retained = work({
+    execution,
+    retention: { sessions: [{ id: 'session:e-1', executionId: 'e-1', role: 'builder', state: 'preserved', sha256: 'sha-p' }], removals: [] } as never,
+  });
+  const working = { ...subjects[3]!, activation: 'working' as const };
+  assert.deepEqual(sessionCopy(retained, working, { ref: 'ref-p', sha256: 'sha-p' }).copy, { name: 'e-1', sha256: 'sha-p' });
+  assert.deepEqual(sessionCopy(retained, subjects[3]!, { ref: 'ref-p', sha256: 'sha-p' }).copy, null);
+});
+
+test('the fresh session of a correction in an Execution that only publishes is a `descriptionCorrection` activity after its working session', () => {
+  const owner = work({
+    execution: basisExecution('e-1', {
+      dispatch: { intent: 'prepare-start-activate', phase: 'stopped', environment: 'env-1', boot: 'boot-1', updatedAt: at },
+      end: { at, outcome: 'completed', code: null, cessation: 'confirmed', session: { ref: 'ref-w', sha256: 'sha-w', sessionId: 'sid-w' } },
+      publicationDescriptionGate: {
+        attempts: [
+          {
+            reasons: ['LOCAL_PATH_AS_LINK'],
+            pullRequest: { number: 4, url: 'u' },
+            ...refusalAnswered(1, { invocationId: 'desc-fresh', fresh: { session: freshSession('d') } }),
+          },
+        ],
+      },
+    }),
+  });
+  const subjects = usageSubjects(owner);
+  assert.deepEqual(
+    subjects.map(item => [item.activation, item.invocationId, item.session?.sessionId]),
+    [
+      ['working', 'e-1-inv', 'sid-w'],
+      ['descriptionCorrection', 'desc-fresh', 'sid-d'],
+    ],
+  );
+  assert.deepEqual(sessionLocator(owner, subjects[1]!), { ref: 'ref-d', sha256: 'sha-d' });
+});
+
+test('a fresh correction that returned no session is looked up by its invocation in the boot of the ended Execution, or in the boot that lost it', () => {
+  const failed = { invocationId: 'pres-fresh', status: 'failure', code: 'WORKER_CHANNEL_LOST', fresh: { session: null } };
+  const gate = { preservationGate: { occasion: 'completed', attempts: [{ outcome: 'refused', code: 'WORKSPACE_UNTRACKED', ...refusalAnswered(1, failed) }] } };
+  const ended = work({ execution: publishedInBoot({ outcome: { at, status: 'completed', code: null }, session: publicationSession }, gate) });
+  const searched = usageSubjects(ended).at(-1)!;
+  assert.deepEqual(
+    [searched.activation, searched.outcome, searched.session, searched.missing, searched.unreturned],
+    ['preservationCorrection', 'failure', { sessionId: null, mode: 'new' }, null, true],
+  );
+  assert.deepEqual(sessionLocator(ended, searched), { invocation: { executionId: 'e-1', invocationId: 'pres-fresh' } });
+  const lost = work({
+    execution: publishedInBoot({}, { ...gate, end: { at, outcome: 'failure', code: 'BOOT_LOST', cessation: 'confirmed' } }),
+    losses: [{ executionId: 'e-1', boot: 'boot-1' } as never],
+  });
+  const lostSubject = usageSubjects(lost).find(item => item.activation === 'preservationCorrection')!;
+  assert.deepEqual([lostSubject.lost, lostSubject.missing], [{ boot: 'boot-1' }, null]);
+  assert.deepEqual(sessionLocator(lost, lostSubject), { invocation: { executionId: 'e-1', invocationId: 'pres-fresh' } });
+  // While the Execution runs, the session is not recorded yet: it counts as not measured.
+  const running = work({ execution: publishedInBoot({}, { ...gate, end: null, state: 'started' }) });
+  assert.deepEqual(usageSubjects(running).find(item => item.activation === 'preservationCorrection')!.missing, {
+    state: 'unknown',
+    code: 'SESSION_NOT_RECORDED',
+  });
+});
+
+test('a fresh correction activity sums only the entries no earlier activity counted', () => {
+  const entry = (id: string, cost: number) => ({
+    id,
+    provider: 'p',
+    model: 'm',
+    outcome: 'ok',
+    tokens: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0, total: 2 },
+    cost,
+  });
+  const gate = {
+    preservationGate: {
+      occasion: 'completed',
+      attempts: [
+        { outcome: 'refused', code: 'WORKSPACE_UNTRACKED', ...refusalAnswered(1, { invocationId: 'pres-fresh', fresh: { session: freshSession('p') } }) },
+      ],
+    },
+  };
+  const [working, , , correction] = usageSubjects(work({ execution: publishedInBoot({ session: publicationSession }, gate) }));
+  const counted = new Set<string>();
+  usageActivity(working!, { state: 'read', sessionId: 'sid-w', malformed: 0, entries: [entry('a', 1)] } as UsageObservation, counted);
+  const fresh = { state: 'read', sessionId: 'sid-p', malformed: 0, entries: [entry('c1', 0.3)] } as UsageObservation;
+  const measured = usageActivity(correction!, fresh, counted);
+  assert.deepEqual([measured.activation, measured.measurement, measured.cost?.total], ['preservationCorrection', 'complete', 0.3]);
+});

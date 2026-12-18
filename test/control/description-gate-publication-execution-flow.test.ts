@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { openControl, openStore } from './flow-storage.js';
 import type { WorkRecord } from '../../src/control/durable/work-record.js';
-import type { ConfiguredRepository, Control, ExecutionView, ListView, ShowView, WorkView } from '../../src/control/types.js';
+import type { ConfiguredRepository, Control, ExecutionView, ListView, ShowView, UsageView, WorkView } from '../../src/control/types.js';
 import { githubDoubles, manualClock, remoteIssue, scope, type Remote } from './doubles.js';
 import { head, seedReady } from './readiness-seed.js';
 import { correctBody, executionDoubles, publishOwnWithBody, sessionRef, type Activation, type Script } from './publication-doubles.js';
@@ -145,7 +145,8 @@ activations: ${JSON.stringify(activations().map(item => [item.phaseId, item.prom
     return { workId: shown.work_id, branch: shown.branch! };
   }
   const executionsOf = (shown: WorkView): ExecutionView[] => [...shown.previousExecutions, ...(shown.execution ? [shown.execution] : [])];
-  return { remote, work, questions, start, stop, until, settle, cycles, activations, requested, executionsOf };
+  const usage = async () => ((await current!.control.inspect({ kind: 'usage', work_id: (await work())!.work_id })) as UsageView).works[0]!;
+  return { remote, work, questions, start, stop, until, settle, cycles, activations, requested, executionsOf, usage, workers: execution.ports.workers };
 }
 const phasesOf = (activations: Activation[]) => activations.map(item => item.phaseId);
 const correctionOf = (activation: Activation | undefined) => activation?.continuation as { session: ReturnType<typeof sessionRef> } | null;
@@ -270,4 +271,52 @@ test('the correction spends no unit of the Budget, and the count of refusals bel
     (h.executionsOf(work).at(-1)?.publicationDescriptionGate?.attempts ?? []).map(item => item.reasons),
     [['LOCAL_PATH_AS_LINK'], ['LOCAL_PATH_AS_LINK']],
   );
+});
+
+test('with the continuation refused by the Host, the fresh session that answers a refusal in the publication Execution is a `descriptionCorrection` activity in the usage and the cost of the Work', async t => {
+  const scripts: Script[] = [];
+  const h = await harness(t, scripts, { ...scope, costLimitUsd: 10 });
+  const sessions: Record<string, { sessionId: string; cost: number }> = {
+    [sessionRef(1).ref]: { sessionId: sessionRef(1).sessionId, cost: 0.2 },
+    [sessionRef(3).ref]: { sessionId: sessionRef(3).sessionId, cost: 0.05 },
+  };
+  h.workers.observeUsage = async ({ session }) => {
+    const found = 'ref' in session ? sessions[session.ref] : undefined;
+    if (!found) return { state: 'unavailable', code: 'SESSION_NOT_DOUBLED' };
+    const tokens = { input: 10, output: 5, cacheRead: 0, cacheWrite: 0, total: 15 };
+    return {
+      state: 'read',
+      sessionId: found.sessionId,
+      entries: [{ id: 'e1', provider: 'p', model: 'm', outcome: 'ok', tokens, cost: found.cost }],
+      malformed: 0,
+      integrity: 'verified',
+    };
+  };
+  await h.requested();
+  // Activations: 1 publishes, 2 continues it (refused by the Host), 3 corrects in a fresh session.
+  scripts.push(
+    { kind: 'publish', publish: publishOwnWithBody(workId => withLink(workId, 'docs/a.md')), end: 'success' },
+    { kind: 'describe', edit: () => {}, end: 'refused' },
+    { kind: 'describe', edit: correctBody(conformant), end: 'success' },
+  );
+  await h.start();
+  await h.settle('published', value => value?.publication?.state === 'published');
+  const [, , fresh] = h.activations();
+  assert.equal(correctionOf(fresh), null);
+  const execution = h.executionsOf((await h.work())!).at(-1)!;
+  const [attempt] = execution.publicationDescriptionGate?.attempts ?? [];
+  assert.deepEqual([attempt?.correction?.status, attempt?.correction?.fresh?.session?.ref], ['completed', sessionRef(3).ref]);
+  await h.until('ended', async () => Boolean(h.executionsOf((await h.work())!).at(-1)?.end));
+  const usage = await h.usage();
+  assert.deepEqual(
+    usage.activities
+      .filter(item => item.executionId === execution.executionId)
+      .map(item => [item.role, item.activation, item.invocationId === attempt!.correction!.invocationId, item.cost?.total]),
+    [
+      ['builder', 'working', false, 0.2],
+      ['builder', 'descriptionCorrection', true, 0.05],
+    ],
+  );
+  // The seeded Execution before it has no session to measure; the cost the ceiling counts includes the fresh session.
+  assert.deepEqual([usage.total.cost?.total, usage.budget.cost?.spentUsd], [0.25, 0.25]);
 });
