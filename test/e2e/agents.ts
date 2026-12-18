@@ -8,7 +8,7 @@ import type { GhPort } from '../../src/platform/github/index.js';
 import { createSandbox, type InvestigationAgent, type BootWorkerLauncher, type ReadResult, type ToolCall } from '../../src/sandbox/index.js';
 import { createRecords } from '../../src/records/index.js';
 import { readTicketTool, recordedTicketNote } from '../../src/workers/index.js';
-import { gate, summary } from '../control/publication-doubles.js';
+import { gate, instructedMarker, summary } from '../control/publication-doubles.js';
 import { builderGh } from '../entrypoints/composed-fixture.js';
 import type { FakeGuest, lambdaGuestFake } from '../sandbox/lambda-guest-fake.js';
 
@@ -805,7 +805,7 @@ export function narratedAgents(input: {
         const ticket = /Closes #\d+|Jira Card \S+: [^"\s]+/.exec(prompt)![0];
         const body = [
           // The marker the instruction gives, with the head the body describes.
-          /^(<!-- software-factory:work:[0-9a-f-]{36} head:[0-9a-f]{40} -->)$/m.exec(prompt)![1]!,
+          instructedMarker(prompt),
           '## Summary',
           `Adds the smoke page. ${ticket}`,
           '## Validation',
