@@ -26,16 +26,18 @@ import {
 } from '../rules/readiness.js';
 import { gateNotPassedLabel } from '../../contracts/index.js';
 import { maskedFailureDetail } from '../rules/execution-phases.js';
-import { checksTarget, recordChecks, type ChecksTarget } from './checks.js';
+import { readinessTarget, recordChecks, type ChecksTarget } from './checks.js';
 import { evaluateWorkDependencies } from './polling.js';
 import type { TicketAccessOf } from './ticket-access.js';
 import type { OwnCycleFacts, StackDependencies, StackPlace } from '../rules/dependencies.js';
 import type { DependencyEvaluation } from '../types.js';
 import { definitionRemovalImpeded } from '../rules/definition-removal.js';
+import { outOfDraftBlock } from '../rules/publication.js';
 import { linkRequest } from './admission.js';
 import { allOf, guardedChange, loadWork, openCurrentWork, type WorkRecord } from './work-record.js';
 import { requestIn } from './documents.js';
 import { withdrawFactoryQuestion } from './questions.js';
+import { requestReevaluation } from './publication.js';
 import { baseHeadOf } from './repair.js';
 import type { Session } from './store.js';
 
@@ -59,12 +61,12 @@ export const observedFlag = (checks: ChecksEvaluation | null | undefined, number
     : 'unknown';
 
 type Tx = Parameters<Parameters<Session['commit']>[0]>[0];
-/** The checks node of the Work's own pull request is the readiness's domain predicate. */
+/** The node of the own pull request the readiness evaluates is the readiness's domain predicate. */
 const onWork = <T>(session: Session, work_id: string, nodeId: string, change: (work: WorkRecord, tx: Tx) => T | Promise<T>) =>
   guardedChange(
     session,
     work_id,
-    allOf(openCurrentWork, work => checksTarget(work)?.nodeId === nodeId),
+    allOf(openCurrentWork, work => readinessTarget(work)?.nodeId === nodeId),
     change,
   );
 /** The current head of a Stacked Work's open Base pull request, for its conflict only with the trunk. */
@@ -243,7 +245,20 @@ export async function recordAttempt(
   });
 }
 
-/** "Confirmar efeito" (spec §3.4): settles the conversion from an INDEPENDENT read of the flag; an unknown read keeps it pending (read again). */
+/**
+ * A pull request returned to draft while its publication is blocked only because it was out of draft: the publication is read again, as
+ * `factory reevaluate-publication` asks it (inside the caller's commit).
+ */
+async function reevaluateReturnedDraft(tx: Tx, work: WorkRecord, effect: ReadinessEffect, at: string) {
+  if (effect.state !== 'confirmed' || effect.action !== 'convert-to-draft' || !outOfDraftBlock(work)) return;
+  const request = { request_id: `readiness-${effect.effectId}`, reason: 'PULL_REQUEST_NOT_DRAFT: returned to draft', origin: 'controller-readiness' as const };
+  await requestReevaluation(tx, work, request, at);
+}
+
+/**
+ * "Confirmar efeito" (spec §3.4): settles the conversion from an INDEPENDENT read of the flag; an unknown read keeps it pending (read again).
+ * A pull request returned to draft while its publication is blocked only because it was out of draft has the publication read again.
+ */
 export async function settleConversion(
   session: Session,
   work_id: string,
@@ -251,7 +266,7 @@ export async function settleConversion(
   effectId: string,
   observation: NonNullable<ReadinessEffect['observation']>,
 ): Promise<ReadinessEffect | 'stale'> {
-  return onWork(session, work_id, target.nodeId, work => {
+  return onWork(session, work_id, target.nodeId, async (work, tx) => {
     const view = work.readiness;
     const effect = view?.effect;
     if (!view || !effect || effect.effectId !== effectId || !unsettled(effect)) return 'stale' as const;
@@ -295,6 +310,7 @@ export async function settleConversion(
     );
     // A transient failure still within its repetitions blocks nothing: the next pass repeats it.
     present(view, blockedAfter(view, effect));
+    await reevaluateReturnedDraft(tx, work, effect, at);
     return copy(effect);
   });
 }
@@ -449,10 +465,11 @@ function conversionAttempt(result: Awaited<ReturnType<AccessDependencies['reposi
 }
 
 /**
- * The Work's checks target, read now: none while the definition in force no longer serves the Work, because nothing of it is read or written
- * while its Impediment lasts.
+ * The own pull request the readiness evaluates now (the published one, or the one whose publication is blocked only because it is out of
+ * draft): none while the definition in force no longer serves the Work, because nothing of it is read or written while its Impediment lasts.
  */
-const targetNow = (work: WorkRecord, configured: ConfiguredRepository | undefined) => (definitionRemovalImpeded(work) ? null : checksTarget(work, configured));
+const targetNow = (work: WorkRecord, configured: ConfiguredRepository | undefined) =>
+  definitionRemovalImpeded(work) ? null : readinessTarget(work, configured);
 
 /** The readiness pass, run by the owner loop AFTER the checks pass. Memory-only cadence (rebuilt after restart); the durable effect record decides. */
 export function createReadinessDesk(deps: ReadinessDeskOptions) {

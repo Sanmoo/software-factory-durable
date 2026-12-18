@@ -844,6 +844,31 @@ export function markReconciliationExecution(work: WorkRecord, execution: Executi
   Object.assign(inForce, { state: 'executing', executionId: execution.executionId });
 }
 
+/**
+ * The ONE pending re-evaluation of a blocked publication (inside the caller's commit): the Factory's Questions about the block are withdrawn
+ * and the next discovery pass re-reads the remote (complete read required) and applies the discovery rule. Nothing is published by it.
+ */
+export async function requestReevaluation(
+  tx: Tx,
+  work: WorkRecord,
+  request: { request_id: string; reason: string; origin: 'local-cli' | 'controller-readiness' },
+  at: string,
+) {
+  const publication = work.publication!;
+  for (const stop of [publicationImpediment, guestEffectImpediment] as const) await withdrawFactoryQuestion(tx, work, { stop }, request.origin, at);
+  publication.reevaluation = {
+    request_id: request.request_id,
+    reason: request.reason,
+    requestedAt: at,
+    state: 'pending',
+    settledAt: null,
+    outcome: null,
+    reasons: [],
+  };
+  publication.updatedAt = at;
+  work.history.push({ at, event: 'publication-reevaluation-requested', origin: request.origin, detail: request.request_id });
+}
+
 /** A blocked publication that already has a pending re-evaluation. */
 type Publication = NonNullable<WorkRecord['publication']>;
 const reevaluationPending = (publication: Publication): publication is Publication & { reevaluation: NonNullable<Publication['reevaluation']> } =>
@@ -907,18 +932,7 @@ export async function acceptPublicationReevaluation(
             're-reads the remote (complete read required) and applies the discovery rule; nothing is published by this command.',
         };
       } else {
-        await withdraw();
-        publication.reevaluation = {
-          request_id: input.request_id,
-          reason: input.reason,
-          requestedAt: at,
-          state: 'pending',
-          settledAt: null,
-          outcome: null,
-          reasons: [],
-        };
-        publication.updatedAt = at;
-        work.history.push({ at, event: 'publication-reevaluation-requested', origin: 'local-cli', detail: input.request_id });
+        await requestReevaluation(tx, work, { request_id: input.request_id, reason: input.reason, origin: 'local-cli' }, at);
         receipt = {
           ...base,
           outcome: 'accepted',

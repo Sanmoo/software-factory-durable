@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { openStore } from './flow-storage.js';
+import { openControl, openStore } from './flow-storage.js';
 import { admitTicket, initialize, ownCycles, recordDependencies } from '../../src/control/durable/admission.js';
 import { readWork, readWorks, works } from '../../src/control/durable/work-record.js';
 import type { Session } from '../../src/control/durable/store.js';
@@ -14,7 +14,10 @@ import { settleFactoryQuestions } from '../../src/control/durable/factory-questi
 import { acceptAnswer, readQuestions } from '../../src/control/durable/questions.js';
 import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context';
 import type { PullRequestObservation } from '../../src/code-repository/index.js';
-import { githubDoubles, githubTicketAccessOf, remoteIssue, scope, ticket, type Remote } from './doubles.js';
+import { comment, githubDoubles, githubTicketAccessOf, manualClock, remoteIssue, scope, ticket, type Remote } from './doubles.js';
+import { app, executionDoubles, publishOwn, type Activation } from './publication-doubles.js';
+import { impediment } from '../../src/control/rules/impediment-owner.js';
+import type { Control, ListView, ShowView, WorkView } from '../../src/control/types.js';
 import { basisExecution, observedPull, seedReady } from './readiness-seed.js';
 import { untilHolds } from '../runner/budget.js';
 import { gateNotPassedLabel, type DeclaredGateResult } from '../../src/contracts/index.js';
@@ -1014,4 +1017,199 @@ test('a transient failure of the return to draft is repeated by itself too', asy
     ],
   );
   assert.deepEqual(await h.ask(), []);
+});
+
+// Recovery of a Work stuck as #1095 was: real Control + Pi Durable + temporary SQLite (checks, readiness, publication discovery and the
+// Factory's Questions as they run together); GitHub, Sandbox and Workers doubled. The Work is published and marked ready by the Factory,
+// then stopped and left as the controller of that day left it; the controller is started again over the same storage.
+const stuckHead = 'd'.repeat(40);
+const developer = { id: 501, login: 'operator-one', type: 'User' };
+/** The ticket 15 observation of the own PR #4, kept in step with the pull request the discovery lists. */
+function observeOwn(remote: Remote) {
+  const listed = remote.pulls[3]![0]!;
+  const observed = observedPull({ headSha: listed.headSha, recheckHead: listed.headSha, draft: listed.draft });
+  observed.pullRequest = {
+    ...observed.pullRequest,
+    pullRequestId: 9004,
+    nodeId: 'PR_node4',
+    number: 4,
+    url: 'https://github.com/acme/project/pull/4',
+    headRef: listed.headRef,
+  };
+  (remote.pullRequests ??= {})[4] = observed;
+}
+async function stuckWork(t: { after(fn: () => Promise<void>): void }, failedOn: 'an earlier head' | 'the same basis') {
+  const dir = await mkdtemp(join(tmpdir(), 'factory-readiness-recovery-'));
+  const storagePath = join(dir, 'control.sqlite');
+  const remote: Remote = { pulls: {}, issues: [remoteIssue(3)], comments: { 3: [] } };
+  const github = githubDoubles(remote);
+  // GitHub's own flag, as one fact: the conversion of the pull request is what the discovery lists too.
+  const setDraft = github.repository.setDraft;
+  github.repository.setDraft = async (...args) => {
+    const result = await setDraft(...args);
+    const read = remote.pullRequests?.[4];
+    if (read?.kind === 'observed') remote.pulls[3]![0]!.draft = read.pullRequest.draft;
+    return result;
+  };
+  const publish = (target: Remote, activation: Activation) => {
+    publishOwn()(target, activation);
+    observeOwn(target);
+  };
+  const execution = executionDoubles(remote, [
+    { kind: 'implement', head: stuckHead },
+    { kind: 'publish', publish, end: 'success' },
+  ]);
+  let current: { control: Control; stop: AbortController; running: Promise<unknown>; time: ReturnType<typeof manualClock> } | undefined;
+  const start = async () => {
+    const time = manualClock();
+    const control = await openControl({
+      storagePath,
+      runtimeInventory: 'empty',
+      execution: execution.ports,
+      access: {
+        tracker: github.tracker,
+        repository: github.repository,
+        repositories: [scope],
+        sources: [{ tracker: 'github', repository: scope.repository, discover: true }],
+        factoryApp: async () => app,
+      },
+      polling: { intervalSeconds: 60, clock: time.clock },
+    });
+    const stop = new AbortController();
+    current = { control, stop, running: control.run(stop.signal), time };
+  };
+  const stop = async () => {
+    current!.stop.abort();
+    await current!.running;
+  };
+  t.after(async () => {
+    if (current && !current.stop.signal.aborted) await stop();
+    await rm(dir, { recursive: true, force: true });
+  });
+  const work = async () => ((await current!.control.inspect({ kind: 'list' })) as ListView).works[0] as WorkView;
+  const questions = async () =>
+    ((await current!.control.inspect({ kind: 'show', work_id: (await work()).work_id })) as Extract<ShowView, { kind: 'work' }>).questions.filter(
+      item => item.stop,
+    );
+  const settle = (predicate: () => Promise<boolean>, label: string) =>
+    untilHolds(
+      label,
+      async () => {
+        if (await predicate()) return true;
+        if (current!.time.isSleeping()) current!.time.advance();
+        return false;
+      },
+      5,
+    );
+  await start();
+  await settle(async () => (await work())?.readiness?.flag.factory === 'ready', 'published and marked ready by the Factory');
+  const workId = (await work()).work_id;
+  await stop();
+  // As the controller of that day left it: a Correction open, the conversion back to draft not applied, the Repair's publication refused
+  // only because the pull request is out of draft (the verified head is already on it), and the two Questions asked.
+  const store = await openStore(storagePath);
+  await store.session.commit(async tx => {
+    const stuck = (await tx.doc(works, workId, null)).work!;
+    const at = new Date().toISOString();
+    const readiness = stuck.readiness!;
+    const failedBasis = { ...readiness.latest.basis, ...(failedOn === 'an earlier head' ? { headSha: 'c'.repeat(40) } : {}) };
+    readiness.latest = {
+      ...readiness.latest,
+      decision: 'not-ready',
+      reasons: [{ area: 'concurrency', certainty: 'confirmed', code: 'CORRECTION_OPEN' }],
+      basis: failedBasis,
+    };
+    readiness.effects.push({
+      effectId: 'conversion-1095',
+      action: 'convert-to-draft',
+      reason: 'READINESS_LOST:CORRECTION_OPEN',
+      basis: failedBasis,
+      intendedAt: at,
+      state: 'not-applied',
+      authorization: null,
+      sendingAt: at,
+      attempt: { at, outcome: 'known-failure', code: 'GITHUB_GRAPHQL_ERROR', revocation: 'confirmed', headSha: null },
+      observation: { at, draft: false, headSha: failedBasis.headSha, code: null },
+      settledAt: at,
+      contradictions: 0,
+      neverSent: false,
+      headMismatch: null,
+    });
+    stuck.correction = { correctionId: 'correction-1095', reason: 'human feedback', openedAt: at, consumed: true, trigger: 'human-feedback', reasons: [] };
+    Object.assign(stuck.publication!, { state: 'blocked', reasons: ['PULL_REQUEST_NOT_DRAFT'], nextStep: 'blocked', updatedAt: at });
+    stuck.impediments.push(impediment({ code: 'PUBLICATION_BLOCKED', scope: 'work', since: at, nextStep: 'blocked' }));
+  }, BACKGROUND_CONTEXT);
+  await settleFactoryQuestions(
+    store.session,
+    () => readWorks(store.session),
+    () => undefined,
+    () => {},
+  );
+  const asked = (await readQuestions(store.session, (await readWork(store.session, workId))!)).map(item => [item.stop?.code, item.state]);
+  await store.close();
+  assert.deepEqual(asked, [
+    ['PUBLICATION_BLOCKED', 'open'],
+    ['CONVERSION_NOT_APPLIED', 'open'],
+  ]);
+  assert.equal(remote.pulls[3]![0]!.draft, false, 'the pull request is ready, as the Factory left it');
+  await start();
+  const conversions = () => github.calls.filter(call => call.method === 'setDraft').map(call => (call.args as { draft: boolean }).draft);
+  const answer = (questionId: string, word: string) => remote.comments![3]!.push(comment(`/factory answer ${questionId} ${word}`, developer));
+  const cycles = async (n: number) => {
+    for (let i = 0; i < n; i++) {
+      current!.time.advance();
+      await current!.time.sleeping();
+      await new Promise(resolve => setTimeout(resolve, 10));
+    }
+  };
+  return { work, questions, settle, cycles, conversions, answer, remote };
+}
+/** The Work left the impasse: back to draft by the Factory, the publication read again and linked, both Questions withdrawn. */
+async function assertRecovered(h: Awaited<ReturnType<typeof stuckWork>>) {
+  const work = await h.work();
+  assert.deepEqual(h.conversions().slice(0, 2), [false, true], 'marked ready, then back to draft by the Factory, never by a person');
+  assert.deepEqual(
+    work.readiness!.effects.filter(item => item.action === 'convert-to-draft').map(item => item.state),
+    ['not-applied', 'confirmed'],
+  );
+  const requested = work.history.find(item => item.event === 'publication-reevaluation-requested');
+  const reevaluated = work.history.find(item => item.event === 'publication-reevaluated');
+  assert.equal(requested?.origin, 'controller-readiness');
+  assert.match(reevaluated && 'detail' in reevaluated ? reevaluated.detail : '', /:accepted:linked$/);
+  assert.deepEqual([work.publication!.state, work.impediments.map(item => item.code)], ['published', []]);
+}
+
+test('a Work stuck as #1095 (Correction open, publication blocked only because its ready pull request is out of draft) leaves the impasse without a manual conversion', async t => {
+  const h = await stuckWork(t, 'an earlier head');
+  await h.settle(
+    async () => (await h.work()).publication?.state === 'published' && (await h.questions()).every(item => item.state === 'withdrawn'),
+    'recovered',
+  );
+  await assertRecovered(h);
+  assert.deepEqual(
+    (await h.questions()).map(item => [item.stop!.code, item.state]),
+    [
+      ['PUBLICATION_BLOCKED', 'withdrawn'],
+      ['CONVERSION_NOT_APPLIED', 'withdrawn'],
+    ],
+  );
+});
+
+test('a Work stuck as #1095 whose conversion failed on the same basis waits for the decision; continue on the conversion Question unblocks it', async t => {
+  const h = await stuckWork(t, 'the same basis');
+  await h.settle(async () => (await h.questions()).every(item => item.publication.state === 'published'), 'the Questions are on the Ticket');
+  await h.cycles(3);
+  assert.deepEqual([h.conversions(), (await h.work()).publication!.state], [[false], 'blocked'], 'never repeated without the decision');
+  assert.match((await h.work()).readiness!.nextStep, /authorize-readiness/, 'the readiness pass read the Work and waits for the decision');
+  const conversion = (await h.questions()).find(item => item.stop!.code === 'CONVERSION_NOT_APPLIED')!;
+  h.answer(conversion.questionId, 'continue');
+  await h.settle(async () => (await h.work()).publication?.state === 'published', 'recovered');
+  await assertRecovered(h);
+  assert.deepEqual(
+    (await h.questions()).map(item => [item.stop!.code, item.state, item.stop!.decision]),
+    [
+      ['PUBLICATION_BLOCKED', 'withdrawn', null],
+      ['CONVERSION_NOT_APPLIED', 'answered', 'continue'],
+    ],
+  );
 });

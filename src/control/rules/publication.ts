@@ -734,6 +734,20 @@ export const reevaluableReasons = (reasons: readonly string[]) => reasons.length
  * corrects it on GitHub, and every pass reads the remote again. */
 export const correctableOnGitHub = (publication: Pick<PublicationView, 'state' | 'reasons'> | null | undefined) =>
   publication?.state === 'blocked' && reevaluableReasons(publication.reasons);
+/**
+ * A block only because the own pull request is out of draft, while that pull request is open, and not by an effect of a publish-only session
+ * beyond its scope (the operator decides that one): the readiness pass returns the pull request to draft, and the publication is read again.
+ */
+export const outOfDraftBlock = (work: {
+  publication?: Pick<PublicationView, 'state' | 'reasons' | 'pullRequest'> | null | undefined;
+  impediments: readonly { code: string }[];
+}) =>
+  work.publication?.state === 'blocked' &&
+  work.publication.reasons.length === 1 &&
+  work.publication.reasons[0] === 'PULL_REQUEST_NOT_DRAFT' &&
+  work.publication.pullRequest?.state === 'open' &&
+  !work.publication.pullRequest.merged &&
+  !work.impediments.some(item => item.code === 'GUEST_EFFECT_OUT_OF_SCOPE');
 /** The commit a live basis verified was NOT published before its boot ends (v2 ticket 06): the first reason of that block. */
 export const unpublishedBeforeStop = 'VERIFIED_COMMIT_NOT_PUBLISHED_BEFORE_STOP';
 /** Reasons of a live-basis block that are NOT an undecided read of the remote: reading again decides nothing about them. */
