@@ -8,6 +8,7 @@ import { mock, test, type TestContext } from 'node:test';
 import { nativeOwner } from '../../sandbox/native-owner.fixture.js';
 import { opencodeGoInstallation, opencodeGoProfile, providerRequestsFile, syntheticKey } from '../../workers/opencode-go-api.fixture.js';
 import { remainingMs } from '../../runner/budget.js';
+import { singleSkillPackId } from '../../../src/contracts/index.js';
 
 // The real Host launch of a worker on opencode-go: the launch request, the fixed worker entrypoint in its own Node process, its start
 // receipt and its session up to the provider call. Doubled ONLY the OpenCode Go API, by a preload of the worker process (its address is
@@ -27,7 +28,7 @@ mock.module('node:child_process', {
 });
 const { launchWorker } = await import('../../../src/platform/host/index.js');
 // The pack of the release: the one folder the build writes under assets/skill-pack.
-const [productionPack] = await readdir(fileURLToPath(new URL('../../../../assets/skill-pack', import.meta.url)));
+const productionPack = singleSkillPackId(await readdir(fileURLToPath(new URL('../../../../assets/skill-pack', import.meta.url))))!;
 
 const boot = 'boot-78600000-2222-4333-8444-555555555555';
 const environmentRef = `env-${'c'.repeat(64)}`;

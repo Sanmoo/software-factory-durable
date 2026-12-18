@@ -7,7 +7,7 @@ import { dirname, isAbsolute, join, posix, resolve, sep } from 'node:path';
 import { arch, homedir, platform, release as kernelRelease } from 'node:os';
 import { pathToFileURL } from 'node:url';
 import { protocolVersion } from '../protocol/index.js';
-import { controlStorageCompatibility, skillPackIdPattern } from '../contracts/index.js';
+import { controlStorageCompatibility, singleSkillPackId } from '../contracts/index.js';
 import { configurationSchemaVersion, factoryDefinitionSchemaVersion } from './configuration.js';
 import {
   applicationRoot,
@@ -303,9 +303,8 @@ export async function runtimeClosure(project: string) {
 
 /** The skill-pack directory holds exactly one pack, in the folder of an id by content whose manifest declares that same id; returns it. */
 export async function verifySingleSkillPack(directory: string): Promise<string> {
-  const present = await readdir(directory);
-  const [id] = present;
-  if (present.length !== 1 || id === undefined || !skillPackIdPattern.test(id)) fail('RELEASE_SKILL_PACKS_DRIFT');
+  const id = singleSkillPackId(await readdir(directory));
+  if (id === undefined) fail('RELEASE_SKILL_PACKS_DRIFT');
   const manifest = JSON.parse(await readFile(join(directory, id, 'manifest.json'), 'utf8')) as { id?: unknown };
   if (manifest.id !== id) fail('RELEASE_SKILL_PACKS_DRIFT');
   return id;

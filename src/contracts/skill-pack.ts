@@ -5,6 +5,12 @@
  */
 export const skillPackIdPattern = /^factory-skills-[0-9a-f]{12}$/;
 
+/** The id of the one pack among the entries of a pack directory; undefined when there is none, more than one, or an entry out of the format. */
+export function singleSkillPackId(entries: readonly string[]): string | undefined {
+  const [id, ...others] = entries;
+  return id !== undefined && others.length === 0 && skillPackIdPattern.test(id) ? id : undefined;
+}
+
 /** Prefix of the artifact seed name of a pack (`factory/skill-pack/<id>`). */
 export const skillPackSeedPrefix = 'factory/skill-pack/';
 
