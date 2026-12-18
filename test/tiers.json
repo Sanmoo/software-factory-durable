@@ -3,7 +3,7 @@
   "files": {
     "test/entrypoints/alert-cli.test.ts": {
       "slow": true,
-      "reason": "Starts the built CLI nine times across its seven cases, against a local HTTP server and a journalctl stand-in; one case copies the compiled tree into a synthetic release to prove the entry gate, and one waits the command's 3 s POST timeout: 4.7 s in the ci lane (2026-12-11). Left out of fast so the TDD cycle keeps the seconds; validation by change still runs it."
+      "reason": "Seven cases against a local HTTP server and a journalctl stand-in: six call the CLI's main in process, one copies the compiled tree into a synthetic release and starts it as a process to prove the entry gate, and one waits the command's 3 s POST timeout. 4.3-5.0 s alone (2026-12-18). Left out of fast so the TDD cycle keeps the seconds; validation by change still runs it."
     },
     "test/entrypoints/dashboard-web.test.ts": {
       "slow": true,
@@ -35,7 +35,7 @@
     },
     "test/workers/claude-code-reviewer-process.test.ts": {
       "full": true,
-      "reason": "Launches the real Claude Code binary and a worker process in each of its tests: 34 s alone for the three it had and 46 s in the integral validation of 2026-12-06, over the 30 s per-file limit. Every ci run covers the Reviewer's policies on the doubled Harness in claude-code-reviewer-session.test.ts. Nightly only: what needs the binary or the worker process."
+      "reason": "Launches the real Claude Code binary under a worker process in each of its 4 tests (7 workers): 17.8 s alone (2026-12-18). It was 46 s in the integral validation of 2026-12-06, over the 30 s per-file limit, with more tests. Every ci run covers the Reviewer's policies on the doubled Harness in claude-code-reviewer-session.test.ts. Nightly only: what needs the binary or the worker process."
     },
     "test/workers/native-bash-output-cap.test.ts": {
       "full": true,
@@ -51,7 +51,7 @@
     },
     "test/workers/claude-code-triager-mcp.test.ts": {
       "slow": true,
-      "reason": "Launches the real Claude Code binary under a Triager agent process, with local MCP server doubles, in each of its 3 tests: 3.3 s alone (2026-12-06). Only the agent process boundary proves the binary never gets a server's address or token: the doubled Harness runs the MCP client and the tools in the test process."
+      "reason": "Launches the real Claude Code binary under a Triager agent process, with a local MCP server double, in each of its 2 tests: 6.9-7.9 s alone (2026-12-18). Only the agent process boundary proves the binary never gets a server's address or token, and only the binary writes the transcript: the doubled Harness runs the MCP client and the tools in the test process."
     },
     "test/workers/claude-code-builder-mcp.test.ts": {
       "slow": true,
@@ -59,11 +59,11 @@
     },
     "test/entrypoints/github-checks-reads.test.ts": {
       "slow": true,
-      "reason": "8 reads through the gh fixture, each ~10 gh spawns (the response variations are Unit tests of the pure modules). 18.8 s alone at load 12 before the split; ~20 s alone at load 13 after it, under a shared host."
+      "reason": "11 cases of reads through the in-process port of the gh world (the response variations are Unit tests of the pure modules): 1.4 s alone (2026-12-18). It was ~20 s alone when each read was ~10 gh spawns."
     },
     "test/entrypoints/github-readiness.test.ts": {
       "slow": true,
-      "reason": "Two fixture worlds, each with App issuance, reads, GraphQL mutations and revocation through gh spawns (the mutation answers and input validation are Unit tests of the pure responses module). 7.8 s in the ci lane at load ~12 with five worlds (2026-11-15)."
+      "reason": "Four fixture worlds, each with App issuance, reads, GraphQL mutations and revocation through the in-process port of the gh world (the mutation answers and input validation are Unit tests of the pure responses module): 1.0 s alone (2026-12-18). It was 7.8 s in the ci lane when each request was a gh spawn."
     },
     "test/entrypoints/lambda-crash-reconciliation.test.ts": {
       "slow": true,
@@ -79,7 +79,7 @@
     },
     "test/entrypoints/journey-composed.test.ts": {
       "slow": true,
-      "reason": "Full journey (question, recovery, review rounds, publication, checks, merge-blocked then ready, delivery, branch cleanup) through the production composition over the gh fixture: ~70 polling cycles of gh requests. It also carries the publication, checks and readiness compositions. 5.2 s alone at load ~1.3 (2026-12-02), 11.3-11.5 s with a node process per GitHub request."
+      "reason": "Full journey (question, recovery, review rounds, publication, checks, merge-blocked then ready, delivery, branch cleanup) through the production composition over the in-process port of the gh world: ~70 polling cycles of GitHub requests. It also carries the publication, checks and readiness compositions. 2.9 s alone (2026-12-18); it was 11.3-11.5 s with a node process per GitHub request."
     },
     "test/control/effects27-crash.test.ts": {
       "slow": true,
@@ -95,11 +95,11 @@
     },
     "test/entrypoints/triage-cli.test.ts": {
       "slow": true,
-      "reason": "Three Triage worlds (real Control, SQLite and Triager sessions under the scripted provider); queried through the CLI's main in-process over the controller socket, with one spawn of the real CLI in each of the first two worlds. The argument table and the exit codes are unit rules (triage-cli-arguments). 10.7 s for the file alone at load ~18 (2026-12-05), down from 60 s with 15 spawns."
+      "reason": "Three Triage worlds (real Control, SQLite and Triager sessions under the scripted provider), queried through the CLI's main in-process over the controller socket. The argument table and the exit codes are unit rules (triage-cli-arguments). 4.5 s for the file alone (2026-12-18), down from 60 s with 15 spawns of the CLI."
     },
     "test/entrypoints/admission-composed.test.ts": {
       "slow": true,
-      "reason": "Two Control runs of the production access over the gh world fixture (each GitHub request a gh shell that forwards it to the stand-in one process serves per world), three polling rounds each on a driven clock. 4.9 s alone at load ~4 (2026-12-02)."
+      "reason": "Two Control runs of the production access over the in-process port of the gh world, three polling rounds each on a driven clock. 2.1 s alone (2026-12-18)."
     },
     "test/control/recovery-crash.test.ts": {
       "slow": true,
@@ -135,7 +135,7 @@
     },
     "test/entrypoints/triage-journey-composed.test.ts": {
       "slow": true,
-      "reason": "The composed journey from needs-triage to the admitted Work and its linked PR, one case per origin. The GitHub case runs the production composition over the gh world fixture (each GitHub request a gh shell that forwards it to the stand-in one process serves per world, two Controls on the same storage). The GitHub case stops at the publication request (linking the PR is journey-composed). The Jira case runs the Triager on the pinned Claude Code binary against the Anthropic API scripted on loopback. 4.4 s alone (2026-12-06); a Control stopped between the Card edit and its read-back is a scenario of triage-publication-jira-flow."
+      "reason": "The composed journey from needs-triage to the admitted Work and its linked PR, one case per origin. The GitHub case runs the production composition over the in-process port of the gh world (two Controls on the same storage). The GitHub case stops at the publication request (linking the PR is journey-composed). The Jira case runs the Triager on the pinned Claude Code binary against the Anthropic API scripted on loopback. 7.5 s alone (2026-12-18); a Control stopped between the Card edit and its read-back is a scenario of triage-publication-jira-flow."
     },
     "test/control/triage-publication-crash.test.ts": {
       "slow": true,
