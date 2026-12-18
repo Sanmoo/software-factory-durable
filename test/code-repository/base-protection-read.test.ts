@@ -14,8 +14,8 @@ const planMessage = JSON.stringify({
 const permissionMessage = JSON.stringify({ message: 'Resource not accessible by integration', status: '403' });
 
 async function reader(t: { after(fn: () => Promise<void> | void): void }) {
-  const world = await githubWorld(t, { issues: [issue(3)], pulls: [] }, 'world', { inProcess: true });
-  const github = createGitHubAccess({ root: world.root, gh: world.gh!, appId: 1, privateKeyFile: 'credentials/app.pem' });
+  const world = await githubWorld(t, { issues: [issue(3)], pulls: [] });
+  const github = createGitHubAccess({ root: world.root, gh: world.gh, appId: 1, privateKeyFile: 'credentials/app.pem' });
   const repository = createCodeRepository({ github });
   const read = async (faults: Record<string, { status: number; body: string }>) => {
     await world.update(value => {

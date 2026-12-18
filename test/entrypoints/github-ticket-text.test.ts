@@ -7,8 +7,8 @@ import { githubWorld, issue, worldScope, type World } from './github-world-fixtu
 // The title and body of an issue, read by the Control for the first prompt of its Triager. I-local: real
 // adapter, issuer and gh transport over the local world; not evidence of the real boundary.
 async function compose(t: Parameters<typeof githubWorld>[0], world: World) {
-  const fixture = await githubWorld(t, world, 'world', { inProcess: true });
-  const github = createGitHubAccess({ root: fixture.root, gh: fixture.gh!, appId: 1, privateKeyFile: 'credentials/app.pem' });
+  const fixture = await githubWorld(t, world);
+  const github = createGitHubAccess({ root: fixture.root, gh: fixture.gh, appId: 1, privateKeyFile: 'credentials/app.pem' });
   return { ...fixture, tracker: createIssueTracker({ github, scopes: [worldScope] }) };
 }
 const ticket = (number: number): GitHubTicketRef => ({

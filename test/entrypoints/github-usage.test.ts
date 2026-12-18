@@ -8,8 +8,8 @@ import { githubWorld, issue, worldScope, type World } from './github-world-fixtu
 // rate-limit headers come back in its output, as they do in production.
 const reset = Math.floor(Date.parse('2099-01-01T00:00:00Z') / 1000);
 async function compose(t: Parameters<typeof githubWorld>[0], world: World) {
-  const fixture = await githubWorld(t, world, 'world', { inProcess: true });
-  const github = createGitHubAccess({ root: fixture.root, gh: fixture.gh!, appId: 1, privateKeyFile: 'credentials/app.pem' });
+  const fixture = await githubWorld(t, world);
+  const github = createGitHubAccess({ root: fixture.root, gh: fixture.gh, appId: 1, privateKeyFile: 'credentials/app.pem' });
   return { ...fixture, github, tracker: createIssueTracker({ github, scopes: [worldScope] }) };
 }
 const installationRequests = async (world: Awaited<ReturnType<typeof compose>>) => (await world.trace()).filter(entry => entry.credential === 'installation');

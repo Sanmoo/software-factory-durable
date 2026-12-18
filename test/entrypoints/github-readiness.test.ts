@@ -16,21 +16,16 @@ const own = (overrides: Partial<ReturnType<typeof pull>> = {}) =>
     ...overrides,
   });
 async function compose(t: Parameters<typeof githubWorld>[0], world: Partial<World> = {}) {
-  const fixture = await githubWorld(
-    t,
-    {
-      issues: [issue(3)],
-      pulls: [own()],
-      checks: {
-        branches: { main: { sha: 'b'.repeat(40), protected: false } },
-        compare: { [`${'b'.repeat(40)}...${head}`]: { status: 'ahead', ahead_by: 1, behind_by: 0 } },
-      },
-      ...world,
+  const fixture = await githubWorld(t, {
+    issues: [issue(3)],
+    pulls: [own()],
+    checks: {
+      branches: { main: { sha: 'b'.repeat(40), protected: false } },
+      compare: { [`${'b'.repeat(40)}...${head}`]: { status: 'ahead', ahead_by: 1, behind_by: 0 } },
     },
-    'world',
-    { inProcess: true },
-  );
-  const github = createGitHubAccess({ root: fixture.root, gh: fixture.gh!, appId: 1, privateKeyFile: 'credentials/app.pem' });
+    ...world,
+  });
+  const github = createGitHubAccess({ root: fixture.root, gh: fixture.gh, appId: 1, privateKeyFile: 'credentials/app.pem' });
   return { ...fixture, github, repository: createCodeRepository({ github }) };
 }
 const pr = { repo: worldScope, number: 7, nodeId: 'PR_node7' };

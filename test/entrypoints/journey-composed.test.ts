@@ -373,50 +373,45 @@ test('production Builder prompt is per session mode and names ONLY the tools tha
 });
 
 test('composed: one owner run of the production composition carries ONE Ticket from admission to delivery and owned cleanup', async t => {
-  const world = await githubWorld(
-    t,
-    {
-      issues: [issue(3, { title: 'Factory smoke', body: 'Add docs/FACTORY_SMOKE.md. Validation: test -f docs/FACTORY_SMOKE.md' })],
-      pulls: [],
-      refs: {},
-      rulesets: { 1: { enforcement: 'active', current_user_can_bypass: 'never' } },
-      comments: [],
-      // Classic protection as GET /branches/main/protection returns it: its merge-blocking settings are read; none enabled here.
-      classicProtection: {
-        main: {
-          required_status_checks: classicChecks,
-          required_signatures: { enabled: false },
-          enforce_admins: { enabled: false },
-          required_linear_history: { enabled: false },
-          allow_force_pushes: { enabled: false },
-          allow_deletions: { enabled: false },
-          lock_branch: { enabled: false },
-        },
-      },
-      checks: {
-        branches: {
-          main: { sha: tip, protected: true, protection: { enabled: true, required_status_checks: { enforcement_level: 'everyone', contexts: ['build'] } } },
-        },
-        requiredStatusChecks: { main: classicChecks },
-        // As on the real test repository today: `update` (Restrict updates) is active on main, so a merge needs a bypass. An organization
-        // ruleset requires a commit status besides the classic `build` check.
-        rules: { main: [pullRequestRule, updateRule, externalRule] },
-        // `build` failed, then its rerun is in progress; the optional `docs` failed.
-        checkRuns: {
-          [head]: [
-            checkRun(1, 'build', { conclusion: 'failure' }),
-            checkRun(2, 'build', { status: 'in_progress', conclusion: null }),
-            checkRun(3, 'docs', { conclusion: 'failure' }),
-          ],
-        },
-        statuses: { [head]: [commitStatus(10, 'ci/external', 'success')] },
-        compare: { [`${tip}...${head}`]: { status: 'ahead', ahead_by: 1, behind_by: 0 } },
+  const world = await githubWorld(t, {
+    issues: [issue(3, { title: 'Factory smoke', body: 'Add docs/FACTORY_SMOKE.md. Validation: test -f docs/FACTORY_SMOKE.md' })],
+    pulls: [],
+    refs: {},
+    rulesets: { 1: { enforcement: 'active', current_user_can_bypass: 'never' } },
+    comments: [],
+    // Classic protection as GET /branches/main/protection returns it: its merge-blocking settings are read; none enabled here.
+    classicProtection: {
+      main: {
+        required_status_checks: classicChecks,
+        required_signatures: { enabled: false },
+        enforce_admins: { enabled: false },
+        required_linear_history: { enabled: false },
+        allow_force_pushes: { enabled: false },
+        allow_deletions: { enabled: false },
+        lock_branch: { enabled: false },
       },
     },
-    'world',
-    { inProcess: true },
-  );
-  const github = createGitHubAccess({ root: world.root, gh: world.gh!, appId: 1, privateKeyFile: 'credentials/app.pem' });
+    checks: {
+      branches: {
+        main: { sha: tip, protected: true, protection: { enabled: true, required_status_checks: { enforcement_level: 'everyone', contexts: ['build'] } } },
+      },
+      requiredStatusChecks: { main: classicChecks },
+      // As on the real test repository today: `update` (Restrict updates) is active on main, so a merge needs a bypass. An organization
+      // ruleset requires a commit status besides the classic `build` check.
+      rules: { main: [pullRequestRule, updateRule, externalRule] },
+      // `build` failed, then its rerun is in progress; the optional `docs` failed.
+      checkRuns: {
+        [head]: [
+          checkRun(1, 'build', { conclusion: 'failure' }),
+          checkRun(2, 'build', { status: 'in_progress', conclusion: null }),
+          checkRun(3, 'docs', { conclusion: 'failure' }),
+        ],
+      },
+      statuses: { [head]: [commitStatus(10, 'ci/external', 'success')] },
+      compare: { [`${tip}...${head}`]: { status: 'ahead', ahead_by: 1, behind_by: 0 } },
+    },
+  });
+  const github = createGitHubAccess({ root: world.root, gh: world.gh, appId: 1, privateKeyFile: 'credentials/app.pem' });
   const composed = await composeProductionExecution({
     root: world.root,
     effective,
@@ -424,7 +419,7 @@ test('composed: one owner run of the production composition carries ONE Ticket f
   });
   assert.equal(composed.status, 'composed');
   if (composed.status !== 'composed') return;
-  const doubles = journeyDoubles(world.root, world.gh!);
+  const doubles = journeyDoubles(world.root, world.gh);
   // Substituted boundaries ONLY: VM lifecycle and agents. Credentials, reviews policy, builder policy, capacity and evidence preservation stay production.
   const ports: AdapterExecutionPorts = {
     ...composed.ports,

@@ -11,7 +11,7 @@ import { composeProductionAccess, composeRuntimeInventory } from '../../src/entr
 import { installationTagKey, workTagKey } from '../../src/sandbox/index.js';
 import { manualClock } from '../control/doubles.js';
 import { daytonaAccountFake } from '../sandbox/daytona-service-fake.js';
-import { githubWorld, issue } from './github-world-fixture.js';
+import { githubWorldServer, issue } from './github-world-fixture.js';
 import { composeDaytonaCrashInstallation, daytonaEffective as effective, tip } from './crash-reconciliation-fixture.js';
 
 // The crash scenario of `lambda-crash-reconciliation.test.ts` with the Daytona adapter: a REAL controller child process is SIGKILLed with a
@@ -23,7 +23,7 @@ const pullRequestRule = { type: 'pull_request', ruleset_id: 1, ruleset_source_ty
 const key = 'dtn_' + 'test-key';
 
 test("after a SIGKILL of the controller with a Daytona boot in progress, the next owner finds the installation's Sandboxes by label, Control stops the one left without a living Execution, the one nobody holds is deleted, and another installation's is never touched", async t => {
-  const world = await githubWorld(t, {
+  const world = await githubWorldServer(t, {
     issues: [issue(3, { title: 'Factory smoke', body: 'Add docs/FACTORY_SMOKE.md.' })],
     pulls: [],
     refs: {},

@@ -40,7 +40,7 @@ test(
         remote('other/lib', 9007, 7, { state: 'closed', state_reason: 'completed' }),
       ],
     };
-    const world = await githubWorld(t, initial, 'world', { inProcess: true });
+    const world = await githubWorld(t, initial);
     const root = world.root;
     await prepareController(root);
     await writeMigratedConfiguration(

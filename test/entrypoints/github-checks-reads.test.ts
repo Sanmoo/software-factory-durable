@@ -86,8 +86,8 @@ const classicPayload = {
 
 async function compose(t: Parameters<typeof githubWorld>[0], world: Partial<World>) {
   // Classic protection exists in the default world (enabled: true): its full payload is served unless a test overrides it.
-  const fixture = await githubWorld(t, { issues: [], pulls: [own], classicProtection: { main: classicPayload }, ...world }, 'world', { inProcess: true });
-  const github = createGitHubAccess({ root: fixture.root, gh: fixture.gh!, appId: 1, privateKeyFile: 'credentials/app.pem' });
+  const fixture = await githubWorld(t, { issues: [], pulls: [own], classicProtection: { main: classicPayload }, ...world });
+  const github = createGitHubAccess({ root: fixture.root, gh: fixture.gh, appId: 1, privateKeyFile: 'credentials/app.pem' });
   return { ...fixture, repository: createCodeRepository({ github }) };
 }
 
@@ -224,7 +224,7 @@ test('the merge settings of the repository are read with the requirements, and a
 // evaluation saw unknown methods and no Work could become ready. The double now answers as GitHub does, so asking the wrong grant fails.
 test('the double serves the repository merge methods only to a grant with contents:write, so asking the read-only grant fails', async t => {
   const world = await compose(t, { checks: checksWorld() });
-  const github = createGitHubAccess({ root: world.root, gh: world.gh!, appId: 1, privateKeyFile: 'credentials/app.pem' });
+  const github = createGitHubAccess({ root: world.root, gh: world.gh, appId: 1, privateKeyFile: 'credentials/app.pem' });
   const readOnly = await github.read(worldScope, 'checks-read', async session => (await session.get('/repos/acme/project')) as object);
   assert.ok(readOnly.ok);
   assert.deepEqual(

@@ -292,27 +292,22 @@ function anyGuestHost(hosts: readonly FakeGuestHost[]): FakeGuestHost {
 
 /** The GitHub side of the world: one Ticket (#3) on a protected `main` at `tip`, and how a guest's push or `ls-remote` reaches it. */
 async function ticketWorld(t: Cleanup, input: WorldInput) {
-  const world = await githubWorld(
-    t,
-    {
-      issues: [issue(3, { title: 'Factory smoke', body: input.body, ...(input.labels ? { labels: input.labels } : {}) })],
-      pulls: [],
-      refs: {},
-      rulesets: { 1: { enforcement: 'active', current_user_can_bypass: 'never' } },
-      comments: [],
-      checks: {
-        branches: { main: { sha: tip, protected: true, protection: { enabled: false, required_status_checks: { enforcement_level: 'off', contexts: [] } } } },
-        rules: { main: [pullRequestRule] },
-        checkRuns: {},
-        statuses: {},
-        compare: {},
-        ...input.checks,
-      },
+  const world = await githubWorld(t, {
+    issues: [issue(3, { title: 'Factory smoke', body: input.body, ...(input.labels ? { labels: input.labels } : {}) })],
+    pulls: [],
+    refs: {},
+    rulesets: { 1: { enforcement: 'active', current_user_can_bypass: 'never' } },
+    comments: [],
+    checks: {
+      branches: { main: { sha: tip, protected: true, protection: { enabled: false, required_status_checks: { enforcement_level: 'off', contexts: [] } } } },
+      rules: { main: [pullRequestRule] },
+      checkRuns: {},
+      statuses: {},
+      compare: {},
+      ...input.checks,
     },
-    'world',
-    { inProcess: true },
-  );
-  const gh = world.gh!;
+  });
+  const gh = world.gh;
   const github = createGitHubAccess({ root: world.root, gh, appId: 1, privateKeyFile: 'credentials/app.pem' });
   /** What a push of the loss marker holder does on `origin`: the ref appears in the gh world Control reads (await `pushes` before reading). */
   const pushes: Promise<void>[] = [];

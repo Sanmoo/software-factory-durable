@@ -12,7 +12,7 @@ import { installationTagKey, workTagKey } from '../../src/sandbox/index.js';
 import { manualClock } from '../control/doubles.js';
 import { bootMicrovms } from '../sandbox/lambda-guest-fake.js';
 import { lambdaAccountFake } from '../sandbox/lambda-service-fake.js';
-import { githubWorld, issue } from './github-world-fixture.js';
+import { githubWorldServer, issue } from './github-world-fixture.js';
 import { composeLambdaCrashInstallation, lambdaEffective as effective, tip } from './crash-reconciliation-fixture.js';
 
 // The ONE real crash scenario of the mechanism: a REAL controller child process (Control + Pi Durable/SQLite
@@ -24,7 +24,7 @@ import { composeLambdaCrashInstallation, lambdaEffective as effective, tip } fro
 const pullRequestRule = { type: 'pull_request', ruleset_id: 1, ruleset_source_type: 'Repository', ruleset_source: 'acme/project' };
 
 test("after a SIGKILL of the controller with a boot in progress, the next owner inventories the account by tag, ends the MicroVM left without a living Execution with cessation confirmed by GetMicrovm and recorded, and never touches another installation's MicroVM", async t => {
-  const world = await githubWorld(t, {
+  const world = await githubWorldServer(t, {
     issues: [issue(3, { title: 'Factory smoke', body: 'Add docs/FACTORY_SMOKE.md.' })],
     pulls: [],
     refs: {},

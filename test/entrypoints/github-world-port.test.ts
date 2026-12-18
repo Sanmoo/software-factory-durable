@@ -4,7 +4,7 @@ import { test, type TestContext } from 'node:test';
 import { remainingMs } from '../runner/budget.js';
 import { createIssueTracker } from '../../src/issue-tracker/index.js';
 import { createGitHubAccess, type GhOutcome, type GhPort } from '../../src/platform/github/index.js';
-import { githubWorld, issue, pull, worldScope, type World } from './github-world-fixture.js';
+import { githubWorld, githubWorldServer, issue, pull, worldScope, type World } from './github-world-fixture.js';
 
 // The world answers the same through its executable (a gh process per request) and through its in-process port.
 const initial: World = { issues: [issue(3), issue(4)], pulls: [pull(5)], comments: [], pageSize: 1 };
@@ -43,8 +43,8 @@ const throughExecutable =
     });
 
 async function answers(t: TestContext, inProcess: boolean): Promise<GhOutcome[]> {
-  const world = await githubWorld(t, initial, 'world', { inProcess });
-  const gh = inProcess ? world.gh! : throughExecutable(world.executable);
+  const world = await (inProcess ? githubWorld(t, initial) : githubWorldServer(t, initial));
+  const gh = world.gh ?? throughExecutable(world.executable);
   const outcomes: GhOutcome[] = [];
   for (const request of requests) {
     const argv = ['api', '--hostname', 'github.com', '--method', request.method, '--include', '-H', 'Accept: application/vnd.github+json'];
@@ -78,12 +78,12 @@ test('the GitHub world answers the same requests the same through its gh executa
 });
 
 test('GitHub access sends its gh invocations to the port it is given, and a port that cannot answer is a transport failure, as a gh process that could not run', async t => {
-  const world = await githubWorld(t, initial, 'world', { inProcess: true });
+  const world = await githubWorld(t, initial);
   const access = (gh: GhPort) => createIssueTracker({ github: createGitHubAccess({ root: world.root, gh, appId: 1, privateKeyFile: 'credentials/app.pem' }) });
   const answered: string[] = [];
   const reached = await access(invocation => {
     answered.push(invocation.argv.at(-1)!);
-    return world.gh!(invocation);
+    return world.gh(invocation);
   }).checkAccess(worldScope);
   assert.deepEqual(answered.slice(0, 2), ['/repos/acme/project', '/repos/acme/project/issues?per_page=100&page=1'], JSON.stringify(reached));
   for (const gh of [() => Promise.reject(new Error('unreachable')), () => Promise.resolve({ stdout: '', code: 2 })]) {

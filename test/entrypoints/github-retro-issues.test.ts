@@ -9,8 +9,8 @@ import { githubWorld, issue, worldScope, type World } from './github-world-fixtu
 // missing labels created before the issue, and the marker search that makes the creation idempotent. I-local: real IssueTracker adapter,
 // issuer and gh transport over the local world; NOT evidence of the real GitHub boundary.
 async function compose(t: Parameters<typeof githubWorld>[0], world: World, scenario?: string) {
-  const fixture = await githubWorld(t, world, scenario, { inProcess: true });
-  const github = createGitHubAccess({ root: fixture.root, gh: fixture.gh!, appId: 1, privateKeyFile: 'credentials/app.pem' });
+  const fixture = await githubWorld(t, world, scenario);
+  const github = createGitHubAccess({ root: fixture.root, gh: fixture.gh, appId: 1, privateKeyFile: 'credentials/app.pem' });
   return { ...fixture, tracker: createIssueTracker({ github, scopes: [worldScope] }) };
 }
 const candidateId = '0b9c6a52-3d3e-4c8f-9a51-000000000101';

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { createGitHubAccess } from '../../src/platform/github/index.js';
 import { createCodeRepository } from '../../src/code-repository/index.js';
-import { githubWorld, issue, pull, worldScope } from './github-world-fixture.js';
+import { githubWorld, githubWorldServer, issue, pull, worldScope } from './github-world-fixture.js';
 
 // Ticket 14, adapter level: real issuer, transport and CodeRepository adapter; gh/GitHub (and App HTTPS) substituted by the local world
 // fixture. NOT evidence of the real GitHub boundary (that is the one-shot real recipe).
@@ -12,24 +12,19 @@ const head = 'd'.repeat(40);
 const marker = '<!-- software-factory:work:0b9c6a52-3d3e-4c8f-9a51-000000000001 -->';
 
 test('AC2/AC6: discovery reports the own branch tip and each correlated pull request with head commit, base, draft flag and body', async t => {
-  const world = await githubWorld(
-    t,
-    {
-      issues: [issue(3)],
-      pulls: [
-        pull(4, {
-          head: { ref: branch, sha: head, repo: { id: 3 } },
-          draft: true,
-          body: `${marker}\nCloses #3`,
-          user: { id: 41898282, login: 'factory-app[bot]', type: 'Bot' },
-        }),
-      ],
-      refs: { [branch]: head, [`${branch}-other`]: 'e'.repeat(40) },
-    },
-    'world',
-    { inProcess: true },
-  );
-  const github = createGitHubAccess({ root: world.root, gh: world.gh!, appId: 1, privateKeyFile: 'credentials/app.pem' });
+  const world = await githubWorld(t, {
+    issues: [issue(3)],
+    pulls: [
+      pull(4, {
+        head: { ref: branch, sha: head, repo: { id: 3 } },
+        draft: true,
+        body: `${marker}\nCloses #3`,
+        user: { id: 41898282, login: 'factory-app[bot]', type: 'Bot' },
+      }),
+    ],
+    refs: { [branch]: head, [`${branch}-other`]: 'e'.repeat(40) },
+  });
+  const github = createGitHubAccess({ root: world.root, gh: world.gh, appId: 1, privateKeyFile: 'credentials/app.pem' });
   const repository = createCodeRepository({ github });
   const observed = await repository.findPublication({ repo: worldScope, issueNumbers: [3], knownBranches: [branch] });
   assert.equal(observed.kind, 'observed');
@@ -68,28 +63,23 @@ test('AC2/AC6: discovery reports the own branch tip and each correlated pull req
 test('a branch-only correlation reads the own refs and pull requests of the known branch, never an issue timeline; an empty one is refused', async t => {
   const own = 'factory/jira-81017-0b9c6a52';
   const app = { id: 41898282, login: 'factory-app[bot]', type: 'Bot' };
-  const world = await githubWorld(
-    t,
-    {
-      issues: [issue(3)],
-      refs: { [own]: head },
-      pulls: [
-        pull(4, {
-          head: { ref: own, sha: head, repo: { id: 3 } },
-          draft: true,
-          body: `${marker}\nJira Card PAG-42: https://equipe.atlassian.net/browse/PAG-42`,
-          user: app,
-        }),
-        // A human pull request naming the Card on another branch is not on the own branch: never reported as a candidate.
-        pull(5, { head: { ref: 'feature/pag-42', sha: 'e'.repeat(40), repo: { id: 3 } }, body: 'Fixes PAG-42', user: { id: 7, login: 'ana', type: 'User' } }),
-        // A fork with the same branch name is another repository.
-        pull(6, { head: { ref: own, sha: 'f'.repeat(40), repo: { id: 99 } }, body: marker, user: app }),
-      ],
-    },
-    'world',
-    { inProcess: true },
-  );
-  const github = createGitHubAccess({ root: world.root, gh: world.gh!, appId: 1, privateKeyFile: 'credentials/app.pem' });
+  const world = await githubWorld(t, {
+    issues: [issue(3)],
+    refs: { [own]: head },
+    pulls: [
+      pull(4, {
+        head: { ref: own, sha: head, repo: { id: 3 } },
+        draft: true,
+        body: `${marker}\nJira Card PAG-42: https://equipe.atlassian.net/browse/PAG-42`,
+        user: app,
+      }),
+      // A human pull request naming the Card on another branch is not on the own branch: never reported as a candidate.
+      pull(5, { head: { ref: 'feature/pag-42', sha: 'e'.repeat(40), repo: { id: 3 } }, body: 'Fixes PAG-42', user: { id: 7, login: 'ana', type: 'User' } }),
+      // A fork with the same branch name is another repository.
+      pull(6, { head: { ref: own, sha: 'f'.repeat(40), repo: { id: 99 } }, body: marker, user: app }),
+    ],
+  });
+  const github = createGitHubAccess({ root: world.root, gh: world.gh, appId: 1, privateKeyFile: 'credentials/app.pem' });
   const repository = createCodeRepository({ github });
   const read = await repository.findPublication({ repo: worldScope, issueNumbers: [], knownBranches: [own] });
   assert.ok(read.kind === 'observed');
@@ -109,8 +99,8 @@ test('a branch-only correlation reads the own refs and pull requests of the know
 });
 
 test('review MED 3: the Factory App bot identity is pinned from GET /app (slug) and the bot user read with an installation token', async t => {
-  const world = await githubWorld(t, { issues: [issue(3)], pulls: [] }, 'world', { inProcess: true });
-  const github = createGitHubAccess({ root: world.root, gh: world.gh!, appId: 1, privateKeyFile: 'credentials/app.pem' });
+  const world = await githubWorld(t, { issues: [issue(3)], pulls: [] });
+  const github = createGitHubAccess({ root: world.root, gh: world.gh, appId: 1, privateKeyFile: 'credentials/app.pem' });
   assert.deepEqual(await github.appIdentity(project), { login: 'factory-app[bot]', id: 41898282 });
   const reads = (await world.trace()).filter(entry => entry.endpoint.startsWith('/users/'));
   assert.deepEqual(
@@ -120,7 +110,7 @@ test('review MED 3: the Factory App bot identity is pinned from GET /app (slug) 
   await world.update(value => {
     value.appSlug = 'renamed';
   });
-  const renamed = createGitHubAccess({ root: world.root, gh: world.gh!, appId: 1, privateKeyFile: 'credentials/app.pem' });
+  const renamed = createGitHubAccess({ root: world.root, gh: world.gh, appId: 1, privateKeyFile: 'credentials/app.pem' });
   assert.deepEqual(await renamed.appIdentity(project), { login: 'renamed[bot]', id: 41898282 }, 'the slug of THIS App is used');
 });
 
@@ -134,13 +124,8 @@ test('the activity of a busy trunk is its newest page, read whole despite the cu
     timestamp: 'x',
     actor: { login: 'operator-one', id: 77 },
   }));
-  const world = await githubWorld(
-    t,
-    { issues: [issue(3)], pulls: [], refs: { main: tip(0), [branch]: head }, activity: { 'refs/heads/main': merges } },
-    'world',
-    { inProcess: true },
-  );
-  const github = createGitHubAccess({ root: world.root, gh: world.gh!, appId: 1, privateKeyFile: 'credentials/app.pem' });
+  const world = await githubWorld(t, { issues: [issue(3)], pulls: [], refs: { main: tip(0), [branch]: head }, activity: { 'refs/heads/main': merges } });
+  const github = createGitHubAccess({ root: world.root, gh: world.gh, appId: 1, privateKeyFile: 'credentials/app.pem' });
   const repository = createCodeRepository({ github });
   const since = { 'refs/heads/main': tip(3), [`refs/heads/${branch}`]: head };
   const read = await repository.findPublication({ repo: worldScope, issueNumbers: [3], knownBranches: [branch], refs: true, refsSince: since });
@@ -169,18 +154,13 @@ test('the push activity of every changed ref is read up to the reading limit of 
   const tip = (n: number) => n.toString(16).padStart(40, '0');
   const names = Array.from({ length: 33 }, (_, index) => `people-${String(index + 1).padStart(2, '0')}`);
   const push = (before: string, after: string) => ({ before, after, activity_type: 'push', timestamp: 'x', actor: { login: 'operator-one', id: 77 } });
-  const world = await githubWorld(
-    t,
-    {
-      issues: [issue(3)],
-      pulls: [],
-      refs: { [branch]: head, ...Object.fromEntries(names.map((name, index) => [name, tip(index + 1)])) },
-      activity: Object.fromEntries(names.map((name, index) => [`refs/heads/${name}`, [push(tip(0), tip(index + 1))]])),
-    },
-    'world',
-    { inProcess: true },
-  );
-  const github = createGitHubAccess({ root: world.root, gh: world.gh!, appId: 1, privateKeyFile: 'credentials/app.pem' });
+  const world = await githubWorld(t, {
+    issues: [issue(3)],
+    pulls: [],
+    refs: { [branch]: head, ...Object.fromEntries(names.map((name, index) => [name, tip(index + 1)])) },
+    activity: Object.fromEntries(names.map((name, index) => [`refs/heads/${name}`, [push(tip(0), tip(index + 1))]])),
+  });
+  const github = createGitHubAccess({ root: world.root, gh: world.gh, appId: 1, privateKeyFile: 'credentials/app.pem' });
   const repository = createCodeRepository({ github });
   const since = { [`refs/heads/${branch}`]: head, 'refs/heads/main': 'b'.repeat(40) };
   const started = (await world.trace()).length;
@@ -233,25 +213,20 @@ test('the push activity of every changed ref is read up to the reading limit of 
 });
 
 test('review MED 4: discovery lists every branch and tag tip and reports whether the base requires PRs without App bypass', async t => {
-  const world = await githubWorld(
-    t,
-    {
-      issues: [issue(3)],
-      pulls: [],
-      refs: { [branch]: head },
-      tags: { v1: 'e'.repeat(40) },
-      branchRules: {
-        main: [
-          { type: 'pull_request', ruleset_id: 7 },
-          { type: 'deletion', ruleset_id: 7 },
-        ],
-      },
-      rulesets: { 7: { enforcement: 'active', current_user_can_bypass: 'never' } },
+  const world = await githubWorld(t, {
+    issues: [issue(3)],
+    pulls: [],
+    refs: { [branch]: head },
+    tags: { v1: 'e'.repeat(40) },
+    branchRules: {
+      main: [
+        { type: 'pull_request', ruleset_id: 7 },
+        { type: 'deletion', ruleset_id: 7 },
+      ],
     },
-    'world',
-    { inProcess: true },
-  );
-  const github = createGitHubAccess({ root: world.root, gh: world.gh!, appId: 1, privateKeyFile: 'credentials/app.pem' });
+    rulesets: { 7: { enforcement: 'active', current_user_can_bypass: 'never' } },
+  });
+  const github = createGitHubAccess({ root: world.root, gh: world.gh, appId: 1, privateKeyFile: 'credentials/app.pem' });
   const repository = createCodeRepository({ github });
   const observed = await repository.findPublication({ repo: worldScope, issueNumbers: [3], knownBranches: [branch], refs: true, base: 'main' });
   assert.ok(observed.kind === 'observed');
@@ -322,32 +297,27 @@ test('ticket 21: with `compareFrom` discovery reads the comparison of the Factor
     author,
     commit: { author: { name }, message },
   });
-  const world = await githubWorld(
-    t,
-    {
-      issues: [issue(3)],
-      pulls: [],
-      refs: { [branch]: human },
-      checks: {
-        compare: {
-          [`${head}...${human}`]: {
-            status: 'ahead',
-            ahead_by: 2,
-            behind_by: 0,
-            total_commits: 2,
-            commits: [
-              commit('2'.repeat(40), { login: 'operator-one', id: 77 }, 'Operator', 'Fix wording\n\nlonger body'),
-              commit(human, null, 'Unknown Person', 'Second edit'),
-            ],
-            files: [{ filename: 'docs/a.md' }],
-          },
+  const world = await githubWorld(t, {
+    issues: [issue(3)],
+    pulls: [],
+    refs: { [branch]: human },
+    checks: {
+      compare: {
+        [`${head}...${human}`]: {
+          status: 'ahead',
+          ahead_by: 2,
+          behind_by: 0,
+          total_commits: 2,
+          commits: [
+            commit('2'.repeat(40), { login: 'operator-one', id: 77 }, 'Operator', 'Fix wording\n\nlonger body'),
+            commit(human, null, 'Unknown Person', 'Second edit'),
+          ],
+          files: [{ filename: 'docs/a.md' }],
         },
       },
     },
-    'world',
-    { inProcess: true },
-  );
-  const github = createGitHubAccess({ root: world.root, gh: world.gh!, appId: 1, privateKeyFile: 'credentials/app.pem' });
+  });
+  const github = createGitHubAccess({ root: world.root, gh: world.gh, appId: 1, privateKeyFile: 'credentials/app.pem' });
   const repository = createCodeRepository({ github });
   const observed = await repository.findPublication({ repo: worldScope, issueNumbers: [3], knownBranches: [branch], compareFrom: head });
   assert.ok(observed.kind === 'observed');
@@ -372,8 +342,8 @@ test('ticket 21: with `compareFrom` discovery reads the comparison of the Factor
 
 // The pull request listing of a busy repository passes the 2 MiB a `gh` answer may have.
 test('the listing asks the page size the caller gives, follows GitHub next and still refuses paging in the endpoint or a size outside 1..100', async t => {
-  const world = await githubWorld(t, { issues: [], pulls: [1, 2, 3, 4, 5].map(number => pull(number)) }, 'world', { inProcess: true });
-  const github = createGitHubAccess({ root: world.root, gh: world.gh!, appId: 1, privateKeyFile: 'credentials/app.pem' });
+  const world = await githubWorld(t, { issues: [], pulls: [1, 2, 3, 4, 5].map(number => pull(number)) });
+  const github = createGitHubAccess({ root: world.root, gh: world.gh, appId: 1, privateKeyFile: 'credentials/app.pem' });
   const listed = await github.read(worldScope, 'repository-read', session => session.list('/repos/acme/project/pulls?state=all', { perPage: 2 }));
   assert.ok(listed.ok);
   assert.equal(listed.value.length, 5);
@@ -398,8 +368,8 @@ test('the listing asks the page size the caller gives, follows GitHub next and s
 });
 
 test("findPublication reads a known branch's pull requests in small pages", async t => {
-  const world = await githubWorld(t, { issues: [issue(3)], pulls: [pull(4, { head: { ref: branch, repo: { id: 3 } } })] }, 'world', { inProcess: true });
-  const github = createGitHubAccess({ root: world.root, gh: world.gh!, appId: 1, privateKeyFile: 'credentials/app.pem' });
+  const world = await githubWorld(t, { issues: [issue(3)], pulls: [pull(4, { head: { ref: branch, repo: { id: 3 } } })] });
+  const github = createGitHubAccess({ root: world.root, gh: world.gh, appId: 1, privateKeyFile: 'credentials/app.pem' });
   const repository = createCodeRepository({ github });
   assert.equal((await repository.findPublication({ repo: worldScope, issueNumbers: [3], knownBranches: [branch] })).kind, 'observed');
   assert.ok((await world.trace()).some(entry => entry.endpoint === '/repos/acme/project/pulls?state=all&head=acme%3Afactory%2F3-0b9c6a52&per_page=30&page=1'));
@@ -407,7 +377,7 @@ test("findPublication reads a known branch's pull requests in small pages", asyn
 
 // The 2 MiB limit is on the output of the gh process (the third-party binary the access starts): only the world's executable reaches it.
 test('through the gh process, an answer above the gh limit has its own code, a failure without output stays transport', async t => {
-  const world = await githubWorld(t, {
+  const world = await githubWorldServer(t, {
     issues: [issue(3)],
     pulls: [pull(4, { head: { ref: branch, repo: { id: 3 } }, body: 'x'.repeat(2.5 * 1024 * 1024) })],
   });
@@ -421,18 +391,13 @@ test('through the gh process, an answer above the gh limit has its own code, a f
 });
 
 test('without association, findPublication reads the known branch tips while the pull request reads fail, and neither a pull request nor a timeline', async t => {
-  const world = await githubWorld(
-    t,
-    {
-      issues: [issue(3)],
-      pulls: [pull(4)],
-      refs: { main: 'a'.repeat(40), [branch]: head },
-      faults: { '/pulls': { status: 502 } },
-    },
-    'world',
-    { inProcess: true },
-  );
-  const github = createGitHubAccess({ root: world.root, gh: world.gh!, appId: 1, privateKeyFile: 'credentials/app.pem' });
+  const world = await githubWorld(t, {
+    issues: [issue(3)],
+    pulls: [pull(4)],
+    refs: { main: 'a'.repeat(40), [branch]: head },
+    faults: { '/pulls': { status: 502 } },
+  });
+  const github = createGitHubAccess({ root: world.root, gh: world.gh, appId: 1, privateKeyFile: 'credentials/app.pem' });
   const read = await createCodeRepository({ github }).findPublication({
     repo: worldScope,
     issueNumbers: [],

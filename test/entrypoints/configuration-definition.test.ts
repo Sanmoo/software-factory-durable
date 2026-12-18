@@ -46,9 +46,7 @@ const refused = [
 ];
 
 async function installationOf(t: Parameters<typeof githubWorld>[0], world: Partial<World>) {
-  const gh = await githubWorld(t, { issues: [], pulls: [], repositories: [definitionRepository], refs: { main: first }, ...world }, 'world', {
-    inProcess: true,
-  });
+  const gh = await githubWorld(t, { issues: [], pulls: [], repositories: [definitionRepository], refs: { main: first }, ...world });
   await writeFile(join(gh.root, 'config.yaml'), installation, { mode: 0o600 });
   const offline = { lambdaService: lambdaAccountFake().service, hostTool: async () => true };
   return {
@@ -61,14 +59,14 @@ async function installationOf(t: Parameters<typeof githubWorld>[0], world: Parti
     ) =>
       readConfiguration(gh.root, {
         ...offline,
-        factoryDefinitionTip: (app, source) => readFactoryDefinitionTip(createGitHubAccess({ root: gh.root, gh: gh.gh!, ...app }), source),
+        factoryDefinitionTip: (app, source) => readFactoryDefinitionTip(createGitHubAccess({ root: gh.root, gh: gh.gh, ...app }), source),
         ...(compose ? { composeFactoryDefinition: async (effective: { models: { builder: { model: string } } }) => compose(effective) } : {}),
         // A Host that can serve Triage: a double, so no prerequisite of this machine decides the test.
         triageHost,
       }),
     /** The branch tip, as the running controller reads it each polling cycle. */
     readTip: () =>
-      readFactoryDefinitionTip(createGitHubAccess({ root: gh.root, gh: gh.gh!, appId: 1, privateKeyFile: 'credentials/app.pem' }), {
+      readFactoryDefinitionTip(createGitHubAccess({ root: gh.root, gh: gh.gh, appId: 1, privateKeyFile: 'credentials/app.pem' }), {
         repository: 'acme/factory-definition',
         branch: 'main',
         installationId: 7,

@@ -2,11 +2,11 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { remainingMs } from '../runner/budget.js';
-import { closeWorld, githubWorld, issue, pull } from './github-world-fixture.js';
+import { closeWorld, githubWorld, githubWorldServer, issue, pull } from './github-world-fixture.js';
 
 const token = 'synthetic-installation-secret-1-r3';
 
-type WorldUnderTest = Awaited<ReturnType<typeof githubWorld>>;
+type WorldUnderTest = Awaited<ReturnType<typeof githubWorldServer>>;
 
 /** One request to the world: through its in-process port when it has one, otherwise through a process of its executable. */
 function gh(world: WorldUnderTest, method: string, endpoint: string, body?: object, credential = token): Promise<{ code: number; stdout: string }> {
@@ -27,7 +27,7 @@ const payload = (stdout: string) => JSON.parse(stdout.split('\r\n\r\n')[1]!) as 
 
 // Processes of the world's executable race the test's updates for the turn of the server's queue: the one case here that needs them.
 test('gh writes racing the test updates of the world lose neither write', { timeout: remainingMs() }, async t => {
-  const world = await githubWorld(t, { issues: [issue(1)], pulls: [] });
+  const world = await githubWorldServer(t, { issues: [issue(1)], pulls: [] });
   const rounds = 12;
   const results = await Promise.all(
     Array.from({ length: rounds }, (_, i) => [
@@ -85,7 +85,7 @@ test(
 );
 
 test('a request reads its input from stdin and answers with the status and the exit code of gh', { timeout: remainingMs() }, async t => {
-  const world = await githubWorld(t, { issues: [issue(1)], pulls: [] }, 'world', { inProcess: true });
+  const world = await githubWorld(t, { issues: [issue(1)], pulls: [] });
   const created = await gh(world, 'POST', '/repos/acme/project/issues/1/comments', { body: 'two words\nand a line' });
   assert.equal(created.code, 0);
   assert.match(created.stdout, /^HTTP\/2\.0 201 Test\r\n/);
@@ -108,7 +108,7 @@ test(
   { timeout: remainingMs() },
   async t => {
     const stacks = [1, 2].map(number => ({ id: 100 + number, number, open: true, base: { ref: 'main' }, pull_requests: [] }));
-    const world = await githubWorld(t, { issues: [], pulls: [], stacks: { 'acme/project': stacks } }, 'world', { inProcess: true });
+    const world = await githubWorld(t, { issues: [], pulls: [], stacks: { 'acme/project': stacks } });
     const listed = await gh(world, 'GET', '/repos/acme/project/stacks?per_page=1');
     assert.equal(listed.code, 0, listed.stdout);
     assert.match(
@@ -124,15 +124,10 @@ test(
 
 test('GET /pulls filters by state and head as GitHub does, and a pull request is read by number', { timeout: remainingMs() }, async t => {
   const own = { ref: 'factory/1-x', repo: { id: 3 } };
-  const world = await githubWorld(
-    t,
-    {
-      issues: [],
-      pulls: [pull(4, { head: own }), pull(5, { head: own, state: 'closed' }), pull(6), pull(7, { state: 'closed' })],
-    },
-    'world',
-    { inProcess: true },
-  );
+  const world = await githubWorld(t, {
+    issues: [],
+    pulls: [pull(4, { head: own }), pull(5, { head: own, state: 'closed' }), pull(6), pull(7, { state: 'closed' })],
+  });
   const numbers = async (query: string) => payload((await gh(world, 'GET', `/repos/acme/project/pulls?per_page=100&${query}`)).stdout).map(item => item.number);
   assert.deepEqual(await numbers('state=all&head=acme%3Afactory%2F1-x'), [4, 5]);
   assert.deepEqual(await numbers('state=closed&head=acme%3Afactory%2F1-x'), [5]);
@@ -164,9 +159,7 @@ test(
   'in a private repository both draft/ready mutations need contents W: without it they answer FORBIDDEN and the pull request does not change',
   { timeout: remainingMs() },
   async t => {
-    const world = await githubWorld(t, { ...publicWorld, repositories: [{ name: 'acme/project', id: 3, installation: 2, private: true }] }, 'world', {
-      inProcess: true,
-    });
+    const world = await githubWorld(t, { ...publicWorld, repositories: [{ name: 'acme/project', id: 3, installation: 2, private: true }] });
     const narrow = await world.mint({ metadata: 'read', pull_requests: 'write' });
     const reading = await world.mint({ metadata: 'read', contents: 'read', pull_requests: 'write' });
     const attempts = [
@@ -188,7 +181,7 @@ test(
 );
 
 test('in a public repository a token with only pull requests W still applies both draft/ready mutations', { timeout: remainingMs() }, async t => {
-  const world = await githubWorld(t, publicWorld, 'world', { inProcess: true });
+  const world = await githubWorld(t, publicWorld);
   const narrow = await world.mint({ metadata: 'read', pull_requests: 'write' });
   const ready = await gh(world, 'POST', 'graphql', { query: readyMutation, variables: { id: 'PR_node7', cid: 'c-980-5' } }, narrow);
   const toDraft = await gh(world, 'POST', 'graphql', { query: toDraftMutation, variables: { id: 'PR_node8', cid: 'c-980-6' } }, narrow);
