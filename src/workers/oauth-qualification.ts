@@ -100,6 +100,7 @@ export type QualificationLimits = {
   readonly promptBytes: number;
   readonly contextBytes: number;
   readonly toolBytes: number;
+  /** The bytes of the provider's stream events of ONE response (one model request), never their sum over the session. */
   readonly providerBytes: number;
   readonly deadlineMs: number;
 };
@@ -176,7 +177,6 @@ export function qualifySession(
 ) {
   let requests = 0,
     tools = 0,
-    providerBytes = 0,
     failed = false;
   // Ticket 48: which count of the budget closed the session (Host fact, never a model claim); null = closed for another reason or open.
   let exhausted: 'requests' | 'tools' | null = null;
@@ -235,6 +235,9 @@ export function qualifySession(
       over(size(context), limits.contextBytes, 'context')
     )
       throw close();
+    // The provider byte limit measures ONE response: each request counts its own stream events from zero, and the session has no limit on
+    // their sum (its requests, tool calls and request timeout bound it).
+    let providerBytes = 0;
     const stream = native(model, context, {
       signal: options?.signal ? AbortSignal.any([signal, options.signal]) : signal,
       ...(options?.sessionId === undefined ? {} : { sessionId: options.sessionId }),

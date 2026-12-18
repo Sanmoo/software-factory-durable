@@ -420,7 +420,8 @@ export const opencodeGoRefusalFix =
 const unreadableCredential =
   'The worker could not read the Claude Code credential of the role (the `credentialFile` of `models.<role>`): it must be an absolute path to a ' +
   'regular file of this user, mode 0600, in the format `factory login` writes; fix it or run `factory login --harness claude-code`';
-/** What the operator fixes when the Harness refused the Builder's credential, does not know its model or cannot run it with OAuth. */
+/** What the operator fixes when the Harness refused the Builder's credential, does not know its model or cannot run it with OAuth, and what
+ * to inspect when one response of the model passed the per-response byte limit. */
 const harnessFixes: Partial<Record<string, string>> = {
   WORKER_CREDENTIAL_INVALID: unreadableCredential,
   CLAUDE_CODE_CREDENTIAL_FORMAT: unreadableCredential,
@@ -431,6 +432,9 @@ const harnessFixes: Partial<Record<string, string>> = {
     'The Harness does not know the model of the Builder: fix the `modelId` of `models.builder` in the configuration and restart the Factory',
   WORKER_MODEL_OAUTH_UNSUPPORTED:
     'The model of `models.builder` does not run with an OAuth login: change the model or use a profile with `apiKey`, and restart the Factory',
+  WORKER_PROVIDER_OUTPUT_LIMIT:
+    'A response of the model passed 16 MiB, the limit per response of the provider stream: inspect the session of the Execution ' +
+    '(`factory show`, `factory logs`) and fix the cause',
 };
 /** What the operator fixes when the model's provider itself refused the Builder's request (an opencode-go key), by the failure. */
 const providerRefusalFixes: Partial<Record<string, string>> = {

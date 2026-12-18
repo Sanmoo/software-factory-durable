@@ -675,6 +675,14 @@ test('a credential the Harness refused, or a model it does not know, blocks with
   assert.deepEqual(classifyInterruption('WORKER_PROVIDER_UNAVAILABLE'), { kind: 'recoverable' });
 });
 
+test('a provider response above its byte limit blocks the repeated failure naming the per-response limit and its value', () => {
+  const code = 'WORKER_PROVIDER_OUTPUT_LIMIT';
+  const { nextStep } = blockedFailureImpediment('w-1', `request:b-1:${code}`, code, '2026-12-17T10:00:00.000Z', 'repeated');
+  assert.match(nextStep, /A response of the model passed 16 MiB, the limit per response/);
+  assert.match(nextStep, /`factory show`, `factory logs`/);
+  assert.match(nextStep, new RegExp(`factory resume w-1 --override-blocked-recovery request:b-1:${code} --request-id <id>`));
+});
+
 test('#670: a worker refusal blocks without a recovery; an unreadable Claude Code credential names its file and the login', () => {
   const since = '2026-12-09T10:00:00.000Z';
   for (const code of ['WORKER_CREDENTIAL_INVALID', 'CLAUDE_CODE_CREDENTIAL_FORMAT', 'WORKER_HANDOFF_UNAVAILABLE']) {
