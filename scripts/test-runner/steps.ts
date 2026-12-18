@@ -12,7 +12,7 @@ import { parseFileCostTolerance } from './cost-sentinel.ts';
 import { directivesOf, matchSuppressions, parseTolerance as parseLintTolerance } from './lint-suppressions.ts';
 import { checkInstalledDependencies } from './deps.ts';
 import { e2eResult } from './e2e.ts';
-import { parseManifest, parseTapCounts, type Capability, type FileResult, type StepResult, type Tier } from './lib.ts';
+import { capabilities, parseManifest, parseTapCounts, type Capability, type FileResult, type StepResult, type Tier } from './lib.ts';
 import { acquireMachineLock, machineLockPath } from './lock.ts';
 import type { E2ECheck, FileRun, Steps } from './runner.ts';
 import { matchSecrets, parseTolerance as parseSecretsTolerance, readGitleaks, scannedRecord, unscanned, type SecretFinding } from './secrets.ts';
@@ -257,9 +257,11 @@ export function realSteps(root: string, env: NodeJS.ProcessEnv, log: (line: stri
     if (changed.some(file => /^(eslint\.config\.mjs|package(-lock)?\.json|\.prettierrc\.json|\.prettierignore)$/.test(file))) return 'all';
     return [...new Set(changed.filter(file => /\.(?:[cm]?[jt]s|[jt]sx)$/.test(file) && existsSync(join(root, file))))];
   };
+  // Probed once: the test lanes and the Go tests leave out what this host cannot run by the same detection.
+  const lacking = hostLacks(childEnv);
   return {
     cpus: availableParallelism(),
-    lacking: hostLacks(childEnv),
+    lacking,
     now: () => Date.now(),
     log,
     loadAverage: () => loadavg(),
@@ -456,7 +458,7 @@ export function realSteps(root: string, env: NodeJS.ProcessEnv, log: (line: stri
         output: [result.summary, ...result.findings.map(f => `${f.rule}: ${f.location}`)].join('\n'),
       };
     },
-    goTests: signal => runGoTests(root, childEnv, signal),
+    goTests: signal => runGoTests(root, childEnv, signal, lacking),
     commitMessages: base => scanCommitMessages(root, base, env),
     loadLevels: async () => {
       const unit = new Set((await readLevels(root)).unit);
@@ -646,23 +648,57 @@ export function goTestFindings(output: string): { rule: string; location: string
     .map(event => ({ rule: 'go-test:failed', location: [event.Package, event.Test].filter(Boolean).join(' ') }));
 }
 
-/** The Go tests of agent/ with the pinned toolchain only (GOTOOLCHAIN=local: never a downloaded one). */
-export async function runGoTests(root: string, env: NodeJS.ProcessEnv, signal: AbortSignal): Promise<StepResult> {
+/**
+ * The Go tests that left themselves out because this host lacks a capability they require: each one skipped after naming, in the
+ * words of agent/'s requires helper, a capability the runner said this host lacks. A test that skips for any other reason is not one.
+ */
+export function goTestExclusions(output: string, lacking: ReadonlySet<Capability>): { capability: Capability; test: string }[] {
+  const named = new Map<string, Capability>();
+  const exclusions: { capability: Capability; test: string }[] = [];
+  for (const line of output.split('\n')) {
+    let event: { Action?: string; Package?: string; Test?: string; Output?: string };
+    try {
+      event = JSON.parse(line) as typeof event;
+    } catch {
+      continue; // not an event: build output
+    }
+    if (!event.Test) continue;
+    const test = `${event.Package} ${event.Test}`;
+    const capability = /this host lacks ([a-z-]+) \(not coverage\)/.exec(event.Output ?? '')?.[1] as Capability | undefined;
+    if (event.Action === 'output' && capability && lacking.has(capability)) named.set(test, capability);
+    if (event.Action === 'skip' && named.has(test)) exclusions.push({ capability: named.get(test)!, test });
+  }
+  return exclusions;
+}
+
+/**
+ * The Go tests of agent/ with the pinned toolchain only (GOTOOLCHAIN=local: never a downloaded one). `lacking`: the capabilities this
+ * host lacks, told to the tests in FACTORY_TEST_HOST_LACKS (never inherited) so that a test requiring one leaves itself out, and the
+ * report lists it as not coverage, as it lists a TypeScript file of test/tiers.json.
+ */
+export async function runGoTests(root: string, env: NodeJS.ProcessEnv, signal: AbortSignal, lacking: ReadonlySet<Capability>): Promise<StepResult> {
   const started = Date.now();
-  const step = (ok: boolean, findings: { rule: string; location: string }[], summary: string): StepResult => ({
+  const step = (ok: boolean, findings: { rule: string; location: string }[], summary: string, section: string[] = []): StepResult => ({
     name: 'go test',
     ms: Date.now() - started,
     ok,
     check: 'go-tests',
     findings,
     output: [summary, ...findings.map(f => `${f.rule}: ${f.location}`)].join('\n'),
+    ...(section.length ? { section } : {}),
   });
   const go = await goBinary(root, env, signal);
   if ('problem' in go) return step(false, [{ rule: 'go-unavailable', location: go.problem }], go.problem);
-  const exit = await execute(go.path, ['test', '-json', './...'], join(root, 'agent'), { ...env, GOTOOLCHAIN: 'local', CGO_ENABLED: '0' }, signal);
+  const goEnv = { ...env, GOTOOLCHAIN: 'local', CGO_ENABLED: '0', FACTORY_TEST_HOST_LACKS: [...lacking].join(',') };
+  const exit = await execute(go.path, ['test', '-json', './...'], join(root, 'agent'), goEnv, signal);
   const findings = goTestFindings(exit.stdout);
   if (exit.code !== 0 && !findings.length) findings.push({ rule: 'go-test:failed', location: exit.output.trimEnd().slice(-300) });
-  return step(exit.code === 0 && !findings.length, findings, `${go.path}: go test ./... in agent/ ${exit.code === 0 ? 'passed' : 'failed'}`);
+  const exclusions = goTestExclusions(exit.stdout, lacking);
+  const section = capabilities.flatMap(capability => {
+    const tests = exclusions.filter(item => item.capability === capability).map(item => item.test);
+    return tests.length ? [`excluded, this host lacks ${capability} (not coverage): ${tests.join(', ')}`] : [];
+  });
+  return step(exit.code === 0 && !findings.length, findings, `${go.path}: go test ./... in agent/ ${exit.code === 0 ? 'passed' : 'failed'}`, section);
 }
 
 /** The changed and untracked paths that are files to read: not a deleted path, nor the single directory entry git lists for an untracked nested repository. */

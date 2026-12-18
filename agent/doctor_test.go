@@ -136,6 +136,14 @@ func (r rootfs) complete(t *testing.T) {
 	r.caBundle(t, "etc/ssl/certs/ca-certificates.crt")
 }
 
+// runsToolsInTheRoot marks a test whose verdict comes from running the root's tools. As an ordinary user the doctor runs them in a
+// chroot inside a new user namespace, which a host without unprivileged user namespaces refuses: there every such tool fails to
+// start, and a test expecting a failure would pass without proving anything.
+func runsToolsInTheRoot(t *testing.T) {
+	t.Helper()
+	requires(t, "unprivileged-namespaces", "the doctor runs the root's tools in a chroot inside a new user namespace")
+}
+
 func runDoctor(t *testing.T, root rootfs) (report, int) {
 	t.Helper()
 	var stdout, stderr bytes.Buffer
@@ -199,6 +207,7 @@ func TestAnEmptyRootfsFailsTheContractListingEveryItemAtOnce(t *testing.T) {
 }
 
 func TestARootfsWithEveryToolAtItsMinimumOrLaterMeetsTheContract(t *testing.T) {
+	runsToolsInTheRoot(t)
 	root := newRootfs(t)
 	root.complete(t)
 	result, code := runDoctor(t, root)
@@ -217,6 +226,7 @@ func TestARootfsWithEveryToolAtItsMinimumOrLaterMeetsTheContract(t *testing.T) {
 }
 
 func TestAToolBelowItsMinimumIsOutdatedWithTheVersionFoundAndTheMinimum(t *testing.T) {
+	runsToolsInTheRoot(t)
 	root := newRootfs(t)
 	root.complete(t)
 	root.tool(t, "usr/bin/git", "git version 2.30.9\n")
@@ -263,6 +273,7 @@ func TestAToolTheFactoryRunsByAbsolutePathIsMissingWhenItLivesElsewhereOnThePath
 }
 
 func TestAPythonOlderThanTheFactorysGuestProgramsNeedIsOutdated(t *testing.T) {
+	runsToolsInTheRoot(t)
 	root := newRootfs(t)
 	root.complete(t)
 	root.tool(t, "usr/bin/python3", "Python 3.5.10\n")
@@ -287,6 +298,7 @@ func TestAMissingUtilityIsNamedAndTheOthersAreNot(t *testing.T) {
 }
 
 func TestADockerdThatExitsFailsTheStartWithItsOutput(t *testing.T) {
+	runsToolsInTheRoot(t)
 	root := newRootfs(t)
 	root.complete(t)
 	root.write(t, "usr/bin/dockerd.exit", "1", 0o644)
@@ -305,6 +317,7 @@ func TestADockerdThatExitsFailsTheStartWithItsOutput(t *testing.T) {
 }
 
 func TestAShellThatFailsThePosixProbeFailsTheShellItem(t *testing.T) {
+	runsToolsInTheRoot(t)
 	root := newRootfs(t)
 	root.complete(t)
 	root.write(t, "usr/bin/dash.out", "sh: syntax error", 0o644)
@@ -316,6 +329,7 @@ func TestAShellThatFailsThePosixProbeFailsTheShellItem(t *testing.T) {
 }
 
 func TestAToolThatPrintsNoVersionFails(t *testing.T) {
+	runsToolsInTheRoot(t)
 	root := newRootfs(t)
 	root.complete(t)
 	root.tool(t, "usr/bin/gh", "command not found\n")

@@ -16,6 +16,7 @@ import {
   fileEnvironment,
   goTestFindings,
   hostLacks,
+  runGoTests,
   pointerFindings,
   tscFindings,
 } from '../../scripts/test-runner/steps.ts';
@@ -1359,4 +1360,59 @@ test('commit-messages runs in ci, even on a documentation-only change, and in fu
   assert.equal(full.outcome.exitCode, 1);
   const fast = await run('fast');
   assert.ok(!fast.events.some(event => event.startsWith('commit-messages')));
+});
+
+/**
+ * A stand-in go in a root that pins it: `version` reports the pin; `test` records the capabilities the runner said the host lacks and
+ * answers as the agent's tests do. TestRootfs skips itself, as the requires helper of agent/ does, only when told the host lacks
+ * unprivileged-namespaces, and otherwise fails as the doctor's chroot fails there; TestOther always passes; TestPlain skips for another reason.
+ */
+async function goStandIn(t: { after: (fn: () => Promise<void>) => void }) {
+  const root = await mkdtemp(join(tmpdir(), 'go-tests-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  await mkdir(join(root, 'agent'));
+  await writeFile(join(root, 'mise.toml'), 'go = "1.27.4"\n');
+  const told = join(root, 'told');
+  const event = (fields: Record<string, string>) => `printf '%s\\n' '${JSON.stringify({ Package: 'softwarefactory/agent', ...fields })}'`;
+  const go = join(root, 'go');
+  const script = [
+    '#!/bin/sh',
+    'if [ "$1" = version ]; then echo "go version go1.27.4 linux/amd64"; exit 0; fi',
+    `printf '%s' "$FACTORY_TEST_HOST_LACKS" > '${told}'`,
+    event({ Action: 'pass', Test: 'TestOther' }),
+    event({ Action: 'output', Test: 'TestPlain', Output: '    a_test.go:9: no network here\n' }),
+    event({ Action: 'skip', Test: 'TestPlain' }),
+    'case ",$FACTORY_TEST_HOST_LACKS," in',
+    '*,unprivileged-namespaces,*)',
+    event({ Action: 'output', Test: 'TestRootfs', Output: '    doctor_test.go:5: this host lacks unprivileged-namespaces (not coverage): runs tools in a chroot\n' }),
+    event({ Action: 'skip', Test: 'TestRootfs' }),
+    event({ Action: 'pass' }),
+    'exit 0;;',
+    '*)',
+    event({ Action: 'output', Test: 'TestRootfs', Output: '    doctor_test.go:9: fork/exec /usr/bin/git: operation not permitted\n' }),
+    event({ Action: 'fail', Test: 'TestRootfs' }),
+    event({ Action: 'fail' }),
+    'exit 1;;',
+    'esac',
+  ];
+  await writeFile(go, script.join('\n') + '\n', { mode: 0o755 });
+  const env = { PATH: process.env.PATH, FACTORY_GO: go };
+  return { root, env, told: () => readFile(told, 'utf8') };
+}
+
+test('on a host lacking unprivileged-namespaces the Go tests that require it are left out and reported as not coverage, and the others still run', async t => {
+  const { root, env, told } = await goStandIn(t);
+  const step = await runGoTests(root, env, new AbortController().signal, new Set(['unprivileged-namespaces']));
+  assert.equal(step.ok, true, step.output);
+  assert.equal(await told(), 'unprivileged-namespaces');
+  assert.deepEqual(step.section, ['excluded, this host lacks unprivileged-namespaces (not coverage): softwarefactory/agent TestRootfs']);
+});
+
+test('on a host with unprivileged-namespaces the Go tests that require it run, and their failure fails the step, whatever the inherited environment says', async t => {
+  const { root, env, told } = await goStandIn(t);
+  const step = await runGoTests(root, { ...env, FACTORY_TEST_HOST_LACKS: 'unprivileged-namespaces' }, new AbortController().signal, new Set());
+  assert.equal(step.ok, false);
+  assert.equal(await told(), '');
+  assert.deepEqual(step.findings, [{ rule: 'go-test:failed', location: 'softwarefactory/agent TestRootfs' }]);
+  assert.deepEqual(step.section ?? [], []);
 });
