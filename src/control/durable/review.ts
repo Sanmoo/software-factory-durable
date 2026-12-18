@@ -15,6 +15,7 @@ import {
   inheritedRounds,
   rebaseBasis,
   reviewerRoles,
+  reviewNotStarted,
   verifyExecution,
   type CaptureClass,
   type ReviewPlan,
@@ -344,7 +345,10 @@ export function recordConclusion(session: Session, work_id: string, executionId:
     current.reasons = result.reasons;
     current.concludedAt = new Date().toISOString();
     current.state = 'concluded';
-    history(work, 'review-concluded', executionId, `r${round}:${current.conclusion}:${current.applicability}`);
+    // A round whose review did not start says why: the failure before the launch, with its cause.
+    const notStarted = reviewNotStarted(current);
+    const why = notStarted ? `:${notStarted.code}${notStarted.detail ? `(${notStarted.detail})` : ''}` : '';
+    history(work, 'review-concluded', executionId, `r${round}:${current.conclusion}:${current.applicability}${why}`);
     return JSON.parse(JSON.stringify(current)) as ReviewRoundView;
   });
 }

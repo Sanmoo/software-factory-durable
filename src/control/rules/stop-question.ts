@@ -153,12 +153,16 @@ type StopQuestionInput = {
   reasons: readonly string[];
   /** The Work's repository, named where the answer needs an act on its configuration. */
   repository: string;
+  /** The code of the failure before any reviewer launched, when the not-verified result comes from a review that did not start (never its cause: the Question goes to the Ticket). */
+  reviewNotStarted?: string | null;
 };
 
 /** Why the Work stopped: a publication GitHub's plan blocks names the Operator's act first, every other stop its own reason. */
 function reasonOf(input: StopQuestionInput) {
   if (input.code === 'PUBLICATION_BLOCKED' && input.reasons.includes(protectionUnavailableOnPlanReason))
     return protectionUnavailableOnPlanWhy(input.detail ?? protectionUnavailableOnPlanReason, input.repository);
+  if (input.code === 'PUBLICATION_NOT_PUBLISHABLE' && input.reviewNotStarted)
+    return `nothing was published: the review did not start (\`${input.reviewNotStarted}\`), so the result of its Execution is not verified (${input.detail ?? 'a failure'}).`;
   return why[input.code](input.detail ?? 'a failure', input.publication, Boolean(input.unexpected));
 }
 

@@ -9,6 +9,8 @@ import { impediment } from '../rules/impediment-owner.js';
 import { guestEffectOutOfScope, liveBasisRecoverable, liveBlockUnread, reevaluableReasons } from '../rules/publication.js';
 import { readinessAction, withoutOwnQuestions } from '../rules/readiness.js';
 import { validateQuestionRequest } from '../rules/questions.js';
+import { reviewIncompleteRound } from '../rules/recovery.js';
+import { reviewNotStarted } from '../rules/review.js';
 import { continueStop, stopQuestion, stopsOf, type StopCode } from '../rules/stop-question.js';
 import { openCurrentWork, loadWork, type WorkRecord } from './work-record.js';
 import { applyCostGrant, applyGrant, ensureBudget } from './budget.js';
@@ -255,6 +257,12 @@ const detailOf: Partial<Record<StopCode, (work: WorkRecord, own: ConversionQuest
   CONVERSION_NOT_APPLIED: (work, own) => (awaitingConversion(work, own)?.action === 'convert-to-draft' ? 'back to draft' : 'to ready for review'),
 };
 
+/** The code of the failure before the launch, when the incomplete review of the not-publishable result did not start. */
+const notStartedCode = (work: WorkRecord, stop: StopCode) => {
+  const reviewed = stop === 'PUBLICATION_NOT_PUBLISHABLE' ? reviewIncompleteRound(work) : null;
+  return reviewed ? (reviewNotStarted(reviewed)?.code ?? null) : null;
+};
+
 /** The Question about the Work's cost ceiling: what it spent, against which ceiling, and the two answers. */
 function costQuestionOf(work: WorkRecord, questionId: string, limits: (repository: string) => Limits | undefined, at: string, answers: string) {
   const cost = ensureBudget(work, limits(work.repository.repository), at).cost ?? initialCost();
@@ -299,6 +307,7 @@ function questionOf(
       unexpected: work.execution?.blockedRequest?.cause === 'unexpected-failure',
       reasons: work.publication?.reasons ?? [],
       repository: work.repository.repository,
+      reviewNotStarted: notStartedCode(work, subject.stop),
     }),
     nextStep: `This Work stopped (${subject.stop}). ${answers}.`,
     detail: `stopped:${subject.stop}`,

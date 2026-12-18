@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import type { BootRef, EnvironmentRef } from '../../sandbox/index.js';
-import type { ProposalHandoff, ProposalIdentity, ReviewerRole, ReviewOpinion } from '../../contracts/index.js';
+import { failureDetail, type ProposalHandoff, type ProposalIdentity, type ReviewerRole, type ReviewOpinion } from '../../contracts/index.js';
 import type { HandoffEvent, ReviewContextWrite } from '../../workers/index.js';
 import {
   classifyRepairCapture,
@@ -124,7 +124,7 @@ export function createReviewRound(deps: {
 }) {
   const { session, ports, clock, ownerStop, observe } = deps;
   type Handle = Awaited<ReturnType<ExecutionPorts['workers']['activate']>>;
-  const unavailable = (code: string): ProposalIdentity => ({ status: 'unavailable', code });
+  const unavailable = (code: string, detail?: string): ProposalIdentity => ({ status: 'unavailable', code, ...(detail ? { detail } : {}) });
   /**
    * One review round inside the SAME Execution/Slot/boot (spec §5.6/§6.4): the Builder is already suspended by its Host; the handoff and
    * both reviewer intents are durable before any reviewer starts; Standards and Spec run in parallel; each complete opinion (or failure)
@@ -161,7 +161,10 @@ export function createReviewRound(deps: {
     const { sandbox } = onAdapter(ports, execution.adapter);
     const observeProposal = async () =>
       sandbox.observeProposal
-        ? sandbox.observeProposal({ environment, round }).catch(() => unavailable('PROPOSAL_IDENTITY_UNAVAILABLE'))
+        ? sandbox
+            .observeProposal({ environment, round })
+            // The read failed: what it threw is the cause the round records with its identity.
+            .catch((error: unknown) => unavailable('PROPOSAL_IDENTITY_UNAVAILABLE', failureDetail(error instanceof Error ? error.message : String(error))))
         : unavailable('PROPOSAL_IDENTITY_NOT_COMPOSED');
     // One review context file per attempt of this round, written once by the suspended Builder's host (both roles of an attempt share it).
     const contexts = new Map<number, Promise<ReviewContextWrite>>();
