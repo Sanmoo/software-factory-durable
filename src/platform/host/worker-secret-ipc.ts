@@ -3,7 +3,7 @@ import type { EventEmitter } from 'node:events';
 import { z } from 'zod';
 import { workerBootstrapSchema } from './worker-bootstrap.js';
 import { isQuestionMessage, workerQuestionSchema } from './worker-question-ipc.js';
-import { effectDescriptionLimit, reviewContextPathPattern, type InterruptionCause } from '../../contracts/index.js';
+import { effectDescriptionLimit, reviewContextPathPattern, sdkErrors, type InterruptionCause } from '../../contracts/index.js';
 
 // Private technical host/worker seam over the already inherited child channel.
 // Not a tool, reader, WorkAdmission grant, transaction or credential producer.
@@ -128,6 +128,7 @@ const ownerLifecycleSchema = z.union([
     quotaResetsAt: z.iso.datetime().optional(),
     retryAfterSeconds: retryAfterSecondsSchema,
     usageQuery: usageQueryResultSchema.optional(),
+    sdkError: z.enum(sdkErrors).optional(),
     // #109: one closed by a byte limit of its qualification (tool result, context, provider stream).
     limitExceeded: z.enum(['tool-bytes', 'context', 'provider-bytes']).optional(),
     cause: interruptionCauseField,

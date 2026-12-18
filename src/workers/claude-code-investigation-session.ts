@@ -10,6 +10,7 @@ import {
   usageRecord,
   type BudgetClosure,
   type HarnessFailure,
+  type HarnessRequestFailure,
 } from './claude-code-session.js';
 import { readClaudeCodeCredential } from './claude-code.js';
 import { openMcpTools } from './mcp-client.js';
@@ -137,9 +138,9 @@ export async function runClaudeCodeInvestigationSession<Host>(options: ClaudeCod
     stop: concluded,
     exits,
   });
-  let failure: HarnessFailure | undefined;
+  let failure: HarnessRequestFailure | undefined;
   const announced = tools.map(definition => announcedToolName(definition.name));
-  const fail = (found: HarnessFailure) => {
+  const fail = (found: HarnessRequestFailure) => {
     failure ??= found;
     end();
   };
@@ -160,7 +161,7 @@ export async function runClaudeCodeInvestigationSession<Host>(options: ClaudeCod
     await mcp.close();
   }
   await Promise.all(exits);
-  const result = resultOf(state, ended && !abort.signal.aborted, failure, budget.closure());
+  const result = resultOf(state, ended && !abort.signal.aborted, failure?.failure, budget.closure());
   if (result.status === 'failure') return result;
   return {
     ...result,

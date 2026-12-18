@@ -177,11 +177,16 @@ function resetAhead(quota: HarnessWait | undefined, atMs: number) {
   const reset = quota?.resetsAt ? Date.parse(quota.resetsAt) : Number.NaN;
   return Number.isFinite(reset) && reset > atMs ? reset : null;
 }
+/** The `Retry-After` the provider asked for, as the wait's event says it, cut when it passed the ceiling. */
+const retryAfterWhy = (quota: HarnessWait | undefined, waitSeconds: number) =>
+  (quota?.retryAfterSeconds ?? 0) > harnessRetryAfterMaxSeconds ? `Retry-After cut to ${waitSeconds} s` : `Retry-After: ${waitSeconds} s`;
+/** The position of a rate limit in its credential's run, and the SDK error class that ended a Claude Code session. */
+const rateLimitWhy = (quota: HarnessWait | undefined, waitSeconds: number, streak: number) =>
+  `${waitSeconds} s, rate limit ${streak + 1} in a row${quota?.sdkError ? `; SDK error ${quota.sdkError}` : ''}`;
 /** Why the wait lasts that long, as its event says it (nothing for a reset the usage endpoint gave). */
 function harnessWaitWhy(source: HarnessWaitSource, quota: HarnessWait | undefined, waitSeconds: number, streak: number) {
-  if (source === 'retry-after')
-    return (quota?.retryAfterSeconds ?? 0) > harnessRetryAfterMaxSeconds ? `Retry-After cut to ${waitSeconds} s` : `Retry-After: ${waitSeconds} s`;
-  if (source === 'rate-backoff' || (source === 'fixed-interval' && quota?.streak !== undefined)) return `${waitSeconds} s, rate limit ${streak + 1} in a row`;
+  if (source === 'retry-after') return retryAfterWhy(quota, waitSeconds);
+  if (source === 'rate-backoff' || (source === 'fixed-interval' && quota?.streak !== undefined)) return rateLimitWhy(quota, waitSeconds, streak);
   return source === 'fixed-interval' ? 'no reset given: fixed interval' : '';
 }
 /** The provider's 429 as the wait's event keeps it: its HTTP status and its message (already filtered, bounded to `providerMessageLimit`). */

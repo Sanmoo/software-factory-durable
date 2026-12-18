@@ -386,6 +386,7 @@ function doubles(
                   message: '[rate_limit_exceeded] Rate limit exceeded. Please retry after a brief wait.',
                 },
                 usageQuery: script.usageQuery ?? { kind: 'not-exhausted' },
+                sdkError: 'overloaded' as const,
               },
             };
           if (behaviour === 'invalid' || behaviour === 'credential')
@@ -1153,7 +1154,7 @@ test("a reviewer's rate limit stops the round with the same wait: 60 s of its cr
   assert.equal(
     rateDetail,
     `WORKER_HARNESS_RATE_LIMIT; the provider's rate limit of credentials/spec.json waits until ${deferral.notBefore}; ` +
-      'source rate-backoff (60 s, rate limit 1 in a row); provider status 429, message "[rate_limit_exceeded] Rate limit exceeded. ' +
+      'source rate-backoff (60 s, rate limit 1 in a row; SDK error overloaded); provider status 429, message "[rate_limit_exceeded] Rate limit exceeded. ' +
       'Please retry after a brief wait."; usage query sem medidor esgotado; nothing charged',
   );
   const shown = await h.control.inspect({ kind: 'show', work_id: work.work_id });

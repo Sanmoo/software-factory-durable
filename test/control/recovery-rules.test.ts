@@ -977,12 +977,25 @@ test('the Harness quota of a reviewer is never retried; the round names the role
   assert.equal(heldRoundStop(held('REVIEWER_RETRY_LIMIT'), 'e')?.waiting, 'the operator decision');
   assert.equal(heldRoundStop(held('WORKER_HARNESS_QUOTA_LIMIT'), 'other'), null);
   assert.equal(heldRoundStop(held('REVIEW_DELIVERY_FAILED'), 'e'), null);
-  // A reviewer's rate limit stops the round the same way, after a used-up quota of the other role; its run is counted at the hold.
-  const rate = { state: 'ended', opinion: { conclusion: 'failure', code: 'WORKER_HARNESS_RATE_LIMIT' } };
+  // A reviewer's rate limit stops the round the same way, after a used-up quota of the other role; its run is counted at the hold, and
+  // the SDK error class that ended it travels with the wait.
+  const rate = { state: 'ended', opinion: { conclusion: 'failure', code: 'WORKER_HARNESS_RATE_LIMIT', sdkError: 'overloaded' } };
   assert.deepEqual(harnessLimitedReview([round(rate, quota())]), { role: 'spec', code: 'WORKER_HARNESS_QUOTA_LIMIT', resetsAt: null });
+  assert.deepEqual(harnessLimitedReview([round(rate, clean)]), {
+    role: 'standards',
+    code: 'WORKER_HARNESS_RATE_LIMIT',
+    resetsAt: null,
+    sdkError: 'overloaded',
+  });
   const rateStop = roundStopOf([round(rate, clean)], false, credentialOf);
-  assert.deepEqual([rateStop?.[0], rateStop?.[2]], ['WORKER_HARNESS_RATE_LIMIT', { resetsAt: null, credential: 'credentials/standards.json' }]);
+  assert.deepEqual(
+    [rateStop?.[0], rateStop?.[2]],
+    ['WORKER_HARNESS_RATE_LIMIT', { resetsAt: null, credential: 'credentials/standards.json', sdkError: 'overloaded' }],
+  );
   assert.match(rateStop![1], /rate limit of credentials\/standards\.json held it; .* redone by itself after the rate wait, charging nothing/);
+  // A rate wait that names no SDK error class (the Pi Harness) keeps the quota without one.
+  const piRate = { state: 'ended', opinion: { conclusion: 'failure', code: 'WORKER_HARNESS_RATE_LIMIT' } };
+  assert.deepEqual(harnessLimitedReview([round(piRate, clean)]), { role: 'standards', code: 'WORKER_HARNESS_RATE_LIMIT', resetsAt: null });
   assert.equal(heldRoundStop(held('WORKER_HARNESS_RATE_LIMIT'), 'e')?.waiting, 'the rate wait');
   // The wait its provider asked for comes with the stop and is what the round waits for, before the reset it gave.
   const asked = (code: string, retryAfterSeconds: number, quotaResetsAt?: string) => ({

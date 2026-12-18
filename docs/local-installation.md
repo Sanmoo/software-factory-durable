@@ -445,12 +445,32 @@ aceite real. O do Retrospector (`worker-profile:retro`) sai `unverified`: **o Re
 Code é aceito e ainda não foi provado** numa instalação real.
 
 Uma credencial recusada pelo Harness bloqueia o Trabalho com `WORKER_CREDENTIAL_REFUSED` e indica
-`factory login --harness claude-code`. O limite de quota da assinatura faz o Trabalho esperar até o
-reinício que o Harness informou, sem gastar Recuperação, e nenhuma Execução nova começa com a mesma
-credencial enquanto isso. O mesmo vale para um Revisor: a credencial recusada bloqueia o Trabalho
-nomeando a credencial daquele papel, e a quota faz a rodada esperar. No Triager, a credencial recusada,
-a quota e o provedor indisponível encerram a tentativa como `TRIAGER_PROVIDER_UNAVAILABLE`, pelas
-regras de tentativa da Triagem. O `show` diz, em cada Execução da
+`factory login --harness claude-code`.
+
+Um `rate_limit` que encerra uma sessão do Claude Code é classificado pela evidência que o binário já
+entrega:
+
+- **Cota esgotada** (`WORKER_HARNESS_QUOTA_LIMIT`, motivo `HARNESS_QUOTA_WAIT`): a sessão recebeu um
+  `rate_limit_event` com `status` `rejected` (a cota do plano da assinatura), ou o binário não repetiu o
+  pedido que falhou. O binário não repete um 429 de cota do plano nem de teto de gasto de uma chave de API
+  (como `enforced_spend_limit_reached`), que não traz `rate_limit_event`; ele falha na hora. A espera vai
+  até o reset que o evento informou, quando ele é futuro; sem reset, espera o intervalo fixo da espera de
+  cota.
+- **Limite de ritmo** (`WORKER_HARNESS_RATE_LIMIT`, motivo `HARNESS_RATE_WAIT`): qualquer outro
+  `rate_limit` que encerra a sessão, isto é, um que o binário repetiu e desistiu de repetir, e também um
+  `overloaded` (a Anthropic sem capacidade para atender). A espera é a de ritmo por credencial: 60, 120,
+  240, 480 e 960 s, e depois o intervalo fixo. O evento de histórico registra a classe do erro do SDK
+  (`rate_limit` ou `overloaded`) que levou à espera.
+
+As duas esperas não gastam Recuperação: o Trabalho mantém a posição na fila e volta sozinho quando a
+espera termina, e a espera vale para todos os papéis que usam a mesma credencial, de modo que nenhuma
+Execução nova começa com ela enquanto durar. O `factory show` (`quotaWait`) e o Painel mostram o fim da
+espera e a credencial. O mesmo vale para um Revisor: a credencial recusada bloqueia o Trabalho nomeando a
+credencial daquele papel, e a cota ou o limite de ritmo (incluindo a sobrecarga) faz a rodada esperar. Um
+`server_error` final continua sendo uma falha transitória do provedor (`WORKER_PROVIDER_UNAVAILABLE`), que
+gasta uma Recuperação. No Triager e no Retrospector, a credencial recusada, a cota, o limite de ritmo, a
+sobrecarga e o provedor indisponível encerram a tentativa como uma falha do provedor, pelas regras de
+tentativa de cada papel, sem segurar a credencial. O `show` diz, em cada Execução da
 cadeia e em cada Revisor das suas rodadas, o Harness e o `profile` com que rodou: `runtime` (a versão
 do binário, ou o perfil do Pi), `model` e `credential` (o tipo da credencial). Uma Execução cujo início
 a fábrica só confirmou ao se recuperar, pelo recibo gravado, tem `credential: null`, e um Revisor nessa

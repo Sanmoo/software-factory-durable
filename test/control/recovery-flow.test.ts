@@ -10,6 +10,7 @@ import { comment, githubDoubles, manualClock, remoteIssue, scope, type Remote } 
 import { readHost, recoveryDoubles, updateHost, type RecoveryScript, workerWritesSettled } from './recovery-doubles.js';
 import { untilHolds } from '../runner/budget.js';
 import type { WorkerSessionRef } from '../../src/workers/index.js';
+import type { SdkError } from '../../src/contracts/index.js';
 
 // Flow level (Q11), ticket 26: real Control + Pi Durable/SQLite + Records + the Workers receipt facet; doubled Sandbox host, Builder, credentials
 // and GitHub. In-process owners (no crash): live recoverable failures, administrative stop and the boot inventory gate.
@@ -465,7 +466,13 @@ test("the provider's rate limit waits 60 s, charges nothing, holds every Builder
   const h = await harness(t, { issues: [3, 4] });
   const message = '[rate_limit_exceeded] Rate limit exceeded. Please retry after a brief wait.';
   await h.start([
-    { kind: 'fail', code: rateCode, cause: { kind: 'provider-refusal', status: 429, message }, usageQuery: { kind: 'not-exhausted' } },
+    {
+      kind: 'fail',
+      code: rateCode,
+      cause: { kind: 'provider-refusal', status: 429, message },
+      usageQuery: { kind: 'not-exhausted' },
+      sdkError: 'overloaded',
+    },
     { kind: 'complete' },
     { kind: 'complete' },
   ]);
@@ -473,8 +480,15 @@ test("the provider's rate limit waits 60 s, charges nothing, holds every Builder
   await h.rounds(3);
   let [first, second] = [await h.work(3), await h.work(4)];
   assert.deepEqual(
-    [first.execution!.end!.code, first.pendingRecovery, first.impediments, first.queue.pending, first.budget!.recoveries.consumed],
-    [rateCode, null, [], true, 0],
+    [first.execution!.end!.code, first.execution!.end!.quota, first.pendingRecovery, first.impediments, first.queue.pending, first.budget!.recoveries.consumed],
+    [
+      rateCode,
+      { resetsAt: null, credential: null, streak: 0, usageQuery: { kind: 'not-exhausted' }, sdkError: 'overloaded', providerRefusal: { status: 429, message } },
+      null,
+      [],
+      true,
+      0,
+    ],
     'neither a recovery nor a Blocker',
   );
   const deferral = first.bootDeferral!;
@@ -484,7 +498,7 @@ test("the provider's rate limit waits 60 s, charges nothing, holds every Builder
     rateWaits(first)[0]!.detail,
     new RegExp(
       `^WORKER_HARNESS_RATE_LIMIT; the provider's rate limit of the Builder credential waits until \\S+; ` +
-        `source rate-backoff \\(60 s, rate limit 1 in a row\\); provider status 429, message "\\[rate_limit_exceeded\\] Rate limit exceeded\\. ` +
+        `source rate-backoff \\(60 s, rate limit 1 in a row; SDK error overloaded\\); provider status 429, message "\\[rate_limit_exceeded\\] Rate limit exceeded\\. ` +
         `Please retry after a brief wait\\."; usage query sem medidor esgotado; nothing charged$`,
     ),
   );
@@ -507,22 +521,22 @@ test("the provider's rate limit waits 60 s, charges nothing, holds every Builder
 
 test('rate limits in a row of the credential wait 60, 120, 240, 480 and 960 s, then the fixed hour; an Execution ended without a 429 starts over', async t => {
   const h = await harness(t, { issues: [3, 4] });
-  const fail = { kind: 'fail' as const, code: rateCode };
-  await h.start([fail, fail, fail, fail, fail, fail, { kind: 'complete' }, fail, { kind: 'complete' }]);
+  const fail = (sdkError?: SdkError) => ({ kind: 'fail' as const, code: rateCode, ...(sdkError ? { sdkError } : {}) });
+  await h.start([fail('overloaded'), fail('rate_limit'), fail(), fail(), fail(), fail(), { kind: 'complete' }, fail(), { kind: 'complete' }]);
   // The waits of the credential, oldest first, whichever of its Works met them.
-  const waits = async () =>
-    [...rateWaits(await h.work(3)), ...rateWaits(await h.work(4))]
-      .sort((a, b) => a.at.localeCompare(b.at))
-      .map(item => Number(/\((\d+) s, rate limit/.exec(item.detail)?.[1]));
+  const allWaits = async () => [...rateWaits(await h.work(3)), ...rateWaits(await h.work(4))].sort((a, b) => a.at.localeCompare(b.at));
+  const waits = async () => (await allWaits()).map(item => Number(/\((\d+) s, rate limit/.exec(item.detail)?.[1]));
   for (let n = 1; n <= 6; n++) {
     await h.until(async () => (await waits()).length === n, `rate wait ${n}`);
     h.current().doubles.jumpCalendar((await waits()).at(-1)! * 1000 + 1000);
   }
   assert.deepEqual(await waits(), [60, 120, 240, 480, 960, 3600]);
-  const sources = [...rateWaits(await h.work(3)), ...rateWaits(await h.work(4))]
-    .sort((a, b) => a.at.localeCompare(b.at))
-    .map(item => /source (\S+)/.exec(item.detail)?.[1]);
+  const recorded = await allWaits();
+  const sources = recorded.map(item => /source (\S+)/.exec(item.detail)?.[1]);
   assert.deepEqual(sources, ['rate-backoff', 'rate-backoff', 'rate-backoff', 'rate-backoff', 'rate-backoff', 'fixed-interval']);
+  assert.match(recorded[0]!.detail!, /\(60 s, rate limit 1 in a row; SDK error overloaded\)/);
+  assert.match(recorded[1]!.detail!, /\(120 s, rate limit 2 in a row; SDK error rate_limit\)/);
+  assert.doesNotMatch(recorded[2]!.detail!, /SDK error/);
   // The next Execution of the credential completes: the next rate limit waits the shortest wait again.
   await h.until(async () => (await waits()).length === 7, 'a rate limit after a completed Execution');
   assert.equal((await waits()).at(-1), 60);
