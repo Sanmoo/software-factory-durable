@@ -51,7 +51,7 @@ do binário recusa uma tabela diferente). Para mudar um item, edite o JSON e col
 | Item | Requirement | Why |
 | --- | --- | --- |
 | `git` | `/usr/bin/git`, version 2.31.0 or later, reported within 60 s | The Builder's commands get the GitHub credential helper through GIT_CONFIG_COUNT, read since git 2.31. The handoff capture runs /usr/bin/git by its path. |
-| `gh` | `/usr/bin/gh`, version 2.0.0 or later, reported within 60 s | The Builder runs gh auth git-credential, gh pr list --json, gh pr create --draft --body-file and gh pr edit --body-file; git reaches the credential helper as /usr/bin/gh. |
+| `gh` | `/usr/bin/gh`, version 2.0.0 or later, reported within 60 s | The Builder runs gh auth git-credential, gh pr list --json, gh pr create --draft --body-file and gh api --method PATCH -F body=@<file>; git reaches the credential helper as /usr/bin/gh. |
 | `docker` | `/usr/bin/docker`, version 20.10.0 or later, reported within 60 s | The Docker CLI of the Builder, from the same line as the daemon. |
 | `dockerd` | `dockerd` on the PATH, version 20.10.0 or later, reported within 60 s | The Sandbox runs dockerd under cgroup v2, supported since Docker 20.10. |
 | `sshd` | `sshd` on the PATH, version 8.7 or later, reported within 60 s | The Factory's sshd_config uses KbdInteractiveAuthentication (OpenSSH 8.7) and DisableForwarding (7.4). |

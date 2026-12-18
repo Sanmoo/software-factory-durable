@@ -23,7 +23,7 @@
       "args": ["--version"],
       "pattern": "gh version ([0-9]+(?:\\.[0-9]+)+)",
       "minimum": "2.0.0",
-      "why": "The Builder runs gh auth git-credential, gh pr list --json, gh pr create --draft --body-file and gh pr edit --body-file; git reaches the credential helper as /usr/bin/gh."
+      "why": "The Builder runs gh auth git-credential, gh pr list --json, gh pr create --draft --body-file and gh api --method PATCH -F body=@<file>; git reaches the credential helper as /usr/bin/gh."
     },
     {
       "id": "docker",

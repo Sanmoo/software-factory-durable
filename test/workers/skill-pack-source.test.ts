@@ -320,6 +320,7 @@ test('the Builder publishes only inside a Factory-requested activation, one draf
     'Never present a local path',
     '## Factory publication',
     'gh pr create --repo <repo> --draft',
+    'update only its body with `gh api --method PATCH repos/<repo>/pulls/<number> -F body=@/artifacts/publication/pr-body.md`',
     'if a pull request exists, do not create another',
     'publish ONLY inside a publication activation requested by the Factory',
     'for a Jira Card the readable reference the publication request gives (`Jira Card <KEY>: <link>`), never a GitHub closing keyword',
@@ -354,7 +355,7 @@ test('the Builder publishes only inside a Factory-requested activation, one draf
     'puts the warning label `factory:gate-not-passed` on the pull request',
     'the deviation blocks nothing, and who merges decides about it',
   ]);
-  assert.doesNotMatch(pr, /## Evidence|## Merge Danger|not enabled in this Factory version|waiver/);
+  assert.doesNotMatch(pr, /## Evidence|## Merge Danger|not enabled in this Factory version|waiver|gh pr edit/);
   assert.match(await text('prompts/pr.md'), /Loading this prompt or the skill publishes nothing/);
 });
 

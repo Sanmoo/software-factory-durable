@@ -1,6 +1,12 @@
 import type { SessionRef } from '../types.js';
 import { fenced } from './continuation.js';
-import { descriptionNonconformantPrefix, descriptionNonconformantReason, publicationTicketWording, type DiscoveryDecision } from './publication.js';
+import {
+  descriptionNonconformantPrefix,
+  descriptionNonconformantReason,
+  publicationTicketWording,
+  pullRequestBodyEdit,
+  type DiscoveryDecision,
+} from './publication.js';
 
 // The Description gate of ONE publication: the check of the description of the Work's own pull request right after the Builder published
 // it, in the boot that verified the content or in an Execution that exists only to publish it. A refusal goes back to the Builder that
@@ -61,12 +67,12 @@ export type DescriptionCorrectionRefusal = { attempt: number; reasons: readonly 
 
 /**
  * The refusal returned to the Builder that published, in the same boot, for correction of the description. It names the reasons, the pull
- * request, the exact `gh pr edit` that replaces its body from the file the pr skill drafts, and everything a fresh session needs.
+ * request, the exact `gh api` PATCH that replaces its body from the file the pr skill drafts, and everything a fresh session needs.
  */
 export function descriptionCorrectionPrompt(input: DescriptionCorrectionRefusal & { facts: DescriptionFacts }): string {
   const { facts, pullRequest, reasons, attempt } = input;
   const wording = publicationTicketWording(facts.ticket);
-  const edit = `gh pr edit ${pullRequest.number} --repo ${facts.repository} --body-file /artifacts/publication/pr-body.md`;
+  const edit = pullRequestBodyEdit(facts.repository, pullRequest.number);
   return [
     'Factory Description gate: the Builder of this boot published the Work, and the description of the pull request it published is outside the ' +
       'conformance rules the Factory applies to it. This activation exists only to correct that description.',

@@ -817,8 +817,13 @@ export function narratedAgents(input: {
           ...(gates.length ? ['## Gates declarados', ...gates] : []),
         ].join('\n');
         await push(tools, command, () => verified);
-        const edit = /^3\. Do NOT create a pull request: #(\d+) follows your branch\. Update its description once: (gh pr edit .+)$/m.exec(prompt);
+        // The update of the own pull request: the Builder runs the instruction's `gh api` PATCH, which sends the file's text as the body.
+        const edit =
+          /^3\. Do NOT create a pull request: #(\d+) follows your branch\. Update its description once: (gh api --method PATCH repos\/acme\/project\/pulls\/(\d+) -F body=@\/artifacts\/publication\/pr-body\.md)$/m.exec(
+            prompt,
+          );
         if (edit) {
+          if (edit[3] !== edit[1]) throw new Error(`a publicação pede #${edit[1]}, mas o comando edita #${edit[3]}`);
           await tools.bash(edit[2]!, async (_guest, environment) =>
             (await builderGh(input.gh, environment.GH_TOKEN ?? '', `/repos/acme/project/pulls/${edit[1]}`, { body }, 'PATCH')) === 200 ? 0 : 1,
           );
