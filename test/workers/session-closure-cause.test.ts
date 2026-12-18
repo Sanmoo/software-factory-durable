@@ -180,6 +180,36 @@ test('#109: a context or provider stream above its byte limit names that limit',
   assert.equal(streamed.limit(), 'provider-bytes');
 });
 
+test('the provider byte limit measures one response: small responses summing above it keep the session open, one response above it closes it', async () => {
+  const events: ((data: unknown) => Promise<void>)[] = [];
+  const provider = {
+    streamSimple: (_m: unknown, _c: unknown, options: { onProviderStreamEvent(data: unknown): Promise<void> }) => {
+      events.push(options.onProviderStreamEvent);
+      return { push() {}, end() {} };
+    },
+  } as unknown as ModelRuntime;
+  const session = qualifySession(
+    provider,
+    new AbortController().signal,
+    () => true,
+    () => {},
+    builderBudget,
+  );
+  const chunk = 'x'.repeat(builderBudget.providerBytes / 16);
+  const requests = 40;
+  assert.ok(requests < builderBudget.requests);
+  for (let request = 0; request < requests; request++) {
+    provider.streamSimple(model as never, { messages: [] } as never, {});
+    await events.at(-1)!(chunk);
+  }
+  assert.deepEqual([session.failed(), session.limit()], [false, null], 'the sum of the responses is no limit of the session');
+
+  provider.streamSimple(model as never, { messages: [] } as never, {});
+  for (let event = 0; event < 15; event++) await events.at(-1)!(chunk);
+  await assert.rejects(events.at(-1)!(chunk), /WORKER_QUALIFICATION_CLOSED/);
+  assert.deepEqual([session.failed(), session.limit()], [true, 'provider-bytes']);
+});
+
 /** A runtime whose native stream records the request options and what the wrapper pushes on. */
 function recording() {
   const options: Record<string, unknown>[] = [];
