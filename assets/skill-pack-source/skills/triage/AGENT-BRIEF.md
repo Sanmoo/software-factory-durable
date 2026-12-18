@@ -36,8 +36,9 @@ as the origin of its report), they also include the path that resolves the case 
 act, a test that starts from the recorded state of the case that the Ticket carries, as it is, with all its fields, not from a record
 assembled from a description, and shows the case leaving the wrong state by that path, and, when the path is not automatic, that the
 pull request states the act to perform after the installation. The recorded state is the whole record of the case, as the system
-keeps or shows it, without sensitive data (in the Factory, the whole output of `factory show <work>`); a description or an excerpt
-of it is not the recorded state. When a fact already dispenses with resolving the case, "Out of scope" cites the verifiable fact that
+keeps or shows it, without sensitive data (in the Factory, the whole output of `factory show <work>`; for a compacted or paged Work,
+every page of it plus the whole `factory history <work>`); a description or an excerpt of it is not the recorded state, and neither
+is a single output with `compacted` or `omitted` not null. When a fact already dispenses with resolving the case, "Out of scope" cites the verifiable fact that
 dispenses with it, and the test from the recorded state stays whenever that state is in the Builder's reach.
 
 - **Good:** "A description over 1024 characters is cut at the last word boundary before 1024 and ends with `...`."
