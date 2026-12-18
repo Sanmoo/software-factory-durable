@@ -69,8 +69,8 @@ export function providerRefusals(rounds: readonly ReviewRoundView[], code: 'WORK
   });
 }
 /**
- * The first reviewer of the last round the Harness quota stopped, else the first one its provider's rate limit stopped: its code and the reset
- * its Harness gave (null: none); null when none.
+ * The first reviewer of the last round the Harness quota stopped, else the first one its provider's rate limit stopped: its code, the reset
+ * its Harness gave (null: none) and the wait its provider asked for (`Retry-After`), when it asked; null when none.
  * shortcut: one wait per stop; when both roles ran out on different credentials, the other's waits at its next round (its round barrier).
  */
 export function harnessLimitedReview(

@@ -370,22 +370,50 @@ test(
     const { worker } = await installation(t);
     const exhausted = { usage: { weekly: { status: 'rate-limited', resetsAt: '2026-12-21T00:00:00Z' } } };
     const left = { usage: { rolling: { status: 'ok', percent: 11 } } };
-    const date = new Date(Date.now() + 600_000).toUTCString();
-    const cases: [string, string, object, Record<string, string>, string, string | undefined, [number, number] | undefined][] = [
-      ['quota, retry-after in seconds', goUsageLimit, exhausted, { 'retry-after': '120' }, 'quota-limit', '2026-12-21T00:00:00.000Z', [120, 120]],
-      ['rate, retry-after in seconds', rateLimitExceeded, left, { 'retry-after': '30' }, 'rate-limit', undefined, [30, 30]],
-      ['retry-after-ms before retry-after', rateLimitExceeded, left, { 'retry-after-ms': '1500', 'retry-after': '99' }, 'rate-limit', undefined, [2, 2]],
-      ['retry-after as an HTTP date', goUsageLimit, left, { 'retry-after': date }, 'quota-limit', undefined, [595, 600]],
-      ['no header', rateLimitExceeded, left, {}, 'rate-limit', undefined, undefined],
+    const aheadMs = 600_000;
+    let dateMs = 0;
+    const cases: [string, string, object, () => Record<string, string>, string, string | undefined, [number, number] | undefined][] = [
+      ['quota, retry-after in seconds', goUsageLimit, exhausted, () => ({ 'retry-after': '120' }), 'quota-limit', '2026-12-21T00:00:00.000Z', [120, 120]],
+      ['rate, retry-after in seconds', rateLimitExceeded, left, () => ({ 'retry-after': '30' }), 'rate-limit', undefined, [30, 30]],
+      [
+        'retry-after-ms before retry-after',
+        rateLimitExceeded,
+        left,
+        () => ({ 'retry-after-ms': '1500', 'retry-after': '99' }),
+        'rate-limit',
+        undefined,
+        [2, 2],
+      ],
+      [
+        'retry-after as an HTTP date',
+        goUsageLimit,
+        left,
+        () => {
+          const date = new Date(Date.now() + aheadMs).toUTCString();
+          dateMs = Date.parse(date);
+          return { 'retry-after': date };
+        },
+        'quota-limit',
+        undefined,
+        [595, 600],
+      ],
+      ['no header', rateLimitExceeded, left, () => ({}), 'rate-limit', undefined, undefined],
     ];
     let n = 600;
     for (const [label, body, usage, headers, expected, resetsAt, waited] of cases) {
-      opencodeGoApi(t, [{ status: 429, body, headers }], usage);
+      const requestHeaders = headers();
+      const before = Date.now();
+      opencodeGoApi(t, [{ status: 429, body, headers: requestHeaders }], usage);
       const result = (await builderActivation(t, await worker(`boot-ra${n}`, `ra${n}`), credentialFile, n++)) as Record<string, unknown>;
+      const after = Date.now();
       assert.deepEqual([result.status, result.harnessFailure, result.quotaResetsAt], ['interrupted', expected, resetsAt], label);
       const seconds = result.retryAfterSeconds as number | undefined;
       if (waited === undefined) assert.equal(seconds, undefined, label);
-      else assert.ok(seconds !== undefined && seconds >= waited[0] && seconds <= waited[1], `${label}: ${seconds}`);
+      else if (label === 'retry-after as an HTTP date') {
+        const least = Math.ceil((dateMs - after) / 1000);
+        const most = Math.ceil((dateMs - before) / 1000);
+        assert.ok(seconds !== undefined && seconds >= least && seconds <= most, `${label}: ${seconds} not in [${least}, ${most}]`);
+      } else assert.ok(seconds !== undefined && seconds >= waited[0] && seconds <= waited[1], `${label}: ${seconds}`);
       t.mock.restoreAll();
     }
   },
