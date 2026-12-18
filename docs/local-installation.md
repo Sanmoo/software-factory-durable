@@ -527,6 +527,15 @@ O que a API responde decide o que acontece com o Trabalho:
     crescente; `retry-after-ms` prevalece sobre `retry-after`, e um pedido acima de 7 dias é cortado em 7 dias. Isso vale
     para toda sessão do Pi com chave de API, qualquer que seja o provedor; o Claude Code não entrega os cabeçalhos e segue
     como antes.
+  - **O que fica no histórico**: o evento `harness-quota-wait` (cota) ou `harness-rate-wait` (ritmo), no histórico do
+    Work, registra o código e a credencial, o fim da espera, a origem do prazo (`retry-after`, `usage-reset`,
+    `rate-backoff` ou `fixed-interval`), o status HTTP do provedor (429), a mensagem do provedor filtrada de segredos e
+    cortada em `providerMessageLimit` (a chave nunca aparece) e o resultado da consulta de uso:
+    `medidor esgotado até <reset>` (ou `medidor esgotado sem reset`, quando o medidor não informa um),
+    `sem medidor esgotado` ou `consulta falhou: <motivo curto>`. Uma consulta que falha (status não-ok, corpo inválido,
+    tempo esgotado ou exceção) aparece como `consulta falhou`, com o motivo, nunca como `sem medidor esgotado`, e não
+    muda o tipo do 429. A espera não gasta Recuperação, vale para todos os papéis da credencial (Builder e Revisores) e
+    o evento fecha com `nothing charged`.
 - **Outra recusa permanente** (outro 4xx, como modelo desconhecido ou bloqueado pela região): o Trabalho bloqueia com
   `WORKER_PROVIDER_REFUSED` (no Revisor, `REVIEWER_PROVIDER_REFUSED`), com a mensagem da API e o próximo passo:
   conferir o modelo e a configuração de privacidade da workspace.

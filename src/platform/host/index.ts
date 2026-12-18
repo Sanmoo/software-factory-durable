@@ -12,6 +12,7 @@ export {
   mcpCallsSchema,
   overageSchema,
   retryAfterSecondsSchema,
+  usageQueryResultSchema,
   reviewContextRequestSchema,
   reviewContextResultSchema,
   reviewContextWriteSchema,

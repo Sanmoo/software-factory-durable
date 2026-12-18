@@ -931,6 +931,23 @@ test('the Harness quota of a reviewer is never retried; the round names the role
     code: 'WORKER_HARNESS_QUOTA_LIMIT',
     resetsAt: '2026-12-04T19:00:00.000Z',
   });
+  const answered = {
+    ...quota('2026-12-04T19:00:00.000Z'),
+    opinion: {
+      conclusion: 'failure',
+      code: 'WORKER_HARNESS_QUOTA_LIMIT',
+      quotaResetsAt: '2026-12-04T19:00:00.000Z',
+      providerRefusal: { status: 429, message: 'Usage limit reached' },
+      usageQuery: { kind: 'exhausted', resetsAt: '2026-12-04T19:00:00.000Z' },
+    },
+  };
+  assert.deepEqual(harnessLimitedReview([round(clean, answered)]), {
+    role: 'spec',
+    code: 'WORKER_HARNESS_QUOTA_LIMIT',
+    resetsAt: '2026-12-04T19:00:00.000Z',
+    providerRefusal: { status: 429, message: 'Usage limit reached' },
+    usageQuery: { kind: 'exhausted', resetsAt: '2026-12-04T19:00:00.000Z' },
+  });
   // Two roles stopped: the wait is the first one's, with ITS reset (the other's credential waits at its next round).
   assert.deepEqual(harnessLimitedReview([round(quota('2026-12-04T20:00:00.000Z'), quota('2026-12-04T19:00:00.000Z'))]), {
     role: 'standards',

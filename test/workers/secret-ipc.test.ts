@@ -218,6 +218,14 @@ test('the owner secret receiver lets every lifecycle result the launcher accepts
     { kind: 'worker-result', status: 'completed', receipt, sessionFile: 'sessions/a.jsonl', sessionTools: ['bash', 'read'] },
     { kind: 'worker-result', status: 'interrupted', receipt },
     { kind: 'worker-result', status: 'interrupted', receipt, harnessFailure: 'rate-limit', retryAfterSeconds: 30 },
+    {
+      kind: 'worker-result',
+      status: 'interrupted',
+      receipt,
+      harnessFailure: 'quota-limit',
+      quotaResetsAt: '2026-12-21T00:00:00.000Z',
+      usageQuery: { kind: 'exhausted', resetsAt: '2026-12-21T00:00:00.000Z' },
+    },
     { kind: 'worker-result', status: 'boot-swap', receipt, sessionFile: 'sessions/a.jsonl', sessionTools: ['bash', 'read'] },
     { kind: 'worker-result', status: 'failure', code: 'WORKER_FAILED' },
   ]) {

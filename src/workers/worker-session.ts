@@ -47,7 +47,9 @@ import {
   defaultWorkerThinkingLevel,
   effectDescriptionLimit,
   effectTextWithheld,
+  providerMessageLimit,
   type InterruptionCause,
+  type UsageQueryResult,
   type WorkerThinkingLevel,
 } from '../contracts/index.js';
 export type { BuilderDirective, HandoffEvent } from './builder-handoff.js';
@@ -173,6 +175,7 @@ type ProviderRefusalEnd = {
   cause: InterruptionCause;
   quotaResetsAt?: string;
   retryAfterSeconds?: number;
+  usageQuery?: UsageQueryResult;
 };
 type ApiKeyFailure = { providerUnavailable: true } | ProviderRefusalEnd;
 async function apiKeyFailure(
@@ -186,16 +189,16 @@ async function apiKeyFailure(
   if (failure.kind === 'transient') return { providerUnavailable: true as const };
   let message = effectTextWithheld;
   try {
-    message = records.filterText(failure.message).slice(0, effectDescriptionLimit);
+    message = records.filterText(failure.message).slice(0, providerMessageLimit);
   } catch {
     /* withheld, never the raw text */
   }
   const cause: InterruptionCause = { kind: 'provider-refusal', status: failure.status, message };
   if (failure.kind !== 'quota-limit' && failure.kind !== 'rate-limit') return { harnessFailure: failure.kind, cause };
   const asked = retryAfterSeconds === undefined ? {} : { retryAfterSeconds };
-  const usage = await opencodeGoUsage(key, signal);
-  if (usage.kind !== 'exhausted') return { harnessFailure: failure.kind, cause, ...asked };
-  return { harnessFailure: 'quota-limit', cause, ...(usage.resetsAt ? { quotaResetsAt: usage.resetsAt } : {}), ...asked };
+  const usageQuery = await opencodeGoUsage(key, signal);
+  if (usageQuery.kind !== 'exhausted') return { harnessFailure: failure.kind, cause, ...asked, usageQuery };
+  return { harnessFailure: 'quota-limit', cause, ...(usageQuery.resetsAt ? { quotaResetsAt: usageQuery.resetsAt } : {}), ...asked, usageQuery };
 }
 
 /** The profile's catalog model; an OAuth session gets the Factory's context window instead of the catalog's. */
@@ -232,6 +235,7 @@ function reviewerClosure(budgetExhausted: 'requests' | 'tools' | null, providerU
       closedBy: reviewerClosures[harness.harnessFailure],
       quotaResetsAt: harness.quotaResetsAt,
       retryAfterSeconds: harness.retryAfterSeconds,
+      usageQuery: harness.usageQuery,
       providerRefusal: harness.cause,
     };
   return providerUnavailable ? { closedBy: 'provider' as const } : {};
@@ -262,6 +266,7 @@ const harnessEnd = (harness: ProviderRefusalEnd | undefined) =>
         harnessFailure: harness.harnessFailure,
         ...(harness.quotaResetsAt ? { quotaResetsAt: harness.quotaResetsAt } : {}),
         ...(harness.retryAfterSeconds !== undefined ? { retryAfterSeconds: harness.retryAfterSeconds } : {}),
+        ...(harness.usageQuery ? { usageQuery: harness.usageQuery } : {}),
       }
     : {};
 /** Why a Reviewer's session closed when its provider refused it. */

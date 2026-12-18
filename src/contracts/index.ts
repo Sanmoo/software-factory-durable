@@ -285,6 +285,11 @@ export type ReviewLimitation = { code: 'SOURCE_UNREADABLE' | 'TRUNCATION_NOT_OVE
 /** What a Reviewer did not verify without it preventing its judgement (not running the Validations, for example): data for the Builder and the PR. */
 export type ReviewerNote = { detail: string };
 /**
+ * What the usage endpoint says of a credential's quota at a 429: a meter `rate-limited` (the latest `resetsAt` among them, null when none
+ * gives one), no meter `rate-limited`, or a request that failed (not-ok status, invalid body, timeout or exception) with a short reason.
+ */
+export type UsageQueryResult = { kind: 'exhausted'; resetsAt: string | null } | { kind: 'not-exhausted' } | { kind: 'failed'; reason: string };
+/**
  * Complete reviewer opinion (spec §6.4), preserved durably by the reviewer worker BEFORE its completion is notified. A failure or a
  * cancellation is an opinion outcome, never zero findings. `hostChecks` are the Host's own observations (inputs actually read, read
  * failures, outstanding truncation, missing context) that can only downgrade a clean conclusion, never upgrade one.
@@ -324,7 +329,10 @@ export type ReviewOpinion = {
   quotaResetsAt?: string;
   /** `WORKER_HARNESS_QUOTA_LIMIT`, `WORKER_HARNESS_RATE_LIMIT`: the seconds the provider's 429 asked to wait (`Retry-After`), when it asked. */
   retryAfterSeconds?: number;
-  /** A refusal of the model's provider (`WORKER_CREDENTIAL_REFUSED`, `WORKER_PROVIDER_REFUSED`): its HTTP status and its own message. */
+  /** A 429 of the model's provider: the result of the usage endpoint query the wait used, when it was asked. */
+  usageQuery?: UsageQueryResult;
+  /** A refusal of the model's provider (`WORKER_CREDENTIAL_REFUSED`, `WORKER_PROVIDER_REFUSED`, or the 429 of a quota or rate limit): its HTTP
+   * status and its own message. */
   providerRefusal?: { status: number; message: string };
   recordedAt: string;
 };
@@ -679,5 +687,6 @@ export type {
 } from './dependencies.js';
 export { ticketKey } from './ticket-key.js';
 export { retryAfterSeconds } from './retry-after.js';
+export { providerMessageLimit } from './provider-message.js';
 export type { GitHubConsumption, GitHubOrigin, GitHubQuota, GitHubQuotaView, GitHubRequestCount, GitHubUsage } from './github-usage.js';
 export { attributed } from './github-usage.js';

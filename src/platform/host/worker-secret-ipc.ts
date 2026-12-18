@@ -71,6 +71,12 @@ export const mcpCallsSchema = z.record(z.string().max(128), z.number().int().non
 export const overageSchema = z.literal(true).optional();
 /** The seconds a 429 of the provider of an API-key session asked to wait (`Retry-After`), on every hop to Control, which bounds the wait. */
 export const retryAfterSecondsSchema = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER).optional();
+/** What the usage endpoint answered at a 429, on every hop to Control: its three outcomes, with a short failure reason. */
+export const usageQueryResultSchema = z.discriminatedUnion('kind', [
+  z.strictObject({ kind: z.literal('exhausted'), resetsAt: z.iso.datetime().nullable() }),
+  z.strictObject({ kind: z.literal('not-exhausted') }),
+  z.strictObject({ kind: z.literal('failed'), reason: z.string().min(1).max(128) }),
+]);
 /**
  * The Host's review context of one attempt of a round, for the suspended Builder's host to write through its own binding. The
  * frame of the owner channel bounds the content; the write itself has no bound of its own.
@@ -121,6 +127,7 @@ const ownerLifecycleSchema = z.union([
     harnessFailure: z.enum(harnessFailures).optional(),
     quotaResetsAt: z.iso.datetime().optional(),
     retryAfterSeconds: retryAfterSecondsSchema,
+    usageQuery: usageQueryResultSchema.optional(),
     // #109: one closed by a byte limit of its qualification (tool result, context, provider stream).
     limitExceeded: z.enum(['tool-bytes', 'context', 'provider-bytes']).optional(),
     cause: interruptionCauseField,

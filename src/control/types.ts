@@ -40,6 +40,7 @@ import type {
   RetroSessionsRequest,
   StartProfile,
   StartRetryRemedy,
+  UsageQueryResult,
 } from '../contracts/index.js';
 import type {
   CheckoutRequest,
@@ -703,8 +704,17 @@ export type ExecutionPorts = {
  * A Harness wait (a used-up quota, or a rate limit of the provider with the quota left): the reset the Harness gave (null: none) and the
  * credential it holds (null: the unnamed one). `streak`, of a rate limit only: how many rate limits of that credential came right before it.
  * `retryAfterSeconds`: the wait the provider's 429 asked for (`Retry-After`), which prevails over the reset and the rate wait.
+ * `providerRefusal`: the 429's HTTP status and its message (filtered and bounded by the worker); `usageQuery`: the usage endpoint's answer.
+ * Both are kept for the wait's history event.
  */
-export type HarnessWait = { resetsAt: string | null; credential: string | null; streak?: number; retryAfterSeconds?: number };
+export type HarnessWait = {
+  resetsAt: string | null;
+  credential: string | null;
+  streak?: number;
+  retryAfterSeconds?: number;
+  providerRefusal?: { status: number; message: string };
+  usageQuery?: UsageQueryResult;
+};
 export type CredentialWithdrawal =
   'ended' | 'external-wait' | 'cancelled' | 'held' | 'refused' | 'owner-stopped' | 'controller-restart' | 'timeout' | 'delivered';
 /**

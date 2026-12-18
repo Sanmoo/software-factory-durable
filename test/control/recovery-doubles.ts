@@ -4,7 +4,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { readFileSync, writeFileSync, renameSync } from 'node:fs';
 import { join } from 'node:path';
-import type { ProposalHandoff, ReviewOpinion } from '../../src/contracts/index.js';
+import type { InterruptionCause, ProposalHandoff, ReviewOpinion, UsageQueryResult } from '../../src/contracts/index.js';
 import type { AdapterExecutionPorts, SandboxPort } from '../../src/control/types.js';
 import { createRecords } from '../../src/records/index.js';
 import { builderNoteSha256 } from '../../src/workers/index.js';
@@ -27,8 +27,18 @@ export type RecoveryScript =
   /** `overage`: a request of the Builder's Harness ran in paid overage. */
   | { kind: 'complete'; overage?: true }
   | { kind: 'hang' }
-  /** `session`/`sessionAbsent`: what the failed Builder completion carries of its session; `retryAfterSeconds`: the wait its provider asked for. */
-  | { kind: 'fail'; code: string; session?: WorkerSessionRef; sessionAbsent?: true; quotaResetsAt?: string; retryAfterSeconds?: number }
+  /** `session`/`sessionAbsent`: what the failed Builder completion carries of its session; `cause`: the provider refusal it knew;
+   * `retryAfterSeconds`: the wait its provider asked for; `usageQuery`: the usage endpoint's answer at a 429. */
+  | {
+      kind: 'fail';
+      code: string;
+      session?: WorkerSessionRef;
+      sessionAbsent?: true;
+      cause?: InterruptionCause;
+      quotaResetsAt?: string;
+      retryAfterSeconds?: number;
+      usageQuery?: UsageQueryResult;
+    }
   /** Receipt written, notification lost: `started` never resolves (the worker keeps running until its boot stops). */
   | { kind: 'lose-notification' }
   /** Activation requested, the worker never wrote its receipt (dies/hangs before it). */
