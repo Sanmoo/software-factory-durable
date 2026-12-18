@@ -716,11 +716,13 @@ export function combineAggregates(parts: UsageAggregate[]): UsageAggregate {
  * The role activities of a Work, oldest first, in the order their activations ran: the working session of each Builder Execution, each
  * reviewer attempt (failures included when they ran), the session that published in the boot, then each fresh session a refusal of a gate
  * was returned to. A correction that continued a session is measured by that session and is no activity of its own.
+ * An activity known to have run no model is not one: it adds no cost and never makes the cost a lower bound, and the history still shows it.
  */
 export function usageSubjects(work: Work): UsageSubject[] {
   const subjects: UsageSubject[] = [];
   for (const execution of executionsOf(work)) {
-    subjects.push(builderSubject(work, execution), ...reviewerSubjects(execution));
+    if (!builderRanNothing(execution)) subjects.push(builderSubject(work, execution));
+    subjects.push(...reviewerSubjects(execution));
     if (execution.inBootPublication) subjects.push(publicationSubject(work, execution, execution.inBootPublication));
     subjects.push(...freshCorrections(execution).map(item => correctionSubject(work, execution, item)));
   }
@@ -811,11 +813,24 @@ function reviewerSubjects(execution: ExecutionView): UsageSubject[] {
   for (const reviewRound of execution.review?.rounds ?? [])
     for (const role of ['standards', 'spec'] as const) {
       const reviewer = reviewRound.reviewers?.[role];
-      if (!reviewer || reviewer.state === 'not-required' || reviewer.source === 'carried') continue;
-      subjects.push(reviewerSubject(execution, reviewRound.round, role, reviewer));
+      if (reviewer && reviewerRan(reviewer)) subjects.push(reviewerSubject(execution, reviewRound.round, role, reviewer));
     }
   return subjects;
 }
+
+/**
+ * A Builder without a confirmed start that is `released` (the proof of non-start that releases its Budget reservation unconsumed: an
+ * activation refused at revalidation, a Recovery that confirmed no worker began) or that never had a boot ran no model. An uncertain start
+ * after a boot may have run and stays without measurement.
+ */
+const builderRanNothing = (execution: ExecutionView) => execution.start === null && (execution.state === 'released' || !execution.dispatch.boot);
+
+/**
+ * A Reviewer attempt of the Work's own: not one that was not required, nor an opinion carried from an earlier round, nor one without a
+ * start receipt whose cessation proves it never started (it ran no model). One requested and not yet confirmed may have run.
+ */
+const reviewerRan = (reviewer: ReviewerView) =>
+  reviewer.state !== 'not-required' && reviewer.source !== 'carried' && !(reviewer.receiptId === null && reviewer.cessation === 'never-started');
 
 function reviewerSubject(execution: ExecutionView, round: number, role: 'standards' | 'spec', reviewer: ReviewerView): UsageSubject {
   const base = {

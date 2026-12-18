@@ -30,6 +30,7 @@ import {
   usageSubjects,
   type UsageSubject,
 } from '../../src/control/rules/inspection.js';
+import { costCeilingView, costGap, costSpent } from '../../src/control/rules/budget.js';
 import { executionsOf } from '../../src/control/rules/executions.js';
 import type { ExecutionView, UsageObservation, WorkView } from '../../src/control/types.js';
 
@@ -1371,7 +1372,8 @@ test('usage subjects: the Builder session of each Execution, and each reviewer t
     },
   });
   const unstarted = basisExecution('e-2', { start: null, end: null, state: 'reserved', review: undefined });
-  const subjects = usageSubjects(work({ previousExecutions: [recorded], execution: unstarted }));
+  const uncertain = { ...unstarted, dispatch: { ...unstarted.dispatch, boot: 'boot-1' } };
+  const subjects = usageSubjects(work({ previousExecutions: [recorded], execution: uncertain }));
   assert.deepEqual(subjects, [
     {
       executionId: 'e-1',
@@ -1438,6 +1440,88 @@ test('usage subjects: the Builder session of each Execution, and each reviewer t
   ]);
   const freshSession = basisExecution('e-3', { end: { at, outcome: 'completed', code: null, cessation: 'confirmed', session }, review: undefined });
   assert.deepEqual(usageSubjects(work({ execution: freshSession }))[0]!.session, { sessionId: 'sid-1', mode: 'new' });
+});
+
+const unstartedReviewer = (invocationId: string, overrides: Record<string, unknown> = {}) => ({
+  state: 'failed',
+  invocationId,
+  receiptId: null,
+  failure: { code: 'REVIEWER_LAUNCH_REFUSED' },
+  cessation: 'never-started',
+  ...overrides,
+});
+/** A Work whose Executions never confirmed a start: one released, one without a boot, one with a boot (uncertain), with their Reviewers. */
+const unstartedActivities = (uncertain: boolean) => {
+  const notStarted = { start: null, end: null, review: undefined };
+  const released = basisExecution('e-released', { ...notStarted, state: 'released' });
+  const bootless = basisExecution('e-bootless', { ...notStarted, state: 'reserved' });
+  const booted = basisExecution('e-booted', { ...notStarted, state: 'reserved' });
+  const reviewed = basisExecution('e-reviewed', {
+    end: { at, outcome: 'completed', code: null, cessation: 'confirmed', session: { ref: 'ref-1', sha256: 'sha-1', sessionId: 'sid-1' } },
+    review: {
+      rounds: [
+        {
+          round: 1,
+          reviewers: {
+            standards: unstartedReviewer('never'),
+            spec: uncertain ? unstartedReviewer('requested', { state: 'requested', failure: null, cessation: null }) : unstartedReviewer('never-spec'),
+          },
+        },
+      ],
+    },
+  });
+  const executions = [released, { ...released, executionId: 'e-released-booted', dispatch: { ...released.dispatch, boot: 'boot-1' } }, bootless, reviewed];
+  if (uncertain) executions.push({ ...booted, dispatch: { ...booted.dispatch, boot: 'boot-2' } });
+  return work({ previousExecutions: executions.slice(0, -1), execution: executions.at(-1)! });
+};
+
+test('usage subjects: an activity known to have run no model is not one; any other activity without a start stays without measurement', () => {
+  assert.deepEqual(
+    usageSubjects(unstartedActivities(false)).map(item => [item.executionId, item.role, item.invocationId]),
+    [['e-reviewed', 'builder', 'e-reviewed-inv']],
+    'a released Execution without a start (with a boot or without), one without a boot, and a never-started Reviewer without a receipt ran nothing',
+  );
+  assert.deepEqual(
+    usageSubjects(unstartedActivities(true)).map(item => [item.executionId, item.role, item.invocationId, item.missing?.code ?? null]),
+    [
+      ['e-reviewed', 'builder', 'e-reviewed-inv', null],
+      ['e-reviewed', 'spec', 'requested', 'NOT_STARTED'],
+      ['e-booted', 'builder', 'e-booted-inv', 'NOT_STARTED'],
+    ],
+    'an uncertain start with a boot and a Reviewer requested but not yet confirmed may have run',
+  );
+  const receipted = basisExecution('e-1', { review: { rounds: [{ round: 1, reviewers: { standards: unstartedReviewer('r', { receiptId: 'x' }) } }] } });
+  assert.deepEqual(
+    usageSubjects(work({ execution: receipted })).map(item => [item.role, item.invocationId]),
+    [
+      ['builder', 'e-1-inv'],
+      ['standards', 'r'],
+    ],
+    'a Reviewer with a start receipt ran, whatever its cessation says',
+  );
+  const releasedAfterStart = basisExecution('e-1', { state: 'released', review: undefined });
+  assert.equal(usageSubjects(work({ execution: releasedAfterStart })).length, 1, 'a released Execution that started ran');
+});
+
+test('the cost and its ceiling view: a Work whose only unstarted activities ran nothing is complete, without a lower bound nor an unmeasured ceiling', () => {
+  const observe = (item: UsageSubject) => (item.missing ? null : { ...read([item.invocationId!], { cost: 0.25 }), sessionId: item.invocationId! });
+  const spentOf = (target: Work) => {
+    const counted = new Set<string>();
+    const activities = usageSubjects(target).map(item => usageActivity(item, observe(item), counted));
+    return { aggregate: aggregateUsage(activities), spent: costSpent(activities) };
+  };
+  const ceiling = { limitUsd: 10, grantedUsd: 0 };
+  const ranNothing = spentOf(unstartedActivities(false));
+  assert.deepEqual([ranNothing.aggregate.measurement, ranNothing.aggregate.activities, ranNothing.aggregate.unavailable], ['complete', 1, 0]);
+  assert.deepEqual(ranNothing.spent, { usd: 0.25, measurement: 'complete', measured: 1, unmeasured: 0 });
+  assert.deepEqual(
+    [costCeilingView(ceiling, ranNothing.spent).measurement, costCeilingView(ceiling, ranNothing.spent).ceilingWithoutMeasurement, costGap(0)],
+    ['complete', false, ''],
+  );
+  const mayHaveRun = spentOf(unstartedActivities(true));
+  assert.deepEqual(mayHaveRun.spent, { usd: 0.25, measurement: 'partial', measured: 1, unmeasured: 2 }, 'an activity that may have run keeps the cost a floor');
+  assert.equal(costCeilingView(ceiling, mayHaveRun.spent).ceilingWithoutMeasurement, true);
+  assert.equal(costGap(mayHaveRun.spent.unmeasured), ', a lower bound: 2 activities have no cost measurement');
 });
 
 test('a lost Builder is looked up in the last boot that lost it, only when it ended without a session', () => {
