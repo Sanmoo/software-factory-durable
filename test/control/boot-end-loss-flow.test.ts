@@ -4,9 +4,9 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { openControl } from './flow-storage.js';
-import type { ExecutionView, ListView, WorkView } from '../../src/control/types.js';
+import type { CleanupPorts, ExecutionView, ListView, WorkView } from '../../src/control/types.js';
 import { githubDoubles, manualClock, remoteIssue, scope, type Remote } from './doubles.js';
-import type { ChannelReport, CheckpointOutcome } from '../../src/contracts/index.js';
+import type { ChannelReport, CheckpointOutcome, LostSessionRead, LostSessionRequest } from '../../src/contracts/index.js';
 import { executionClock } from './budget-doubles.js';
 import { app, checkpointCommit, executionDoubles, humanPush, pushAs, type Activation, type GuestWorkspace, type Script } from './publication-doubles.js';
 import { untilHolds } from '../runner/budget.js';
@@ -22,6 +22,20 @@ const main = 'b'.repeat(40),
 const refusedPush = { status: 'refused' as const, code: 'PUSH_REJECTED' as const, detail: 'the Work branch did not take the checkpoint' };
 const packageHeader = 'Factory substitute-session package (recovery after a LOSS)';
 
+/** Cleanup ports whose only use here is the details port's read of a lost Builder session: nothing of this Work is ever cleaned. */
+const lostSessionCleanup = (read: (request: LostSessionRequest) => Promise<LostSessionRead>): CleanupPorts => ({
+  remove: async () => ({ status: 'failure', code: 'NOT_IN_THIS_TEST', resources: [] }),
+  preserve: async () => ({ status: 'absent' }),
+  details: {
+    list: async () => ({ completeness: 'incomplete', observedAt: 't', items: [], evidence: 0, unknown: [] }),
+    reviewerSessionName: ({ executionId }) => executionId,
+    builderSessionName: ({ executionId }) => executionId,
+    preserveSession: async () => ({ status: 'failed', code: 'NOT_IN_THIS_TEST' }),
+    remove: async () => ({ outcome: 'refused', code: 'NOT_IN_THIS_TEST' }),
+    lostSessionContent: read,
+  },
+});
+
 /** `markerAfterLossStop`: the commit a boot's terminate hook pushes to its marker ref once the sandbox stopped it as a loss (none before). */
 async function harness(
   t: { after(fn: () => Promise<void>): void },
@@ -31,6 +45,8 @@ async function harness(
     /** The sandbox answers this report for a boot. */ channel?: (boot: string) => ChannelReport;
     /** The guest's checkpoint program refuses or cannot run, instead of publishing the workspace (the loss is what it cannot save). */
     checkpoint?: Exclude<CheckpointOutcome, { status: 'pushed' }>;
+    /** The trusted details port reads the Builder session an Execution left on the host (none: no details port is composed). */
+    lostSession?: (request: LostSessionRequest) => Promise<LostSessionRead>;
   } = {},
 ) {
   const dir = await mkdtemp(join(tmpdir(), 'factory-boot-end-loss-'));
@@ -65,7 +81,12 @@ async function harness(
     const control = await openControl({
       storagePath: join(dir, 'control.sqlite'),
       runtimeInventory: 'empty',
-      execution: { ...execution.ports, sandboxes: [{ ...execution.ports.sandboxes[0]!, sandbox: sandbox }], calendar: { now: () => Date.now() + calendar } },
+      execution: {
+        ...execution.ports,
+        sandboxes: [{ ...execution.ports.sandboxes[0]!, sandbox: sandbox }],
+        calendar: { now: () => Date.now() + calendar },
+        ...(options.lostSession ? { cleanup: lostSessionCleanup(options.lostSession) } : {}),
+      },
       access: {
         tracker: github.tracker,
         repository: {
@@ -583,4 +604,94 @@ test('a graceful stop of the controller saves the uncommitted work of a running 
   const work = (await h.work())!;
   assert.deepEqual([work.losses ?? [], work.preservation?.commit, work.budget?.recoveries.consumed ?? 0], [[], checkpointCommit, 0]);
   assert.ok(h.activations().at(-1)!.prompt.includes(checkpointMarker));
+});
+
+/** A Pi session whose bash calls are `calls`, each with its result: what the lost Builder left in its boot. */
+const piSession = (...calls: { command: string; output: string }[]) =>
+  [
+    JSON.stringify({ type: 'session', version: 3, id: 'lost-session', timestamp: 't', cwd: '/workspace' }),
+    ...calls.flatMap((call, index) => [
+      JSON.stringify({
+        type: 'message',
+        id: `a${index}`,
+        parentId: null,
+        timestamp: 't',
+        message: { role: 'assistant', content: [{ type: 'toolCall', id: `c${index}`, name: 'bash', arguments: { command: call.command } }] },
+      }),
+      JSON.stringify({
+        type: 'message',
+        id: `r${index}`,
+        parentId: `a${index}`,
+        timestamp: 't',
+        message: { role: 'toolResult', toolCallId: `c${index}`, toolName: 'bash', content: [{ type: 'text', text: call.output }], isError: false },
+      }),
+    ]),
+  ].join('\n');
+
+/** The Builder fails with a commit nobody published and the Work branch refuses the checkpoint: the boot ends as a loss. */
+async function lostWithUnpublishedCommit(h: Harness) {
+  h.queue.push(
+    { kind: 'implement', head: unpublished, failure: 'WORKER_INTERRUPTED', during: (remote, activation) => humanPush(remote, branchOf(activation), human) },
+    { kind: 'hang', head: unpublished },
+  );
+  await firstEnded(h);
+  const [failed] = h.executions((await h.work())!);
+  await h.settle('substitute started', value => value?.execution?.executionId !== failed!.executionId && value?.execution?.state === 'started');
+  return { failed: failed!, substitute: h.activations().at(-1)! };
+}
+
+test('the substitute after a loss at the end of the boot lists the commits the lost session made after its last successful push, read from that session on the host', async t => {
+  const requests: LostSessionRequest[] = [];
+  const h = await harness(t, {
+    lostSession: async request => {
+      requests.push(request);
+      const pushCall = `git -C /workspace/checkout push origin HEAD:refs/heads/x`;
+      return {
+        state: 'read',
+        format: 'pi-session-jsonl-v3',
+        data: piSession(
+          { command: 'git commit -m one', output: '[x aaaaaaa] feat: published one' },
+          { command: pushCall, output: 'To origin' },
+          { command: 'npm run skill-pack:version && git commit -am v33', output: '[x 1234abc] a mudança da skill pr vira factory-skills-v33' },
+        ),
+      };
+    },
+  });
+  const { failed, substitute } = await lostWithUnpublishedCommit(h);
+  // The session the lost Execution left in its boot, found by its invocation; nothing else of the window.
+  assert.deepEqual(requests, [
+    {
+      workId: (await h.work())!.work_id,
+      executionId: failed.executionId,
+      invocationId: failed.invocationId,
+      boot: failed.dispatch.boot,
+      recorded: null,
+      copy: null,
+    },
+  ]);
+  assert.ok(substitute.prompt.includes(packageHeader));
+  assert.ok(substitute.prompt.includes('\n- 1234abc a mudança da skill pr vira factory-skills-v33\n'));
+  assert.equal(substitute.prompt.includes('aaaaaaa'), false);
+  assert.match(
+    substitute.prompt,
+    /5\. Redo the work of each lost commit listed above .* or record in a Builder note \(the ticket_note tool\) why you do not redo it\./,
+  );
+});
+
+test('the substitute after a loss at the end of the boot is told, with the code, that the lost session could not be read, and never that no commit was lost', async t => {
+  const h = await harness(t, { lostSession: async () => ({ state: 'unread', code: 'SESSION_ALTERED' }) });
+  const { failed, substitute } = await lostWithUnpublishedCommit(h);
+  assert.ok(
+    substitute.prompt.includes(`Lost commits: UNKNOWN. The Factory could NOT read the lost session of Execution ${failed.executionId} (SESSION_ALTERED)`),
+  );
+  assert.match(substitute.prompt, /Compare what the Ticket asks with what \S+ holds on origin/);
+  assert.equal(substitute.prompt.includes('Lost commits: none'), false);
+  // A reader that fails is a code too.
+  const broken = await harness(t, {
+    lostSession: async () => {
+      throw new Error('EIO');
+    },
+  });
+  const after = await lostWithUnpublishedCommit(broken);
+  assert.ok(after.substitute.prompt.includes(`(LOST_SESSION_READ_FAILED)`));
 });
