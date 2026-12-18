@@ -338,8 +338,8 @@ test('AC1: after an answer the compatible recorded session is CONTINUED with `co
   assert.deepEqual(
     grants.map(grant => grant.repository),
     [
-      { repository: 'acme/project', installationId: 2, workflows: false },
-      { repository: 'acme/project', installationId: 2, workflows: false },
+      { repository: 'acme/project', installationId: 2 },
+      { repository: 'acme/project', installationId: 2 },
     ],
   );
   // The Control never reads the Ticket's documents/links to resume (no collector): only tracking, authorization, dependencies, Questions and
