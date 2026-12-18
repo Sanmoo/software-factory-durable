@@ -8,7 +8,7 @@ import { openControl, openStore } from './flow-storage.js';
 import type { Control, ExecutionView, ListView, RepairUpdate, WorkView } from '../../src/control/types.js';
 import { works } from '../../src/control/durable/work-record.js';
 import { githubDoubles, manualClock, reachable, remoteIssue, scope, type AssociationOptional, type Remote } from './doubles.js';
-import type { ReviewFact } from '../../src/code-repository/index.js';
+import type { PullRequestObservation, ReviewFact } from '../../src/code-repository/index.js';
 import { app, executionDoubles, humanPush, leasedPublish, pushAs, type Activation, type Script } from './publication-doubles.js';
 import { observedPull } from './readiness-seed.js';
 import { untilHolds } from '../runner/budget.js';
@@ -663,6 +663,50 @@ test('AC4: reasons that disappear before the start withdraw the correction witho
   await h.cycles(3);
   assert.equal(h.activations().length, 2, 'nothing launched');
   assert.deepEqual([work.budget!.corrections.consumed, events(work, 'repair-revalidated')], [0, 0]);
+});
+
+test('a Repair waits while its own pull request is ready, with PULL_REQUEST_NOT_DRAFT, and starts as before once the pull request is a draft again', async t => {
+  const remote: Remote = { pulls: {}, issues: [remoteIssue(3)] };
+  const publishRepair = (target: Remote, activation: Activation) => {
+    leasedPublish(target, activation);
+    observe(target, repaired, { baseTip: advanced });
+  };
+  const h = await harness(t, remote, [
+    { kind: 'implement', head: first },
+    { kind: 'publish', publish: leasedPublish, end: 'success' },
+    { kind: 'implement', head: repaired },
+    { kind: 'publish', publish: publishRepair, end: 'success' },
+  ]);
+  await h.settle(work => work.publication?.state === 'published', 'publication');
+  observe(remote, first);
+  await h.settle(work => work.readiness?.flag.factory === 'ready', 'the Factory marks the pull request ready');
+  // The base then conflicts, and GitHub answers the conversion back to draft as applied while every read still shows the pull request ready.
+  const setDraft = h.github.repository.setDraft;
+  let lagging = true;
+  h.github.repository.setDraft = async (pr, draft, effect) =>
+    lagging && draft ? { kind: 'applied', observedAt: new Date().toISOString(), draft, headSha: first, revocation: 'revoked' } : setDraft(pr, draft, effect);
+  observe(remote, first, { mergeable: false, baseTip: advanced, draft: false });
+  await h.settle(work => work.correction !== null, 'correction opened');
+  await h.settle(work => work.dispatch.reasons.includes('PULL_REQUEST_NOT_DRAFT'), 'the Repair waits for the draft');
+  await h.cycles(6);
+  const waiting = await h.work();
+  assert.equal(h.activations().length, 2, 'no Repair starts while the pull request is ready');
+  assert.deepEqual(
+    [waiting.dispatch.state, waiting.dispatch.reasons.includes('PULL_REQUEST_NOT_DRAFT'), waiting.budget!.corrections.consumed],
+    ['held', true, 0],
+  );
+  assert.equal(events(waiting, 'repair-revalidated'), 0);
+  assert.ok(!waiting.history.some(item => item.event === 'question-recorded'), 'nothing else holds the Repair');
+  // The pull request is a draft again: the Repair starts and publishes on the same pull request, as before.
+  lagging = false;
+  (remote.pullRequests![4] as Extract<PullRequestObservation, { kind: 'observed' }>).pullRequest.draft = true;
+  await h.settle(work => work.correction === null && (work.corrections ?? []).length === 1, 'correction closed');
+  const work = await h.work();
+  assert.deepEqual(
+    work.corrections!.map(item => [item.outcome, item.charged, item.head]),
+    [['published', true, repaired]],
+  );
+  assert.ok(!work.dispatch.reasons.includes('PULL_REQUEST_NOT_DRAFT'));
 });
 
 const human = '1'.repeat(40);
