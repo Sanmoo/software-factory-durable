@@ -20,8 +20,9 @@ export type PreservationRequest = {
   /**
    * The Execution's base commit, given when the repository does not let the Factory change workflows. The program then also
    * counts the paths under `.github/workflows/` changed in the commits the push would send: `<tip>..HEAD` when the guest holds the Work
-   * branch tip `ls-remote` answered, else `<base>..HEAD` (the branch does not exist on origin, or someone pushed a tip the guest never
-   * fetched, so it cannot tell which commits origin already holds); `unknown` when origin did not answer or the guest lacks the base.
+   * branch tip `ls-remote` answered, `<base>..HEAD` when the branch does not exist on origin; `unknown` when origin did not answer, when
+   * someone pushed a tip the guest never fetched (it cannot tell which commits origin already holds, and the remote check refuses that
+   * HEAD anyway) or when the guest lacks the base.
    */
   workflowsBase?: string | undefined;
 };
@@ -33,7 +34,7 @@ const workflowsLines = (base: string) => [
   'case $remote in',
   '  unavailable) since= ;;',
   '  absent) since=$base ;;',
-  '  *) if git cat-file -e "$remote^{commit}" 2>/dev/null; then since=$remote; else since=$base; fi ;;',
+  '  *) if git cat-file -e "$remote^{commit}" 2>/dev/null; then since=$remote; else since= ; fi ;;',
   'esac',
   'if [ -n "$since" ] && git cat-file -e "$since^{commit}" 2>/dev/null; then',
   // One name per path a commit to send changes there (both sides of a rename); merge commits show no diff of their own.

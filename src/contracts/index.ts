@@ -446,8 +446,9 @@ export type PreservationObservation =
       remote: { state: 'present'; sha: string } | { state: 'absent' } | { state: 'unavailable' };
       /**
        * Only when the gate asked for it (the repository does not let the Factory change workflows): how many paths under
-       * `.github/workflows/` the commits the push would send change, those of `since..HEAD` (`since`: the Work branch tip on origin when
-       * the guest holds it, else the Execution's base commit); `unknown` when the guest could not tell which commits those are.
+       * `.github/workflows/` the commits the push would send change, those of `since..HEAD` (`since`: the Work branch tip on origin, which
+       * the guest holds, or the Execution's base commit when the branch does not exist there); `unknown` when the guest could not tell
+       * which commits those are.
        */
       workflows?: { state: 'listed'; changed: number; since: string } | { state: 'unknown' };
     }
