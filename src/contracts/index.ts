@@ -51,7 +51,16 @@ export type BuilderGrantMetadata = {
 };
 /** Active Work/Execution/repository; the composition already binds the authorized configuration. `purpose` is Control's choice for the
  * activity (absent = `builder-start`), never the model's. */
-export type BuilderCredentialContext = { workId: string; executionId: string; repository: GitHubScope; purpose?: BuilderGrantPurpose };
+/**
+ * `repository` only identifies the configured repository (name and installation). It never carries `workflows`: the Builder credential
+ * projection reads that value from the repository in the Factory Definition in effect, its single source (ticket #1130).
+ */
+export type BuilderCredentialContext = {
+  workId: string;
+  executionId: string;
+  repository: Pick<GitHubScope, 'repository' | 'installationId'>;
+  purpose?: BuilderGrantPurpose;
+};
 /** Transient delivery + metadata. `delivery` is never serialized, persisted, prompted, logged or put in a Git remote. */
 export type BuilderGrant = { metadata: BuilderGrantMetadata; delivery: { readonly token: string } };
 /**
