@@ -399,6 +399,54 @@ export function classifyComposition(
   return { entrypoints: [...new Set(found.entrypoints)].sort(), unresolved: found.unresolved, reads: [...new Set(found.reads)].sort() };
 }
 
+/** What a test reads of src/ as data: the source files it names by path, and whether it walks the whole source tree. */
+export interface SourceReads {
+  files: string[];
+  tree: boolean;
+}
+
+// A source path a text names outside an import specifier: `src/<path>.ts`, itself or relative (`./`, `../`), never under another root.
+const sourcePath = /(?<![\w/.-])(?:\.{1,2}\/)*(src\/[\w/.-]+\.ts)\b/g;
+// The src directory itself as a path of its own (`'src'`, `'./src/'`), not a segment of a path under another root (`join(root, 'src')`).
+const sourceTree = /(?<!,\s*)(['"`])(?:\.\/)?src\/?\1(?!\s*,)/;
+const walksDirectory = /\b(?:readdir|readdirSync|opendir|opendirSync|glob|globSync)\b/;
+
+/**
+ * Scans a test and the local modules it imports or runs (not src/) for the source it reads as data, which the import graph cannot
+ * see: a src/**\/*.ts path named outside an import specifier, or a walk of the src directory (a directory read of the path `src`).
+ * A heuristic of the text, as classifyComposition is: a path in a comment or a fixture string counts too, at the cost of a test more.
+ */
+export function sourceReads(
+  test: string,
+  sources: ReadonlyMap<string, string>,
+  edges: ReadonlyMap<string, readonly string[]>,
+  local = localClosure(test, sources, edges),
+): SourceReads {
+  const files = new Set<string>();
+  let tree = false;
+  for (const file of local) {
+    const text = (sources.get(file) ?? '').replace(importSpecifier, '');
+    for (const [, path] of text.matchAll(sourcePath)) files.add(path!);
+    if (sourceTree.test(text) && walksDirectory.test(text)) tree = true;
+  }
+  return { files: [...files].sort(), tree };
+}
+
+/** The tests among `tests` that read a changed source as data: by its path, or by walking the src tree any changed source is in. */
+function sourceReaders(
+  tests: readonly string[],
+  files: readonly string[],
+  edges: ReadonlyMap<string, readonly string[]>,
+  sources: ReadonlyMap<string, string>,
+): string[] {
+  const changed = files.filter(file => matchesAny(file, ['src/**/*.ts']));
+  if (!changed.length) return [];
+  return tests.filter(test => {
+    const reads = sourceReads(test, sources, edges);
+    return reads.tree || reads.files.some(file => changed.includes(file));
+  });
+}
+
 const runsRoot = /src\/entrypoints(?:\/[\w/.-]*?\.js\b|(?!\/[\w/.-]*?\.ts\b))/;
 const indent = (line: string) => line.length - line.trimStart().length;
 /**
@@ -638,6 +686,8 @@ export function planValidation(
     const runtime = compositionDecisions(allTests, files, edges, sources);
     for (const decision of runtime.decisions) set.delete(decision.test);
     for (const test of runtime.selected) set.add(test);
+    // A test that reads a changed source as data is selected by it, whatever else it runs: the graph cannot see a read.
+    for (const test of sourceReaders(allTests, files, edges, sources)) set.add(test);
     deferred = runtime.decisions.filter(decision => decision.deferred).map(decision => decision.test);
     // A family is left to integral validation; a change that touches its roots' closure or its own modules reaches it for blocking.
     for (const check of families) {

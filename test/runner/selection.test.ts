@@ -8,6 +8,7 @@ import {
   matchesAny,
   parsePolicy,
   planValidation,
+  sourceReads,
   type Change,
   type Graph,
   type IntegralRecord,
@@ -1006,4 +1007,63 @@ test('the plan names the test files the change edits itself, and none when the c
   assert.deepEqual(edited(['test/other.test.ts', 'test/control/b.test.ts']), ['test/control/b.test.ts', 'test/other.test.ts'], 'named by path');
   assert.deepEqual(edited(['package.json', 'test/other.test.ts']), [], 'a widened selection runs no full file, so it names none');
   assert.equal(planValidation('integral', policy, change([]), g, tests, undefined).editedTests, undefined, 'integral validation runs every file anyway');
+});
+
+// Source read as data: a test (or a local test module it imports or runs) that names a src/**/*.ts path outside an import specifier
+// depends on that file; one whose local closure walks the src directory depends on every src/**/*.ts. Any test folder, not only
+// test/architecture/.
+const readers = graph({
+  'src/platform/github/index.ts': ['src/contracts/index.ts'],
+  'src/contracts/index.ts': [],
+  'src/workers/w.ts': [],
+  'src/other.ts': [],
+  'test/architecture/publication-boundary.test.ts': ['test/architecture/source-text.ts'],
+  'test/architecture/source-text.ts': [],
+  'test/workers/source-shape.test.ts': ['test/workers/source-fixture.ts'],
+  'test/workers/source-fixture.ts': [],
+  'test/runner/fixture-tree.test.ts': [],
+  'test/workers/unrelated.test.ts': ['src/other.ts'],
+});
+const readerSources = new Map(
+  Object.entries({
+    'test/architecture/publication-boundary.test.ts': [
+      "import { sourceShape } from './source-text.js';",
+      "async function sources(directory = 'src') {",
+      '  for (const entry of await readdir(directory, { withFileTypes: true })) result.push(entry);',
+      '}',
+    ].join('\n'),
+    'test/architecture/source-text.ts': 'export const sourceShape = (text: string) => text;',
+    'test/workers/source-shape.test.ts': "import { workerSource } from './source-fixture.js';",
+    'test/workers/source-fixture.ts': "export const workerSource = () => readFile('src/workers/w.ts', 'utf8');",
+    'test/runner/fixture-tree.test.ts': "await mkdir(join(fixture.root, 'src')); await readdir(join(fixture.root, 'src'));",
+    'test/workers/unrelated.test.ts': "import { other } from '../../src/other.ts';",
+  }),
+);
+const readerTests = [...readerSources.keys()].filter(file => file.endsWith('.test.ts'));
+const readersSelected = (files: string[]) =>
+  filesOf(planValidation('change', policy, change(files), readers, readerTests, undefined, undefined, readerSources), 'tests') as string[];
+
+test('a change to the GitHub client selects the architecture test that walks src as text, which imports none of it', () => {
+  assert.ok(readersSelected(['src/platform/github/index.ts']).includes('test/architecture/publication-boundary.test.ts'));
+});
+
+test('a test that walks the src directory is selected by a change to any src/**/*.ts', () => {
+  for (const file of ['src/contracts/index.ts', 'src/workers/w.ts', 'src/other.ts'])
+    assert.ok(readersSelected([file]).includes('test/architecture/publication-boundary.test.ts'), file);
+  assert.ok(!readersSelected(['test/workers/unrelated.test.ts']).includes('test/architecture/publication-boundary.test.ts'));
+});
+
+test('a src/**/*.ts path a test module names as data selects the test that imports it when that file changes, and only then', () => {
+  assert.deepEqual(readersSelected(['src/workers/w.ts']), [
+    'test/architecture/publication-boundary.test.ts',
+    'test/workers/source-shape.test.ts',
+  ]);
+  assert.ok(!readersSelected(['src/other.ts']).includes('test/workers/source-shape.test.ts'));
+});
+
+test('a src directory under another root is not the source tree, and an import specifier is no read', () => {
+  assert.deepEqual(sourceReads('test/runner/fixture-tree.test.ts', readerSources, readers.edges), { files: [], tree: false });
+  assert.deepEqual(sourceReads('test/workers/unrelated.test.ts', readerSources, readers.edges), { files: [], tree: false });
+  assert.deepEqual(sourceReads('test/workers/source-shape.test.ts', readerSources, readers.edges), { files: ['src/workers/w.ts'], tree: false });
+  assert.deepEqual(readersSelected(['src/contracts/index.ts']), ['test/architecture/publication-boundary.test.ts']);
 });
