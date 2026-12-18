@@ -31,8 +31,9 @@ o comando do usuário:
 - a spec vai para a issue só com `/to-spec`, que a escreve no corpo da própria issue grelhada, sem criar issue
   nova; a issue continua só com a label de categoria até o usuário decidir sobre `/to-tickets`;
 - as sub-issues são criadas só com `/to-tickets`;
-- mudanças de `GLOSSARY.md` e ADRs da sessão ficam commitadas numa branch e entram no PR de um ticket da spec, ou
-  no da própria spec quando ela não tiver tickets.
+- as mudanças de `GLOSSARY.md` e as ADRs que a sessão decide vão para a spec, com o texto proposto, e quem
+  implementa o ticket as escreve e publica no PR dele (no da própria spec quando ela não tiver tickets); a sessão
+  não commita nada, mesmo que uma skill peça para escrevê-las durante a sessão.
 
 ## Provas e ensaios
 
