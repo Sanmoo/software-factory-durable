@@ -9,7 +9,8 @@ import type { ToolContext } from '../../src/sandbox/index.js';
 import { offlineProvider, offlineSession } from './offline-session.fixture.js';
 
 // A Builder session's native write, by import: protected intent before each guest effect, honest uncertainty when the guest or the
-// evidence fails, and no next model turn after it. The forked worker keeps one complete write (worker-write-process.test.ts).
+// evidence fails, and no next model turn after it. What only the forked worker shows (its closed environment, its start receipt naming
+// another process, nothing on stdio) is in worker-process.test.ts.
 const context: ToolContext = {
   workId: 'write-work',
   executionId: 'write-exec',
@@ -91,7 +92,7 @@ for (const mode of ['complete', 'overwrite', 'overwrite-empty', 'guest-failure',
             ),
         ),
     );
-    const events: Array<{ kind: string; contentBytes?: number; semantics?: string; effects?: string }> = [];
+    const events: Array<{ kind: string; contentBytes?: number; semantics?: string; effects?: string; suppliedContext?: { role: string } }> = [];
     for (const entry of await readdir(f.root, { recursive: true, withFileTypes: true })) {
       if (!entry.isFile()) continue;
       const bytes = await readFile(join(entry.parentPath, entry.name));
@@ -103,6 +104,10 @@ for (const mode of ['complete', 'overwrite', 'overwrite-empty', 'guest-failure',
         assert.equal(bytes.includes(Buffer.from('hello')), false, 'mutation evidence contains no raw file content');
       }
     }
+    assert.deepEqual(
+      events.filter(event => event.kind === 'worker-start').map(event => event.suppliedContext?.role),
+      ['builder'],
+    );
     assert.equal(events.filter(event => event.kind === 'mutation-intent').length, 2);
     assert.equal(events.filter(event => event.kind === 'mutation-result').length, mode === 'persist-failure' ? 1 : 2);
     assert.ok(events.filter(event => event.kind === 'mutation-intent').every(event => event.semantics === 'regular-file-write-non-atomic'));
