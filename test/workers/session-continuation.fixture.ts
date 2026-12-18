@@ -16,7 +16,7 @@ import { offlineProvider } from './offline-session.fixture.js';
 const productionPack = productionSkillPack().id;
 
 // A Builder's preserved session continued: the offline provider, the installation's worker trees and the first activation by import,
-// shared by the worker process test (session-continuation.test.ts) and the session test (session-continuation-session.test.ts).
+// for the session test (session-continuation-session.test.ts).
 export const provider = {
   providerId: 'offline-fixture',
   modelId: 'reader',
