@@ -113,6 +113,8 @@ export type Script =
       incorporation?: IncorporationSummary;
       /** The `git patch-id --stable` of its captures (default: none recorded). */
       patchId?: string;
+      /** What every capture of its handoffs also reads: the Workflow patch in the artifact area and the tree of the workflow directory. */
+      capture?: Pick<ProposalHandoff, 'workflowPatch' | 'workflowsTree'>;
       /** The Builder keeps working until this settles, before its first handoff: what happens meanwhile happens during the Execution. */
       hold?: Promise<void>;
       /** What the Builder declares about the round's findings with its handoff (default: none). */
@@ -670,6 +672,7 @@ export function executionDoubles(
         const withPreserved = (value: ProposalHandoff): ProposalHandoff => ({
           ...(preserve ? { ...value, preserved: { commit: preserve, ancestor: script.preserves ?? true } } : value),
           ...(script.patchId ? { patchId: script.patchId } : {}),
+          ...script.capture,
         });
         const handoffs = script.handoffs ?? [{ head: script.head }];
         const last = handoffs.at(-1)!.head;

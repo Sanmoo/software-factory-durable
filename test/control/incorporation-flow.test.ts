@@ -610,3 +610,70 @@ test('the Notice of a Jira Work told on its own pull request goes through the Gi
   assert.equal(notice!.publication.comment?.url, comment.url);
   assert.ok(!JSON.stringify(h.jira.comments['81017'] ?? []).includes(notice!.noticeId), 'nothing on the Card');
 });
+
+// The Workflow patch: with `workflows: false` the Builder never commits the workflow change; its capture reads the patch from the artifact
+// area, the Factory publishes it in the pull request, keeps it a draft with the Block and tells the Notice there, and the developer's push of
+// the patch, incorporated like any human change, ends the Block.
+const workflowPatch = {
+  bytes: 64,
+  sha256: '9'.repeat(64),
+  text: 'diff --git a/.github/workflows/ci.yml b/.github/workflows/ci.yml\n+  merge_group:\n',
+};
+/** The Builder's publication with the lease, whose body copies every section the publication request gives, the Workflow patch's included. */
+const publishWithPatchSection = (remote: Remote, activation: Activation) => {
+  leasedPublish(remote, activation);
+  const lines = activation.prompt.split('\n');
+  const start = lines.findIndex(line => line.startsWith('Workflow patch ('));
+  const { branch } = facts(activation.prompt);
+  const pull = (remote.pulls[3] ?? []).find(item => item.headRef === branch)!;
+  if (start < 0) return;
+  const fence = lines[start + 1]!;
+  const end = lines.findIndex((line, at) => at > start + 1 && line === fence);
+  pull.body = `${pull.body}\n${lines.slice(start + 2, end).join('\n')}`;
+};
+
+test("a Workflow patch reaches the pull request in its own section, the Block and the Notice keep it a draft, and the developer's push of the patch ends the Block", async t => {
+  const remote: Remote = { pulls: {}, issues: [remoteIssue(3)] };
+  const tree = 'a'.repeat(40);
+  const h = await harness(t, remote, [
+    { kind: 'implement', head: factory, capture: { workflowPatch, workflowsTree: null } },
+    { kind: 'publish', publish: publishWithPatchSection, end: 'success' },
+    // The update's boot clones the developer's push, so the workflow directory exists at its head; the patch file is still in the artifact area.
+    { kind: 'implement', head: updated, capture: { workflowPatch, workflowsTree: tree } },
+    wipCorrection(updated),
+    { kind: 'implement', head: reconciled, capture: { workflowPatch, workflowsTree: tree } },
+    { kind: 'publish', publish: publishWithPatchSection, end: 'success' },
+  ]);
+  await h.settle(async () => (await h.work()).publication?.state === 'published', 'first publication');
+  await h.settle(async () => (await h.work()).notices?.[0]?.publication.state === 'published', 'the Notice on the pull request');
+  const blocked = await h.work();
+  assert.deepEqual(
+    blocked.impediments.map(item => [item.code, item.owner]),
+    [['WORKFLOWS_PATCH_NOT_APPLIED', 'developer']],
+  );
+  assert.deepEqual([blocked.publication!.workflowPatch!.sha256, blocked.publication!.workflowPatch!.applied], [workflowPatch.sha256, null]);
+  const pull = remote.pulls[3]!.find(item => item.headRef === blocked.publication!.branch)!;
+  assert.ok(pull.draft, 'the pull request stays a draft');
+  assert.ok(pull.body!.includes(`## Patch de workflow\n`) && pull.body!.includes(workflowPatch.text), pull.body!);
+  assert.equal(blocked.publication!.description?.conformant, true);
+  const [notice] = remote.comments![4]!;
+  assert.match(notice!.body, /Workflow patch in the section "Patch de workflow"/);
+  assert.match(notice!.body, /`workflows: write`/);
+  assert.deepEqual(blocked.questions ?? [], [], 'a Notice, never a Question');
+
+  // The developer applies the patch with a push of theirs to the Work branch, and the Factory incorporates it.
+  remote.graph = { [updated]: [human], [reconciled]: [updated] };
+  const { branch } = await h.publishedThenUpdated(branch => humanPush(remote, branch, human));
+  await h.settle(
+    async () => (await h.work()).publication?.state === 'published' && (await h.work()).publication!.verified!.head === reconciled,
+    'incorporated and published',
+  );
+  const done = await h.work();
+  assert.ok(!done.impediments.length, JSON.stringify(done.impediments));
+  assert.ok(done.publication!.workflowPatch!.applied, 'the branch received a workflow change after the patch');
+  assert.ok(reachable(remote, human, remote.refs![branch]!), "the published head keeps the developer's commit");
+  const publication = ofPhase(h.activations(), 'builder-publication').at(-1)!;
+  assert.ok(!publication.prompt.includes('Workflow patch ('), 'an applied patch is no longer asked for in the description');
+  await h.cycles(2);
+  assert.equal(remote.comments![4]!.length, 1, 'the Notice is told once');
+});
