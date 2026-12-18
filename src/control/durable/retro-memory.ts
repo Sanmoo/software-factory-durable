@@ -4,16 +4,13 @@
 
 import type { GitHubTicketRef, RetroIssueMemoryFact, RetroIssueMemoryListing } from '../../issue-tracker/index.js';
 import type { RetroMemoryFacts, RetroMemoryIssue, RetroMemoryLeftover } from '../rules/retro-memory.js';
-import { recentRetroIssues } from '../rules/retro-memory.js';
+import { recentRetroIssues, retroMemoryUnavailable } from '../rules/retro-memory.js';
 import { retroHasReport } from '../rules/retro-report.js';
 import type { AccessDependencies, RetroOptions } from '../types.js';
 import { readRetros } from './retro.js';
 import type { RetroReports } from './retro-report.js';
 import type { Session } from './store.js';
 import { readTriageVerdictText, ticketTriageRequests } from './triage-requests.js';
-
-/** Why a Retro fails before its Retrospector starts: the tracker could not list the Retro issues of its memory. */
-export const retroMemoryUnavailable = 'RETRO_MEMORY_UNAVAILABLE';
 
 const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 

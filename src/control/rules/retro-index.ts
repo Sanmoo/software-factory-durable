@@ -6,6 +6,7 @@
 import { sessionFormats, type RetroSessionCopy, type RetroSessionExecution, type RetroSessionsRequest, type SessionFormat } from '../../contracts/index.js';
 import type { ExecutionView } from '../types.js';
 import { executionsOf } from './executions.js';
+import { hostPathFree, oneLine, withoutHostPaths } from './retro-text.js';
 
 /** One session the attempt receives, as the index points to it: role, Execution, format and, when it was handed over, the path the
  * commands see; otherwise the code that kept it out. `format` is null when neither the record nor the file named it (an unavailable copy
@@ -118,19 +119,7 @@ export function retroSessionRequest(work: RetroSessionWork): RetroSessionsReques
   };
 }
 
-/** An absolute path of the Host, in a text a person wrote (a Reviewer's finding, a Correction's subject): never in the index. */
-const hostPath = /(?<![:\w/])\/(?:[\w.-]+\/?)+/g;
-
-/** The text without the absolute paths it may carry, so the index never names one: a URL and a relative path are kept as they are. */
-export const withoutHostPaths = (text: string) => text.replace(hostPath, '<path>');
-/** Whether a text names no absolute path of the Host. */
-export const hostPathFree = (text: string) => withoutHostPaths(text) === text;
-
-/** One line of text without a path of the Host or a line break: the shared reading of every Retro text the Operator reads. */
-export const oneLine = (text: string) =>
-  withoutHostPaths(text)
-    .replace(/[\r\n]+/g, ' ')
-    .trim();
+export { hostPathFree, oneLine, withoutHostPaths };
 const optional = (value: string | null | undefined) => (value === null || value === undefined || value === '' ? '' : ` · ${oneLine(value)}`);
 const section = (title: string, items: readonly string[]) => [`## ${title}`, '', ...(items.length ? items.map(item => `- ${item}`) : ['- none']), ''];
 /** One session of the index: the path came from the environment's mount (never a text a person wrote) and is listed as the commands see it. */

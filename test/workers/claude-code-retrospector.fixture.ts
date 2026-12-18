@@ -72,6 +72,7 @@ export async function retrospectorAttempt(t: TestContext, options: RetrospectorA
     attempt,
     activation: {
       index: options.index ?? 'One index per handed Work: w-1.md (acme/project#7).',
+      memory: 'The read-only memory of the earlier Retros of acme/project is under /mounts/memory.',
       repository: `acme/project is cloned at ${clone} (read-only, with its history), on the branch \`main\`, at commit ${'a'.repeat(40)}.`,
       outputs: 'On: `repository` and `factory`.',
       investigatedWorks: 'Up to 5 Works may be investigated; a result that states more is refused.',

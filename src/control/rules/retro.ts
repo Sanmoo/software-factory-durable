@@ -9,6 +9,7 @@ import {
   type InvestigationAttemptFacts,
   type InvestigationBudget,
 } from './investigation.js';
+import { retroMemoryUnavailable } from './retro-memory.js';
 import { retroResultRefusal, type RetroWorkState } from './retro-result.js';
 
 /** The two Retro outputs of the definition, with the defaults of an absent block: both on. */
@@ -173,7 +174,7 @@ export function afterRetroAttempt(budget: RetroBudget, attempts: readonly Invest
   const code = attempts.at(-1)?.end?.code ?? 'RETRO_ATTEMPT_FAILED';
   const balance = investigationBalance(budget, attempts);
   if (code === retroTimeExhausted || balance.remainingMs <= 0) return { retry: false, code: retroTimeExhausted };
-  if (retroResultRefusal(code) || permanentAttemptCodes.includes(code)) return { retry: false, code };
+  if (code === retroMemoryUnavailable || retroResultRefusal(code) || permanentAttemptCodes.includes(code)) return { retry: false, code };
   if (balance.attemptsLeft <= 0) return { retry: false, code: retroAttemptsExhausted };
   return { retry: true };
 }

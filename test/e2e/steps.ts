@@ -782,7 +782,7 @@ When('o Retrospector registra as sobras da Retro anterior', async function (this
         destination: candidate.destination,
         category: candidate.category,
         title: candidate.title,
-        text: candidate.text,
+        text: `Proposta reapresentada: ${candidate.title}.`,
         evidence: candidate.works.map(work => ({ work_id: work.work_id, moment: work.moment })),
       })),
     },
