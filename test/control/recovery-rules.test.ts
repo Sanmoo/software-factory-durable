@@ -29,9 +29,11 @@ import {
   returnedFailureRecovery,
   reviewerCredentialImpediment,
   reviewerRetryLimitImpediment,
+  reviewIncompleteStep,
   startDecision,
   withoutCessationBlock,
 } from '../../src/control/rules/recovery.js';
+import { reviewNotStarted } from '../../src/control/rules/review.js';
 import { heldRoundStop, quotaLimitedReview, quotaWaitOf, retryDecision, reviewerCredential, roundStopOf } from '../../src/control/rules/review-recovery.js';
 
 // Rules level (Q11), ticket 26: deterministic functions over canonical inputs; every instant is supplied by the test (no clock, no I/O).
@@ -1061,4 +1063,55 @@ test('a review round is held only by its own held Execution, and says why it wai
   });
   for (const work of [execution('running', 'WORKER_HARNESS_QUOTA_LIMIT'), execution('running', 'REVIEWER_RETRY_LIMIT'), { execution: null }, null, undefined])
     assert.equal(heldRoundStop(work, 'e'), null);
+});
+
+test('a review that ended incomplete before any reviewer launched says the review did not start, with its code and cause, never "no opinion"', () => {
+  type Facts = Parameters<typeof reviewNotStarted>[0];
+  const failed = (code: string, launch?: string) => ({
+    opinion: null,
+    failure: { code, ...(launch ? { launch: { code: launch } } : {}) },
+    cessation: 'never-started' as const,
+  });
+  const round = (code: string, change: Partial<Facts> = {}): Facts => ({
+    handoff: { code: null, detail: null },
+    identity: { before: null },
+    reviewers: { standards: failed(code), spec: failed(code) },
+    ...change,
+  });
+  const step = (facts: Facts) => reviewIncompleteStep('w-1', facts.reviewers, reviewNotStarted(facts));
+  const resume = 'To review it again on the preserved work, `factory resume w-1 --new-review-round --request-id <id>` (one operational recovery unit).';
+  const cases: [Facts, string][] = [
+    [
+      round('PROPOSAL_IDENTITY_UNAVAILABLE', {
+        identity: { before: { status: 'unavailable', code: 'PROPOSAL_IDENTITY_UNAVAILABLE', detail: 'NO_CURRENT_BOOT' } },
+      }),
+      'the review did not start: `PROPOSAL_IDENTITY_UNAVAILABLE` (`NO_CURRENT_BOOT`)',
+    ],
+    // A refusal with a code of its own is told by that code, with its cause.
+    [
+      round('PROPOSAL_IDENTITY_UNAVAILABLE', { identity: { before: { status: 'refused', code: 'PROPOSAL_INDEX_INVALID', detail: 'KeyError: entries' } } }),
+      'the review did not start: `PROPOSAL_IDENTITY_UNAVAILABLE` (`PROPOSAL_INDEX_INVALID: KeyError: entries`)',
+    ],
+    [
+      round('HANDOFF_UNAVAILABLE', { handoff: { code: 'HANDOFF_CAPTURE_FAILED', detail: 'git:128' } }),
+      'the review did not start: `HANDOFF_UNAVAILABLE` (`HANDOFF_CAPTURE_FAILED: git:128`)',
+    ],
+    [round('PROPOSAL_INDEX_MISMATCH'), 'the review did not start: `PROPOSAL_INDEX_MISMATCH`'],
+    [
+      round('', {
+        reviewers: {
+          standards: failed('REVIEW_CONTEXT_WRITE_FAILED', 'WORKER_NOT_CURRENT'),
+          spec: failed('REVIEW_CONTEXT_WRITE_FAILED', 'WORKER_NOT_CURRENT'),
+        },
+      }),
+      'the review did not start: `REVIEW_CONTEXT_WRITE_FAILED` (`WORKER_NOT_CURRENT`)',
+    ],
+  ];
+  for (const [facts, said] of cases) assert.equal(step(facts), `The review ended incomplete (REVIEW_INCOMPLETE): ${said}. ${resume}`);
+  // A round in which a reviewer launched keeps telling each reviewer without a complete opinion.
+  const launched = round('PROPOSAL_IDENTITY_UNAVAILABLE', {
+    reviewers: { standards: { opinion: null, failure: { code: 'REVIEWER_TIMEOUT' }, cessation: 'completion-observed' }, spec: failed('REVIEWER_UNAVAILABLE') },
+  });
+  assert.equal(reviewNotStarted(launched), null);
+  assert.equal(step(launched), `The review ended incomplete (REVIEW_INCOMPLETE): standards reviewer: no opinion; spec reviewer: no opinion. ${resume}`);
 });

@@ -1,4 +1,5 @@
 import {
+  failureDetail,
   reviewContextPath,
   reviewVerdictFormat,
   type ConcreteAuthorization,
@@ -15,6 +16,7 @@ import type {
   ExecutionView,
   QuestionView,
   ReviewerFailure,
+  ReviewerView,
   ReviewRoundView,
   TreatmentDivergence,
   VerificationTreatment,
@@ -28,6 +30,38 @@ import { executionsOf } from './executions.js';
 import { reviewContextLines, type ReviewTicket } from './review-context.js';
 
 export const reviewerRoles: readonly ReviewerRole[] = ['standards', 'spec'];
+
+/** The failures of a round before any reviewer launches: none of its reviewers ran, so none of them has an opinion to miss. */
+const preLaunchFailures = new Set(['HANDOFF_UNAVAILABLE', 'PROPOSAL_IDENTITY_UNAVAILABLE', 'PROPOSAL_INDEX_MISMATCH', 'REVIEW_CONTEXT_WRITE_FAILED']);
+/** What a round's start is judged from: its handoff, the identity before any reviewer, and each reviewer as recorded. */
+export type ReviewStartFacts = {
+  handoff: Pick<ReviewRoundView['handoff'], 'code' | 'detail'>;
+  identity: Pick<ReviewRoundView['identity'], 'before'>;
+  reviewers: Record<ReviewerRole, Pick<ReviewerView, 'opinion' | 'failure' | 'cessation' | 'attempts'>>;
+};
+/** Why a review did not start: the failure before the launch, and its cause when one is known. */
+export type ReviewNotStarted = { code: string; detail: string | null };
+/** The cause behind each failure before the launch: what the capture, the identity read or the context write said. */
+const notStartedCause: Record<string, (facts: ReviewStartFacts, failure: ReviewerFailure) => (string | null | undefined)[]> = {
+  HANDOFF_UNAVAILABLE: ({ handoff }) => [handoff.code, handoff.detail],
+  PROPOSAL_IDENTITY_UNAVAILABLE: ({ identity: { before } }) =>
+    before && before.status !== 'observed' ? [before.code === 'PROPOSAL_IDENTITY_UNAVAILABLE' ? null : before.code, before.detail] : [],
+  REVIEW_CONTEXT_WRITE_FAILED: (_facts, failure) => [failure.launch?.code],
+};
+/**
+ * The review of a round that did not start: every reviewer ended with the same failure before any launch, never ran (no earlier attempt)
+ * and has no opinion. Null when any reviewer launched or holds an opinion.
+ */
+export function reviewNotStarted(facts: ReviewStartFacts): ReviewNotStarted | null {
+  const reviewers = reviewerRoles.map(role => facts.reviewers[role]);
+  const failure = reviewers[0]?.failure;
+  if (!failure || !preLaunchFailures.has(failure.code)) return null;
+  const launched = (reviewer: (typeof reviewers)[number]) =>
+    reviewer.opinion !== null || reviewer.cessation !== 'never-started' || reviewer.failure?.code !== failure.code || Boolean(reviewer.attempts?.length);
+  if (reviewers.some(launched)) return null;
+  const cause = (notStartedCause[failure.code]?.(facts, failure) ?? []).filter(Boolean).join(': ');
+  return { code: failure.code, detail: cause ? failureDetail(cause) : null };
+}
 export type ReviewPlan = {
   role: ReviewerRole;
   invocationId: string;
