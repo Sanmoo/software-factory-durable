@@ -725,7 +725,7 @@ function activationLifecycle({ session, access, ownerStop, work, execution, conf
     context: {
       workId: work.work_id,
       executionId: execution.executionId,
-      repository: { repository: configured.repository, installationId: configured.installationId, workflows: false },
+      repository: { repository: configured.repository, installationId: configured.installationId },
       purpose: purposeOf(execution),
     },
     repositoryConfigured: () =>

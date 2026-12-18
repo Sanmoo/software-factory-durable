@@ -9,7 +9,9 @@ const repositories = [
   { name: 'acme/project', id: 3, installation: 2 },
   { name: 'acme/other', id: 4, installation: 2 },
 ];
-const project = { repository: 'acme/project', installationId: 2, workflows: false };
+// The credential context names the repository only (name and installation); `workflows` comes from the configured repository.
+const identity = { repository: 'acme/project', installationId: 2 };
+const project = { ...identity, workflows: false };
 const branch = 'factory/3-0b9c6a52';
 const head = 'd'.repeat(40);
 
@@ -51,7 +53,7 @@ test('the Builder start grant is reduced to its own repository and a read purpos
   const world = await githubWorld(t, { repositories, issues: [], pulls: [] });
   const github = createGitHubAccess({ root: world.root, executable: world.executable, appId: 1, privateKeyFile: 'credentials/app.pem' });
   const credentials = createBuilderCredentials({ github, repositories: [project] });
-  const grant = await credentials.issue({ workId: 'w', executionId: 'e', repository: project });
+  const grant = await credentials.issue({ workId: 'w', executionId: 'e', repository: identity });
   assert.match(grant.delivery.token, /^synthetic-installation-secret-\d+-r3$/);
   assert.deepEqual(
     { ...grant.metadata, issuedAt: 'x', expiresAt: 'y' },
@@ -75,14 +77,14 @@ test('the Builder start grant is reduced to its own repository and a read purpos
     'one POST, one repository, no write/Workflows',
   );
   await assert.rejects(
-    credentials.issue({ workId: 'w', executionId: 'e', repository: { repository: 'acme/other', installationId: 2, workflows: false } }),
+    credentials.issue({ workId: 'w', executionId: 'e', repository: { repository: 'acme/other', installationId: 2 } }),
     /BUILDER_REPOSITORY_NOT_CONFIGURED/,
     'another repository is never widened into, even on the same installation',
   );
   assert.equal((await world.trace()).filter(entry => entry.method === 'POST').length, 1);
   // The publication grant is Contents W + Pull requests W for the own repository; the read-only start grant is refused by GitHub (the
   // token, not the Factory, enforces it).
-  const publish = await credentials.issue({ workId: 'w', executionId: 'e2', repository: project, purpose: 'builder-publish' });
+  const publish = await credentials.issue({ workId: 'w', executionId: 'e2', repository: identity, purpose: 'builder-publish' });
   assert.deepEqual(
     [publish.metadata.purpose, publish.metadata.permissions],
     ['builder-publish', { metadata: 'read', contents: 'write', pull_requests: 'write', issues: 'read' }],
@@ -100,14 +102,14 @@ test('the Builder start grant is reduced to its own repository and a read purpos
   assert.equal((await builderGh(world.executable, publish.delivery.token, '/repos/acme/project/git/refs', ref)).status, 201);
   const draft = { title: 'T', head: branch, base: 'main', body: 'own', draft: true };
   assert.equal((await builderGh(world.executable, publish.delivery.token, '/repos/acme/project/pulls', draft)).status, 201);
-  await assert.rejects(credentials.issue({ workId: 'w', executionId: 'e', repository: project, purpose: 'admin' as never }), /BUILDER_PURPOSE_INVALID/);
+  await assert.rejects(credentials.issue({ workId: 'w', executionId: 'e', repository: identity, purpose: 'admin' as never }), /BUILDER_PURPOSE_INVALID/);
 });
 
 test('revoke sends one DELETE /installation/token with the grant itself; revoked, already-invalid and unknown are distinct', async t => {
   const world = await githubWorld(t, { repositories, issues: [], pulls: [] });
   const github = createGitHubAccess({ root: world.root, executable: world.executable, appId: 1, privateKeyFile: 'credentials/app.pem' });
   const credentials = createBuilderCredentials({ github, repositories: [project] });
-  const first = await credentials.issue({ workId: 'w', executionId: 'e', repository: project });
+  const first = await credentials.issue({ workId: 'w', executionId: 'e', repository: identity });
   const revoked = await credentials.revoke(first);
   assert.deepEqual([revoked.kind, revoked.code], ['revoked', 'GITHUB_TOKEN_REVOKED']);
   assert.deepEqual(await world.revoked(), [first.delivery.token]);
@@ -122,7 +124,7 @@ test('revoke sends one DELETE /installation/token with the grant itself; revoked
   assert.deepEqual([again.kind, again.code], ['already-invalid', 'GITHUB_TOKEN_NOT_ACCEPTED']);
   assert.match(again.nextStep, /not proof of cessation/i);
   // No response at all is unknown, never repeated (the other answers are the pure revocation outcome).
-  const second = await credentials.issue({ workId: 'w', executionId: 'e', repository: project });
+  const second = await credentials.issue({ workId: 'w', executionId: 'e', repository: identity });
   await world.update(value => {
     value.transportFailures = ['/installation/token'];
   });
@@ -160,7 +162,7 @@ test('an uncertain token POST throws GITHUB_TOKEN_ISSUANCE_UNKNOWN without a sec
   const github = createGitHubAccess({ root: world.root, executable: world.executable, appId: 1, privateKeyFile: 'credentials/app.pem' });
   const credentials = createBuilderCredentials({ github, repositories: [project] });
   await assert.rejects(
-    credentials.issue({ workId: 'w', executionId: 'e', repository: project }),
+    credentials.issue({ workId: 'w', executionId: 'e', repository: identity }),
     (error: Error & { outcome?: string }) => error.message === 'GITHUB_TOKEN_ISSUANCE_UNKNOWN' && error.outcome === 'unknown',
   );
   assert.equal(world.native.tokenPosts, 1);
@@ -188,8 +190,8 @@ test('in a private repository, the Builder grants read the Ticket and its commen
   });
   const github = createGitHubAccess({ root: world.root, executable: world.executable, appId: 1, privateKeyFile: 'credentials/app.pem' });
   const credentials = createBuilderCredentials({ github, repositories: [project] });
-  const start = await credentials.issue({ workId: 'w', executionId: 'e', repository: project });
-  const publish = await credentials.issue({ workId: 'w', executionId: 'e', repository: project, purpose: 'builder-publish' });
+  const start = await credentials.issue({ workId: 'w', executionId: 'e', repository: identity });
+  const publish = await credentials.issue({ workId: 'w', executionId: 'e', repository: identity, purpose: 'builder-publish' });
   for (const grant of [start, publish]) {
     const token = grant.delivery.token as string;
     const repository = await builderGh(world.executable, token, '/repos/acme/project');
@@ -214,9 +216,9 @@ test('with workflows: true, only the publication grant (the one the Checkpoint p
   const github = createGitHubAccess({ root: world.root, executable: world.executable, appId: 1, privateKeyFile: 'credentials/app.pem' });
   const declared = { ...project, workflows: true };
   const credentials = createBuilderCredentials({ github, repositories: [declared] });
-  const publish = await credentials.issue({ workId: 'w', executionId: 'e', repository: declared, purpose: 'builder-publish' });
+  const publish = await credentials.issue({ workId: 'w', executionId: 'e', repository: identity, purpose: 'builder-publish' });
   assert.deepEqual(publish.metadata.permissions, { metadata: 'read', contents: 'write', pull_requests: 'write', issues: 'read', workflows: 'write' });
-  const start = await credentials.issue({ workId: 'w', executionId: 'e', repository: declared });
+  const start = await credentials.issue({ workId: 'w', executionId: 'e', repository: identity });
   assert.deepEqual(start.metadata.permissions, { metadata: 'read', contents: 'read', issues: 'read' });
   await createRepositoryFetchCredentials({ github, repositories: [declared] }).fetch(declared);
   const read = await github.read(declared, 'publication-read', async () => 'read');
@@ -237,7 +239,7 @@ test('with workflows: false, the publication grant has no Workflows even when th
   const world = await githubWorld(t, { repositories, issues: [], pulls: [], workflows: 'write' });
   const github = createGitHubAccess({ root: world.root, executable: world.executable, appId: 1, privateKeyFile: 'credentials/app.pem' });
   const credentials = createBuilderCredentials({ github, repositories: [project] });
-  const publish = await credentials.issue({ workId: 'w', executionId: 'e', repository: project, purpose: 'builder-publish' });
+  const publish = await credentials.issue({ workId: 'w', executionId: 'e', repository: identity, purpose: 'builder-publish' });
   assert.deepEqual(publish.metadata.permissions, { metadata: 'read', contents: 'write', pull_requests: 'write', issues: 'read' });
   assert.deepEqual(
     (await world.trace()).filter(entry => entry.method === 'POST' && entry.endpoint.includes('access_tokens')).map(entry => entry.permissions),
@@ -251,7 +253,7 @@ test('with workflows: true and an App without the Workflows permission, the publ
   const declared = { ...project, workflows: true };
   const credentials = createBuilderCredentials({ github, repositories: [declared] });
   await assert.rejects(
-    credentials.issue({ workId: 'w', executionId: 'e', repository: declared, purpose: 'builder-publish' }),
+    credentials.issue({ workId: 'w', executionId: 'e', repository: identity, purpose: 'builder-publish' }),
     (error: Error & { outcome?: string }) => error.message === 'WORKFLOWS_PERMISSION_MISSING' && error.outcome === 'known-rejected',
   );
   assert.equal((await world.trace()).filter(entry => entry.method === 'POST').length, 0, 'nothing is issued');
