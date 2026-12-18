@@ -2697,7 +2697,7 @@ export type WorkView = {
         executionId: string | null;
         detail: string;
       }
-    /** Ticket 61: the operator asked to re-evaluate a blocked publication (`<request id>`); the readiness pass asks it once it returned the
+    /** The operator asked to re-evaluate a blocked publication (`<request id>`); the readiness pass asks it once it returned the
      * pull request of a publication blocked only by its ready flag to draft. */
     | { at: string; event: 'publication-reevaluation-requested'; origin: 'local-cli' | 'controller-dispatch' | 'controller-readiness'; detail: string }
     | { at: string; event: 'checks-evaluated'; origin: 'controller-checks'; detail: string }
