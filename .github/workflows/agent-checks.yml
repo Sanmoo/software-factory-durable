@@ -16,7 +16,16 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           persist-credentials: false
+          # The commit messages step reads merge-base(PR base, HEAD)..HEAD, which needs the whole history.
+          fetch-depth: 0
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: '24.21.0'
       - run: node scripts/agent-checks/check.mjs
+      # The same check as the commit-messages step of test:ci (docs/guides/coding-standards.md, "Mensagens de commit"),
+      # with node alone and no npm ci: every commit of the PR against the rule, the PR base as the base.
+      - name: Commit messages
+        if: github.event_name == 'pull_request'
+        env:
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: node scripts/test-runner/commit-messages.ts "$PR_BASE_SHA"
