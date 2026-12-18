@@ -192,16 +192,8 @@ test('GitHub: a needs-triage issue is investigated, its Verdict published, and a
   if (composed.status !== 'composed') return;
   /** The Builder publishes with ITS grant through the world's gh: its branch at the verified commit, then one draft PR closing the issue. */
   const publish = async (_remote: Remote, activation: Activation) => {
-    const { workId, branch, head } = facts(activation.prompt);
-    const body = [
-      `<!-- software-factory:work:${workId} -->`,
-      '## Summary',
-      'Subtracts the coupon. Closes #7',
-      '## Validation',
-      'Gate t1 passed.',
-      '## Risk',
-      'Low: one total.',
-    ].join('\n');
+    const { branch, head, marker } = facts(activation.prompt);
+    const body = [marker, '## Summary', 'Subtracts the coupon. Closes #7', '## Validation', 'Gate t1 passed.', '## Risk', 'Low: one total.'].join('\n');
     assert.equal(await builderGh(world.executable, activation.token, '/repos/acme/project/git/refs', { ref: `refs/heads/${branch}`, sha: head }), 201);
     assert.equal(
       await builderGh(world.executable, activation.token, '/repos/acme/project/pulls', {
@@ -363,10 +355,10 @@ async function cardJourney(t: Parameters<typeof triageWorld>[0]) {
   const cardUrl = `${jiraOrigin}/browse/PAG-42`;
   /** The Builder of the Card's Work publishes its own PR from its own branch, with the Card reference. */
   const publish = (_remote: Remote, activation: Activation) => {
-    const { workId, branch, head } = facts(activation.prompt);
+    const { workId, branch, head, marker } = facts(activation.prompt);
     (remote.refs ??= {})[branch] = head;
     const body = [
-      `<!-- software-factory:work:${workId} -->`,
+      marker,
       '## Summary',
       'Subtracts the coupon.',
       `Jira Card PAG-42: ${cardUrl}`,

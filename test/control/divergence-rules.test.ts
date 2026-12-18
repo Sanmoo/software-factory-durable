@@ -51,7 +51,7 @@ const human = '1'.repeat(40); // a commit pushed by a human on the Factory branc
 const again = '2'.repeat(40); // a second human change after the answer
 const app = { login: 'factory-app[bot]', id: 41898282 };
 const expect = { workId, ticketNumber: 3, branch, base: 'main', repositoryId: 3, head: local, app };
-const marker = publicationMarker(workId);
+const marker = publicationMarker(workId, local);
 const body = [marker, '## Summary', 'Adds the note. Closes #3', '## Validation', 'Gate t1 passed.', '## Risk', 'Low.'].join('\n');
 const own = (overrides: Partial<CandidateFacts> = {}): CandidateFacts => ({
   pullRequestId: 9004,

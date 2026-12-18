@@ -22,7 +22,7 @@ import type { TicketAccessOf } from './ticket-access.js';
 import { readSpacing } from '../rules/github-quota.js';
 import { readQuestion } from './questions.js';
 import { pendingScope } from './scope.js';
-import { publicationAttempted, publicationResumes, publicationStep } from '../rules/publication.js';
+import { publicationAttempted, publicationMarkerOf, publicationResumes, publicationStep } from '../rules/publication.js';
 import { awaitingExecution, reconciliationInForce } from '../rules/reconciliation.js';
 import { evaluatePublication, recordPublicationPassFailure } from './publication.js';
 import { installationCapacity } from './adapters.js';
@@ -702,7 +702,7 @@ export function createDispatcher(deps: {
         head: work.publication.verified.head,
         branch: work.publication.branch,
         base: work.publication.base,
-        marker: work.publication.marker,
+        marker: publicationMarkerOf(work.work_id, work.publication.verified),
         expectedRemote: work.publication.expectedRemote,
         pullRequest: work.publication.update ?? null,
       };

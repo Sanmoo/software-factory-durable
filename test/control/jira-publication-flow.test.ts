@@ -16,24 +16,15 @@ import { untilHolds } from '../runner/budget.js';
 // no timeline), linked once, and the Work's ONE link on the Card is intended in the same commit and upserted by its stable globalId.
 // Doubled: GitHub, Jira, clock and the execution boundaries. Not evidence of a real Jira remote link or GitHub.
 const cardUrl = 'https://equipe.atlassian.net/browse/PAG-42';
-const jiraBody = (workId: string) =>
-  [
-    `<!-- software-factory:work:${workId} -->`,
-    '## Summary',
-    'Adds the note.',
-    `Jira Card PAG-42: ${cardUrl}`,
-    '## Validation',
-    'Gate t1 passed.',
-    '## Risk',
-    'Low.',
-  ].join('\n');
+const jiraBody = (marker: string) =>
+  [marker, '## Summary', 'Adds the note.', `Jira Card PAG-42: ${cardUrl}`, '## Validation', 'Gate t1 passed.', '## Risk', 'Low.'].join('\n');
 /** The Builder's publication of a Jira Work: its own branch at the verified commit and its own draft PR with the readable Card reference. */
 const publishJira =
   (overrides: Partial<PullRequestCandidate> = {}) =>
   (remote: Remote, activation: Activation) => {
-    const { workId, branch, head } = facts(activation.prompt);
+    const { workId, branch, head, marker } = facts(activation.prompt);
     (remote.refs ??= {})[branch] = head;
-    remote.pulls[0] = [...(remote.pulls[0] ?? []), ownPull(workId, branch, head, { association: ['known-branch'], body: jiraBody(workId), ...overrides })];
+    remote.pulls[0] = [...(remote.pulls[0] ?? []), ownPull(workId, branch, head, { association: ['known-branch'], body: jiraBody(marker), ...overrides })];
   };
 
 async function harness(t: { after(fn: () => Promise<void>): void }, scripts: Script[], jira: Partial<JiraRemote> = {}) {

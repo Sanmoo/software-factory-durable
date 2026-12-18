@@ -62,7 +62,7 @@ const grant = {
 const publicationOf = (input: { workId: string; executionId: string; branch: string }): PublicationView => ({
   state: 'awaiting-discovery',
   basisExecutionId: input.executionId,
-  marker: `<!-- software-factory:work:${input.workId} -->`,
+  marker: `<!-- software-factory:work:${input.workId} head:${head} -->`,
   branch: input.branch,
   base: 'main',
   verified: { executionId: input.executionId, head, contentSha256: 'f'.repeat(64), verifiedAt: null, reviewedRound: 1, gates: [], requiredChecks: [] },
@@ -267,7 +267,7 @@ test('the discovery finds a GitHub Work own pull request by its issue number', a
 /** The Card reference a Jira Work's own PR body must carry (the readable key and its URL, never an issue number). */
 const cardBody = (workId: string) =>
   [
-    `<!-- software-factory:work:${workId} -->`,
+    `<!-- software-factory:work:${workId} head:${head} -->`,
     '## Summary',
     'Adds the note. Jira Card ACME-1: https://equipe.atlassian.net/browse/ACME-1',
     '## Validation',
@@ -419,7 +419,7 @@ test("the discovery after the cessation adopts GitHub's move of a Stacked Work p
     record.stack = { base: baseWork, ticket: '#1', basePullRequest: 1, stack: 12, at: 'x' };
   }, BACKGROUND_CONTEXT);
   remote.refs = { [h.branch]: oldHead };
-  remote.pulls[3] = [{ ...ownPull(h.work_id, h.branch, rebased), baseRef: 'main' }];
+  remote.pulls[3] = [{ ...ownPull(h.work_id, h.branch, head), headSha: rebased, baseRef: 'main' }];
   remote.baseMerges = {
     4: {
       events: ['automatic_base_change_succeeded', 'head_ref_force_pushed'],
@@ -449,7 +449,7 @@ test("a Stacked Work's own pull request whose link a failed read never recorded 
       record.stack = { base: baseWork, ticket: '#1', basePullRequest: 1, stack: 12, at: 'x' };
     }, BACKGROUND_CONTEXT);
     remote.refs = { [h.branch]: rebased, main: mergeCommit };
-    remote.pulls[3] = [{ ...ownPull(h.work_id, h.branch, rebased), baseRef: 'main' }];
+    remote.pulls[3] = [{ ...ownPull(h.work_id, h.branch, head), headSha: rebased, baseRef: 'main' }];
     remote.baseMerges = {
       4: {
         events: ['automatic_base_change_succeeded', 'head_ref_force_pushed'],
@@ -479,6 +479,42 @@ test("a Stacked Work's own pull request whose link a failed read never recorded 
   }
 });
 
+test("after GitHub's rebase is adopted, the marker is compared with the reviewed head: the marker without a head stays accepted only where the pull request was linked at it", async t => {
+  const rebased = 'f'.repeat(40);
+  const mergeCommit = 'c'.repeat(40);
+  // The own pull request was linked at the reviewed head before the marker named a head (`linkedHeads`), or never linked at it.
+  const cases: [string, string[], string, string[]][] = [
+    ['linked at the reviewed head, old marker', [head], 'linked', []],
+    ['never linked, old marker', [], 'blocked', ['DESCRIPTION_NONCONFORMANT:MARKER_HEAD_MISMATCH']],
+  ];
+  for (const [label, linkedHeads, outcome, reasons] of cases) {
+    const remote: Remote = { pulls: {}, issues: [remoteIssue(3)] };
+    const h = await scenario(t, { remote, publication: { base: baseBranch, refsBefore: { 'refs/heads/main': 'b'.repeat(40) }, linkedHeads } });
+    await h.session.commit(async tx => {
+      const record = (await tx.doc(works, h.work_id, null)).work!;
+      record.publication!.attempts = [{ executionId: h.executionId, head, at: 'x', expectedRemote: { state: 'absent' } }];
+      record.stack = { base: baseWork, ticket: '#1', basePullRequest: 1, stack: 12, at: 'x' };
+    }, BACKGROUND_CONTEXT);
+    remote.refs = { [h.branch]: rebased, main: mergeCommit };
+    const pull = ownPull(h.work_id, h.branch, head);
+    remote.pulls[3] = [{ ...pull, body: pull.body!.replace(` head:${head}`, ''), headSha: rebased, baseRef: 'main' }];
+    remote.baseMerges = {
+      4: {
+        events: ['automatic_base_change_succeeded', 'head_ref_force_pushed'],
+        before: patch('a'.repeat(40), head, 'a'.repeat(40)),
+        after: patch(mergeCommit, rebased, mergeCommit),
+      },
+    };
+    const listing = async () => [...(await h.listing()), deliveredBase(mergeCommit)];
+    assert.equal((await h.discover({ trigger: 'after-publication', attempted: true, listing: await listing() })).kind, 'base-merge-adopted', label);
+    assert.deepEqual((await h.work()).publication!.verified?.head, rebased, `${label}: the verified content at GitHub's rebased head`);
+    const read = await h.discover({ trigger: 'after-publication', attempted: true, listing: await listing() });
+    assert.deepEqual([read.decision.outcome, read.decision.reasons], [outcome, reasons], label);
+    const publication = (await h.work()).publication!;
+    assert.deepEqual(publication.description?.reasons, reasons.length ? ['MARKER_HEAD_MISMATCH'] : [], label);
+  }
+});
+
 test("without the stack's record, the own pull request GitHub moved to the trunk when the Base was Delivered and its branch deleted is adopted, then linked", async t => {
   const rebased = 'f'.repeat(40);
   const mergeCommit = 'c'.repeat(40);
@@ -501,7 +537,7 @@ test("without the stack's record, the own pull request GitHub moved to the trunk
     }, BACKGROUND_CONTEXT);
     // The Base's branch is gone: GitHub deleted it on the merge.
     remote.refs = { [h.branch]: rebased, main: mergeCommit };
-    remote.pulls[3] = [{ ...ownPull(h.work_id, h.branch, rebased), baseRef: 'main' }];
+    remote.pulls[3] = [{ ...ownPull(h.work_id, h.branch, head), headSha: rebased, baseRef: 'main' }];
     remote.baseMerges = {
       4: {
         events: ['automatic_base_change_succeeded', 'head_ref_force_pushed'],

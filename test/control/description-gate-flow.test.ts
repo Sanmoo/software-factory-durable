@@ -32,18 +32,9 @@ function observe(remote: Remote, sha: string, extra: Parameters<typeof observedP
   (remote.pullRequests ??= {})[4] = observed;
 }
 /** A description that refers to a file of the repository as a relative link: the Factory refuses it as LOCAL_PATH_AS_LINK. */
-const withLink = (workId: string, link: string) =>
-  [
-    `<!-- software-factory:work:${workId} -->`,
-    '## Summary',
-    'Adds the note. Closes #3',
-    `See [the note](${link}).`,
-    '## Validation',
-    'Gate t1 passed.',
-    '## Risk',
-    'Low.',
-  ].join('\n');
-const conformant = (workId: string) => withLink(workId, 'https://github.com/acme/project/blob/' + head + '/docs/a.md');
+const withLink = (marker: string, link: string) =>
+  [marker, '## Summary', 'Adds the note. Closes #3', `See [the note](${link}).`, '## Validation', 'Gate t1 passed.', '## Risk', 'Low.'].join('\n');
+const conformant = (marker: string) => withLink(marker, 'https://github.com/acme/project/blob/' + head + '/docs/a.md');
 
 type ObserveUsage = NonNullable<ReturnType<typeof executionDoubles>['ports']['workers']['observeUsage']>;
 async function harness(
@@ -134,7 +125,7 @@ const attemptsOf = (execution: ExecutionView | null | undefined) => execution?.i
 test('a description with a local path is refused, the session that published corrects it, and the Work reaches its linked PR without a block or a Question', async t => {
   const h = await harness(t, [
     { kind: 'implement', head },
-    { kind: 'publish', publish: publishOwnWithBody(workId => withLink(workId, 'docs/a.md')), end: 'success' },
+    { kind: 'publish', publish: publishOwnWithBody(marker => withLink(marker, 'docs/a.md')), end: 'success' },
     { kind: 'describe', edit: correctBody(conformant), end: 'success' },
   ]);
   await h.settle('published', value => value?.publication?.state === 'published');
@@ -172,9 +163,9 @@ test('a description with a local path is refused, the session that published cor
 test('three refusals in a row block the publication with the description reasons and the Question of today', async t => {
   const h = await harness(t, [
     { kind: 'implement', head },
-    { kind: 'publish', publish: publishOwnWithBody(workId => withLink(workId, 'docs/a.md')), end: 'success' },
-    { kind: 'describe', edit: correctBody(workId => withLink(workId, './a.md')), end: 'success' },
-    { kind: 'describe', edit: correctBody(workId => withLink(workId, '../a.md')), end: 'success' },
+    { kind: 'publish', publish: publishOwnWithBody(marker => withLink(marker, 'docs/a.md')), end: 'success' },
+    { kind: 'describe', edit: correctBody(marker => withLink(marker, './a.md')), end: 'success' },
+    { kind: 'describe', edit: correctBody(marker => withLink(marker, '../a.md')), end: 'success' },
   ]);
   await h.settle('blocked', value => value?.publication?.state === 'blocked');
   const work = (await h.work())!;
@@ -199,7 +190,7 @@ test('three refusals in a row block the publication with the description reasons
 test('a Builder session that cannot be continued gets the correction in a fresh session, with the same instruction', async t => {
   const h = await harness(t, [
     { kind: 'implement', head },
-    { kind: 'publish', publish: publishOwnWithBody(workId => withLink(workId, 'docs/a.md')), end: 'success' },
+    { kind: 'publish', publish: publishOwnWithBody(marker => withLink(marker, 'docs/a.md')), end: 'success' },
     { kind: 'describe', edit: () => {}, end: 'refused' },
     { kind: 'describe', edit: correctBody(conformant), end: 'success' },
   ]);
@@ -218,18 +209,18 @@ test('the count of refusals belongs to the publication: the publication of a Rep
   // The first publication is refused once and corrected; the repair publishes again in its own boot and is refused twice, from its own first.
   const h = await harness(t, [
     { kind: 'implement', head },
-    { kind: 'publish', publish: publishOwnWithBody(workId => withLink(workId, 'docs/a.md')), end: 'success' },
+    { kind: 'publish', publish: publishOwnWithBody(marker => withLink(marker, 'docs/a.md')), end: 'success' },
     { kind: 'describe', edit: correctBody(conformant), end: 'success' },
     { kind: 'implement', head: repaired },
     {
       kind: 'publish',
       publish: (remote, activation) => {
-        publishOwnWithBody(workId => withLink(workId, 'docs/a.md'))(remote, activation);
+        publishOwnWithBody(marker => withLink(marker, 'docs/a.md'))(remote, activation);
         observe(remote, repaired, { mergeable: null, baseTip: advanced });
       },
       end: 'success',
     },
-    { kind: 'describe', edit: correctBody(workId => withLink(workId, './a.md')), end: 'success' },
+    { kind: 'describe', edit: correctBody(marker => withLink(marker, './a.md')), end: 'success' },
     { kind: 'describe', edit: correctBody(conformant), end: 'success' },
   ]);
   await h.settle('first publication', value => value?.publication?.state === 'published');
@@ -298,7 +289,7 @@ test('the session that published in the boot, as the correction of its descripti
     t,
     [
       { kind: 'implement', head },
-      { kind: 'publish', publish: publishOwnWithBody(workId => withLink(workId, 'docs/a.md')), end: 'success' },
+      { kind: 'publish', publish: publishOwnWithBody(marker => withLink(marker, 'docs/a.md')), end: 'success' },
       { kind: 'describe', edit: correctBody(conformant), end: 'success' },
     ],
     {},
@@ -352,9 +343,9 @@ test('with the continuation refused by the Host, each fresh session that answers
     t,
     [
       { kind: 'implement', head },
-      { kind: 'publish', publish: publishOwnWithBody(workId => withLink(workId, 'docs/a.md')), end: 'success' },
+      { kind: 'publish', publish: publishOwnWithBody(marker => withLink(marker, 'docs/a.md')), end: 'success' },
       { kind: 'describe', edit: () => {}, end: 'refused' },
-      { kind: 'describe', edit: correctBody(workId => withLink(workId, './a.md')), end: 'success' },
+      { kind: 'describe', edit: correctBody(marker => withLink(marker, './a.md')), end: 'success' },
       { kind: 'describe', edit: () => {}, end: 'refused' },
       { kind: 'describe', edit: correctBody(conformant), end: 'success' },
     ],
@@ -395,4 +386,104 @@ test('with the continuation refused by the Host, each fresh session that answers
   assert.deepEqual([usage.byRole.builder.activities, usage.total.cost?.total], [4, 2]);
   assert.deepEqual([usage.budget.cost?.spentUsd, usage.budget.cost?.measurement], [2, 'complete']);
   assert.equal((await h.show()).work.limits.cost?.spentUsd, 2);
+});
+
+/** The marker of the Work's own PR at `sha`: the first line of a body that describes that head. */
+const markerAt = (marker: string, sha: string) => marker.replace(/head:[0-9a-f]{40}/, `head:${sha}`);
+/**
+ * The first publication links #4 with a conformant body; then the base advances with a conflicting change, and the Repair publishes
+ * `repaired` in its own boot, pushing the branch and, with `describe`, writing the body the instruction asks for (else the body stays).
+ */
+function repairScripts(describe: boolean, end: 'success' | 'failure', after: Script[] = []): Script[] {
+  return [
+    { kind: 'implement', head },
+    { kind: 'publish', publish: publishOwnWithBody(conformant), end: 'success' },
+    { kind: 'implement', head: repaired },
+    {
+      kind: 'publish',
+      publish: (remote, activation) => {
+        const marker = /^(<!-- software-factory:work:\S+ head:[0-9a-f]{40} -->)$/m.exec(activation.prompt)![1]!;
+        const branch = Object.keys(remote.refs ?? {}).find(name => name.startsWith('factory/'))!;
+        remote.refs![branch] = repaired;
+        const pull = remote.pulls[3]!.find(item => item.headRef === branch)!;
+        Object.assign(pull, { headSha: repaired, ...(describe ? { body: conformant(marker) } : {}) });
+        observe(remote, repaired, { mergeable: null, baseTip: advanced });
+      },
+      end,
+    },
+    ...after,
+  ];
+}
+/** The base advances with a conflicting change once the first publication is linked: the Repair follows. */
+async function repairFollows(h: Awaited<ReturnType<typeof harness>>) {
+  await h.settle('first publication', value => value?.publication?.state === 'published');
+  h.remote.main = advanced;
+  observe(h.remote, head, { mergeable: false, baseTip: advanced });
+}
+
+test("a Repair's publication that leaves the body of the earlier head is refused with MARKER_HEAD_MISMATCH, corrected by the Builder, and linked without a block", async t => {
+  const h = await harness(t, repairScripts(false, 'success', [{ kind: 'describe', edit: correctBody(conformant), end: 'success' }]));
+  await repairFollows(h);
+  await h.settle('the repair published', value => value?.corrections?.at(-1)?.outcome === 'published');
+  const work = (await h.work())!;
+  const repair = h.executionsOf(work).at(-1)!;
+  assert.deepEqual(
+    attemptsOf(repair).map(item => [item.reasons, item.correction?.status]),
+    [[['MARKER_HEAD_MISMATCH'], 'completed']],
+  );
+  const correction = h.activations().at(-1)!;
+  const marker = `<!-- software-factory:work:${work.work_id} head:${repaired} -->`;
+  assert.match(correction.prompt, /\(refusal 1 of 3; [^)]*\): MARKER_HEAD_MISMATCH\.\n/);
+  assert.ok(correction.prompt.includes(`\n\`\`\`\n${marker}\n\`\`\`\n`), 'the correction names the marker of the repaired head');
+  assert.match(correction.prompt, /gh api --method PATCH repos\/acme\/project\/pulls\/4 -F body=@\/artifacts\/publication\/pr-body\.md/);
+  assert.equal(h.remote.pulls[3]![0]!.body!.split('\n')[0], marker);
+  assert.deepEqual(
+    [work.publication!.state, work.publication!.reasons, work.publication!.description, work.impediments],
+    ['published', [], { conformant: true, reasons: [] }, []],
+  );
+  assert.deepEqual(await h.questions(), []);
+  assert.deepEqual([work.budget!.corrections.consumed, work.budget!.recoveries.consumed], [1, 0], 'only the Repair itself was charged');
+});
+
+test("a Repair's publication that writes the body for its head is linked without a refusal", async t => {
+  const h = await harness(t, repairScripts(true, 'success'));
+  await repairFollows(h);
+  await h.settle('the repair published', value => value?.corrections?.at(-1)?.outcome === 'published');
+  const work = (await h.work())!;
+  assert.deepEqual(attemptsOf(h.executionsOf(work).at(-1)), []);
+  assert.equal(h.activations().filter(item => item.prompt.startsWith('Factory Description gate')).length, 0);
+  assert.deepEqual([work.publication!.state, work.publication!.linkedHeads, work.impediments], ['published', [head, repaired], []]);
+});
+
+test('a publication session that fails after its push with the body of the earlier head blocks the publication, and the Question shows the exact marker', async t => {
+  const h = await harness(t, repairScripts(false, 'failure'));
+  await repairFollows(h);
+  await h.settle('blocked', value => value?.publication?.state === 'blocked');
+  const work = (await h.work())!;
+  const marker = markerAt(h.remote.pulls[3]![0]!.body!.split('\n')[0]!, repaired);
+  assert.deepEqual(work.publication!.reasons, ['DESCRIPTION_NONCONFORMANT:MARKER_HEAD_MISMATCH']);
+  assert.deepEqual(attemptsOf(h.executionsOf(work).at(-1)), [], 'the gate does not run after a session without success');
+  assert.equal(h.activations().filter(item => item.prompt.startsWith('Factory Description gate')).length, 0);
+  assert.ok(work.publication!.nextStep!.includes(`its first line must be exactly \`${marker}\``), work.publication!.nextStep!);
+  for (let i = 0; i < 5 && (await h.questions()).length === 0; i++) await h.cycles(1);
+  const [question] = await h.questions();
+  assert.equal(question!.stop!.code, 'PUBLICATION_BLOCKED');
+  const posted = h.remote.comments![3]!.find(item => item.body.includes(`software-factory:question:${question!.questionId}`))!.body;
+  assert.match(posted, /its publication could not be decided \(DESCRIPTION_NONCONFORMANT:MARKER_HEAD_MISMATCH\)/);
+  assert.ok(posted.includes(`its first line must be exactly \`${marker}\`. Correct the body on GitHub, then answer \`continue\`.`), posted);
+});
+
+test('an own PR linked with the marker that names no head stays linked at the same head', async t => {
+  const h = await harness(t, [
+    { kind: 'implement', head },
+    { kind: 'publish', publish: publishOwnWithBody(conformant), end: 'success' },
+  ]);
+  await h.settle('published', value => value?.publication?.state === 'published');
+  // The body of a PR linked before the marker named its head.
+  const pull = h.remote.pulls[3]![0]!;
+  pull.body = pull.body!.replace(/ head:[0-9a-f]{40}/, '');
+  await h.cycles(3);
+  const work = (await h.work())!;
+  assert.deepEqual([work.publication!.state, work.publication!.linkedHeads, work.impediments], ['published', [head], []]);
+  assert.deepEqual(await h.questions(), []);
 });

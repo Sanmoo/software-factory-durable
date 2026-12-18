@@ -16,18 +16,9 @@ import { untilHolds } from '../runner/budget.js';
 // in that Execution, a refusal goes back to the session that published, and three in a row block the Work as any other refused description.
 const main = 'b'.repeat(40);
 /** A description that refers to a file of the repository as a relative link: the Factory refuses it as LOCAL_PATH_AS_LINK. */
-const withLink = (workId: string, link: string) =>
-  [
-    `<!-- software-factory:work:${workId} -->`,
-    '## Summary',
-    'Adds the note. Closes #3',
-    `See [the note](${link}).`,
-    '## Validation',
-    'Gate t1 passed.',
-    '## Risk',
-    'Low.',
-  ].join('\n');
-const conformant = (workId: string) => withLink(workId, `https://github.com/acme/project/blob/${head}/docs/a.md`);
+const withLink = (marker: string, link: string) =>
+  [marker, '## Summary', 'Adds the note. Closes #3', `See [the note](${link}).`, '## Validation', 'Gate t1 passed.', '## Risk', 'Low.'].join('\n');
+const conformant = (marker: string) => withLink(marker, `https://github.com/acme/project/blob/${head}/docs/a.md`);
 
 async function harness(t: { after(fn: () => Promise<void>): void }, scripts: Script[], repository: ConfiguredRepository = scope) {
   const dir = await mkdtemp(join(tmpdir(), 'factory-description-gate-publication-'));
@@ -156,7 +147,7 @@ test('the publication Execution publishes a description with a local path: the r
   const h = await harness(t, scripts);
   await h.requested();
   scripts.push(
-    { kind: 'publish', publish: publishOwnWithBody(workId => withLink(workId, 'docs/a.md')), end: 'success' },
+    { kind: 'publish', publish: publishOwnWithBody(marker => withLink(marker, 'docs/a.md')), end: 'success' },
     { kind: 'describe', edit: correctBody(conformant), end: 'success' },
   );
   await h.start();
@@ -196,9 +187,9 @@ test('three refusals in a row in the publication Execution block the publication
   const h = await harness(t, scripts);
   await h.requested();
   scripts.push(
-    { kind: 'publish', publish: publishOwnWithBody(workId => withLink(workId, 'docs/a.md')), end: 'success' },
-    { kind: 'describe', edit: correctBody(workId => withLink(workId, './a.md')), end: 'success' },
-    { kind: 'describe', edit: correctBody(workId => withLink(workId, '../a.md')), end: 'success' },
+    { kind: 'publish', publish: publishOwnWithBody(marker => withLink(marker, 'docs/a.md')), end: 'success' },
+    { kind: 'describe', edit: correctBody(marker => withLink(marker, './a.md')), end: 'success' },
+    { kind: 'describe', edit: correctBody(marker => withLink(marker, '../a.md')), end: 'success' },
   );
   await h.start();
   await h.settle('blocked', value => value?.publication?.state === 'blocked');
@@ -238,7 +229,7 @@ test('the correction spends no unit of the Budget, and the count of refusals bel
             head,
             branch: work.branch!,
             base: 'main',
-            marker: `<!-- software-factory:work:${work.work_id} -->`,
+            marker: `<!-- software-factory:work:${work.work_id} head:${head} -->`,
             expectedRemote: { state: 'present', sha: head },
           },
         },
@@ -252,8 +243,8 @@ test('the correction spends no unit of the Budget, and the count of refusals bel
     ];
   });
   scripts.push(
-    { kind: 'publish', publish: publishOwnWithBody(id => withLink(id, 'docs/a.md')), end: 'success' },
-    { kind: 'describe', edit: correctBody(workId => withLink(workId, './a.md')), end: 'success' },
+    { kind: 'publish', publish: publishOwnWithBody(marker => withLink(marker, 'docs/a.md')), end: 'success' },
+    { kind: 'describe', edit: correctBody(marker => withLink(marker, './a.md')), end: 'success' },
     { kind: 'describe', edit: correctBody(conformant), end: 'success' },
   );
   await h.start();

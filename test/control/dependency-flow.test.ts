@@ -13,7 +13,7 @@ import type { PullRequestObservation } from '../../src/code-repository/index.js'
 import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context';
 import type { GitHubConsumption } from '../../src/contracts/index.js';
 import { basisExecution, observedPull, readyPublication, seedReady } from './readiness-seed.js';
-import { app, executionDoubles, facts, ownPull, pushAs, type Activation, type Script } from './publication-doubles.js';
+import { app, executionDoubles, facts, ownPull, pushAs, withMarker, type Activation, type Script } from './publication-doubles.js';
 import {
   closeIssue,
   countedConsumption,
@@ -2397,9 +2397,9 @@ async function retargetedThenRepaired(t: { after(fn: () => Promise<void>): void 
     observeOwn(target, branch, 'factory/1-a', ownHead);
   };
   const updated = (target: Remote, activation: Activation) => {
-    const { branch, head } = facts(activation.prompt);
+    const { branch, head, marker } = facts(activation.prompt);
     target.refs![branch] = head;
-    target.pulls[2]![0]!.headSha = head;
+    Object.assign(target.pulls[2]![0]!, { headSha: head, body: withMarker(target.pulls[2]![0]!.body, marker) });
     observeOwn(target, branch, 'main', head);
   };
   const doubles = executionDoubles(remote, [
@@ -3316,9 +3316,9 @@ const stackedPull = (remote: Remote, sha: string, mergeable: boolean | null, bas
 };
 /** The Repair's publication of #2: the leased push of its new head to its branch, which its pull request follows (GitHub still computes it). */
 const publishStackedRepair = (remote: Remote, activation: Activation) => {
-  const { branch, head } = facts(activation.prompt);
+  const { branch, head, marker } = facts(activation.prompt);
   (remote.refs ??= {})[branch] = head;
-  for (const item of remote.pulls[2] ?? []) if (item.headRef === branch) item.headSha = head;
+  for (const item of remote.pulls[2] ?? []) if (item.headRef === branch) Object.assign(item, { headSha: head, body: withMarker(item.body, marker) });
   stackedPull(remote, head, null);
 };
 /**

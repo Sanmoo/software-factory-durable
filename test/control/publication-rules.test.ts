@@ -15,6 +15,8 @@ import {
   publicationGateTextLimit,
   publicationFindings,
   publicationMarker,
+  publicationMarkerOf,
+  reviewedHeadOf,
   publicationNoteLimit,
   publicationReviewerNotes,
   publicationResumes,
@@ -32,7 +34,7 @@ import { gateNotPassedLabel, visualEvidenceCommand } from '../../src/contracts/i
 const workId = '0b9c6a52-3d3e-4c8f-9a51-000000000001';
 const branch = 'factory/3-0b9c6a52';
 const head = 'd'.repeat(40);
-const marker = publicationMarker(workId);
+const marker = publicationMarker(workId, head);
 const app = { login: 'factory-app[bot]', id: 41898282 };
 const expect = { workId, ticketNumber: 3, branch, base: 'main', repositoryId: 3, head, app };
 const refs = { 'refs/heads/main': 'b'.repeat(40) };
@@ -518,13 +520,13 @@ test('review MED 6: a later verified head updates the linked own PR once; the sa
 });
 
 test('AC3: the description is short summary/validation/risk with the marker and the Ticket link; no transcript or local path presented as a link', () => {
-  assert.deepEqual(descriptionCheck(body, { workId, ticketNumber: 3 }), { conformant: true, reasons: [] });
+  assert.deepEqual(descriptionCheck(body, { workId, ticketNumber: 3, reviewedHead: head }), { conformant: true, reasons: [] });
   assert.deepEqual(
-    descriptionCheck(`${marker}\n## Resumo\nMuda X. Closes #3\n## Validação\nok\n## Risco\nbaixo`, { workId, ticketNumber: 3 }).conformant,
+    descriptionCheck(`${marker}\n## Resumo\nMuda X. Closes #3\n## Validação\nok\n## Risco\nbaixo`, { workId, ticketNumber: 3, reviewedHead: head }).conformant,
     true,
     'Portuguese headings',
   );
-  const reasons = (text: string | null) => descriptionCheck(text, { workId, ticketNumber: 3 }).reasons;
+  const reasons = (text: string | null) => descriptionCheck(text, { workId, ticketNumber: 3, reviewedHead: head }).reasons;
   assert.deepEqual(reasons(null), ['DESCRIPTION_MISSING']);
   assert.deepEqual(reasons(body.replace(marker + '\n', '')), ['MARKER_NOT_FIRST_LINE']);
   assert.deepEqual(reasons(body.replace('## Risk\nLow: docs only.', '')), ['RISK_SECTION_MISSING']);
@@ -534,8 +536,63 @@ test('AC3: the description is short summary/validation/risk with the marker and 
   assert.deepEqual(reasons(`${body}\n\`\`\`\n${'line\n'.repeat(40)}\`\`\``), ['TRANSCRIPT_LIKE']);
 });
 
+test('the marker names the reviewed head: another head, or no head on a head the PR was never linked at, is MARKER_HEAD_MISMATCH', () => {
+  const other = 'e'.repeat(40);
+  const reasons = (first: string, linkedHeads: readonly string[] = []) =>
+    descriptionCheck(body.replace(marker, first), { workId, ticketNumber: 3, reviewedHead: head, linkedHeads }).reasons;
+  assert.equal(marker, `<!-- software-factory:work:${workId} head:${head} -->`, 'the marker carries the full sha of the head');
+  assert.deepEqual(reasons(marker), []);
+  assert.deepEqual(reasons(publicationMarker(workId, other)), ['MARKER_HEAD_MISMATCH']);
+  assert.deepEqual(reasons(publicationMarker(workId, other), [other, head]), ['MARKER_HEAD_MISMATCH'], 'a head of its own is never waived');
+  assert.deepEqual(reasons(`<!-- software-factory:work:${workId} head:${head.slice(0, 7)} -->`), ['MARKER_HEAD_MISMATCH'], 'only the full sha');
+  // The marker without a head is accepted only where the PR was already linked at the same reviewed head.
+  assert.deepEqual(reasons(publicationMarker(workId), [head]), []);
+  assert.deepEqual(reasons(publicationMarker(workId)), ['MARKER_HEAD_MISMATCH']);
+  assert.deepEqual(reasons(publicationMarker(workId), [other]), ['MARKER_HEAD_MISMATCH'], 'linked at another head: a new head needs the new marker');
+  assert.deepEqual(reasons(publicationMarker('0b9c6a52-3d3e-4c8f-9a51-000000000002', head)), ['MARKER_NOT_FIRST_LINE']);
+  assert.deepEqual(reasons(`Intro\n${marker}`), ['MARKER_NOT_FIRST_LINE']);
+});
+
+test('the reviewed head is the one the Reviewers verified: after the adoption of GitHub rebase it is the head kept by the adoption', () => {
+  const adopted = 'a'.repeat(40);
+  assert.equal(reviewedHeadOf({ head }), head);
+  assert.equal(reviewedHeadOf({ head: adopted, basisHead: head }), head);
+  assert.equal(publicationMarkerOf(workId, { head: adopted, basisHead: head }), marker);
+  // The own PR at the adopted head is linked with the marker of the reviewed head, and refused with the marker of the adopted head.
+  const atAdopted = (text: string, attempted = false) =>
+    decideDiscovery({
+      expect: { ...expect, head: adopted },
+      reviewed: { head, linkedHeads: [head] },
+      attempted,
+      previousHeads: [head],
+      observation: observed([own({ headSha: adopted, body: text })], { state: 'present', sha: adopted }),
+    });
+  assert.deepEqual([atAdopted(body).outcome, atAdopted(body).reasons], ['linked', []]);
+  const refused = atAdopted(body.replace(marker, publicationMarker(workId, adopted)), true);
+  assert.deepEqual([refused.outcome, refused.reasons], ['blocked', ['DESCRIPTION_NONCONFORMANT:MARKER_HEAD_MISMATCH']]);
+  assert.equal(atAdopted(body.replace(marker, publicationMarker(workId))).outcome, 'linked', 'the old marker, linked at the reviewed head before the adoption');
+});
+
+test('the own PR already at the verified head with the marker of an earlier head is described again by a publication activation without a push, before any attempt', () => {
+  const earlier = 'e'.repeat(40);
+  const stale = own({ body: body.replace(marker, publicationMarker(workId, earlier)) });
+  const before = decideDiscovery({ expect, attempted: false, previousHeads: [earlier], observation: observed([stale]) });
+  assert.equal(before.outcome, 'absent', 'never linked with the body of another head');
+  assert.deepEqual(
+    before.outcome === 'absent' && [before.expectedRemote, before.update?.number],
+    [{ state: 'present', sha: head }, 4],
+    'no push: the remote holds the head',
+  );
+  const after = decideDiscovery({ expect, attempted: true, previousHeads: [earlier], observation: observed([stale]) });
+  assert.deepEqual([after.outcome, after.reasons], ['blocked', ['DESCRIPTION_NONCONFORMANT:MARKER_HEAD_MISMATCH']], 'after an attempt the refusal stands');
+  const unread = decideDiscovery({ expect, attempted: false, observation: observed([stale], { state: 'unknown', code: 'GITHUB_QUERY_FAILED' }) });
+  assert.deepEqual([unread.outcome, unread.reasons], ['incomplete', ['REMOTE_BRANCH_UNKNOWN:GITHUB_QUERY_FAILED']]);
+  const other = decideDiscovery({ expect, attempted: false, observation: observed([own({ body: stale.body!.replace('## Risk', '') })]) });
+  assert.equal(other.outcome, 'blocked', 'a description refused for another reason too is blocked as before');
+});
+
 test('LOCAL_PATH_AS_LINK refuses a local path outside code and ignores what GitHub shows as code, fenced or inline', () => {
-  const cited = (text: string) => descriptionCheck(`${body}\n${text}`, { workId, ticketNumber: 3 }).reasons;
+  const cited = (text: string) => descriptionCheck(`${body}\n${text}`, { workId, ticketNumber: 3, reviewedHead: head }).reasons;
   const fence = '```';
   const diff = [
     '````',
@@ -560,8 +617,10 @@ test('LOCAL_PATH_AS_LINK refuses a local path outside code and ignores what GitH
 test('a conformant description is accepted at any length below the GitHub bound, and a long fenced block is still TRANSCRIPT_LIKE', () => {
   const long = `${body}\n`.padEnd(60000, 'Detalhe do achado. ');
   assert.equal(long.length, 60000);
-  assert.deepEqual(descriptionCheck(long, { workId, ticketNumber: 3 }), { conformant: true, reasons: [] });
-  assert.deepEqual(descriptionCheck(`${long}\n\`\`\`\n${'line\n'.repeat(40)}\`\`\``, { workId, ticketNumber: 3 }).reasons, ['TRANSCRIPT_LIKE']);
+  assert.deepEqual(descriptionCheck(long, { workId, ticketNumber: 3, reviewedHead: head }), { conformant: true, reasons: [] });
+  assert.deepEqual(descriptionCheck(`${long}\n\`\`\`\n${'line\n'.repeat(40)}\`\`\``, { workId, ticketNumber: 3, reviewedHead: head }).reasons, [
+    'TRANSCRIPT_LIKE',
+  ]);
 });
 
 // Visual evidence: every own-repository `raw` link of the body points to the evidence commit Control read at the Work's evidence ref, and that
@@ -571,7 +630,7 @@ const visualEvidenceRefName = `refs/factory/evidence/${workId}/${head}`;
 const shot = { name: 'screen.png', size: 1000, regular: true };
 const present = (files = [shot]) => ({ state: 'present' as const, ref: visualEvidenceRefName, commit: visualEvidenceCommit, files });
 const visualEvidenceReasons = (text: string, observation: Parameters<typeof descriptionCheck>[1]['visualEvidence']) =>
-  descriptionCheck(text, { workId, ticketNumber: 3, ...(observation ? { visualEvidence: observation } : {}) }).reasons;
+  descriptionCheck(text, { workId, ticketNumber: 3, reviewedHead: head, ...(observation ? { visualEvidence: observation } : {}) }).reasons;
 const raw = (target: string, repository = 'acme/project') =>
   `${body}\n## Visual evidence\n![screen.png](https://github.com/${repository}/raw/${target}/screen.png)`;
 
@@ -665,7 +724,7 @@ test('Jira ticket 08: the one own candidate of the own branch is linked; a human
 });
 
 test('Jira ticket 08: a Jira description needs the readable Card reference and no GitHub closing keyword; GitHub still needs Closes #N', () => {
-  const reasons = (text: string) => descriptionCheck(text, { workId, card }).reasons;
+  const reasons = (text: string) => descriptionCheck(text, { workId, reviewedHead: head, card }).reasons;
   assert.deepEqual(reasons(jiraBody), []);
   assert.deepEqual(reasons(jiraBody.replace('PAG-42: https://equipe.atlassian.net/browse/PAG-42', 'PAG-42')), ['TICKET_LINK_MISSING']);
   assert.deepEqual(reasons(jiraBody.replace('Adds the factory note.', 'Adds the factory note. Closes #3')), ['GITHUB_CLOSING_KEYWORD']);
@@ -676,8 +735,11 @@ test('Jira ticket 08: a Jira description needs the readable Card reference and n
     'the reference names the Card on its own site',
   );
   // The Card key is presentation: after PAG-42 -> FIN-18 the reference written at opening still conforms (identity is the marker).
-  assert.deepEqual(descriptionCheck(jiraBody, { workId, card: { key: 'FIN-18', url: 'https://equipe.atlassian.net/browse/FIN-18' } }).reasons, []);
-  assert.deepEqual(descriptionCheck(jiraBody, { workId, ticketNumber: 3 }).reasons, ['TICKET_LINK_MISSING'], 'GitHub keeps its rule');
+  assert.deepEqual(
+    descriptionCheck(jiraBody, { workId, reviewedHead: head, card: { key: 'FIN-18', url: 'https://equipe.atlassian.net/browse/FIN-18' } }).reasons,
+    [],
+  );
+  assert.deepEqual(descriptionCheck(jiraBody, { workId, ticketNumber: 3, reviewedHead: head }).reasons, ['TICKET_LINK_MISSING'], 'GitHub keeps its rule');
 });
 
 test('AC1/AC5: the publication request names the exact commit, branch, base, lease expectation and marker; it never asks to merge or approve', () => {
@@ -1103,15 +1165,18 @@ test('only a well-formed verified head on the requested branch is publishable, a
 
 test('ownership reads a marker line however indented, needs the App bot by type and id, and compares the login case-insensitively', () => {
   assert.deepEqual(classifyCandidate(own({ body: body.replace(marker, `   ${marker}  `) }), expect), { own: true, reasons: [] });
+  // The identity is the Work: the marker with or without a head, whatever head it names.
+  for (const form of [publicationMarker(workId), publicationMarker(workId, 'e'.repeat(40)), `<!-- software-factory:work:${workId} head:abc -->`])
+    assert.deepEqual(classifyCandidate(own({ body: body.replace(marker, form) }), expect), { own: true, reasons: [] }, form);
   assert.deepEqual(classifyCandidate(own({ author: { id: app.id, login: app.login, type: 'User' } }), expect).reasons, ['AUTHOR_NOT_FACTORY_APP']);
   assert.deepEqual(classifyCandidate(own({ author: { id: 777, login: app.login, type: 'Bot' } }), expect).reasons, ['AUTHOR_NOT_FACTORY_APP']);
   assert.deepEqual(classifyCandidate(own({ author: { id: app.id, login: 'Factory-App[BOT]', type: 'Bot' } }), expect), { own: true, reasons: [] });
 });
 
 test('a description is checked on its exact shape: blank is missing, limits are inclusive, links and fences are read as written', () => {
-  const reasons = (text: string | null) => descriptionCheck(text, { workId, ticketNumber: 3 }).reasons;
-  assert.deepEqual(descriptionCheck(null, { workId, ticketNumber: 3 }), { conformant: false, reasons: ['DESCRIPTION_MISSING'] });
-  assert.deepEqual(descriptionCheck('  \n ', { workId, ticketNumber: 3 }), { conformant: false, reasons: ['DESCRIPTION_MISSING'] });
+  const reasons = (text: string | null) => descriptionCheck(text, { workId, ticketNumber: 3, reviewedHead: head }).reasons;
+  assert.deepEqual(descriptionCheck(null, { workId, ticketNumber: 3, reviewedHead: head }), { conformant: false, reasons: ['DESCRIPTION_MISSING'] });
+  assert.deepEqual(descriptionCheck('  \n ', { workId, ticketNumber: 3, reviewedHead: head }), { conformant: false, reasons: ['DESCRIPTION_MISSING'] });
   assert.deepEqual(reasons(body.replace(marker, `${marker}  `)), [], 'the marker line may carry trailing blanks');
   assert.deepEqual(reasons(`${body}\nSee [the docs](https://example.com/docs).`), [], 'a remote link is a link');
   for (const relative of ['docs/a.md', './a.md', '../a.md'])
@@ -1132,7 +1197,7 @@ test('a description is checked on its exact shape: blank is missing, limits are 
 });
 
 test('a Jira description refuses every GitHub closing keyword form and needs the Card reference on an https site', () => {
-  const reasons = (text: string, url = card.url) => descriptionCheck(text, { workId, card: { key: 'PAG-42', url } }).reasons;
+  const reasons = (text: string, url = card.url) => descriptionCheck(text, { workId, reviewedHead: head, card: { key: 'PAG-42', url } }).reasons;
   const closing = (phrase: string) => reasons(jiraBody.replace('Adds the factory note.', `Adds the factory note. ${phrase}`));
   const issue = 'https://github.com/acme/project/issues/3';
   for (const phrase of [

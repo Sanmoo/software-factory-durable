@@ -761,14 +761,8 @@
     {
       "file": "src/control/rules/publication.ts",
       "function": "decideDiscovery",
-      "complexity": 86,
-      "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 107; baixada a 98 ao tirar a decisão de uma cabeça que não preserva os commits humanos para unpreservedDecision; a 96 ao tirar as paradas depois de uma tentativa para attemptStop; a 93 ao tirar a atualização do próprio PR para updatableAt; a 86 ao tirar as mudanças de refs depois de uma tentativa para refChangeDecision."
-    },
-    {
-      "file": "src/control/rules/publication.ts",
-      "function": "descriptionCheck",
-      "complexity": 12,
-      "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 17."
+      "complexity": 85,
+      "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 107; baixada a 98 ao tirar a decisão de uma cabeça que não preserva os commits humanos para unpreservedDecision; a 96 ao tirar as paradas depois de uma tentativa para attemptStop; a 93 ao tirar a atualização do próprio PR para updatableAt; a 86 ao tirar as mudanças de refs depois de uma tentativa para refChangeDecision; a 85 ao tirar a checagem da descrição para descriptionReasons."
     },
     {
       "file": "src/control/rules/publication.ts",

@@ -95,12 +95,12 @@ export function scriptedWorkers(input: { root: string; gh: GhPort; guests: Retur
     if (context.phaseId === 'builder-publication') {
       // The publish-only Builder runs the ONE leased push of its instruction and then `gh pr create`, each as its own command; the
       // token is the one of its process environment in the guest (never an argument, never a guest file).
-      const workId = /Work ([0-9a-f-]{36})/.exec(request.prompt)![1]!;
       const branch = /your branch (\S+);/.exec(request.prompt)![1]!;
       const verified = /verified commit ([0-9a-f]{40})/.exec(request.prompt)![1]!;
       const push = /^(git -C \/workspace\/checkout push --force-with-lease=\S+ \S+ \S+)$/m.exec(request.prompt)![1]!;
       const body = [
-        `<!-- software-factory:work:${workId} -->`,
+        // The marker the instruction gives, with the head the body describes.
+        /^(<!-- software-factory:work:[0-9a-f-]{36} head:[0-9a-f]{40} -->)$/m.exec(request.prompt)![1]!,
         '## Summary',
         'Adds the smoke page. Closes #3',
         '## Validation',

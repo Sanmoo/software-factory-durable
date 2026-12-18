@@ -2,7 +2,7 @@ import type { BlockedRequestView, BudgetCounter } from '../types.js';
 import { availableOf } from './budget.js';
 import { budgetAnswerKeywords, continueAmount } from './budget-question.js';
 import { catalogedFailure, failurePhases } from './impediment-owner.js';
-import { protectionUnavailableOnPlanReason } from './publication.js';
+import { markerCorrection, protectionUnavailableOnPlanReason } from './publication.js';
 
 // The Question the Factory asks on the Ticket when a Work stopped where trying again by itself is not safe: `continue` tries again in a
 // substitute Execution, as one operational recovery, or, on a publication stop, has the Factory read the remote again or repeat the
@@ -155,6 +155,8 @@ type StopQuestionInput = {
   repository: string;
   /** The code of the failure before any reviewer launched, when the not-verified result comes from a review that did not start (never its cause: the Question goes to the Ticket). */
   reviewNotStarted?: string | null;
+  /** The marker the body of the own pull request must start with, shown where the description describes another head. */
+  marker?: string | null;
 };
 
 /** Why the Work stopped: a publication GitHub's plan blocks names the Operator's act first, every other stop its own reason. */
@@ -163,7 +165,8 @@ function reasonOf(input: StopQuestionInput) {
     return protectionUnavailableOnPlanWhy(input.detail ?? protectionUnavailableOnPlanReason, input.repository);
   if (input.code === 'PUBLICATION_NOT_PUBLISHABLE' && input.reviewNotStarted)
     return `nothing was published: the review did not start (\`${input.reviewNotStarted}\`), so the result of its Execution is not verified (${input.detail ?? 'a failure'}).`;
-  return why[input.code](input.detail ?? 'a failure', input.publication, Boolean(input.unexpected));
+  const stopped = why[input.code](input.detail ?? 'a failure', input.publication, Boolean(input.unexpected));
+  return input.code === 'PUBLICATION_BLOCKED' && input.marker ? `${stopped}${markerCorrection(input.reasons, input.marker)}` : stopped;
 }
 
 /** `detail`: the failure of a blocked recovery, the reasons of a publication stop, or where the conversion went (`to ready for review`). */

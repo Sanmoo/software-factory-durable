@@ -26,7 +26,7 @@ async function harness(t: { after(fn: () => Promise<void>): void }) {
   const repository = { ...github.repository, cleanupBranch: branchCleanupDouble((remote.refs ??= {})) };
   // Work 3 publishes first; Work 4 (labelled after it) publishes second, its own branch at its own merged-own-PR head.
   const publish4 = (target: Remote, activation: Activation) => {
-    const { workId, branch, head } = facts(activation.prompt);
+    const { workId, branch, head, marker } = facts(activation.prompt);
     (target.refs ??= {})[branch] = head;
     target.pulls[4] = [
       ownPull(workId, branch, head, {
@@ -34,15 +34,7 @@ async function harness(t: { after(fn: () => Promise<void>): void }) {
         nodeId: 'PR_node5',
         number: 5,
         url: 'https://github.com/acme/project/pull/5',
-        body: [
-          `<!-- software-factory:work:${workId} -->`,
-          '## Summary',
-          'Adds the note. Closes #4',
-          '## Validation',
-          'Gate t1 passed.',
-          '## Risk',
-          'Low.',
-        ].join('\n'),
+        body: [marker, '## Summary', 'Adds the note. Closes #4', '## Validation', 'Gate t1 passed.', '## Risk', 'Low.'].join('\n'),
       }),
     ];
   };

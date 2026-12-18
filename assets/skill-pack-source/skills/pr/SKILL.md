@@ -15,10 +15,11 @@ unchanged. -->
 
 > Factory: draft the body any time; publish ONLY inside a publication activation requested by the Factory (section "Factory publication").
 
-Use this template for writing the PR body (keep it short; the first line is the Factory marker given by the publication request):
+Use this template for writing the PR body (keep it short; the first line is the Factory marker given by the publication request, exactly as it
+gives it: it names the full sha of the head the body describes, and the Factory refuses a body whose marker names another head):
 
 ```markdown
-<!-- software-factory:work:<work-id> -->
+<!-- software-factory:work:<work-id> head:<sha> -->
 
 ## Summary
 
@@ -247,7 +248,7 @@ publication request, never from memory or from the review records; when the requ
 
 Only inside a publish-only activation (a "Factory publication instruction"), with the facts it gives you:
 
-1. Write the body to `/artifacts/publication/pr-body.md`, first line the marker, with the Ticket reference the request names (`Closes #<ticket-number>`
+1. Write the body to `/artifacts/publication/pr-body.md`, first line the marker exactly as the request gives it (with `head:<sha>`), with the Ticket reference the request names (`Closes #<ticket-number>`
    for a GitHub issue; `Jira Card <KEY>: <link>` and no closing keyword for a Jira Card), the section "Gates declarados" when the request
    lists gates the Builder declared failed or not run, the section "Achados dos Revisores" when the
    request lists Reviewer findings, and the section "Observações dos Revisores" when the request lists Reviewer notes.

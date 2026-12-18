@@ -183,12 +183,11 @@ function journeyDoubles(executable: string) {
       const session = sessionRef(builders.length);
       if (invocation.context.phaseId === 'builder-publication') {
         // The Builder publishes DIRECTLY with ITS builder-publish grant: own branch at the verified commit, then one draft PR.
-        const workId = /Work ([0-9a-f-]{36})/.exec(invocation.prompt)![1]!;
         const branch = /your branch (\S+);/.exec(invocation.prompt)![1]!;
         const verified = /verified commit ([0-9a-f]{40})/.exec(invocation.prompt)![1]!;
         const token = delivery?.credential?.token ?? '';
         const body = [
-          `<!-- software-factory:work:${workId} -->`,
+          /^(<!-- software-factory:work:[0-9a-f-]{36} head:[0-9a-f]{40} -->)$/m.exec(invocation.prompt)![1]!,
           '## Summary',
           'Adds the smoke page. Closes #3',
           '## Validation',

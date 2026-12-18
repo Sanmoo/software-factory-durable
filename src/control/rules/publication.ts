@@ -35,8 +35,30 @@ import { lostCommitBlock, reconciliationLease, reincorporationFailed } from './r
 // Pure rules of ticket 14 (spec §2.1/§9.1): what may be published, which pull request is the Work's own, the discovery decision, the
 // shape of the description, the publication request and the next step of a Work. No I/O, clock or randomness.
 
-export const publicationMarker = (workId: string) => `<!-- ${publicationMarkerPrefix}${workId} -->`;
-const markerLine = new RegExp(`^<!-- ${publicationMarkerPrefix}([0-9a-f-]{36}) -->$`);
+/**
+ * The first line of the body of the Work's own pull request: the Work it belongs to and the reviewed head the body describes (ADR 0030).
+ * Without a head it is the marker written before the head was named, accepted only where the pull request was already linked at that head.
+ */
+export const publicationMarker = (workId: string, head?: string) => `<!-- ${publicationMarkerPrefix}${workId}${head ? ` head:${head}` : ''} -->`;
+/** A marker in either form: the Work id, and the head it names, if any (any text, so that a wrong head is still the Work's own). */
+const markerSource = `<!-- ${publicationMarkerPrefix}([0-9a-f-]{36})(?: head:(\\S+))? -->`;
+const markerLine = new RegExp(`^${markerSource}$`);
+/** The marker as the first line of a body, however indented. */
+const firstLineMarker = new RegExp(`^[^\\S\\r\\n]*${markerSource}[^\\S\\r\\n]*(?:\\r?\\n|$)`);
+/**
+ * The head the Reviewers verified: after the Factory adopts GitHub's rebase of a Stacked Work once its Base is delivered, the head kept by
+ * the adoption, never the adopted one.
+ */
+export const reviewedHeadOf = (verified: Pick<NonNullable<PublicationView['verified']>, 'head' | 'basisHead'>) => verified.basisHead ?? verified.head;
+/** The marker the body of the Work's own pull request must start with to describe this verified content. */
+export const publicationMarkerOf = (workId: string, verified: Pick<NonNullable<PublicationView['verified']>, 'head' | 'basisHead'>) =>
+  publicationMarker(workId, reviewedHeadOf(verified));
+/** The marker of a publication basis: the one of its reviewed head, or without a head when nothing of it is publishable. */
+export const basisMarker = (workId: string, decision: ReturnType<typeof publishableContent>) =>
+  decision.ok ? publicationMarkerOf(workId, decision.verified) : publicationMarker(workId);
+/** The marker of the Work's publication, when it has verified content. */
+export const workMarker = (workId: string, publication: Pick<PublicationView, 'verified'> | null | undefined) =>
+  publication?.verified ? publicationMarkerOf(workId, publication.verified) : null;
 
 /**
  * The command that replaces the body of the Work's own pull request with the file the pr skill drafts. `gh pr edit` fails always in the
@@ -174,6 +196,21 @@ export type ProtectionFacts =
 export const descriptionNonconformantPrefix = 'DESCRIPTION_NONCONFORMANT:';
 /** The block of that description, naming every reason the check gave (`LOCAL_PATH_AS_LINK`, ...). */
 export const descriptionNonconformantReason = (reasons: readonly string[]) => `${descriptionNonconformantPrefix}${reasons.join('+')}`;
+/** The description refusal of a marker whose head is not the reviewed head (ADR 0030). */
+export const markerHeadMismatch = 'MARKER_HEAD_MISMATCH';
+/**
+ * What a block adds when its description describes another head: the exact marker its first line must be, for a person to correct the body
+ * on GitHub and answer `continue` ('' for any other block).
+ */
+export function markerCorrection(reasons: readonly string[], marker: string): string {
+  const mismatch = reasons.some(
+    reason => reason.startsWith(descriptionNonconformantPrefix) && reason.slice(descriptionNonconformantPrefix.length).split('+').includes(markerHeadMismatch),
+  );
+  return mismatch
+    ? ` The description of the own pull request does not describe the reviewed head: its first line must be exactly \`${marker}\`. ` +
+        'Correct the body on GitHub, then answer `continue`.'
+    : '';
+}
 /** The reason a publication is blocked with when GitHub's plan does not offer the protection of the branch `base`. */
 export const protectionUnavailableOnPlanReason = `BASE_PROTECTION_NOT_VERIFIED:${protectionUnavailableOnPlanCode}`;
 export type DiscoveryObservation =
@@ -989,6 +1026,8 @@ export function decideDiscovery(input: {
   visualEvidence?: DescriptionVisualEvidence | undefined;
   /** The verified basis of a correction with a developer's request still needs its own publication activation (`feedbackPublicationDue`). */
   feedbackPublication?: boolean;
+  /** What the marker of the own PR is compared with (absent: the verified head, never linked before). */
+  reviewed?: { head: string; linkedHeads: readonly string[] };
   observation: DiscoveryObservation;
 }): DiscoveryDecision {
   const { expect: expectation, observation } = input;
@@ -1122,16 +1161,13 @@ export function decideDiscovery(input: {
     } else if (tip.state === 'present' && tip.sha !== pull.headSha) reasons.push('REMOTE_BRANCH_CHANGED');
     else if (tip.state === 'absent' && pull.state === 'open') reasons.push('REMOTE_BRANCH_MISSING');
     if (!pull.draft && pull.state === 'open') reasons.push('PULL_REQUEST_NOT_DRAFT');
-    const description = descriptionCheck(pull.body, {
-      ...(expect.card ? { workId: expect.workId, card: expect.card } : { workId: expect.workId, ticketNumber: expect.ticketNumber! }),
-      visualEvidence: input.visualEvidence,
-    });
-    if (!description.conformant) reasons.push(descriptionNonconformantReason(description.reasons));
-    if (reasons.length) return blocked(reasons, pull);
+    reasons.push(...descriptionReasons(input, pull));
+    const describeAgain = describesAnotherHead(input.attempted, reasons);
+    if (reasons.length && !describeAgain) return blocked(reasons, pull);
     const unpreserved = known
       ? unpreservedDecision(preservationCheck(pull.headSha, known, observation, expect.app, attributable), known, pull, candidates)
       : null;
-    return unpreserved ?? linkedOrFeedbackPublication(input, pull, candidates, request);
+    return unpreserved ?? linkedOrFeedbackPublication(input, pull, candidates, request, describeAgain);
   }
   if (tip.state === 'unknown') return { outcome: 'incomplete', reasons: [`REMOTE_BRANCH_UNKNOWN:${tip.code}`], candidates };
   const where = tip.state === 'absent' ? 'REMOTE_BRANCH_ABSENT' : tip.sha === expect.head ? 'REMOTE_BRANCH_AT_VERIFIED_HEAD' : 'REMOTE_BRANCH_UNKNOWN_CHANGE';
@@ -1163,20 +1199,46 @@ export function decideDiscovery(input: {
   return request(tip.state === 'absent' ? { state: 'absent' } : { state: 'present', sha: tip.sha }, null);
 }
 
+/** The reason the description of the own PR blocks it with, or none when it conforms. */
+function descriptionReasons(input: Parameters<typeof decideDiscovery>[0], pull: CandidateFacts): string[] {
+  const { expect } = input;
+  const description = descriptionCheck(pull.body, {
+    ...(expect.card ? { workId: expect.workId, card: expect.card } : { workId: expect.workId, ticketNumber: expect.ticketNumber! }),
+    ...reviewedBy(input),
+    visualEvidence: input.visualEvidence,
+  });
+  return description.conformant ? [] : [descriptionNonconformantReason(description.reasons)];
+}
+/** What the marker of the own PR is compared with: the reviewed head the caller names, or the verified head never linked before. */
+const reviewedBy = (input: Pick<Parameters<typeof decideDiscovery>[0], 'reviewed' | 'expect'>): DescriptionReview =>
+  input.reviewed ? { reviewedHead: input.reviewed.head, linkedHeads: input.reviewed.linkedHeads } : { reviewedHead: input.expect.head, linkedHeads: [] };
+
 /**
- * The own PR at the verified head is linked, unless it serves a developer's request whose basis still needs its own publication
- * activation, which then publishes its Visual evidence and updates the description, leasing the head the remote already holds (its request
- * says not to push).
+ * Before any publication activation of this head, the own PR already at it (the Builder's work in progress, or a preservation, moved it
+ * there) whose ONLY fault is a marker of another head: its body still describes an earlier head, so it is never linked, and a publication
+ * activation updates the description instead (ADR 0030). After an attempt the refusal stands, for the Description gate or the block.
+ */
+const describesAnotherHead = (attempted: boolean, reasons: readonly string[]) =>
+  !attempted && reasons.length === 1 && reasons[0] === descriptionNonconformantReason([markerHeadMismatch]);
+
+/**
+ * The own PR at the verified head is linked, unless its basis still needs its own publication activation: it serves a developer's request,
+ * which then publishes its Visual evidence and updates the description, or its description names another head (`describeAgain`). That
+ * activation leases the head the remote already holds (its request says not to push). A description of another head is never linked:
+ * without the remote tip read at the verified head nothing is decided.
  */
 function linkedOrFeedbackPublication(
   input: Parameters<typeof decideDiscovery>[0],
   pull: CandidateFacts,
   candidates: Summary,
   request: (expectedRemote: BranchObservation, update: CandidateFacts | null) => DiscoveryDecision,
+  describeAgain: boolean,
 ): DiscoveryDecision {
   const tip = input.observation.kind === 'observed' ? input.observation.branch : null;
   const atHead = tip?.state === 'present' && tip.sha === input.expect.head;
-  if (input.feedbackPublication && atHead) return request({ state: 'present', sha: input.expect.head }, pull);
+  if ((input.feedbackPublication || describeAgain) && atHead) return request({ state: 'present', sha: input.expect.head }, pull);
+  // Only an unread tip leaves the PR at the verified head without the branch there (any other tip is a reason of its own).
+  if (describeAgain) return { outcome: 'incomplete', reasons: [`REMOTE_BRANCH_UNKNOWN:${tip?.state === 'unknown' ? tip.code : 'NOT_READ'}`], candidates };
   return { outcome: 'linked', pullRequest: pull, reasons: [], candidates };
 }
 
@@ -1349,12 +1411,12 @@ const withoutCode = (body: string): string => withoutInlineSpans(withoutFences(b
  */
 export function descriptionCheck(
   body: string | null,
-  input: { workId: string; visualEvidence?: DescriptionVisualEvidence | undefined } & DescriptionTicket,
+  input: { workId: string; visualEvidence?: DescriptionVisualEvidence | undefined } & DescriptionReview & DescriptionTicket,
 ): { conformant: boolean; reasons: string[] } {
   if (!body?.trim()) return { conformant: false, reasons: ['DESCRIPTION_MISSING'] };
   const reasons: string[] = [];
   const lines = body.split(/\r?\n/);
-  if (lines[0]?.trim() !== publicationMarker(input.workId)) reasons.push('MARKER_NOT_FIRST_LINE');
+  reasons.push(...markerReasons(body, input));
   const heading = (names: string) => new RegExp(`^#{2,3}\\s*(?:${names})\\s*$`, 'mi').test(body);
   if (!heading('Summary|Resumo')) reasons.push('SUMMARY_SECTION_MISSING');
   if (!heading('Validation|Valida[çc][ãa]o')) reasons.push('VALIDATION_SECTION_MISSING');
@@ -1365,6 +1427,26 @@ export function descriptionCheck(
   if (longestFence(lines) > descriptionLimits.fencedLines) reasons.push('TRANSCRIPT_LIKE');
   reasons.push(...visualEvidenceReasons(body, input.visualEvidence));
   return { conformant: reasons.length === 0, reasons };
+}
+
+/** What the marker of a description is compared with: the reviewed head, and the heads the Factory already linked the own pull request at. */
+export type DescriptionReview = { reviewedHead: string; linkedHeads?: readonly string[] | undefined };
+/** The facts of the description check of a publication: its reviewed head, and the heads it already linked. */
+export const descriptionReviewOf = (publication: Pick<PublicationView, 'verified' | 'linkedHeads'>): DescriptionReview => ({
+  reviewedHead: publication.verified ? reviewedHeadOf(publication.verified) : '',
+  linkedHeads: publication.linkedHeads ?? [],
+});
+/**
+ * ADR 0030: the first line is this Work's marker, and the head it names is the reviewed head. The marker without a head, written before the
+ * head was named, is accepted only where the own pull request was already linked at that same reviewed head; at any other head, of a Repair
+ * included, it describes a head that is no longer the one under review.
+ */
+function markerReasons(body: string, input: { workId: string } & DescriptionReview): string[] {
+  const found = firstLineMarker.exec(body);
+  if (!found || found[1] !== input.workId) return ['MARKER_NOT_FIRST_LINE'];
+  const named = found[2];
+  const describes = named === undefined ? (input.linkedHeads ?? []).includes(input.reviewedHead) : named === input.reviewedHead;
+  return describes && input.reviewedHead ? [] : [markerHeadMismatch];
 }
 
 /**

@@ -294,7 +294,7 @@ test('A14: a block by an unknown pull request after an attempt is re-evaluable; 
   });
   assert.notEqual(moved.outcome, 'linked');
   // The operator is told exactly what to correct and which command to run.
-  const marker = publicationMarker(a.workId);
+  const marker = publicationMarker(a.workId, a.head);
   assert.equal(
     reevaluationGuidance(first.reasons, { workId: a.workId, marker }),
     ` If pull request #${a.pull} is this Work's own publication with a wrong marker, correct the ` +
@@ -470,7 +470,7 @@ test('only reasons that start with a re-evaluable code are re-evaluable, and the
   assert.equal(reevaluableReasons(['X_UNEXPECTED_REF_CHANGE:refs/heads/main']), false);
   assert.equal(reevaluableReasons(['X_UNKNOWN_PULL_REQUEST:4']), false);
   assert.equal(reevaluableReasons(['UNEXPECTED_REF_CHANGE:refs/heads/main', 'UNKNOWN_PULL_REQUEST:4']), true);
-  const work = { workId: a.workId, marker: publicationMarker(a.workId) };
+  const work = { workId: a.workId, marker: publicationMarker(a.workId, a.head) };
   assert.equal(
     reevaluationGuidance(['UNKNOWN_PULL_REQUEST:5,6', 'UNKNOWN_PULL_REQUEST:7', 'UNEXPECTED_REF_CHANGE:refs/heads/x'], work),
     ` If pull request #5, #6, #7 is this Work's own publication with a wrong marker, correct the marker line of its body to exactly \`${work.marker}\`; ` +
