@@ -51,6 +51,21 @@ export const sessionRef = (
   format: 'pi-session-jsonl-v3',
   profile: { ...sessionProfile, skillPack: policies.skillPack ?? null, tools: builderToolNames(policies) },
 });
+/** The usage port of the Workers facet. */
+type ObserveUsage = NonNullable<AdapterExecutionPorts['workers']['observeUsage']>;
+/**
+ * The usage port over the sessions a test doubles, each by its ref or file: one verified entry per cost, with the catalog estimate given;
+ * a session it does not double is unavailable.
+ */
+export const usageDouble =
+  (sessions: Record<string, { sessionId: string; costs: Record<string, number> }>): ObserveUsage =>
+  async ({ session }) => {
+    const found = sessions['ref' in session ? session.ref : 'file' in session ? session.file : ''];
+    if (!found) return { state: 'unavailable', code: 'SESSION_NOT_DOUBLED' };
+    const tokens = { input: 10, output: 5, cacheRead: 0, cacheWrite: 0, total: 15 };
+    const entries = Object.entries(found.costs).map(([id, cost]) => ({ id, provider: 'openai', model: 'gpt-6-luna', outcome: 'ok' as const, tokens, cost }));
+    return { state: 'read', sessionId: found.sessionId, entries, malformed: 0, integrity: 'verified' };
+  };
 /** The reason the scripted Builder gives for a gate it declares as failed or not run (the PR section must carry it). */
 export const failedGateReason = 'duas asserções falham no smoke';
 export const gate = (outcome: DeclaredGate['outcome']): DeclaredGate => ({

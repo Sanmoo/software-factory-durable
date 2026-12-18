@@ -17,6 +17,7 @@ import {
   type Activation,
   type GuestWorkspace,
   type Script,
+  usageDouble,
 } from './publication-doubles.js';
 import { untilHolds } from '../runner/budget.js';
 
@@ -158,17 +159,10 @@ test('with the continuation refused by the Host, the fresh session that answers 
     { kind: 'publish', publish: () => {}, end: 'success', refusesContinuation: true },
     { kind: 'publish', publish: pushWip(guest, wip), end: 'success' },
   ]);
-  const sessions: Record<string, { sessionId: string; cost: number }> = {
-    [sessionRef(1).ref]: { sessionId: sessionRef(1).sessionId, cost: 0.4 },
-    [sessionRef(3).ref]: { sessionId: sessionRef(3).sessionId, cost: 0.06 },
-  };
-  h.execution.ports.workers.observeUsage = async ({ session }) => {
-    const found = 'ref' in session ? sessions[session.ref] : undefined;
-    if (!found) return { state: 'unavailable', code: 'SESSION_NOT_DOUBLED' };
-    const tokens = { input: 10, output: 5, cacheRead: 0, cacheWrite: 0, total: 15 };
-    const entry = { id: 'e1', provider: 'p', model: 'm', outcome: 'ok' as const, tokens, cost: found.cost };
-    return { state: 'read', sessionId: found.sessionId, entries: [entry], malformed: 0, integrity: 'verified' };
-  };
+  h.execution.ports.workers.observeUsage = usageDouble({
+    [sessionRef(1).ref]: { sessionId: sessionRef(1).sessionId, costs: { e1: 0.4 } },
+    [sessionRef(3).ref]: { sessionId: sessionRef(3).sessionId, costs: { e1: 0.06 } },
+  });
   h.guest.untracked = 1;
   await h.settle('question ended', released);
   const [, refused, fresh] = h.activations() as [Activation, Activation, Activation];
