@@ -590,7 +590,26 @@ test('a copy already preserved blocks the removal of its environment again only 
  * (a Pi session: its header, then two assistant messages).
  */
 async function withBootPublication(h: Awaited<ReturnType<typeof harness>>) {
-  const directory = join(h.own.runtime, 'w-pub', 'profile', 'sessions');
+  const session = await measuredSession(h, 'w-pub', 's-pub');
+  await h.session.commit(async tx => {
+    const work = (await tx.doc(works, h.work_id, null)).work!;
+    work.execution!.inBootPublication = {
+      invocationId: 'i-pub',
+      head: 'a'.repeat(40),
+      branch: 'factory/3-own',
+      expectedRemote: { state: 'absent' },
+      pullRequest: 7,
+      requestedAt: new Date().toISOString(),
+      outcome: { at: new Date().toISOString(), status: 'completed', code: null },
+      session: { ...session, profile: work.execution!.end!.session!.profile },
+    };
+  }, BACKGROUND_CONTEXT);
+  return session;
+}
+
+/** A Pi session of the Builder in its own worker directory of the boot, with two assistant messages the Workers facet measures (66 tokens, 0.1875). */
+async function measuredSession(h: Awaited<ReturnType<typeof harness>>, worker: string, sessionId: string) {
+  const directory = join(h.own.runtime, worker, 'profile', 'sessions');
   await mkdir(directory, { recursive: true, mode: 0o700 });
   const message = (id: string, input: number, output: number, cost: number) => ({
     type: 'message',
@@ -613,27 +632,18 @@ async function withBootPublication(h: Awaited<ReturnType<typeof harness>>) {
     },
   });
   const data = Buffer.from(
-    [{ type: 'session', version: 3, id: 's-pub', cwd: '/workspace' }, message('p1', 40, 4, 0.125), message('p2', 20, 2, 0.0625)]
+    [{ type: 'session', version: 3, id: sessionId, cwd: '/workspace' }, message(`${sessionId}-1`, 40, 4, 0.125), message(`${sessionId}-2`, 20, 2, 0.0625)]
       .map(item => JSON.stringify(item))
       .join('\n') + '\n',
   );
-  await writeFile(join(directory, 'pub.jsonl'), data, { mode: 0o600 });
-  const ref = relative(h.root, join(directory, 'pub.jsonl'));
-  const sha256 = createHash('sha256').update(data).digest('hex');
-  await h.session.commit(async tx => {
-    const work = (await tx.doc(works, h.work_id, null)).work!;
-    work.execution!.inBootPublication = {
-      invocationId: 'i-pub',
-      head: 'a'.repeat(40),
-      branch: 'factory/3-own',
-      expectedRemote: { state: 'absent' },
-      pullRequest: 7,
-      requestedAt: new Date().toISOString(),
-      outcome: { at: new Date().toISOString(), status: 'completed', code: null },
-      session: { ref, sessionId: 's-pub', sha256, bytes: data.length, format: 'pi-session-jsonl-v3', profile: work.execution!.end!.session!.profile },
-    };
-  }, BACKGROUND_CONTEXT);
-  return { ref, sha256 };
+  await writeFile(join(directory, 'session.jsonl'), data, { mode: 0o600 });
+  return {
+    ref: relative(h.root, join(directory, 'session.jsonl')),
+    sessionId,
+    sha256: createHash('sha256').update(data).digest('hex'),
+    bytes: data.length,
+    format: 'pi-session-jsonl-v3' as const,
+  };
 }
 
 /** The activities of the Work as `f usage` measures them, with the real Workers facet over the Records area of the harness. */
@@ -690,4 +700,42 @@ test('a publication session copy an explicit cleanup removed reads `removed`', a
   assert.deepEqual(await readdir(join(h.root, h.work_id, 'sessions')), []);
   const removed = await publicationActivity(h);
   assert.deepEqual([removed.measurement, removed.session.state, removed.code], ['unavailable', 'removed', 'SESSION_REMOVED_BY_EXPLICIT_CLEANUP']);
+});
+
+test('the fresh session a refusal of the Preservation gate was returned to is preserved as the copy of its invocation, and usage measures it from that copy after the cleanup', async t => {
+  const h = await harness(t);
+  const session = await measuredSession(h, 'w-fix', 's-fix');
+  await h.session.commit(async tx => {
+    const work = (await tx.doc(works, h.work_id, null)).work!;
+    const at = new Date().toISOString();
+    work.execution!.preservationGate = {
+      occasion: 'boot-end',
+      attempts: [
+        {
+          at,
+          outcome: 'refused',
+          code: 'HEAD_NOT_PUBLISHED',
+          correction: {
+            invocationId: 'i-fix',
+            status: 'completed',
+            code: null,
+            fresh: { session: { ...session, profile: work.execution!.end!.session!.profile } },
+          },
+        },
+      ],
+    } as NonNullable<NonNullable<WorkRecord['execution']>['preservationGate']>;
+  }, BACKGROUND_CONTEXT);
+  await deliver(h);
+  assert.equal(await exists(h.own.runtime), false, 'the environment is gone');
+  const copies = (await h.work()).retention!.sessions.filter(item => item.state === 'preserved' && item.role === 'builder');
+  assert.deepEqual(
+    copies.map(item => [item.id === 'session:e-1', item.invocationId ?? null]),
+    [
+      [true, null],
+      [false, 'i-fix'],
+    ],
+  );
+  assert.ok(await exists(join(h.root, h.work_id, 'sessions', `${copies[1]!.id.slice('session:'.length)}.jsonl`)));
+  const measured = (await measuredActivities(h)).find(item => item.activation === 'preservationCorrection')!;
+  assert.deepEqual([measured.measurement, measured.session.state, measured.cost?.total], ['complete', 'complete', 0.1875]);
 });
