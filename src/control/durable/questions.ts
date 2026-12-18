@@ -404,7 +404,13 @@ const resolvedDetail = (subject: FactorySubject) =>
  * In the caller's commit: the open Factory Question about this budget counter or stop is withdrawn, because the exhaustion or the stop was
  * resolved another way.
  */
-export async function withdrawFactoryQuestion(tx: Tx, work: WorkRecord, subject: FactorySubject, origin: 'controller-dispatch' | 'local-cli', at: string) {
+export async function withdrawFactoryQuestion(
+  tx: Tx,
+  work: WorkRecord,
+  subject: FactorySubject,
+  origin: 'controller-dispatch' | 'controller-readiness' | 'local-cli',
+  at: string,
+) {
   for (const questionId of work.questions ?? []) {
     const question = (await tx.doc(questions, questionId, null)).question;
     const about = question && aboutOf(question, subject);

@@ -2,7 +2,7 @@ import type { AccessDependencies, ChecksEvaluation, ChecksView, ConfiguredReposi
 import { evaluateChecks, type ChecksExpectation, type ChecksObservation } from '../rules/checks.js';
 import { definitionRemovalImpeded } from '../rules/definition-removal.js';
 import { ownPullRequestOf } from '../rules/delivery.js';
-import { requiresBaseProtection } from '../rules/publication.js';
+import { outOfDraftBlock, requiresBaseProtection } from '../rules/publication.js';
 import { allOf, guardedChange, openCurrentWork, readWork, type WorkRecord } from './work-record.js';
 import { observeBaseMerge } from './base-merge.js';
 import type { Session } from './store.js';
@@ -67,6 +67,19 @@ export function repairOwnPullRequestTarget(work: WorkRecord, configured?: Pick<C
   return ownPullRequestOf(work) !== null ? targetOf(work, publication, configured) : null;
 }
 
+/**
+ * The linked own PR of an open Work whose publication is blocked only because that PR is out of draft: the readiness pass reads it to
+ * return it to draft, never to mark it ready.
+ */
+export function outOfDraftTarget(work: WorkRecord, configured?: Pick<ConfiguredRepository, 'requireBaseProtection'>): ChecksTarget | null {
+  return work.result === 'open' && outOfDraftBlock(work) ? targetOf(work, work.publication, configured) : null;
+}
+
+/** The own PR the readiness pass evaluates: the published one, or the one whose publication is blocked only because it is out of draft. */
+export function readinessTarget(work: WorkRecord, configured?: Pick<ConfiguredRepository, 'requireBaseProtection'>): ChecksTarget | null {
+  return checksTarget(work, configured) ?? outOfDraftTarget(work, configured);
+}
+
 /** The own PR whose checks a repair reads: the published one, or the refused one of an open correction. */
 export function repairChecksTarget(work: WorkRecord, configured?: Pick<ConfiguredRepository, 'requireBaseProtection'>): ChecksTarget | null {
   return checksTarget(work, configured) ?? repairOwnPullRequestTarget(work, configured);
@@ -93,7 +106,7 @@ export async function recordChecks(
   evaluation: ChecksEvaluation,
 ): Promise<'recorded' | 'stale'> {
   const sameTarget = (work: WorkRecord) => {
-    const current = repairChecksTarget(work);
+    const current = repairChecksTarget(work) ?? outOfDraftTarget(work);
     return !!current && current.number === target.number && current.nodeId === target.nodeId;
   };
   return guardedChange(session, work_id, allOf(openCurrentWork, sameTarget), work => {

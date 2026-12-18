@@ -249,6 +249,21 @@ test('an open Correction returns a human ready to draft, because the Repair only
   assert.equal(readinessAction({ evaluation: corrected, view: view(), observed: 'unknown' }).action, 'none', 'an unknown flag is never converted');
 });
 
+test('a publication blocked only because its own pull request is out of draft is never ready: the Factory ready returns to draft, a draft is never marked ready', () => {
+  const blocked = { ...readyPublication(workId, { headSha: head }), state: 'blocked' as const, reasons: ['PULL_REQUEST_NOT_DRAFT'] };
+  const correction = { consumed: true };
+  const stuck = evaluate({ facts: { publication: blocked, correction }, checks: checksOf({ draft: false }) });
+  assert.deepEqual(
+    [stuck.decision, codes(stuck).filter(code => code.includes('PUBLISHED'))],
+    ['not-ready', ['confirmed:OWN_PULL_REQUEST_NOT_PUBLISHED:blocked']],
+  );
+  const placed = view({ flag: { factory: 'ready', origin: 'readiness-effect', at, observed: 'ready', observedAt: at } });
+  assert.equal(readinessAction({ evaluation: stuck, view: placed, observed: 'ready' }).action, 'convert-to-draft');
+  const back = evaluate({ facts: { publication: blocked, correction }, checks: checksOf({ draft: true }) });
+  for (const flag of [placed, view()])
+    assert.equal(readinessAction({ evaluation: back, view: flag, observed: 'draft' }).action, 'none', 'never marked ready while the publication is blocked');
+});
+
 test('a draft a person put back over the Factory ready is taken out of draft without authorization', () => {
   const placed = { factory: 'ready' as const, origin: 'readiness-effect' as const, at, observed: 'draft' as const, observedAt: at };
   assert.deepEqual(readinessAction({ evaluation: evaluate(), view: view({ flag: placed }), observed: 'draft' }), {
