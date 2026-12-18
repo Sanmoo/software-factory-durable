@@ -1024,7 +1024,7 @@ test('a transient failure of the return to draft is repeated by itself too', asy
 // then stopped and left as the controller of that day left it; the controller is started again over the same storage.
 const stuckHead = 'd'.repeat(40);
 const developer = { id: 501, login: 'operator-one', type: 'User' };
-/** The ticket 15 observation of the own PR #4, kept in step with the pull request the discovery lists. */
+/** The checks observation of the own PR #4, kept in step with the pull request the discovery lists. */
 function observeOwn(remote: Remote) {
   const listed = remote.pulls[3]![0]!;
   const observed = observedPull({ headSha: listed.headSha, recheckHead: listed.headSha, draft: listed.draft });
