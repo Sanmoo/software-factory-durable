@@ -7,6 +7,7 @@ import {
   explainedRefs,
   guestEffectOutOfScope,
   liveBasisRecoverable,
+  outOfDraftBlock,
   otherPublications,
   otherWorkBranches,
   publicationMarker,
@@ -700,4 +701,29 @@ test("the other Works' own branches are those of the other Works of the same rep
     work('w-elsewhere', { branch: 'factory/4-elsewhere' }, 99),
   ] as Parameters<typeof otherWorkBranches>[0];
   assert.deepEqual(otherWorkBranches(works, self), ['factory/1-published', 'factory/2-preserved', 'factory/3-plain']);
+});
+
+test('a block out of draft returns to the readiness pass alone, or with a head not verified only when Control proves the verified head is on origin', () => {
+  const pullRequest = { state: 'open', merged: false } as PublicationView['pullRequest'];
+  const stuck = (reasons: string[], publication: Partial<PublicationView> = {}) => blocked({ reasons, pullRequest, discoveries: [], ...publication });
+  const gate = { branch: a.branch, heads: ['9'.repeat(40), a.head] };
+  const of = (publication: PublicationView, preservation: typeof gate | null = null, impediments: { code: string }[] = []) =>
+    outOfDraftBlock({ publication, preservation, impediments });
+  const both = ['PUBLISHED_HEAD_NOT_VERIFIED', 'PULL_REQUEST_NOT_DRAFT'];
+  assert.equal(of(stuck(['PULL_REQUEST_NOT_DRAFT'])), true);
+  assert.equal(of(stuck(both), gate), true, 'the preservation gate confirmed the verified head on the own branch');
+  assert.equal(
+    of(stuck(both, { discoveries: [{ branch: { state: 'present', sha: a.head } } as PublicationView['discoveries'][number]] })),
+    true,
+    'the latest discovery read the own branch at the verified head',
+  );
+  assert.equal(of(stuck(both)), false, 'nothing proves the verified head is on origin');
+  assert.equal(of(stuck(both), { branch: b.branch, heads: [a.head] }), false, 'a confirmation of another branch proves nothing');
+  assert.equal(of(stuck(both), { branch: a.branch, heads: ['9'.repeat(40)] }), false);
+  assert.equal(of(stuck(['PUBLISHED_HEAD_NOT_VERIFIED']), gate), false, 'never without the pull request out of draft');
+  for (const other of ['OWN_PULL_REQUEST_CLOSED', 'REMOTE_BRANCH_CHANGED', `UNEXPECTED_REF_CHANGE:refs/heads/${b.branch}`])
+    assert.equal(of(stuck([...both, other]), gate), false, `${other} stays out`);
+  assert.equal(of(stuck(both, { pullRequest: { state: 'closed', merged: false } as PublicationView['pullRequest'] }), gate), false);
+  assert.equal(of(stuck(both), gate, [{ code: 'GUEST_EFFECT_OUT_OF_SCOPE' }]), false, 'the operator decides an effect beyond the scope');
+  assert.equal(of(stuck(both, { state: 'published' }), gate), false);
 });

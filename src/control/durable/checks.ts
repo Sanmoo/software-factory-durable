@@ -68,14 +68,14 @@ export function repairOwnPullRequestTarget(work: WorkRecord, configured?: Pick<C
 }
 
 /**
- * The linked own PR of an open Work whose publication is blocked only because that PR is out of draft: the readiness pass reads it to
+ * The linked own PR of an open Work whose publication is blocked because that PR is out of draft (`outOfDraftBlock`): the readiness pass reads it to
  * return it to draft, never to mark it ready.
  */
 export function outOfDraftTarget(work: WorkRecord, configured?: Pick<ConfiguredRepository, 'requireBaseProtection'>): ChecksTarget | null {
   return work.result === 'open' && outOfDraftBlock(work) ? targetOf(work, work.publication, configured) : null;
 }
 
-/** The own PR the readiness pass evaluates: the published one, or the one whose publication is blocked only because it is out of draft. */
+/** The own PR the readiness pass evaluates: the published one, or the one whose publication is blocked because it is out of draft. */
 export function readinessTarget(work: WorkRecord, configured?: Pick<ConfiguredRepository, 'requireBaseProtection'>): ChecksTarget | null {
   return checksTarget(work, configured) ?? outOfDraftTarget(work, configured);
 }

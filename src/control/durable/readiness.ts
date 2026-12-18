@@ -246,7 +246,7 @@ export async function recordAttempt(
 }
 
 /**
- * A pull request returned to draft while its publication is blocked only because it was out of draft: the publication is read again, as
+ * A pull request returned to draft while its publication is blocked because it was out of draft (`outOfDraftBlock`): the publication is read again, as
  * `factory reevaluate-publication` asks it (inside the caller's commit).
  */
 async function reevaluateReturnedDraft(tx: Tx, work: WorkRecord, effect: ReadinessEffect, at: string) {
@@ -259,7 +259,7 @@ async function reevaluateReturnedDraft(tx: Tx, work: WorkRecord, effect: Readine
 
 /**
  * "Confirmar efeito": settles the conversion from an INDEPENDENT read of the flag; an unknown read keeps it pending (read again).
- * A pull request returned to draft while its publication is blocked only because it was out of draft has the publication read again.
+ * A pull request returned to draft while its publication is blocked because it was out of draft has the publication read again.
  */
 export async function settleConversion(
   session: Session,
@@ -467,7 +467,7 @@ function conversionAttempt(result: Awaited<ReturnType<AccessDependencies['reposi
 }
 
 /**
- * The own pull request the readiness evaluates now (the published one, or the one whose publication is blocked only because it is out of
+ * The own pull request the readiness evaluates now (the published one, or the one whose publication is blocked because it is out of
  * draft): none while the definition in force no longer serves the Work, because nothing of it is read or written while its Impediment lasts.
  */
 const targetNow = (work: WorkRecord, configured: ConfiguredRepository | undefined) =>

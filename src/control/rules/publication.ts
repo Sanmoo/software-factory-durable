@@ -734,17 +734,28 @@ export const reevaluableReasons = (reasons: readonly string[]) => reasons.length
  * corrects it on GitHub, and every pass reads the remote again. */
 export const correctableOnGitHub = (publication: Pick<PublicationView, 'state' | 'reasons'> | null | undefined) =>
   publication?.state === 'blocked' && reevaluableReasons(publication.reasons);
+/** The reasons a block out of draft may hold besides `PULL_REQUEST_NOT_DRAFT`: a stale `PUBLISHED_HEAD_NOT_VERIFIED`, only while Control's own
+ * evidence proves the verified head is on the own branch on `origin` (the discovery reads it again and decides). */
+const outOfDraftReasonsOnly = (
+  publication: Pick<PublicationView, 'reasons' | 'verified' | 'branch' | 'discoveries'>,
+  preservation: { branch: string; heads: readonly string[] } | null | undefined,
+) =>
+  publication.reasons.includes('PULL_REQUEST_NOT_DRAFT') &&
+  publication.reasons.every(
+    reason => reason === 'PULL_REQUEST_NOT_DRAFT' || (reason === 'PUBLISHED_HEAD_NOT_VERIFIED' && verifiedHeadOnOrigin(publication, preservation)),
+  );
 /**
- * A block only because the own pull request is out of draft, while that pull request is open, and not by an effect of a publish-only session
- * beyond its scope (the operator decides that one): the readiness pass returns the pull request to draft, and the publication is read again.
+ * A block only because the own pull request is out of draft (and, at most, a head not verified when Control proves the verified head is on
+ * `origin`), while that pull request is open, and not by an effect of a publish-only session beyond its scope (the operator decides that
+ * one): the readiness pass returns the pull request to draft, and the publication is read again.
  */
 export const outOfDraftBlock = (work: {
-  publication?: Pick<PublicationView, 'state' | 'reasons' | 'pullRequest'> | null | undefined;
+  publication?: Pick<PublicationView, 'state' | 'reasons' | 'pullRequest' | 'verified' | 'branch' | 'discoveries'> | null | undefined;
+  preservation?: { branch: string; heads: readonly string[] } | null | undefined;
   impediments: readonly { code: string }[];
 }) =>
   work.publication?.state === 'blocked' &&
-  work.publication.reasons.length === 1 &&
-  work.publication.reasons[0] === 'PULL_REQUEST_NOT_DRAFT' &&
+  outOfDraftReasonsOnly(work.publication, work.preservation) &&
   work.publication.pullRequest?.state === 'open' &&
   !work.publication.pullRequest.merged &&
   !work.impediments.some(item => item.code === 'GUEST_EFFECT_OUT_OF_SCOPE');
