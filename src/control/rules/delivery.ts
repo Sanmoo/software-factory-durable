@@ -175,9 +175,12 @@ const baseRecorded = (recorded: string, expect: { base: string; stackedOn?: stri
 /** Both records of the pull request's base agree with Control's, on its repository. */
 const basesRecorded = (own: OwnPullRequestIdentity, expect: { repositoryId: number; base: string; stackedOn?: string | null }, facts: OwnPullRequestFacts) =>
   baseRecorded(facts.baseRef, expect) && baseRecorded(own.base, expect) && facts.baseRepositoryId === expect.repositoryId;
-/** A merge recorded on the Base's branch of a stack: GitHub's whole-stack merge takes the commits to the trunk and leaves every base as it was. */
+/**
+ * A merge recorded on the Base's branch of a stack: GitHub's whole-stack merge takes the commits to the trunk and leaves every base as it was.
+ * A Stacked Work whose adopted base is the trunk itself (the Base's merge was adopted, the stack kept) is merged into the trunk directly.
+ */
 const mergedOnStackBase = (expect: { base: string; stackedOn?: string | null }, facts: OwnPullRequestFacts) =>
-  facts.merged && Boolean(expect.stackedOn) && facts.baseRef === expect.stackedOn;
+  facts.merged && Boolean(expect.stackedOn) && facts.baseRef === expect.stackedOn && facts.baseRef !== expect.base;
 /**
  * What the base costs the delivery: nothing, `BASE_MISMATCH`, or the missing proof that such a merge reaches the trunk — `MERGE_TRUNK_UNCONFIRMED`
  * with the reason the comparison did not conclude, so the Work's history says why no delivery is decided. Without that proof nothing is

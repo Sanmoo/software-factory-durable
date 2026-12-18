@@ -15,6 +15,7 @@ import {
 } from '../rules/base-merge.js';
 import { configuredRepositoryOf, ownMergeTarget, readOwnMergeOf } from './own-merge.js';
 import { baseChangeImpediment, publicationHistory } from './publication.js';
+import { ownPullRequestOf } from '../rules/delivery.js';
 import { recordMergeCommitCompleted } from './delivery.js';
 import { guardedChange, openCurrentWork, workExists, type WorkRecord } from './work-record.js';
 import type { Session } from './store.js';
@@ -153,6 +154,9 @@ async function adoptBaseMerge(session: Session, work_id: string, adoption: BaseM
     publication.baseMerge = { baseWork: adoption.baseWork, mergeCommit: adoption.mergeCommit, from: adoption.from, to: adoption.to, at };
     liftBaseChange(work, publication);
     publication.updatedAt = at;
+    // The delivery shows the own pull request it watches: on the adopted base, with the adopted head among its own heads.
+    const own = ownPullRequestOf(work);
+    if (work.delivery && own) work.delivery.pullRequest = own;
     const { from, to } = adoption;
     publicationHistory(work, 'publication-base-merge-adopted', null, `#${pullNumber}:${from.branch}->${to.branch}:${from.head}->${to.head}`);
     return 'adopted' as const;

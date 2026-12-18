@@ -3100,6 +3100,7 @@ export type MergeCommitShaReport = 'value' | 'null' | 'absent';
 export type MergeCommitCompletion = { number: number; commit: string; origin: MergeCommitOrigin | null; reported: MergeCommitShaReport };
 export type DeliveryView = {
   state: 'watching' | 'delivered';
+  /** The own pull request as last read or adopted: its current base and own heads, never only those of the first read. */
   pullRequest: OwnPullRequestIdentity;
   /** Bounded latest observations (identical consecutive outcomes counted once). */
   observations: MergeObservation[];
