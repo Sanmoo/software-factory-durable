@@ -13,6 +13,7 @@ import {
   recordedRepairUpdate,
   repairSection,
   repairTriggers,
+  repairWait,
   repeatedImpediment,
   reviewBase,
   unpublishedRepairClosure,
@@ -1341,4 +1342,22 @@ test('a repair records rebase when the repository accepts only rebase, whatever 
   assert.equal(recordedRepairUpdate('merge', accepted('merge', 'squash', 'rebase')), 'merge');
   assert.equal(recordedRepairUpdate('merge', { state: 'unknown', code: 'GITHUB_ACCESS_DENIED', nextStep: 's' }), 'merge', 'unknown methods force nothing');
   assert.equal(recordedRepairUpdate(undefined, accepted('merge', 'squash', 'rebase')), undefined, 'nothing configured and nothing forced: the default');
+});
+
+test('an open Correction waits for its own pull request to be a draft, whoever marked it ready; a draft, an unread flag or the trunk never wait', () => {
+  const ready = evaluation(() => {}, { draft: false, mergeable: false }).pullRequest;
+  const draft = evaluation(() => {}, { mergeable: false }).pullRequest;
+  const conflict: RepairReason = { code: 'MERGE_CONFLICT', subject: 'main', headSha: head, baseTip: 'a'.repeat(40), observedAt: 'x', evidence: [] };
+  const merged: RepairReason = { ...conflict, code: 'BASE_MERGED' };
+  const wait = (read: typeof ready | null, reasons: RepairReason[] = [conflict], state: PublicationView['state'] = 'published') =>
+    repairWait({ reasons, publication: { ...publication, state }, read });
+  assert.equal(wait(ready), 'PULL_REQUEST_NOT_DRAFT');
+  assert.equal(wait(draft), null, 'a draft starts the Repair');
+  assert.equal(wait({ ...ready, draft: null }), null, 'an unread flag decides nothing');
+  assert.equal(wait({ ...ready, state: 'closed' }), null);
+  assert.equal(wait({ ...ready, number: 99 }), null, 'a read of another pull request');
+  assert.equal(wait(null), null);
+  assert.equal(wait(ready, [merged]), null, 'the Repair onto the trunk has no own pull request to wait for');
+  assert.equal(wait(ready, [conflict], 'blocked'), null, 'only a published pull request is converted by the readiness pass');
+  assert.equal(wait(ready, []), 'REPAIR_REASONS_MISSING');
 });
