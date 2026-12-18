@@ -4,18 +4,19 @@ import { mkdtemp, mkdir, readFile, readdir, writeFile, rm, stat } from 'node:fs/
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { runMain } from './cli-main.fixture.js';
 
 const cli = resolve('dist/src/entrypoints/cli.js');
 
 test('offline doctor reports paths, versions, permissions and the socket without changing state', async () => {
   const root = await mkdtemp(join(tmpdir(), 'factory-doctor-'));
   try {
-    assert.equal(spawnSync(process.execPath, [cli, 'setup', '--root', root, '--json']).status, 0);
+    assert.equal((await runMain(['setup', '--root', root, '--json'])).code, 0);
     await writeFile(join(root, 'data', 'operational.sqlite'), 'not a database; must not be opened');
     await writeFile(join(root, 'credentials', 'do-not-read.pem'), 'synthetic-private-material');
     const before = await readdir(root, { recursive: true });
-    const result = spawnSync(process.execPath, [cli, 'doctor', '--root', root, '--json'], { encoding: 'utf8' });
-    assert.equal(result.status, 2); // The generated example is deliberately incomplete.
+    const result = await runMain(['doctor', '--root', root, '--json']);
+    assert.equal(result.code, 2); // The generated example is deliberately incomplete.
     const report = JSON.parse(result.stdout);
     assert.equal(report.scope, 'offline');
     assert.equal(report.configuration.valid, false);
@@ -48,7 +49,7 @@ test('doctor rejects a socket pathname that cannot fit Linux sockaddr_un without
   const root = join(parent, 'x'.repeat(100));
   try {
     await mkdir(root);
-    const result = spawnSync(process.execPath, [cli, 'doctor', '--root', root, '--json'], { encoding: 'utf8' });
+    const result = await runMain(['doctor', '--root', root, '--json']);
     const check = JSON.parse(result.stdout).checks.find((item: { id: string }) => item.id === 'socket-path');
     assert.equal(check.status, 'blocked');
     assert.deepEqual(await readdir(root), []);
@@ -87,7 +88,7 @@ test('doctor refuses a symlinked configuration and reports permission issues wit
     await symlink(join(root, 'external.yaml'), join(root, 'config.yaml'));
     await mkdir(join(root, 'run'), { mode: 0o755 });
     await chmod(join(root, 'run'), 0o755);
-    const result = spawnSync(process.execPath, [cli, 'doctor', '--root', root, '--json'], { encoding: 'utf8' });
+    const result = await runMain(['doctor', '--root', root, '--json']);
     const report = JSON.parse(result.stdout);
     assert.equal(report.configuration.errors[0].code, 'CONFIGURATION_UNREADABLE');
     assert.equal(report.checks.find((check: { id: string }) => check.id === 'permissions:run').status, 'blocked');

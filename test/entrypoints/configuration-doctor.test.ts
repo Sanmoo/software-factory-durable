@@ -1,18 +1,18 @@
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { join } from 'node:path';
 import { test } from 'node:test';
+import { runMain } from './cli-main.fixture.js';
 import { configuration, lambdaEntry, writeMigratedConfiguration } from './configuration.fixture.js';
 
-// The doctor's process boundary over config.yaml: its report and exit code. The read itself is proved in process in configuration.test.ts.
+// `doctor` over config.yaml through the CLI's `main` in this process: its report and exit code. The read itself is proved in configuration.test.ts.
 async function diagnose(yaml: string, prepare: (root: string) => Promise<void> = async () => {}) {
   const root = await mkdtemp(join(tmpdir(), 'factory-config-'));
   try {
     await writeMigratedConfiguration(root, yaml);
     await prepare(root);
-    const result = spawnSync(process.execPath, [resolve('dist/src/entrypoints/cli.js'), 'doctor', '--root', root, '--json'], { encoding: 'utf8' });
+    const result = await runMain(['doctor', '--root', root, '--json']);
     assert.ok(result.stdout, result.stderr);
     return { ...result, report: JSON.parse(result.stdout) };
   } finally {
@@ -55,12 +55,12 @@ test('doctor reads config.yaml: the effective settings with the Sandbox profile,
   assert.equal(report.checks.find((check: { id: string }) => check.id === 'credential-file:models.builder').status, 'blocked');
 
   const unreadable = await diagnose(configuration, root => writeFile(join(root, 'config.yaml'), 'schemaVersion: 5\nbad: [ghp_SYNTHETIC_SECRET\n'));
-  assert.equal(unreadable.status, 2);
+  assert.equal(unreadable.code, 2);
   assert.deepEqual(unreadable.report.configuration, { valid: false, errors: [{ code: 'CONFIGURATION_UNREADABLE', path: 'config.yaml' }] });
   assert.doesNotMatch(unreadable.stdout + unreadable.stderr, /ghp_SYNTHETIC_SECRET/);
 
   const withoutDefinition = await diagnose(configuration, root => rm(join(root, 'factory.yaml')));
-  assert.equal(withoutDefinition.status, 2);
+  assert.equal(withoutDefinition.code, 2);
   assert.deepEqual(withoutDefinition.report.configuration, { valid: false, errors: [{ code: 'FACTORY_DEFINITION_UNREADABLE', path: 'factory.yaml' }] });
 });
 
@@ -68,7 +68,7 @@ test('ADR 0017: doctor refuses a configuration naming the Gondolin adapter with 
   const gondolin = await diagnose(
     configuration.replace(lambdaEntry, '{adapter: gondolin, concurrency: 1, schemaVersion: 1, profile: gondolin-qemu-alpine-dev-v1}'),
   );
-  assert.equal(gondolin.status, 2);
+  assert.equal(gondolin.code, 2);
   assert.deepEqual(gondolin.report.configuration, { valid: false, errors: [{ code: 'SANDBOX_CONFIGURATION_INVALID', path: 'sandboxes.0.adapter' }] });
 });
 
@@ -79,7 +79,7 @@ test('doctor warns, without changing its exit code, for each repository whose ba
       '  - {repository: owner/other, base: trunk, installationId: 456, workflows: false, requireBaseProtection: true}\n',
   );
   assert.equal(optedOut.report.configuration.valid, true);
-  assert.deepEqual([optedOut.status, optedOut.report.code], [required.status, required.report.code]);
+  assert.deepEqual([optedOut.code, optedOut.report.code], [required.code, required.report.code]);
   const warnings = (report: { checks: { id: string }[] }) => report.checks.filter(check => check.id.startsWith('base-protection:'));
   assert.deepEqual(warnings(required.report), []);
   assert.deepEqual(warnings(optedOut.report), [
