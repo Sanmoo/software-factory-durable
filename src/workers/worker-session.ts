@@ -27,6 +27,7 @@ import { builderEdit } from './edit.js';
 import { bootSwapRefusal, verifyContinuedCopy, type ReviewerProfile, type Invocation } from './worker-start.js';
 import type { ApiKeyProfile } from './harness/types.js';
 import { opencodeGoUsage, providerFailureOf, readOpencodeGoCredential } from './opencode-go.js';
+import { retryAfterFetch } from './provider-retry-after.js';
 import { recordedAskUser, type AskedQuestion, type QuestionChannel } from './ask-user.js';
 import { recordedTicketNote } from './builder-note.js';
 import { builderHandoff, dueRound, reviewRound, suspendable, type BuilderDirective, type HandoffEvent } from './builder-handoff.js';
@@ -138,6 +139,9 @@ async function registeredApiKey(profile: ReviewerProfile, records: Options['reco
   return value;
 }
 
+/** An API-key session keeps the wait each error response of its provider asks for; the Pi's own retry, which reads it, stays off. */
+const apiKeyFetch = (apiKey: string | undefined) => (apiKey === undefined ? undefined : retryAfterFetch());
+
 /**
  * Gives the runtime the key of the profile: a legacy fixture's own provider and key, or the API key of the credential file for the
  * provider's own definition in the Pi catalog. The key stays in this runtime's memory (the profile's auth.json is never written).
@@ -161,15 +165,23 @@ const qualifiedModel = (profile: ReviewerProfile) => ({
  * What a provider failure of an API-key session says to Control: a refused key or subscription, a used-up quota (with the latest reset the
  * usage endpoint gives), a rate limit of the provider with the quota left, or another permanent refusal, each a Harness failure with the API
  * message as its cause; else a transient failure. A 429 is a used-up quota when its body says so or the usage endpoint reports a meter
- * `rate-limited`; a usage request that failed never changes what the body said.
+ * `rate-limited`; a usage request that failed never changes what the body said. A 429 also carries the wait its response asked for
+ * (`Retry-After`), whatever the provider: Control prefers it to the reset.
  */
 type ProviderRefusalEnd = {
   harnessFailure: 'credential-refused' | 'quota-limit' | 'rate-limit' | 'provider-refused';
   cause: InterruptionCause;
   quotaResetsAt?: string;
+  retryAfterSeconds?: number;
 };
 type ApiKeyFailure = { providerUnavailable: true } | ProviderRefusalEnd;
-async function apiKeyFailure(error: string | undefined, key: string, records: Options['records'], signal: AbortSignal): Promise<ApiKeyFailure> {
+async function apiKeyFailure(
+  error: string | undefined,
+  retryAfterSeconds: number | undefined,
+  key: string,
+  records: Options['records'],
+  signal: AbortSignal,
+): Promise<ApiKeyFailure> {
   const failure = providerFailureOf(error);
   if (failure.kind === 'transient') return { providerUnavailable: true as const };
   let message = effectTextWithheld;
@@ -180,9 +192,10 @@ async function apiKeyFailure(error: string | undefined, key: string, records: Op
   }
   const cause: InterruptionCause = { kind: 'provider-refusal', status: failure.status, message };
   if (failure.kind !== 'quota-limit' && failure.kind !== 'rate-limit') return { harnessFailure: failure.kind, cause };
+  const asked = retryAfterSeconds === undefined ? {} : { retryAfterSeconds };
   const usage = await opencodeGoUsage(key, signal);
-  if (usage.kind !== 'exhausted') return { harnessFailure: failure.kind, cause };
-  return { harnessFailure: 'quota-limit', cause, ...(usage.resetsAt ? { quotaResetsAt: usage.resetsAt } : {}) };
+  if (usage.kind !== 'exhausted') return { harnessFailure: failure.kind, cause, ...asked };
+  return { harnessFailure: 'quota-limit', cause, ...(usage.resetsAt ? { quotaResetsAt: usage.resetsAt } : {}), ...asked };
 }
 
 /** The profile's catalog model; an OAuth session gets the Factory's context window instead of the catalog's. */
@@ -207,14 +220,20 @@ async function closureOf(
 ) {
   const closed = closure(qualification);
   if (!closed.providerUnavailable || apiKey === undefined) return { ...closed, harness: undefined };
-  const failure = await apiKeyFailure(qualification?.providerError(), apiKey, records, signal);
+  const failure = await apiKeyFailure(qualification?.providerError(), qualification?.providerRetryAfter(), apiKey, records, signal);
   const harness = 'harnessFailure' in failure ? failure : undefined;
   return { ...closed, providerUnavailable: !harness, harness };
 }
 /** Why a Reviewer's session closed: its own budget count, its provider's refusal (with the reset or the API message) or a failed request. */
 function reviewerClosure(budgetExhausted: 'requests' | 'tools' | null, providerUnavailable: boolean, harness: ProviderRefusalEnd | undefined) {
   if (budgetExhausted) return { closedBy: budgetExhausted };
-  if (harness) return { closedBy: reviewerClosures[harness.harnessFailure], quotaResetsAt: harness.quotaResetsAt, providerRefusal: harness.cause };
+  if (harness)
+    return {
+      closedBy: reviewerClosures[harness.harnessFailure],
+      quotaResetsAt: harness.quotaResetsAt,
+      retryAfterSeconds: harness.retryAfterSeconds,
+      providerRefusal: harness.cause,
+    };
   return providerUnavailable ? { closedBy: 'provider' as const } : {};
 }
 function builderClosure(
@@ -235,9 +254,16 @@ function builderClosure(
   };
 }
 
-/** What a Builder's result says of its provider's refusal: the Harness failure, the quota's reset (when given). The cause goes with the closure. */
+/** What a Builder's result says of its provider's refusal: the Harness failure, the quota's reset and the wait the provider asked for (when
+ * given). The cause goes with the closure. */
 const harnessEnd = (harness: ProviderRefusalEnd | undefined) =>
-  harness ? { harnessFailure: harness.harnessFailure, ...(harness.quotaResetsAt ? { quotaResetsAt: harness.quotaResetsAt } : {}) } : {};
+  harness
+    ? {
+        harnessFailure: harness.harnessFailure,
+        ...(harness.quotaResetsAt ? { quotaResetsAt: harness.quotaResetsAt } : {}),
+        ...(harness.retryAfterSeconds !== undefined ? { retryAfterSeconds: harness.retryAfterSeconds } : {}),
+      }
+    : {};
 /** Why a Reviewer's session closed when its provider refused it. */
 const reviewerClosures = { 'credential-refused': 'credential', 'quota-limit': 'quota', 'rate-limit': 'rate', 'provider-refused': 'refused' } as const;
 
@@ -267,6 +293,7 @@ export async function executeSession(options: Options, invocation: Invocation, r
   const signal = qualified ? AbortSignal.any([invocation.signal, qualificationAbort.signal, ...deadline]) : invocation.signal;
   if (qualified && (!options.oauth || !promptWithinLimits(invocation.prompt, limits))) throw new Error('WORKER_QUALIFICATION_CLOSED');
   const apiKey = await registeredApiKey(profile, options.records, options.oauth);
+  const providerFetch = apiKeyFetch(apiKey);
   // Explicit Factory resources only: the verified pack (guest-readable copies under /artifacts) or nothing; never a personal profile.
   // One pack serves every role: the session is offered only the skills and prompts its manifest gives this role.
   const selected = invocation.skillPack !== undefined ? skillPacks[invocation.skillPack] : undefined;
@@ -338,6 +365,7 @@ export async function executeSession(options: Options, invocation: Invocation, r
             limits,
             thinkingLevelOf(profile),
             qualifiedModel(profile),
+            providerFetch,
           )
         : undefined;
       // After a question: no further model request of this activation, whatever the profile (outermost wrapper, before any auth/network).

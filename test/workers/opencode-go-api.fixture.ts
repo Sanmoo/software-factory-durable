@@ -13,8 +13,9 @@ export const providerRequestsFile = 'opencode-go-provider-requests.jsonl';
 /** A synthetic OpenCode key, written in parts so the secret scanner does not take it for a real one. */
 export const syntheticKey = 'oc_' + 'sk_' + 'SYNTHETIC-opencode-go-key-0123456789';
 
-/** One answer of the double: tool calls, the closing text, or an HTTP refusal with its body. */
-export type Step = { toolCalls: { id: string; name: string; arguments: unknown }[] } | { text: string } | { status: number; body: string };
+/** One answer of the double: tool calls, the closing text, or an HTTP refusal with its body and, optionally, its own headers. */
+export type Step =
+  { toolCalls: { id: string; name: string; arguments: unknown }[] } | { text: string } | { status: number; body: string; headers?: Record<string, string> };
 export type SeenRequest = { headers: Record<string, string>; body: Record<string, unknown> };
 
 /**
@@ -36,7 +37,7 @@ export function opencodeGoApi(t: TestContext, steps: Step[], usage?: object) {
     assert.equal(url, chatCompletionsUrl);
     requests.push({ headers, body: JSON.parse(input instanceof Request ? await input.text() : String(init?.body)) as Record<string, unknown> });
     const step = steps[Math.min(requests.length, steps.length) - 1]!;
-    if ('status' in step) return new Response(step.body, { status: step.status, headers: { 'content-type': 'application/json' } });
+    if ('status' in step) return new Response(step.body, { status: step.status, headers: { 'content-type': 'application/json', ...step.headers } });
     const delta =
       'text' in step
         ? { role: 'assistant', content: step.text }

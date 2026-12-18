@@ -217,6 +217,7 @@ test('the owner secret receiver lets every lifecycle result the launcher accepts
   for (const result of [
     { kind: 'worker-result', status: 'completed', receipt, sessionFile: 'sessions/a.jsonl', sessionTools: ['bash', 'read'] },
     { kind: 'worker-result', status: 'interrupted', receipt },
+    { kind: 'worker-result', status: 'interrupted', receipt, harnessFailure: 'rate-limit', retryAfterSeconds: 30 },
     { kind: 'worker-result', status: 'boot-swap', receipt, sessionFile: 'sessions/a.jsonl', sessionTools: ['bash', 'read'] },
     { kind: 'worker-result', status: 'failure', code: 'WORKER_FAILED' },
   ]) {
@@ -237,6 +238,28 @@ test('the owner secret receiver lets every lifecycle result the launcher accepts
     wire.emit('message', { kind: 'worker-started', receipt });
     wire.emit('message', result);
     assert.deepEqual(reasons, [], result.status);
+    receiver.close();
+  }
+});
+
+test("the wait a provider's 429 asked for crosses the wire only as a whole number of seconds, never negative", () => {
+  const receipt = { workId: context.workId, id: '00000000-0000-4000-8000-000000000000' };
+  for (const retryAfterSeconds of [-1, 1.5, '30']) {
+    const wire = new Wire(),
+      abort = new AbortController();
+    const reasons: SecretChannelFailure[] = [];
+    const receiver = createOwnerSecretReceiver(
+      wire,
+      context,
+      abort.signal,
+      () => true,
+      () => {},
+      reason => void reasons.push(reason),
+      4,
+    );
+    wire.emit('message', { kind: 'worker-started', receipt });
+    wire.emit('message', { kind: 'worker-result', status: 'interrupted', receipt, harnessFailure: 'quota-limit', retryAfterSeconds });
+    assert.equal(reasons.length, 1, String(retryAfterSeconds));
     receiver.close();
   }
 });

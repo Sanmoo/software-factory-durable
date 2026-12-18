@@ -522,6 +522,11 @@ O que a API responde decide o que acontece com o Trabalho:
     60 s, 120 s, 240 s, 480 s e 960 s; do sexto seguido em diante, o intervalo fixo. Uma Execution da credencial que
     termina sem 429 recomeça a contagem, e uma cota esgotada não soma a ela. Num Revisor, o limite de ritmo para a
     rodada de revisão com a mesma espera.
+  - **`Retry-After`**: quando a resposta do 429 traz `retry-after-ms` ou `retry-after` (em segundos ou como data HTTP),
+    a espera da cota ou do ritmo é a que o provedor pediu, no lugar do reset do medidor, do intervalo fixo e da espera
+    crescente; `retry-after-ms` prevalece sobre `retry-after`, e um pedido acima de 7 dias é cortado em 7 dias. Isso vale
+    para toda sessão do Pi com chave de API, qualquer que seja o provedor; o Claude Code não entrega os cabeçalhos e segue
+    como antes.
 - **Outra recusa permanente** (outro 4xx, como modelo desconhecido ou bloqueado pela região): o Trabalho bloqueia com
   `WORKER_PROVIDER_REFUSED` (no Revisor, `REVIEWER_PROVIDER_REFUSED`), com a mensagem da API e o próximo passo:
   conferir o modelo e a configuração de privacidade da workspace.

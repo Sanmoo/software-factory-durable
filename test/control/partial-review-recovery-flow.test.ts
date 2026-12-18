@@ -105,6 +105,8 @@ function doubles(
     clock?: { hang?: number; reject?: number };
     /** The reset a reviewer's Harness gives with a `quota` behaviour. */
     quotaResetsAt?: string;
+    /** The wait a reviewer's provider asks for (`Retry-After`) with a `rate` behaviour. */
+    retryAfterSeconds?: number;
     credentials?: Pick<AdapterExecutionPorts, 'builderCredential' | 'reviewerCredentials'>;
     /**
      * The guest workspace the preservation gate observes, and the Factory's checkpoint of it: the Work branch is absent on `origin` until
@@ -360,7 +362,10 @@ function doubles(
             return {
               status: 'success' as const,
               receipt: receipt(invocation).receipt,
-              opinion: opinionOf(invocation, [], 'failure', 'WORKER_HARNESS_RATE_LIMIT'),
+              opinion: {
+                ...opinionOf(invocation, [], 'failure', 'WORKER_HARNESS_RATE_LIMIT'),
+                ...(script.retryAfterSeconds === undefined ? {} : { retryAfterSeconds: script.retryAfterSeconds }),
+              },
             };
           if (behaviour === 'invalid' || behaviour === 'credential')
             return {
@@ -1114,6 +1119,21 @@ test("a reviewer's rate limit stops the round with the same wait: 60 s of its cr
     [after.execution!.mode, after.execution!.interruption?.code, after.budget!.recoveries.consumed],
     ['recovery', 'WORKER_HARNESS_RATE_LIMIT', 0],
   );
+});
+
+test("a reviewer's rate limit with the provider's Retry-After waits that long, not the rate wait", async t => {
+  const h = await harness(t, {
+    captures: [capture(1, '1', true)],
+    capturesOf: activation => [capture(activation, '1', true)],
+    behaviour: (role, round) => (role === 'spec' && round === 1 ? 'rate' : 'clean'),
+    retryAfterSeconds: 200,
+    credentials: { builderCredential: 'credentials/builder.json', reviewerCredentials: { spec: 'credentials/spec.json' } },
+  });
+  const work = await h.settle('rate wait settled', value => value.execution?.state === 'ended' && value.execution.slot.held === false);
+  const deferral = work.bootDeferral!;
+  assert.deepEqual([deferral.code, deferral.waitSeconds, deferral.credential], ['WORKER_HARNESS_RATE_LIMIT', 200, 'credentials/spec.json']);
+  assert.match(work.execution!.held!.nextStep, /redone by itself after the wait its provider asked for, charging nothing/);
+  assert.ok(work.history.some(item => item.event === 'harness-rate-wait' && /\(Retry-After: 200 s\)/.test(item.detail)));
 });
 
 const notPublishable = (h: Awaited<ReturnType<typeof harness>>) =>

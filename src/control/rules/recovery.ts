@@ -135,6 +135,13 @@ export function harnessQuotaWait(resetsAtMs: number | null, atMs: number): { not
   const notBeforeMs = resetsAtMs !== null && resetsAtMs > atMs ? resetsAtMs : atMs + harnessQuotaWaitSeconds * 1000;
   return { notBeforeMs, waitSeconds: Math.ceil((notBeforeMs - atMs) / 1000) };
 }
+/** The longest wait a provider's `Retry-After` gets: past the farthest monthly reset, a header is taken as wrong and cut here. */
+export const harnessRetryAfterMaxSeconds = 7 * 24 * 3600;
+/** The persisted wait the provider asked for with its 429 (`Retry-After`), at least a second and at most `harnessRetryAfterMaxSeconds`. */
+export function harnessRetryAfterWait(retryAfterSeconds: number, atMs: number): { notBeforeMs: number; waitSeconds: number } {
+  const waitSeconds = Math.min(Math.max(Math.ceil(retryAfterSeconds), 1), harnessRetryAfterMaxSeconds);
+  return { notBeforeMs: atMs + waitSeconds * 1000, waitSeconds };
+}
 /** The waits of rate limits in a row of one credential: 60, 120, 240, 480 and 960 s; from the next one on, the fixed interval of the quota. */
 export const harnessRateWaitsSeconds = [60, 120, 240, 480, 960] as const;
 /** The persisted wait of a rate limit that came after `streak` rate limits in a row of its credential. */
