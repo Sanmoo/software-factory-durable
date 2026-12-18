@@ -1,4 +1,4 @@
-import { workflowPatchHeading, workflowPatchPath, type ProposalHandoff } from '../../contracts/index.js';
+import { workflowPatchHeading, workflowPatchPath, workflowsDirectory, type ProposalHandoff } from '../../contracts/index.js';
 import type { Impediment, WorkflowPatchView } from '../types.js';
 import { impediment } from './impediment-owner.js';
 import { workflowPatchImpediment } from './dependencies.js';
@@ -62,7 +62,7 @@ export function withWorkflowPatchImpediment(impediments: readonly Impediment[], 
         since: at,
         nextStep:
           'The Workflow patch of this Work is in its pull request, which stays a draft until the Work branch receives a change under ' +
-          '.github/workflows/: apply the patch with a push of yours to the branch, or have the operator allow workflows and ask for a Repair.',
+          `${workflowsDirectory}: apply the patch with a push of yours to the branch, or have the operator allow workflows and ask for a Repair.`,
       }),
   ];
 }
@@ -76,8 +76,9 @@ const fenceFor = (text: string) => '`'.repeat(Math.max(3, ...[...text.matchAll(/
  */
 export function workflowPatchSection(patch: Pick<WorkflowPatchView, 'text' | 'bytes' | 'sha256'>): string {
   const intro =
-    'This repository does not let the Software Factory change workflows, so this change under `.github/workflows/` is not in the commits ' +
-    'of this pull request. Apply it with a push of yours to the branch (for example with `git apply`).';
+    'This repository does not let the Software Factory change workflows, so this change under `' +
+    workflowsDirectory +
+    '` is not in the commits of this pull request. Apply it with a push of yours to the branch (for example with `git apply`).';
   if (patch.text === null)
     return [
       workflowPatchHeading,

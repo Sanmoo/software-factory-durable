@@ -1,4 +1,4 @@
-import type { PreservationObservation } from '../../contracts/index.js';
+import { workflowsDirectory, type PreservationObservation } from '../../contracts/index.js';
 import { branchPattern, gitCredentialHelper, guestRepositoryDirectory, quote } from './guest-programs.js';
 import type { GuestExecRequest, LambdaChannel } from './transport.js';
 
@@ -38,7 +38,7 @@ const workflowsLines = (base: string) => [
   'esac',
   'if [ -n "$since" ] && git cat-file -e "$since^{commit}" 2>/dev/null; then',
   // One name per path a commit to send changes there (both sides of a rename); merge commits show no diff of their own.
-  '  changed=$(git log --no-renames --format= --name-only "$since..HEAD" -- .github/workflows/ | sort -u | grep -c .)',
+  `  changed=$(git log --no-renames --format= --name-only "$since..HEAD" -- ${workflowsDirectory} | sort -u | grep -c .)`,
   '  workflows=" workflows=$changed since=$(git rev-parse "$since^{commit}")"',
   'else workflows=" workflows=unknown"; fi',
 ];

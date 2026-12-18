@@ -125,7 +125,7 @@ test('the Notice on the pull request tells the cause and the two ways out once p
 
 const ticketBody = (extra: string[]) =>
   [
-    publicationMarker('w-1'),
+    publicationMarker(workId, head),
     '',
     '## Summary',
     '',
@@ -143,7 +143,8 @@ const ticketBody = (extra: string[]) =>
     '',
     ...extra,
   ].join('\n');
-const check = (body: string, workflowPatch?: { text: string | null }) => descriptionCheck(body, { workId: 'w-1', ticketNumber: 3, workflowPatch });
+const workId = 'a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d';
+const check = (body: string, workflowPatch?: { text: string | null }) => descriptionCheck(body, { workId, ticketNumber: 3, reviewedHead: head, workflowPatch });
 
 test('the description carries the pending Workflow patch in its own section, whole, and its block is no transcript', () => {
   const long = { ...read, text: Array.from({ length: 60 }, (_, line) => `+line ${line}`).join('\n') + '\n' };

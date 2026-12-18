@@ -1,4 +1,4 @@
-import { pushCommand, type CheckpointOutcome, type PushPolicy } from '../../contracts/index.js';
+import { pushCommand, workflowsDirectory, type CheckpointOutcome, type PushPolicy } from '../../contracts/index.js';
 import type { PreservationOccasion, PreservationView } from '../types.js';
 
 // The facts of the preservation gate its callers share with it (preservation-gate.ts runs the gate): its refusals, the Factory's
@@ -23,7 +23,7 @@ export const mergeCommitDetail = (head: string, merges: readonly string[], base:
 export const workflowsRefusalCode = 'WORKFLOWS_CHANGE_NOT_PERMITTED';
 /** Why the commits to send are refused for their workflow paths, as the gate records it. */
 export const workflowsDetail = (changed: number, since: string, head: string) =>
-  `${changed} path(s) under .github/workflows/ changed in the commits the push would send (${since}..${head}): ` +
+  `${changed} path(s) under ${workflowsDirectory} changed in the commits the push would send (${since}..${head}): ` +
   'this repository does not let the Factory change workflows (workflows: false)';
 export type GateRefusalCode =
   | 'WORKSPACE_MODIFIED'
