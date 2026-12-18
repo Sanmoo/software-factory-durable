@@ -203,7 +203,7 @@ function launchWithTicket(request: { data: WorkerLaunch }, ticket: TicketCapture
 /** The MCP sources of a launch, only when there are any (the launch payload is JSON: no undefined field). */
 const presentMcp = (invocation: Pick<Invocation, 'mcp'>) => (invocation.mcp ? { mcp: invocation.mcp } : {});
 const reference = z.strictObject({ workId: z.string(), id: z.uuid() });
-/** The completion says something only a Builder has: a preserved session, or its MCP calls. */
+/** The completion says something only a Builder has: a preserved session, its MCP calls, overage or the wait its provider asked for. */
 const saysBuilderFacts = (completion: z.infer<typeof completionSchema>) =>
   Boolean(
     completion.session ||
