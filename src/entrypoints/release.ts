@@ -161,20 +161,19 @@ export const productionProfile = Object.freeze({
 const workingBuilderPhases = ['builder-initial', 'builder-recovery', 'builder-continuation', 'builder-reconciliation'];
 
 /**
- * The production Builder system prompt of one session, by its mode and the exact tool set the SDK session will have. The publish-only
- * session (phase `builder-publication`, no edit, no handoff) gets the publication prompt; an implementation/review-round session (with the
- * handoff tool) the implementation prompt; the session a preservation gate refusal is returned to (phase `builder-preservation`: edit, no
- * handoff) its own. The reconciliation session that incorporates a human change (ADR 0018) has the implementation tools and
- * gets the implementation prompt, its instruction coming in its first message. Any other combination has no production prompt and refuses the
- * activation before launch, never a prompt naming tools the session lacks.
+ * The production Builder system prompt of one session, by its mode and the exact tool set the SDK session will have. The
+ * publish-only session (phase `builder-publication`, no edit, no handoff) gets the publication prompt; an implementation/review-round session
+ * (with the handoff tool) the implementation prompt, and so does the reconciliation that incorporates a human change (phase
+ * `builder-reconciliation`, ADR 0018: the working session's tools, its own instructions in the activation's message); the session a
+ * preservation gate refusal is returned to (phase `builder-preservation`: edit, no handoff) its own. Any other combination has
+ * no production prompt and refuses the activation before launch, never a prompt naming tools the session lacks.
  */
 export function productionBuilderPrompt(session: { phaseId: string; tools: readonly string[] }): string {
   const has = (tool: string) => session.tools.includes(tool);
   if (session.phaseId === 'builder-publication' && !has('handoff') && !has('edit')) return productionProfile.prompts.builderPublication;
   if (session.phaseId === 'builder-preservation' && !has('handoff') && has('edit')) return productionProfile.prompts.builderPreservation;
   if (session.phaseId === 'builder-swap-notice' && !has('handoff') && has('edit')) return productionProfile.prompts.builderSwapNotice;
-  const working = ['builder-initial', 'builder-recovery', 'builder-continuation', 'builder-reconciliation'];
-  if (working.includes(session.phaseId) && has('handoff') && has('edit') && has('ask_user')) return productionProfile.prompts.builder;
+  if (workingBuilderPhases.includes(session.phaseId) && has('handoff') && has('edit') && has('ask_user')) return productionProfile.prompts.builder;
   throw new Error('BUILDER_SESSION_MODE_UNSUPPORTED');
 }
 
