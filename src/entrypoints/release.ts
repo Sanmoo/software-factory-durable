@@ -34,9 +34,9 @@ export const releaseIdSchema = z.string().regex(/^[a-z0-9][a-z0-9._-]{0,63}$/);
 const sha256 = z.string().regex(/^[0-9a-f]{64}$/);
 
 /**
- * The production composition this release distributes (ticket 32, deferred by tickets 09/10/12/20 to the release): one fixed worker
- * profile for the three roles, the latest registered Factory skill pack with the continuation capability (derived) and the qualified budgets. Configuration selects
- * nothing else: provider/model per role must name exactly this profile (spec §6.1: explicit, no fallback); anything else is refused.
+ * The production composition this release distributes: one fixed worker profile for the three roles, the one Factory skill pack of the
+ * release (the production pack of every role, docs/adr/0030-skill-pack-id-from-content.md) and the qualified budgets. Configuration
+ * selects nothing else: provider/model per role must name exactly this profile (explicit, no fallback); anything else is refused.
  */
 export const productionProfile = Object.freeze({
   id: 'factory-production-v1',
@@ -50,7 +50,7 @@ export const productionProfile = Object.freeze({
     thinkingLevel: Object.freeze({ default: defaultWorkerThinkingLevel, allowed: workerThinkingLevels }),
     credential: 'credentials/chatgpt.json (factory login; never copied, read only by the worker native store)',
   }),
-  // The Builder skill pack is derived at composition (latest registered pack with the continuation capability) and recorded in the manifest.
+  // The Builder skill pack is the one pack of the release (the production pack of every role) and is recorded in the manifest.
   // The Builder reads the Visual evidence it left, with the Reviewer's image limit; the Reviewer's policy is unchanged.
   builder: Object.freeze({ modelBudget: 'builder-v1', copyOutput: true, editSourceMaxBytes: 8192, imageSourceMaxBytes: 5 * 1024 * 1024 }),
   reviewer: Object.freeze({ modelBudget: 'reviewer-v1', imageSourceMaxBytes: 5 * 1024 * 1024 }),
