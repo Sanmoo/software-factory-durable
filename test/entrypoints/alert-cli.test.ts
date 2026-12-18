@@ -257,11 +257,14 @@ test('the alert runs and posts even when the release declares a Node the running
     detached: true,
     stdio: ['ignore', 'pipe', 'pipe'],
   });
-  const stderr: string[] = [];
+  const stdout: string[] = [],
+    stderr: string[] = [];
+  child.stdout.on('data', (chunk: Buffer) => stdout.push(chunk.toString('utf8')));
   child.stderr.on('data', (chunk: Buffer) => stderr.push(chunk.toString('utf8')));
   const exit = await ended(child, () => 'the alert command of a refused Node');
   assert.equal(exit.code, 0, stderr.join(''));
   assert.doesNotMatch(stderr.join(''), /RELEASE_NODE_UNSUPPORTED[^"]*"code"|"code":"RELEASE_NODE_UNSUPPORTED"/, 'the entry gate did not refuse it');
+  assert.doesNotMatch(stdout.join('') + stderr.join(''), new RegExp(canary), 'the webhook URL never reaches the stdout or the stderr of the process');
   assert.deepEqual(
     server.requests.map(request => JSON.parse(request.body)),
     [

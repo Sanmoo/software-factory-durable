@@ -89,6 +89,12 @@ test(
       [run.result.opinion.conclusion, run.result.opinion.code, run.result.opinion.resubmissions],
       ['clean', null, [{ code: 'parse', messageSha256: digest(broken) }]],
     );
+    // The request the session was asked, as the Factory wrote it: it names the error and never repeats the refused text.
+    const request = run.harness.asked[1]!;
+    assert.match(request, /not an Opinion in the required format \(parse\)/);
+    assert.match(request, /the JSON does not open: .*at position \d+/, 'the Reviewer is told where its JSON broke');
+    assert.match(request, /do not redo the review/);
+    assert.doesNotMatch(request, /"role"|"coverage"|"justification"/, 'the request never repeats the refused text');
   },
 );
 
@@ -102,6 +108,8 @@ for (const quote of ['skill section "Observações dos Revisores"', 'the publica
       assert.deepEqual(ended(run), ['completed', 'clean', null]);
       assert.deepEqual(run.result.opinion.resubmissions, [{ code: 'parse', messageSha256: digest(refused) }]);
       assert.equal(run.harness.requests, 2);
+      assert.match(run.harness.asked[1]!, /not an Opinion in the required format \(parse\)/);
+      assert.doesNotMatch(run.harness.asked[1]!, /Observações dos Revisores|Reviewer notes/, 'the request never repeats the refused text');
     },
   );
 
