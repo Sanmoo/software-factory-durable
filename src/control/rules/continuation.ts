@@ -184,6 +184,8 @@ export function continuationPrompt(input: {
   repair?: readonly string[];
   /** v2 ticket 08 (V2-11): the environment was recreated (no persistent disk); the prompt starts with the fixed notice and claims no preservation. */
   recreated?: RecreatedContext | null;
+  /** Whether the configuration in force lets the Factory change workflows (`workflowsPermittedLines`, after an answer). */
+  workflows?: boolean | undefined;
 }): { kind: 'prompt'; prompt: string } | { kind: 'insufficient'; reasons: ['RESUME_TRIGGER_MISSING'] } {
   if (!input.answer && input.scopeUpdates.length === 0 && !input.repair?.length) return { kind: 'insufficient', reasons: ['RESUME_TRIGGER_MISSING'] };
   const prompt = withNotice(input.recreated, [
@@ -197,7 +199,12 @@ export function continuationPrompt(input: {
     `Read ${input.skillDirectory}/skills/implement/SKILL.md with the read tool and follow its instructions for continuing this Work in the same session.`,
     ...(input.reviewRounds ? ['Execution context: reviews=factory-handoff review-rounds=multi'] : []),
     ...(input.answer
-      ? ['', `Accepted answer to your question ${input.answer.questionId} (by ${input.answer.author}, via ${input.answer.origin}):`, fenced(input.answer.text)]
+      ? [
+          '',
+          `Accepted answer to your question ${input.answer.questionId} (by ${input.answer.author}, via ${input.answer.origin}):`,
+          fenced(input.answer.text),
+          ...workflowsPermittedLines(input.workflows),
+        ]
       : []),
     ...(input.scopeUpdates.length
       ? [
@@ -262,6 +269,44 @@ export function ticketBriefSection(brief: TicketBrief | null | undefined): strin
   ];
 }
 
+/**
+ * Ticket #1155: the workflow instruction of a Builder session in a repository that does not let the Factory change workflows (`workflows`
+ * false in its configuration): no commit under `.github/workflows/`, and a Ticket that asks for such a change gets, at the start, ONE
+ * Question with the cause, the change as a patch and the two ways out. It never reads nor states the current state of the App or of the
+ * configuration. Nothing when the repository lets the Factory change workflows (or its configuration is unknown).
+ */
+export function workflowsSection(workflows: boolean | undefined): string[] {
+  if (workflows !== false) return [];
+  return [
+    '',
+    'Workflows: this repository does not let the Factory change GitHub Actions workflows (workflows: false). Never commit a change under ' +
+      '.github/workflows/: GitHub refuses to publish it, and the preservation gate refuses it (WORKFLOWS_CHANGE_NOT_PERMITTED).',
+    'If the Ticket asks for a change under .github/workflows/ (alone or with other changes), ask ONE Question with ask_user at the start, ' +
+      'before implementing anything else, that states:',
+    '- the cause: this repository does not allow the Factory to change workflows;',
+    '- the workflow change as a patch: a unified diff of the files under .github/workflows/, as git diff prints it (make the change in the ' +
+      'checkout without committing it, take the diff, then restore those files, so the checkout keeps no workflow change; when the patch does ' +
+      'not fit the question, put it in the context);',
+    '- the two ways out: (1) the developer applies the patch themselves and answers `end`; (2) the operator grants the permission ' +
+      '`workflows: write` to the Factory GitHub App and declares `workflows: true` for this repository in the repository of the Factory ' +
+      'Definition, and the developer answers so that the Factory tries again.',
+    'Do not check or state the current permission of the App or the current configuration.',
+  ];
+}
+/**
+ * The workflow line of a continuation of the same session after an answer: when the configuration in force lets the Factory change workflows,
+ * an earlier workflow instruction of the session no longer holds (the operator's way out of the Question). Nothing otherwise: a session in a
+ * repository with `workflows: false` already has its instruction.
+ */
+const workflowsPermittedLines = (workflows: boolean | undefined) =>
+  workflows === true
+    ? [
+        '',
+        'Workflows: the configuration in force lets the Factory change workflows (workflows: true): commit a change under .github/workflows/ ' +
+          'like any other, whatever an earlier instruction of this session said.',
+      ]
+    : [];
+
 /** First prompt of an initial Builder activation: `/implement <ticket>` plus every authorized scope change, whole. */
 export function initialPrompt(input: {
   ticketUrl: string;
@@ -280,6 +325,8 @@ export function initialPrompt(input: {
   ticket?: TicketBrief | null;
   /** The repository has Visual evidence on: the context names the directory the Factory publishes (the `implement` skill reads it). */
   visualEvidence?: boolean;
+  /** Whether the repository lets the Factory change workflows (`workflowsSection`). */
+  workflows?: boolean | undefined;
 }): string {
   return [
     [
@@ -304,5 +351,6 @@ export function initialPrompt(input: {
         ]
       : []),
     ...ticketBriefSection(input.ticket),
+    ...workflowsSection(input.workflows),
   ].join('\n');
 }

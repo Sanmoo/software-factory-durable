@@ -16,6 +16,15 @@ export const mergeCommitRefusalCode = 'MERGE_COMMIT_REBASE_ONLY';
 export const mergeCommitDetail = (head: string, merges: readonly string[], base: string) =>
   `${head} holds the merge commit(s) ${merges.join(', ')} in the Work's own range over ${base}: the repository accepts only rebase, ` +
   'and a rebase-merge drops a merge commit';
+/**
+ * Ticket #1155: the refusal of commits to send that change `.github/workflows/` in a repository that does not let the Factory change
+ * workflows (`workflows: false`): GitHub would refuse their push. It counts toward the loss like the other refusals.
+ */
+export const workflowsRefusalCode = 'WORKFLOWS_CHANGE_NOT_PERMITTED';
+/** Why the commits to send are refused for their workflow paths, as the gate records it. */
+export const workflowsDetail = (changed: number, since: string, head: string) =>
+  `${changed} path(s) under .github/workflows/ changed in the commits the push would send (${since}..${head}): ` +
+  'this repository does not let the Factory change workflows (workflows: false)';
 export type GateRefusalCode =
   | 'WORKSPACE_MODIFIED'
   | 'WORKSPACE_UNTRACKED'
@@ -27,6 +36,7 @@ export type GateRefusalCode =
   | 'REMOTE_DIVERGED'
   | 'HUMAN_TIP_REPLACED'
   | 'GATE_OBSERVATION_UNAVAILABLE'
+  | typeof workflowsRefusalCode
   | typeof mergeCommitRefusalCode;
 export type GateRefusal = { code: GateRefusalCode; detail: string };
 export type GateDecision = { outcome: 'accepted'; commit: string } | ({ outcome: 'refused' } & GateRefusal);

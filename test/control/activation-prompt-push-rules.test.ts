@@ -100,6 +100,7 @@ const swapNotice: BuilderPrompt = push => swapNoticePrompt({ branch, push, secon
 const preservationCorrection: BuilderPrompt = push =>
   gateCorrectionPrompt({
     occasion: 'question',
+    workflows: { permitted: true, since: null },
     refusal: { code: 'HEAD_NOT_PUBLISHED', detail: `HEAD ${head} is not the tip of the Work branch on origin (${read})` },
     attempt: 1,
     branch,

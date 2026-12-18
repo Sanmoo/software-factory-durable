@@ -248,12 +248,15 @@ export function createBootSandbox<A extends BootAdapter>({
       repository,
       installationId,
       branch,
+      workflowsBase,
     }: {
       environment: EnvironmentRef;
       boot: BootRef;
       repository: string;
       installationId: number;
       branch: string;
+      /** Ticket #1155: the Execution's base commit, when the repository does not let the Factory change workflows (`PreservationRequest`). */
+      workflowsBase?: string | undefined;
     }): Promise<PreservationObservation> {
       if (!/^env-[a-f0-9]{64}$/.test(environment)) return { status: 'unavailable', code: 'ENVIRONMENT_REF_INVALID' };
       if (!repositoryFetch) return { status: 'unavailable', code: 'CHECKOUT_NOT_COMPOSED' };
@@ -271,6 +274,7 @@ export function createBootSandbox<A extends BootAdapter>({
             remote: (remoteUrl ?? ((scope: { repository: string }) => `https://github.com/${scope.repository}.git`))({ repository }),
             branch,
             token: credential.token,
+            workflowsBase,
           });
         } finally {
           opened.channel.close();

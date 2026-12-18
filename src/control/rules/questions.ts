@@ -1,6 +1,6 @@
 import { questionMarkerPrefix } from '../../contracts/index.js';
 import type { QuestionView, WorkView } from '../types.js';
-import { fenced, scopeSection, ticketBriefSection, type ScopeText, type TicketBrief } from './continuation.js';
+import { fenced, scopeSection, ticketBriefSection, workflowsSection, type ScopeText, type TicketBrief } from './continuation.js';
 import { preservationClaim, recreatedClaim, withNotice, type RecreatedContext } from './boot-notice.js';
 import { isDeveloperAssociation } from './ticket-comments.js';
 
@@ -307,6 +307,8 @@ export function recoveryPrompt(input: {
   recreated?: RecreatedContext | null;
   /** The Ticket's reference and summary (the Builder reads the whole Ticket with `read_ticket`). */
   ticket?: TicketBrief | null;
+  /** Whether the configuration in force lets the Factory change workflows (`workflowsSection`). */
+  workflows?: boolean | undefined;
 }): string {
   const known = input.known;
   return withNotice(input.recreated, [
@@ -325,6 +327,7 @@ export function recoveryPrompt(input: {
       '.',
     `Read ${input.skillDirectory}/skills/implement/SKILL.md with the read tool and follow its instructions for resuming this Work in a new session.`,
     ...ticketBriefSection(input.ticket),
+    ...workflowsSection(input.workflows),
     ...(known ? knownContextLines(input, known, observedVersions(known.versions)) : []),
     ...questionLines(input.question),
     ...answeredLines(input.answer),

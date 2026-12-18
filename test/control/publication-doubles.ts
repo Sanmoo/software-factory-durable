@@ -173,6 +173,8 @@ export type GuestWorkspace = {
   untracked: number;
   stashes: number;
   remoteDown: boolean;
+  /** Ticket #1155: how many `.github/workflows/` paths the commits to send change, as the program lists them when asked (none when absent). */
+  workflowsChanged?: number;
   /** What the guest's checkpoint program answers instead of publishing the workspace (a secret, a stash that does not apply, a branch that refuses). */
   checkpointAnswer?: Exclude<CheckpointOutcome, { status: 'pushed' }>;
   /** What the guest's checkpoint program says it left out of the checkpoint it published (stash entries that do not apply on top of it). */
@@ -304,11 +306,15 @@ export function executionDoubles(
     }
     return out;
   }
-  async function preservationGate(input: { branch: string }): Promise<PreservationObservation> {
+  async function preservationGate(input: { branch: string; workflowsBase?: string | undefined }): Promise<PreservationObservation> {
     calls.push({ kind: 'gate', detail: input });
     if (!guest.head) return { status: 'unavailable', code: 'PRESERVATION_OBSERVATION_FAILED' };
     const tip = remote.refs?.[input.branch];
+    // Asked with the base commit, the program counts the workflow paths of the commits to send, from the tip origin answered (else the base).
+    const since = tip && tip !== 'unknown' ? tip : input.workflowsBase;
+    const workflows = input.workflowsBase && since ? { workflows: { state: 'listed' as const, changed: guest.workflowsChanged ?? 0, since } } : {};
     return {
+      ...workflows,
       status: 'observed',
       head: guest.head,
       branch: guest.branch === undefined ? input.branch : guest.branch,

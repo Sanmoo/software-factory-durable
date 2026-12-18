@@ -521,13 +521,15 @@ export type SandboxPort = {
   /** Sandbox `observe`; without `boot`, the environment's current boot. */
   observe?(input: { environment: EnvironmentRef; boot?: BootRef }): Promise<{ condition: string; cessationConfirmed: boolean; boot?: BootRef | null }>;
   /** The preservation gate's observation, made IN the guest of the environment's current boot by a fixed program
-   * the host runs (workspace state, stash, HEAD and `ls-remote` of the Work branch). */
+   * the host runs (workspace state, stash, HEAD and `ls-remote` of the Work branch). With `workflowsBase` (ticket #1155: the repository does
+   * not let the Factory change workflows; the Execution's base commit) it also counts the workflow paths of the commits the push would send. */
   preservationGate(input: {
     environment: EnvironmentRef;
     boot: BootRef;
     repository: string;
     installationId: number;
     branch: string;
+    workflowsBase?: string | undefined;
   }): Promise<PreservationObservation>;
   /**
    * The Factory's own checkpoint of an environment that is still alive: a fixed program run IN the guest of `boot` that commits what the

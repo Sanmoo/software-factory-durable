@@ -202,7 +202,14 @@ export async function observePreservation(
   ports: AdapterExecutionPorts,
   repositories: AccessDependencies['repositories'],
   work: Pick<WorkRecord, 'repository'>,
-  at: { environment: EnvironmentRef; boot: BootRef; branch: string; adapter: string | undefined },
+  at: {
+    environment: EnvironmentRef;
+    boot: BootRef;
+    branch: string;
+    adapter: string | undefined;
+    /** Ticket #1155: the Execution's base commit, when the repository does not let the Factory change workflows. */
+    workflowsBase?: string | undefined;
+  },
 ): Promise<PreservationObservation> {
   const configured = repositories.find(scope => scope.repository.toLowerCase() === work.repository.repository.toLowerCase());
   const { sandbox, unreachable } = recordedSandbox(ports, at);
@@ -215,6 +222,7 @@ export async function observePreservation(
       repository: work.repository.repository,
       installationId: configured.installationId,
       branch: at.branch,
+      ...(at.workflowsBase ? { workflowsBase: at.workflowsBase } : {}),
     })
     .catch(() => ({ status: 'unavailable' as const, code: 'PRESERVATION_OBSERVATION_FAILED' }));
 }
@@ -2001,6 +2009,8 @@ function conductorOf(deps: ConductorDependencies) {
       base: execution.request.base,
       remote: publicationRemote(work.repository.repository),
       publication: Boolean(execution.request.publication),
+      // Ticket #1155: with `workflows: false`, a commit to send that changes `.github/workflows/` is refused (GitHub would refuse its push).
+      workflows: configured.workflows,
       effects: {
         observe: () =>
           observePreservation(deps.ports, deps.access.repositories, work, {
@@ -2008,6 +2018,7 @@ function conductorOf(deps: ConductorDependencies) {
             boot: state.boot!,
             branch: execution.request.branch,
             adapter: execution.adapter,
+            ...(configured.workflows ? {} : { workflowsBase: state.prepared?.checkout.baseCommit ?? execution.request.baseCommit ?? undefined }),
           }),
         readOrigin: read => readGateOrigin(access(), work, execution.request.branch, read),
         compare: (from, base) =>

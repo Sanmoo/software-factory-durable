@@ -71,6 +71,11 @@ export type FakeGuest = {
   /** `/workspace/checkout` once cloned. */ repository: { remote: string; commit: string; branch: string | null } | null;
   /** v2 ticket 07: what `git status` and `git stash list` would count in the checkout (tests set it; a fresh clone is clean). */
   worktree: { modified: number; untracked: number; stashes: number };
+  /**
+   * Ticket #1155: the commits of the checkout's history that change paths under `.github/workflows/`, with those paths (tests set it; a
+   * fresh clone has none). The preservation program counts the paths of those `origin` does not hold yet.
+   */
+  workflowChanges: { commit: string; paths: string[] }[];
   /** v2 ticket 12: the loss marker holder the host armed in this boot (`null`: none, or ended), and how often it was armed. */
   lossMarker: { remote: string; ref: string; token: string } | null;
   lossMarkerArmed: number;
@@ -362,9 +367,15 @@ export function guestFake(host: FakeGuestHost) {
         }
       }
       const { modified, untracked, stashes } = guest.worktree;
+      // Ticket #1155: asked with the base commit, the workflow paths of the commits origin does not hold, counted from the tip origin answered
+      // (from the base when the branch is absent; unknown when origin did not answer). The guest is taken to hold every tip origin answers.
+      const base = /^base='([0-9a-f]+)'$/m.exec(request.script)?.[1];
+      const since = remote === 'unavailable' ? null : remote === 'absent' ? base : remote;
+      const changed = new Set(guest.workflowChanges.filter(change => !origin?.commits.includes(change.commit)).flatMap(change => change.paths));
+      const workflows = base === undefined ? '' : since ? ` workflows=${changed.size} since=${since}` : ' workflows=unknown';
       return {
         exitCode: 0,
-        stdout: `GATE head=${guest.repository.commit} modified=${modified} untracked=${untracked} stashes=${stashes} remote=${remote} branch=${guest.repository.branch ?? ''}\n`,
+        stdout: `GATE head=${guest.repository.commit} modified=${modified} untracked=${untracked} stashes=${stashes} remote=${remote} branch=${guest.repository.branch ?? ''}${workflows}\n`,
       };
     },
     // The fixed checkpoint program (`src/sandbox/lambda/checkpoint.ts`): the real one runs with the local bash and git in
@@ -529,6 +540,7 @@ export function guestFake(host: FakeGuestHost) {
       owner,
       repository: null,
       worktree: { modified: 0, untracked: 0, stashes: 0 },
+      workflowChanges: [],
       lossMarker: null,
       lossMarkerArmed: 0,
       executions: [],
