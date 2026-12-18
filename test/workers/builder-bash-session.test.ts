@@ -10,7 +10,7 @@ import { toolProjection } from '../../src/workers/worker-process.js';
 import { offlineProvider, offlineSession } from './offline-session.fixture.js';
 
 // A Builder session's native Bash, by import: its protected Host spill, a spill that cannot be opened, and every capture failure that
-// interrupts the session without a next model turn. The forked worker keeps the spill under its inherited TMPDIR and the uncaught failure (worker-bash-process.test.ts).
+// interrupts the session without a next model turn. The forked worker keeps the uncaught failure that ends the process (worker-bash-process.test.ts).
 const context: ToolContext = {
   workId: 'bash-work',
   executionId: 'bash-exec',
