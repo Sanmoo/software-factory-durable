@@ -7,7 +7,16 @@ import { openControl } from './flow-storage.js';
 import type { ConfiguredRepository, Control, ExecutionView, ListView, ShowView, UsageView, WorkView } from '../../src/control/types.js';
 import { githubDoubles, manualClock, remoteIssue, scope, type Remote } from './doubles.js';
 import { observedPull } from './readiness-seed.js';
-import { correctBody, executionDoubles, publishOwnWithBody, sessionRef, usageDouble, type Activation, type Script } from './publication-doubles.js';
+import {
+  correctBody,
+  executionDoubles,
+  instructedMarker,
+  publishOwnWithBody,
+  sessionRef,
+  usageDouble,
+  type Activation,
+  type Script,
+} from './publication-doubles.js';
 import { untilHolds } from '../runner/budget.js';
 
 // Flow level: real Control + Pi Durable + temporary SQLite with the real review rounds and end-of-Execution verification. Doubled: GitHub,
@@ -402,7 +411,7 @@ function repairScripts(describe: boolean, end: 'success' | 'failure', after: Scr
     {
       kind: 'publish',
       publish: (remote, activation) => {
-        const marker = /^(<!-- software-factory:work:\S+ head:[0-9a-f]{40} -->)$/m.exec(activation.prompt)![1]!;
+        const marker = instructedMarker(activation.prompt);
         const branch = Object.keys(remote.refs ?? {}).find(name => name.startsWith('factory/'))!;
         remote.refs![branch] = repaired;
         const pull = remote.pulls[3]!.find(item => item.headRef === branch)!;

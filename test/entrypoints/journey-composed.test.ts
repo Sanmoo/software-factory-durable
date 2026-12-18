@@ -12,7 +12,7 @@ import { productionBuilderPrompt, productionProfile } from '../../src/entrypoint
 import type { ReviewOpinion } from '../../src/contracts/index.js';
 import { builderToolNames, type BuilderDirective, type HandoffEvent, type Invocation, type WorkerQuestion } from '../../src/workers/index.js';
 import { bootDuration, emptyChannelReport, lastingEnvironment, manualClock, unreachableCheckpoint, writtenContext } from '../control/doubles.js';
-import { gate, sessionRef, summary } from '../control/publication-doubles.js';
+import { gate, instructedMarker, sessionRef, summary } from '../control/publication-doubles.js';
 import { builderGh, checkRun, commitStatus, githubWorld, issue, worldScope } from './github-world-fixture.js';
 
 // Composed level (I with substituted VM/model boundaries): ONE owner run of the PRODUCTION composition — `composeProductionAccess`
@@ -187,7 +187,7 @@ function journeyDoubles(executable: string) {
         const verified = /verified commit ([0-9a-f]{40})/.exec(invocation.prompt)![1]!;
         const token = delivery?.credential?.token ?? '';
         const body = [
-          /^(<!-- software-factory:work:[0-9a-f-]{36} head:[0-9a-f]{40} -->)$/m.exec(invocation.prompt)![1]!,
+          instructedMarker(invocation.prompt),
           '## Summary',
           'Adds the smoke page. Closes #3',
           '## Validation',

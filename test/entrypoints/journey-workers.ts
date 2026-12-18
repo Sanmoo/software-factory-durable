@@ -2,7 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { reviewContextPath, type ReviewOpinion } from '../../src/contracts/index.js';
 import { createSandbox, type BootWorkerLauncher, type ReadResult, type ToolCall } from '../../src/sandbox/index.js';
 import type { GhPort } from '../../src/platform/github/index.js';
-import { gate, summary } from '../control/publication-doubles.js';
+import { gate, instructedMarker, summary } from '../control/publication-doubles.js';
 import type { guestFake, FakeGuest } from '../sandbox/lambda-guest-fake.js';
 import { builderGh } from './composed-fixture.js';
 
@@ -100,7 +100,7 @@ export function scriptedWorkers(input: { root: string; gh: GhPort; guests: Retur
       const push = /^(git -C \/workspace\/checkout push --force-with-lease=\S+ \S+ \S+)$/m.exec(request.prompt)![1]!;
       const body = [
         // The marker the instruction gives, with the head the body describes.
-        /^(<!-- software-factory:work:[0-9a-f-]{36} head:[0-9a-f]{40} -->)$/m.exec(request.prompt)![1]!,
+        instructedMarker(request.prompt),
         '## Summary',
         'Adds the smoke page. Closes #3',
         '## Validation',
