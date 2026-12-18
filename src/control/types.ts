@@ -4485,10 +4485,17 @@ export type RetroSummaryView = RetroSharedView & {
    * Whether the Retro leaves a Report: it handed Works to its Retrospector and completed, the same rule that decides whether the Control
    * stores one. `report` is null both when the Retro leaves none and when its stored text is gone, and this tells them apart.
    */
-  leavesReport?: boolean;
+  leavesReport: boolean;
   /**
-   * The Markdown of the Retro report, stored in the installation data when the Retro concluded and read only for `factory retro <id>`;
-   * absent from `factory retros`, and null when the Retro leaves none or the retention already removed it.
+   * How many Candidates the report lists as published and as not published: the repository Candidates whose issue was published, and the
+   * repository Candidates without one plus the rejected ones. Counted by the report's rule from the whole record, so a bounded view that
+   * omits Candidates still carries the full counts.
+   */
+  candidateCounts: { published: number; unpublished: number };
+  /**
+   * The Markdown of the Retro report, stored in the installation data when the Retro concluded and read only for the detail view
+   * (`factory retro <id>` and the Painel's Retro page); absent from `factory retros`, and null when the Retro leaves none or the
+   * retention already removed it.
    */
   report?: string | null;
   /** Where `report` starts inside the stored report and how much remains; null when there is no report. */

@@ -74,9 +74,11 @@ test('a completed Retro with Retrospector leaves a report in the installation da
   const registered = await w.firstRetro();
   assert.equal(registered.report ?? null, null, 'an investigating Retro has no report yet');
   assert.equal(registered.leavesReport, false, 'an investigating Retro leaves no report');
+  assert.deepEqual(registered.candidateCounts, { published: 0, unpublished: 0 }, 'no result counted yet');
   await w.settled(registered.retro_id, 'completed');
   const retro = await w.reported(registered.retro_id);
   assert.equal(retro.leavesReport, true, 'the completed Retro with a Retrospector leaves a report');
+  assert.deepEqual(retro.candidateCounts, { published: 1, unpublished: 2 }, 'one published; the ceiling and the rejected are not published');
   assert.deepEqual(
     retro.candidates.map(candidate => [candidate.destination, candidate.title, candidate.publication?.state ?? null]),
     [

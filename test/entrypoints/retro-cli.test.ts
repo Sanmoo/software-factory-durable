@@ -121,6 +121,7 @@ function shownRetro(view: RetroView): RetroSummaryView {
 
 /** The keys a Retro view carries: the repository, its state, the failure's code, the chosen Works, the Candidates, the cost and the report page. Never a session. */
 const retroKeys = [
+  'candidateCounts',
   'candidates',
   'code',
   'costUsd',
@@ -149,6 +150,7 @@ test('the schedule queues a due Retro, the queue starts it, and the CLI shows it
   assert.deepEqual(Object.keys(retro).sort(), retroKeys, 'no session content, no log: the view is a Retro, not a transcript');
   assert.deepEqual([retro.repository, retro.state, retro.code], ['acme/project', 'investigating', null]);
   assert.equal(retro.leavesReport, false, 'an investigating Retro leaves no report');
+  assert.deepEqual(retro.candidateCounts, { published: 0, unpublished: 0 }, 'nothing counted before a result');
   assert.ok(retro.startedAt, 'the start of the Retro is recorded when it leaves the queue');
   assert.deepEqual(
     [retro.candidates, retro.rejectedCandidates, retro.costUsd, retro.endedAt],

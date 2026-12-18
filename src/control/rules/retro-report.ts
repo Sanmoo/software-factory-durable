@@ -94,8 +94,30 @@ function unpublishedReason(publication: RetroReportPublication): string {
   return publication?.state === 'pending' ? 'A publicação ainda não terminou.' : 'O Candidato não foi publicado.';
 }
 
+/** Whether the report lists the Candidate as published: a repository Candidate whose issue was published. */
+const reportPublished = (candidate: Pick<RetroReportCandidate, 'destination' | 'publication'>) =>
+  candidate.destination === 'repository' && candidate.publication?.state === 'published';
+
+/** Whether the report lists the Candidate as not published: a repository Candidate without a published issue. */
+const reportUnpublished = (candidate: Pick<RetroReportCandidate, 'destination' | 'publication'>) =>
+  candidate.destination === 'repository' && candidate.publication?.state !== 'published';
+
+/**
+ * How many Candidates the report lists as published and as not published: the repository Candidates whose issue was published, and the
+ * repository Candidates without one plus the rejected ones; a Candidate of the Factory is neither.
+ */
+export function retroReportCandidateCounts(facts: {
+  candidates: readonly Pick<RetroReportCandidate, 'destination' | 'publication'>[];
+  rejected: readonly unknown[];
+}): { published: number; unpublished: number } {
+  return {
+    published: facts.candidates.filter(reportPublished).length,
+    unpublished: facts.candidates.filter(reportUnpublished).length + facts.rejected.length,
+  };
+}
+
 function notPublishedLine(candidate: RetroReportCandidate): string | null {
-  if (candidate.destination !== 'repository' || candidate.publication?.state === 'published') return null;
+  if (!reportUnpublished(candidate)) return null;
   const code = unpublishedCode(candidate.publication);
   const reason = unpublishedReason(candidate.publication);
   const text = candidate.text ? ` — ${oneLine(candidate.text)}` : '';
@@ -143,7 +165,7 @@ function factorySections(facts: RetroReportFacts, works: ReadonlyMap<string, Ret
  */
 export function retroReportText(facts: RetroReportFacts): string {
   const works = new Map(facts.works.map(work => [work.work_id, work]));
-  const published = facts.candidates.filter(candidate => candidate.destination === 'repository' && candidate.publication?.state === 'published');
+  const published = facts.candidates.filter(reportPublished);
   const unpublished = facts.candidates.flatMap(candidate => {
     const line = notPublishedLine(candidate);
     return line === null ? [] : [line];

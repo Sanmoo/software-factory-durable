@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
   retroHasReport,
+  retroReportCandidateCounts,
   retroReportSlice,
   retroReportText,
   retroReportsToRemove,
@@ -145,6 +146,46 @@ test('no path of the Host reaches the report, whatever the Candidate or the refe
   );
   assert.doesNotMatch(text, /\/workspace|\/home\/builder|\/repos|\/var\/tmp/);
   assert.ok(text.includes('<path>'));
+});
+
+test('the Candidate counts follow the report sections: published, and not published plus the rejected ones', () => {
+  const counted = retroReportCandidateCounts(
+    facts({
+      candidates: [
+        candidate({
+          destination: 'repository',
+          audience: null,
+          publication: { state: 'published', issue: { url: 'https://github.com/acme/project/issues/9' } },
+        }),
+        candidate({ destination: 'repository', audience: null, publication: { state: 'not-published', code: 'RETRO_TICKETS_CEILING', reason: 'Teto.' } }),
+        candidate({ destination: 'repository', audience: null, publication: { state: 'pending' } }),
+        candidate({ destination: 'repository', audience: null, publication: null }),
+        candidate({ destination: 'factory', audience: 'operator', publication: null }),
+      ],
+      rejected: [
+        { position: 6, reason: 'RETRO_CANDIDATE_TOO_LONG', title: 'Longo', message: 'Longo demais.' },
+        { position: 7, reason: 'RETRO_CANDIDATE_CONTAINS_SECRET', title: null, message: 'Segredo retido.' },
+      ],
+    }),
+  );
+  assert.deepEqual(counted, { published: 1, unpublished: 5 }, 'a Factory Candidate is neither; rejected ones are not published');
+  const text = retroReportText(
+    facts({
+      candidates: [
+        candidate({
+          destination: 'repository',
+          audience: null,
+          publication: { state: 'published', issue: { url: 'https://github.com/acme/project/issues/9' } },
+        }),
+        candidate({ destination: 'repository', audience: null, publication: null }),
+      ],
+      rejected: [{ position: 3, reason: 'RETRO_CANDIDATE_TOO_LONG', title: 'Longo', message: 'Longo demais.' }],
+    }),
+  );
+  const publishedSection = text.split('## Candidatos publicados\n\n')[1]!.split('\n## ')[0]!;
+  const unpublishedSection = text.split('## Candidatos não publicados\n\n')[1]!.split('\n## ')[0]!;
+  assert.equal(publishedSection.split('\n').filter(line => line.startsWith('- ')).length, 1, 'one published line');
+  assert.equal(unpublishedSection.split('\n').filter(line => line.startsWith('- ')).length, 2, 'the unpublished and the rejected');
 });
 
 test('a Retro leaves a report only when it launched the Retrospector and completed', () => {

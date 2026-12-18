@@ -17,7 +17,7 @@ import {
   type RetroWorkFacts,
 } from '../rules/retro.js';
 import { retroNextDueAt } from '../rules/retro-schedule.js';
-import { retroHasReport, retroReportSlice, retroReportsToRemove } from '../rules/retro-report.js';
+import { retroHasReport, retroReportCandidateCounts, retroReportSlice, retroReportsToRemove } from '../rules/retro-report.js';
 import { retroPublicationPlan } from '../rules/retro-publication.js';
 import {
   retroResultNotRecorded,
@@ -144,7 +144,8 @@ const normalizedCandidate = (candidate: RetroCandidateView): RetroCandidateView 
   publication: candidate.publication ?? null,
 });
 /** A record written before the queue has no `startedAt`: its registration is the start it knew. */
-const startedAtOf = (retro: RetroSummaryView): string | null => (retro.startedAt === undefined ? retro.registeredAt : retro.startedAt);
+const startedAtOf = (retro: { registeredAt: string; startedAt?: string | null }): string | null =>
+  retro.startedAt === undefined ? retro.registeredAt : retro.startedAt;
 /** The hold of the publication as the view shows it: the latest hold of a publishing Retro, null otherwise. */
 const publishingHoldOf = (document: Readonly<Pick<RetroDocument, 'publishing'>>): RetroSummaryView['publishingHold'] => document.publishing?.hold ?? null;
 /** One handed Work as this release reads it: a field an older record did not keep is its default. */
@@ -383,7 +384,7 @@ export async function enqueueRetro(session: Session, repository: string, registe
   return session.commit(async tx => {
     const record = appendQueuedRetro(await tx.doc(retroIndex), repository, registeredAt);
     (await tx.doc(retros, record.retro_id, null)).retro = record;
-    return record;
+    return summaryOf(record);
   }, BACKGROUND_CONTEXT);
 }
 
@@ -994,6 +995,7 @@ export async function sweepRetroReports(session: Session, reports: RetroReports,
 const summaryOf = (retro: RetroRecord): RetroSummaryView => ({
   ...retro,
   leavesReport: retroHasReport(retro),
+  candidateCounts: retroReportCandidateCounts({ candidates: retro.candidates, rejected: retro.rejectedCandidates }),
   candidates: retro.candidates.map(({ text: _text, ...candidate }): RetroSummaryCandidate => candidate),
 });
 

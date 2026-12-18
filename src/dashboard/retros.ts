@@ -1,10 +1,11 @@
 // The Retro screens of the Painel: the Retros of the Installation from the newest to the oldest, and one Retro with its report as text.
 // Read-only like the rest: every fact comes from the controller's Retro views, and the report is shown as the text it is.
 import type { RetroSummaryView, RetrosView, RetroView } from '../control/index.js';
+import type { Envelope } from '../protocol/index.js';
 import { fullData } from './full-data.js';
 import { html, type Html } from './html.js';
 import { decoded, otherAnswer, view } from './inspection.js';
-import type { Screen } from './screen.js';
+import type { Screen, ScreenRequest } from './screen.js';
 
 /** Each Retro state as the Operator reads it; the code stays beside it. */
 const retroStates: Record<RetroSummaryView['state'], string> = {
@@ -18,18 +19,8 @@ const retroStates: Record<RetroSummaryView['state'], string> = {
 /** When the Retro ran: its start, or where an older record has none, the end or the registration; the report dates it the same way. */
 const ranAt = (retro: RetroSummaryView) => retro.startedAt ?? retro.endedAt ?? retro.registeredAt;
 
-/**
- * How many Candidates were published and how many were not, counted as the report lists them: the repository Candidates whose issue was
- * published, the repository Candidates left without one, and the Candidates the Factory rejected; a Candidate of the Factory is neither.
- */
-function candidateCounts(retro: RetroSummaryView): { published: number; unpublished: number } {
-  const repository = retro.candidates.filter(candidate => candidate.destination === 'repository');
-  const published = repository.filter(candidate => candidate.publication?.state === 'published').length;
-  return { published, unpublished: repository.length - published + retro.rejectedCandidates.length };
-}
-
 function counts(retro: RetroSummaryView): Html {
-  const { published, unpublished } = candidateCounts(retro);
+  const { published, unpublished } = retro.candidateCounts;
   return html`publicados <b>${published}</b> · não publicados <b>${unpublished}</b>`;
 }
 
@@ -81,7 +72,19 @@ export const retros: Screen = {
 };
 
 /** What the Retro page places; the report has its own block and everything else goes to "Dados completos". */
-const placed = new Set(['retro_id', 'sequence', 'repository', 'state', 'code', 'registeredAt', 'startedAt', 'endedAt', 'leavesReport', 'report']);
+const placed = new Set([
+  'retro_id',
+  'sequence',
+  'repository',
+  'state',
+  'code',
+  'registeredAt',
+  'startedAt',
+  'endedAt',
+  'leavesReport',
+  'candidateCounts',
+  'report',
+]);
 
 /**
  * The report as the Operator reads it: the Retro's view already says whether it leaves a report (the same rule decides whether the Control
@@ -130,6 +133,34 @@ function notFound(shown: Extract<RetroView, { kind: 'retro-not-found' }>): Html 
     <p>${shown.nextStep}</p>`;
 }
 
+type ReportPage = NonNullable<RetroSummaryView['reportPage']>;
+
+const reportText = (text: string | null | undefined): string | null => text ?? null;
+const reportPiece = (text: string | null | undefined): string => text ?? '';
+const pageOf = (page: ReportPage | null | undefined): ReportPage | null => page ?? null;
+/** A page that asks for itself again would repeat forever: a next page always starts after the page it came from. */
+const stalled = (page: ReportPage | null): boolean => page !== null && page.nextOffset !== null && page.nextOffset <= page.offset;
+
+/** The whole stored report of one Retro: the detail view pages it, and the Painel joins the pages in order. */
+async function wholeReport(
+  retro_id: string,
+  first: Extract<RetroView, { kind: 'retro' }>,
+  inspect: ScreenRequest['inspect'],
+): Promise<{ retro: RetroSummaryView } | { response: Envelope }> {
+  let report = reportText(first.retro.report);
+  let page = pageOf(first.retro.reportPage);
+  if (report === null) return { retro: { ...first.retro, report: null, reportPage: null } };
+  while (page !== null && page.nextOffset !== null) {
+    const response = await inspect({ kind: 'retro', retro_id, reportOffset: page.nextOffset });
+    const next = view<RetroView>(response);
+    if (next?.kind !== 'retro') return { response };
+    report += reportPiece(next.retro.report);
+    page = pageOf(next.retro.reportPage);
+    if (stalled(page)) break;
+  }
+  return { retro: { ...first.retro, report, reportPage: page } };
+}
+
 /** `/retros/<id>`: one Retro's state, code, instants, Candidate counts and its report as text; the rest is in "Dados completos". */
 export const retroDetail: Screen = {
   title: 'Retro',
@@ -138,8 +169,10 @@ export const retroDetail: Screen = {
     const retro_id = decoded(match[1]!);
     const response = await inspect({ kind: 'retro', retro_id });
     const found = view<RetroView>(response);
-    if (found?.kind === 'retro') return detailPage(found.retro);
     if (found?.kind === 'retro-not-found') return notFound(found);
-    return otherAnswer(response);
+    if (found?.kind !== 'retro') return otherAnswer(response);
+    const full = await wholeReport(retro_id, found, inspect);
+    if ('response' in full) return otherAnswer(full.response);
+    return detailPage(full.retro);
   },
 };

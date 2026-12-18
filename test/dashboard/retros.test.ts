@@ -51,6 +51,7 @@ const retro = (retro_id: string, sequence: number, extra: Partial<RetroSummaryVi
   sequence,
   state: 'completed',
   code: null,
+  publishingHold: null,
   works: [],
   candidates: [],
   rejectedCandidates: [],
@@ -58,8 +59,10 @@ const retro = (retro_id: string, sequence: number, extra: Partial<RetroSummaryVi
   startedAt: '2026-12-10T09:01:00.000Z',
   endedAt: '2026-12-10T09:05:00.000Z',
   costUsd: null,
-  report: null,
   leavesReport: false,
+  candidateCounts: { published: 0, unpublished: 0 },
+  report: null,
+  reportPage: null,
   ...extra,
 });
 
@@ -83,6 +86,7 @@ test('the Retros list shows each Retro from the newest to the oldest with the re
       candidate({ candidate_id: 'c-3', destination: 'factory', audience: 'operator', publication: null }),
     ],
     rejectedCandidates: [{ position: 4, reason: 'RETRO_CANDIDATE_TOO_LONG', title: 'Grande', message: 'Longo demais.' }],
+    candidateCounts: { published: 1, unpublished: 2 },
   });
   const oldest = retro('00000000-0000-4000-8000-000000000001', 1, {
     repository: 'acme/other',
@@ -154,6 +158,7 @@ const detail = (extra: Partial<RetroSummaryView> = {}, id = '00000000-0000-4000-
     works: [work('w-1')],
     report,
     leavesReport: true,
+    reportPage: { offset: 0, length: report.length, nextOffset: null },
     ...extra,
   }),
 });
@@ -173,6 +178,51 @@ test('a report with markup in it is shown as text, never interpreted', async () 
   const { text } = await render('/retros/00000000-0000-4000-8000-000000000002', detail({ report: hostile }));
   assert.ok(text.includes('<pre># Relatório\n\n&lt;script&gt;alert(&quot;x&quot;)&lt;/script&gt; &amp; &lt;b&gt;forte&lt;/b&gt;\n</pre>'), text);
   assert.ok(!/<script/i.test(text));
+});
+
+test('the page reads the whole report in pages and joins them in order as text', async () => {
+  const pages = [
+    { text: '# Relatório da Retro\n\n', offset: 0, nextOffset: 21 },
+    { text: '## Works da Retro\n\n', offset: 21, nextOffset: 41 },
+    { text: '## Candidatos publicados\n\n- nenhum\n', offset: 41, nextOffset: null },
+  ];
+  const whole = pages.map(page => page.text).join('');
+  const answer = (query: Envelope['payload']) => {
+    const offset = (query as { reportOffset?: number }).reportOffset ?? 0;
+    const page = pages.find(item => item.offset === offset);
+    assert.ok(page, `a página do relatório em ${offset}`);
+    return detail({
+      report: page.text,
+      reportPage: { offset: page.offset, length: whole.length, nextOffset: page.nextOffset },
+    });
+  };
+  const { text, sent } = await render('/retros/00000000-0000-4000-8000-000000000002', answer);
+  assert.deepEqual(sent, [
+    { kind: 'retro', retro_id: '00000000-0000-4000-8000-000000000002' },
+    { kind: 'retro', retro_id: '00000000-0000-4000-8000-000000000002', reportOffset: 21 },
+    { kind: 'retro', retro_id: '00000000-0000-4000-8000-000000000002', reportOffset: 41 },
+  ]);
+  assert.ok(text.includes(`<pre>${whole}</pre>`), 'the whole report is shown as text');
+});
+
+test('a later report page the controller answers differently shows that answer, without half a report', async () => {
+  const first = detail({ report: '# Relatório\n', reportPage: { offset: 0, length: 40, nextOffset: 13 } });
+  const answer = (query: Envelope['payload']) =>
+    (query as { reportOffset?: number }).reportOffset === undefined
+      ? first
+      : { kind: 'retro-not-found', retro_id: '00000000-0000-4000-8000-000000000002', nextStep: 'No Retro with this identity.' };
+  const { text } = await render('/retros/00000000-0000-4000-8000-000000000002', answer);
+  assert.ok(text.includes('No Retro with this identity.'), text);
+  assert.ok(!text.includes('<pre>'), 'no partial report is shown when a page could not be read');
+});
+
+test('the Candidate counts come from the Retro view, even when the bounded detail omits Candidates', async () => {
+  const view = {
+    ...detail({ candidates: [candidate()], candidateCounts: { published: 2, unpublished: 5 } }),
+    omitted: { candidates: 4, rejectedCandidates: 1 },
+  };
+  const { text } = await render('/retros/00000000-0000-4000-8000-000000000002', view);
+  assert.ok(text.includes('publicados <b>2</b> · não publicados <b>5</b>'), text);
 });
 
 test('a Retro completed without investigation, or one that failed, shows the state and the code without a report', async () => {

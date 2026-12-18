@@ -29,13 +29,18 @@ const works = Array.from({ length: 5 }, (_, index) => ({
 const largest = (seed: number) => Array.from({ length: builderNoteMaxChars }, (_, index) => (index % 100 === 99 ? '\n' : 'çãé'[(index + seed) % 3])).join('');
 const candidate = (index: number): RetroCandidateView => ({
   candidate_id: `c-${index}`,
-  destination: 'factory',
-  audience: index % 2 ? 'operator' : 'maintainer',
+  destination: index % 2 ? 'factory' : 'repository',
+  audience: index % 2 ? (index % 4 === 1 ? 'operator' : 'maintainer') : null,
   category: 'tool-economy',
   title: `${index} ${'t'.repeat(retroResultLimits.title - String(index).length - 1)}`,
   text: largest(index),
   works: works.map(work => ({ work_id: work.work_id, ticket: work.ticket, moment: 'm'.repeat(retroResultLimits.moment) })),
-  publication: null,
+  publication:
+    index % 2
+      ? null
+      : index % 4 === 0
+        ? { state: 'published', issue: { repository: 'acme/project', number: index, url: `https://github.com/acme/project/issues/${index}` } }
+        : { state: 'not-published', code: 'RETRO_TICKETS_CEILING', reason: 'O teto de Tickets.' },
 });
 const record: RetroRecord = {
   retro_id,
@@ -65,6 +70,7 @@ test('the page of a Retro with Candidates at the largest accepted size fits one 
 
   const list = retroListView([record]);
   assert.ok(!('report' in list.retros[0]!), 'factory retros never carries the report');
+  assert.deepEqual(list.retros[0]!.candidateCounts, { published: 50, unpublished: 50 }, 'the Report rule counts every Candidate');
 
   let read = '';
   let offset: number | undefined;
@@ -88,6 +94,7 @@ test('the page of a Retro with Candidates at the largest accepted size fits one 
       'the Candidate text is not repeated beside the report',
     );
     if (pages === 0) assert.ok(view.omitted?.candidates, 'the Candidates beyond the frame are counted, not silently dropped');
+    assert.deepEqual(view.retro.candidateCounts, { published: 50, unpublished: 50 }, 'the bounded view keeps the full counts of the Report');
     pages += 1;
   } while (offset !== undefined && pages < 1000);
   assert.ok(pages > 1, 'a report of this size comes in more than one page');

@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { preservedSessionCopyName, reviewerResubmissionsPerAttempt, type RetroSessionRead } from '../../contracts/index.js';
 import type { InvestigationEnvironmentPort, InvestigationIntent, InvestigationRecord, InvestigationStop } from '../../sandbox/index.js';
 import { agentWatchMs, investigationDeadline, unconfirmedStop, watchAgentGone } from './investigation-attempt.js';
-import type { ExecutionView, RetroOptions, RetroPorts, RetrospectorConclusion, RetroSummaryView, TriageClock } from '../types.js';
+import type { ExecutionView, RetroOptions, RetroPorts, RetroRecord, RetrospectorConclusion, TriageClock } from '../types.js';
 import { ticketLabel } from '../rules/admission.js';
 import { executionsOf } from '../rules/executions.js';
 import { interruptedAttemptSpentMs } from '../rules/investigation.js';
@@ -620,7 +620,7 @@ export function createRetroInvestigations(deps: {
   const capacityHeld = (documents: readonly RetroDocument[]) => documents.some(document => (document.attempts ?? []).some(holdsRetroCapacity));
 
   /** The Retro that is investigating and its attempts, once no attempt of the installation holds its unit of capacity. */
-  async function pendingRetro(retros: readonly RetroSummaryView[]) {
+  async function pendingRetro(retros: readonly RetroRecord[]) {
     const next = retros.find(retro => retro.state === 'investigating');
     if (!next) return null;
     const documents = await readRetroDocuments(session);
@@ -654,7 +654,7 @@ export function createRetroInvestigations(deps: {
    * stop of the previous one confirmed); a paused installation starts none, and a Retro without attempts or time left fails with the
    * code of the axis.
    */
-  async function launchPending(retros: readonly RetroSummaryView[]) {
+  async function launchPending(retros: readonly RetroRecord[]) {
     if (!ports || deps.stopped() || (await deps.paused())) return;
     const pending = await pendingRetro(retros);
     if (!pending) return;
@@ -675,7 +675,7 @@ export function createRetroInvestigations(deps: {
    * The queue's turn: one Retro of the installation runs at a time. A Retro still publishing holds the queue until it concludes; with
    * none investigating or publishing and no attempt holding capacity, the first queued Retro starts. A paused installation starts none.
    */
-  async function startNext(retros: readonly RetroSummaryView[]) {
+  async function startNext(retros: readonly RetroRecord[]) {
     if (await deps.paused()) return;
     if (retros.some(retro => retro.state === 'investigating')) return launchPending(retros);
     if (retros.some(retro => retro.state === 'publishing')) return;

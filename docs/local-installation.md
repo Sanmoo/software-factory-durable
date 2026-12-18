@@ -755,7 +755,10 @@ retro:
   quando os Candidatos de uma Retro não cabem na resposta, `omitted` conta os que ficaram de fora dela (o relatório traz
   todos). Uma Retro concluída sem investigação e uma que falhou não têm relatório. As vistas `retros` e `retro <id>` dizem em
   `leavesReport` se a Retro deixa relatório — a mesma regra que decide guardá-lo; quando o arquivo já foi removido pela
-  retenção, `report` é `null` e `leavesReport` continua `true`. O relatório traz a Retro, o repositório, a data e a Release
+  retenção, `report` é `null` e `leavesReport` continua `true`. Em `candidateCounts` as vistas dizem quantos Candidatos
+  foram publicados (`published`) e quantos não (`unpublished`), pela mesma regra que separa as seções do relatório: os
+  Candidatos de `repository` com issue publicada; os demais de `repository` e os rejeitados são não publicados; um
+  Candidato da fábrica não entra na conta. O relatório traz a Retro, o repositório, a data e a Release
   em uso; o estado de cada Work da Retro, com a referência dos já tratados; os Candidatos publicados, com o link da issue; os
   não publicados, com o motivo (o teto de Tickets, um item inválido); e os Candidatos da fábrica, separados por `audience`
   (`operator` ou `maintainer`), cada um com as datas dos Works que cita. Nunca leva caminho do host. A fábrica nunca envia o
@@ -959,10 +962,10 @@ leituras de `status`, `list`, `show`, `history`, `logs`, `usage` e `retros`/`ret
 
 A navegação leva às Retros em `/retros`, da mais recente para a mais antiga: repositório, quando rodou, estado, código da
 falha quando houver, e quantos Candidatos foram publicados e não publicados, cada linha ligada à página da Retro. Em
-`/retros/<retro>` aparecem o estado, o código e o Relatório da Retro inteiro como texto (escapado, sem interpretar a
-marcação); uma Retro concluída sem investigação ou que falhou mostra só o estado e o código, e um Relatório que a Retro
-deixa mas não está guardado (a retenção o remove depois do prazo) aparece como não disponível. Nenhuma ação sobre a Retro
-existe no Painel.
+`/retros/<retro>` aparecem o estado, o código e o Relatório da Retro inteiro como texto (lido em páginas e escapado, sem
+interpretar a marcação); uma Retro concluída sem investigação ou que falhou mostra só o estado e o código, e um Relatório
+que a Retro deixa mas não está guardado (a retenção o remove depois do prazo) aparece como não disponível. Nenhuma ação
+sobre a Retro existe no Painel.
 
 ### Configuração
 
