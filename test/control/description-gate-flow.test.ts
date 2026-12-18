@@ -4,7 +4,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { openControl } from './flow-storage.js';
-import type { ConfiguredRepository, Control, ExecutionView, ListView, ShowView, WorkView } from '../../src/control/types.js';
+import type { ConfiguredRepository, Control, ExecutionView, ListView, ShowView, UsageView, WorkView } from '../../src/control/types.js';
 import { githubDoubles, manualClock, remoteIssue, scope, type Remote } from './doubles.js';
 import { observedPull } from './readiness-seed.js';
 import { correctBody, executionDoubles, publishOwnWithBody, sessionRef, type Activation, type Script } from './publication-doubles.js';
@@ -45,13 +45,24 @@ const withLink = (workId: string, link: string) =>
   ].join('\n');
 const conformant = (workId: string) => withLink(workId, 'https://github.com/acme/project/blob/' + head + '/docs/a.md');
 
-async function harness(t: { after(fn: () => Promise<void>): void }, scripts: Script[], initial: Partial<Remote> = {}) {
+type ObserveUsage = NonNullable<ReturnType<typeof executionDoubles>['ports']['workers']['observeUsage']>;
+async function harness(
+  t: { after(fn: () => Promise<void>): void },
+  scripts: Script[],
+  initial: Partial<Remote> = {},
+  configured: { costLimitUsd?: number; observeUsage?: ObserveUsage } = {},
+) {
   const dir = await mkdtemp(join(tmpdir(), 'factory-description-gate-'));
   const remote: Remote = { pulls: {}, issues: [remoteIssue(3)], comments: { 3: [] }, refs: { main: 'b'.repeat(40) }, ...initial };
   const github = githubDoubles(remote);
   const execution = executionDoubles(remote, scripts);
+  if (configured.observeUsage) execution.ports.workers.observeUsage = configured.observeUsage;
   const time = manualClock();
-  const repository: ConfiguredRepository = { ...scope, correctionLimit: 1 };
+  const repository: ConfiguredRepository = {
+    ...scope,
+    correctionLimit: 1,
+    ...(configured.costLimitUsd ? { costLimitUsd: configured.costLimitUsd } : {}),
+  };
   const control: Control = await openControl({
     storagePath: join(dir, 'control.sqlite'),
     runtimeInventory: 'empty',
@@ -104,7 +115,15 @@ async function harness(t: { after(fn: () => Promise<void>): void }, scripts: Scr
   };
   const activations = () => execution.calls.filter(call => call.kind === 'activate').map(call => call.detail as Activation);
   const executionsOf = (shown: WorkView): ExecutionView[] => [...shown.previousExecutions, ...(shown.execution ? [shown.execution] : [])];
-  return { remote, work, questions, settle, cycles, activations, executionsOf };
+  const usage = async () => {
+    const shown = (await work())!;
+    return ((await control.inspect({ kind: 'usage', work_id: shown.work_id })) as UsageView).works[0]!;
+  };
+  const show = async () => {
+    const shown = (await work())!;
+    return (await control.inspect({ kind: 'show', work_id: shown.work_id })) as Extract<ShowView, { kind: 'work' }>;
+  };
+  return { remote, work, questions, settle, cycles, activations, executionsOf, usage, show };
 }
 /** The phase of each Builder activation of the run, in order. */
 const phasesOf = (activations: Activation[]) => activations.map(item => item.phaseId);
@@ -241,4 +260,75 @@ test('the count of refusals belongs to the publication: the publication of a Rep
     'the first publication counted from 1, and the repair counted from 1 again',
   );
   assert.deepEqual([work.publication!.state, work.impediments], ['published', []]);
+});
+
+/** Usage entries of one session as the SDK wrote them: an id and the catalog estimate of each. */
+const entries = (costs: Record<string, number>) =>
+  Object.entries(costs).map(([id, cost]) => ({
+    id,
+    provider: 'openai',
+    model: 'gpt-6-luna',
+    outcome: 'ok' as const,
+    tokens: { input: 10, output: 5, cacheRead: 0, cacheWrite: 0, total: 15 },
+    cost,
+  }));
+
+test('the session that published in the boot, as the correction of its description left it, is in the usage and the cost of the Work, each entry once', async t => {
+  const working = sessionRef(1),
+    published = sessionRef(2),
+    corrected = sessionRef(3);
+  // The working session, each Reviewer, and the publication session: the correction continued it, so its file carries the entry the
+  // publication wrote (same session, same entry) next to the one the correction added.
+  const sessions: Record<string, { sessionId: string; costs: Record<string, number> }> = {
+    [working.ref]: { sessionId: working.sessionId, costs: { w1: 1.5 } },
+    [published.ref]: { sessionId: published.sessionId, costs: { p1: 0.18 } },
+    [corrected.ref]: { sessionId: published.sessionId, costs: { p1: 0.18, p2: 0.04 } },
+    '/run/w-standards/s.jsonl': { sessionId: 'standards', costs: { s1: 0.1 } },
+    '/run/w-spec/s.jsonl': { sessionId: 'spec', costs: { s1: 0.1 } },
+  };
+  const read: string[] = [];
+  const observeUsage: ObserveUsage = async ({ session }) => {
+    const key = 'ref' in session ? session.ref : 'file' in session ? session.file : JSON.stringify(session);
+    read.push(key);
+    const found = sessions[key];
+    if (!found) return { state: 'unavailable', code: 'SESSION_NOT_DOUBLED' };
+    return { state: 'read', sessionId: found.sessionId, entries: entries(found.costs), malformed: 0, integrity: 'verified' };
+  };
+  const h = await harness(
+    t,
+    [
+      { kind: 'implement', head },
+      { kind: 'publish', publish: publishOwnWithBody(workId => withLink(workId, 'docs/a.md')), end: 'success' },
+      { kind: 'describe', edit: correctBody(conformant), end: 'success' },
+    ],
+    {},
+    { costLimitUsd: 10, observeUsage },
+  );
+  await h.settle('published', value => value?.publication?.state === 'published');
+  const work = (await h.work())!;
+  const [execution] = h.executionsOf(work) as [ExecutionView];
+  // The Execution recorded the publication session as the response of the Description gate that continued it left it.
+  assert.equal(execution.inBootPublication?.session?.ref, corrected.ref);
+  assert.equal(execution.inBootPublication?.session?.sha256, corrected.sha256);
+  const usage = await h.usage();
+  assert.deepEqual(
+    usage.activities.map(item => [item.role, item.activation ?? null, item.invocationId === execution.invocationId, item.cost?.total ?? null]),
+    [
+      ['builder', 'working', true, 1.5],
+      ['standards', null, false, 0.1],
+      ['spec', null, false, 0.1],
+      ['builder', 'bootPublication', false, 0.22],
+    ],
+  );
+  const publication = usage.activities.at(-1)!;
+  assert.deepEqual(
+    [publication.invocationId, publication.measurement, publication.entries, publication.carriedEntries],
+    [execution.inBootPublication!.invocationId, 'complete', 2, 0],
+  );
+  assert.ok(!read.includes(published.ref), 'the session the publication left before the correction is never read apart');
+  assert.deepEqual(Object.keys(usage.byRole), ['builder', 'standards', 'spec']);
+  assert.deepEqual([usage.byRole.builder.activities, usage.byRole.builder.cost?.total, usage.total.cost?.total], [2, 1.72, 1.92]);
+  // The ceiling counts it: the spend `usage` and `show` give is the same, measured completely.
+  assert.deepEqual([usage.budget.cost?.spentUsd, usage.budget.cost?.measurement, usage.budget.cost?.ceilingWithoutMeasurement], [1.92, 'complete', false]);
+  assert.equal((await h.show()).work.limits.cost?.spentUsd, 1.92);
 });

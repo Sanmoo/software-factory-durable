@@ -53,7 +53,11 @@ function usageView(scope: 'installation' | 'work'): UsageView {
       {
         work_id: 'work-1',
         ticket: 'acme/repo#7',
-        activities: [activity('exec-a', 'complete', 1234), activity('exec-b', 'partial', 5678), activity('exec-c', 'unavailable', null)],
+        activities: [
+          { ...activity('exec-a', 'complete', 1234), activation: 'working' },
+          { ...activity('exec-b', 'partial', 5678), activation: 'bootPublication' },
+          { ...activity('exec-c', 'unavailable', null), role: 'spec' },
+        ],
         byRole: { builder: aggregate('partial', 6912), standards: aggregate('unavailable', null), spec: aggregate('complete', 400) },
         total: aggregate('partial', 7312),
         budget: { corrections: counter, recoveries: counter, continuations: null, cost: ceiling, grants: 1 },
@@ -152,6 +156,15 @@ test('complete, partial and unavailable usage are told apart, and unavailable is
   assert.ok(row('exec-b').includes('≥ 5678'));
   assert.ok(row('exec-c').includes('indisponível'));
   assert.ok(!/>\s*0\s*</.test(row('exec-c')), 'an unavailable activity shows no zero');
+});
+
+test('each Builder activity shows its kind of activation, the working session and the publication of the boot alike; a Reviewer has none', async () => {
+  const { text } = await render(workUsage, '/works/work-1/usage', usageView('work'));
+  assert.ok(text.includes('<th>Ativação</th>'));
+  const row = (id: string) => text.slice(text.indexOf(`<td>${id}</td>`), text.indexOf('</tr>', text.indexOf(`<td>${id}</td>`)));
+  assert.match(row('exec-a'), /<td>builder<\/td>\s*<td>working<\/td>/);
+  assert.match(row('exec-b'), /<td>builder<\/td>\s*<td>bootPublication<\/td>/);
+  assert.match(row('exec-c'), /<td>spec<\/td>\s*<td>—<\/td>/);
 });
 
 test('the cost is labelled as the SDK estimate, not an invoice', async () => {
