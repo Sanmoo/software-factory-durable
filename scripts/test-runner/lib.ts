@@ -28,6 +28,14 @@ export function fileDeadlineMs(recordedMs: number | undefined, remainingMs: numb
 export const capabilities = ['systemd-user', 'unprivileged-namespaces'] as const;
 export type Capability = (typeof capabilities)[number];
 
+/** The report's not-coverage lines for what this host cannot run (test files, Go tests): one per capability it lacks, in that order. */
+export function excludedLines(excluded: readonly { capability: Capability; name: string }[]): string[] {
+  return capabilities.flatMap(capability => {
+    const names = excluded.filter(item => item.capability === capability).map(item => item.name);
+    return names.length ? [`excluded, this host lacks ${capability} (not coverage): ${names.join(', ')}`] : [];
+  });
+}
+
 /**
  * `full`: nightly only (excluded from fast and ci), for files too expensive for the per-integration gate, except the file the change
  * edits itself, which validation by change runs. `requires`: runs only on a host with every capability listed; elsewhere it runs in no
@@ -313,10 +321,7 @@ export function formatReport(summary: RunSummary): string {
       `not coverage, a full file the change edits cannot run here (${item.quarantine === undefined ? `this host lacks ${(item.lacking ?? []).join(', ')}` : `quarantined, ${item.quarantine}`}): ${item.file}`,
     );
   if (summary.quarantined.length) lines.push(`quarantined (not coverage): ${summary.quarantined.join(', ')}`);
-  for (const capability of capabilities) {
-    const files = (summary.unsupported ?? []).filter(item => item.lacking.includes(capability)).map(item => item.file);
-    if (files.length) lines.push(`excluded, this host lacks ${capability} (not coverage): ${files.join(', ')}`);
-  }
+  lines.push(...excludedLines((summary.unsupported ?? []).flatMap(item => item.lacking.map(capability => ({ capability, name: item.file })))));
   lines.push('slowest files:');
   [...all]
     .sort((a, b) => b.ms - a.ms)
