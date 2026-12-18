@@ -149,17 +149,21 @@ test('AC1/AC5: no controller push/PR-creation path, no Git/gh wrapper or shell p
   // Comment lines are left out: they name the push they document, they do not generate it.
   const generator = /`[^`\n]*\bgit\b[^`\n]*\spush\b|['"]push['"]\s*,/;
   const code = (text: string) => text.replace(/^\s*(?:\/\/|\/?\*).*$/gm, '');
-  assert.deepEqual(scanned.filter(item => generator.test(code(item.text))).map(item => item.path).sort(), [
-    'src/contracts/push-command.ts',
-    'src/contracts/visual-evidence.ts',
-    'src/sandbox/lambda/checkpoint.ts',
-    'src/sandbox/lambda/loss-marker.ts',
-  ]);
+  assert.deepEqual(
+    scanned
+      .filter(item => generator.test(code(item.text)))
+      .map(item => item.path)
+      .sort(),
+    ['src/contracts/push-command.ts', 'src/contracts/visual-evidence.ts', 'src/sandbox/lambda/checkpoint.ts', 'src/sandbox/lambda/loss-marker.ts'],
+  );
   // Of them, the shared generator is the only one that pushes to a branch it names (`refs/heads/`); the three fixed programs above are the
   // approved exceptions, each pinned to the one ref it is given.
   const command = sourceShape(files.find(item => item.path === 'src/contracts/push-command.ts')!.text);
   assert.match(command, /export const pushCommand = \(policy: PushPolicy\): string =>/);
-  assert.equal((command.match(/ push (?:--force-with-lease=refs\/heads\/\$\{policy\.branch\}:|\$\{policy\.remote \?\? 'origin'\} HEAD:refs\/heads\/)/g) ?? []).length, 2);
+  assert.equal(
+    (command.match(/ push (?:--force-with-lease=refs\/heads\/\$\{policy\.branch\}:|\$\{policy\.remote \?\? 'origin'\} HEAD:refs\/heads\/)/g) ?? []).length,
+    2,
+  );
   for (const file of scanned.filter(
     item => !['src/workers/push-policy.ts', 'src/sandbox/lambda/loss-marker.ts', 'src/sandbox/lambda/checkpoint.ts'].includes(item.path),
   )) {

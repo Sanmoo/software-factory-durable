@@ -1054,10 +1054,7 @@ test('a test that walks the src directory is selected by a change to any src/**/
 });
 
 test('a src/**/*.ts path a test module names as data selects the test that imports it when that file changes, and only then', () => {
-  assert.deepEqual(readersSelected(['src/workers/w.ts']), [
-    'test/architecture/publication-boundary.test.ts',
-    'test/workers/source-shape.test.ts',
-  ]);
+  assert.deepEqual(readersSelected(['src/workers/w.ts']), ['test/architecture/publication-boundary.test.ts', 'test/workers/source-shape.test.ts']);
   assert.ok(!readersSelected(['src/other.ts']).includes('test/workers/source-shape.test.ts'));
 });
 
