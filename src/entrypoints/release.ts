@@ -161,11 +161,11 @@ export const productionProfile = Object.freeze({
 const workingBuilderPhases = ['builder-initial', 'builder-recovery', 'builder-continuation', 'builder-reconciliation'];
 
 /**
- * Ticket 18: the production Builder system prompt of one session, by its mode and the exact tool set the SDK session will have. The
+ * The production Builder system prompt of one session, by its mode and the exact tool set the SDK session will have. The
  * publish-only session (phase `builder-publication`, no edit, no handoff) gets the publication prompt; an implementation/review-round session
  * (with the handoff tool) the implementation prompt, and so does the reconciliation that incorporates a human change (phase
  * `builder-reconciliation`, ADR 0018: the working session's tools, its own instructions in the activation's message); the session a
- * preservation gate refusal is returned to (phase `builder-preservation`, v2 ticket 07: edit, no handoff) its own. Any other combination has
+ * preservation gate refusal is returned to (phase `builder-preservation`: edit, no handoff) its own. Any other combination has
  * no production prompt and refuses the activation before launch, never a prompt naming tools the session lacks.
  */
 export function productionBuilderPrompt(session: { phaseId: string; tools: readonly string[] }): string {
