@@ -271,7 +271,7 @@ test('a fetch credential that does not come leaves the cause of the issuance in 
         },
       },
     });
-  const refused = new CredentialIssuanceError('GITHUB_RATE_LIMITED', 'known-rejected', `retry ${token}`, 429, 'API rate limit\n exceeded');
+  const refused = new CredentialIssuanceError('GITHUB_RATE_LIMITED', 'known-rejected', `retry ${token}`, 429, 'API rate limit\n exceeded\u0007');
   assert.deepEqual(await failing(refused).investigationClone(request(await w.directory('g'), 'acme/project', 3)), {
     status: 'failure',
     code: 'CHECKOUT_FETCH_CREDENTIAL_UNAVAILABLE',
