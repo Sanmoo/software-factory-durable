@@ -135,7 +135,7 @@ import { recordBuilderNotes } from './builder-notes.js';
 import { createReviewRound } from './review-round.js';
 import { reviewBase } from '../rules/repair.js';
 import { deliveredBaseOf, deliveredBaseUnreadOf, trunkMove, type TrunkMove } from '../rules/base-merge.js';
-import { createActivationPlan, observedSessionPolicies, visualEvidenceOf } from './activation-plan.js';
+import { createActivationPlan, executionSkillDirectory, observedSessionPolicies, visualEvidenceOf } from './activation-plan.js';
 import { codeOf } from '../rules/effect-failures.js';
 import {
   builderActivationPolicies,
@@ -2215,7 +2215,7 @@ function conductorOf(deps: ConductorDependencies) {
         reason: 'SAME_BOOT_PUBLICATION',
         executionId,
         previousExecutionId: executionId,
-        skillDirectory: `/artifacts/factory/skill-pack/${execution.request.policies.skillPack ?? 'factory-skills-v2'}`,
+        skillDirectory: executionSkillDirectory(execution),
         repository: work.repository.repository,
         base: recorded.base,
         branch: recorded.branch,
@@ -2369,7 +2369,7 @@ function conductorOf(deps: ConductorDependencies) {
         head: input.publication.head,
         marker: input.publication.marker,
         ticket: work.ticket,
-        skillDirectory: `/artifacts/factory/skill-pack/${execution.request.policies.skillPack ?? 'factory-skills-v2'}`,
+        skillDirectory: executionSkillDirectory(execution),
         checkout: input.checkoutPath,
       };
       const outcome = await descriptionGate<NonNullable<NonNullable<typeof state.lifecycle>['current']>>({

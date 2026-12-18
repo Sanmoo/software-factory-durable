@@ -287,7 +287,7 @@ export function recoveryPrompt(input: {
   baseCommit: string;
   branch: string;
   checkout: string;
-  /** Guest directory of the Builder pack of this Execution (e.g. /artifacts/factory/skill-pack/factory-skills-v2). */
+  /** Guest directory of the Builder pack of this Execution (e.g. /artifacts/factory/skill-pack/factory-skills-0123456789ab). */
   skillDirectory: string;
   workId: string;
   executionId: string;
