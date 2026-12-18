@@ -94,12 +94,15 @@ a concrete case: the rule above for a vague symptom stays as it is.
 The recorded state of a motivating case is the whole record of the case, as the system keeps or shows it, without sensitive data:
 in the Factory, the whole output of `factory show <work>`; in another product, the whole record its system keeps or shows. A
 description in prose of the state is not the recorded state, and neither is an excerpt chosen by hand: whoever chose the excerpt may
-have left out the decisive field. The person who opens the Ticket removes the sensitive data by hand. A record that does not fit in
-one comment goes in several comments of the Ticket.
+have left out the decisive field. When `factory show <work>` compacts or pages a large Work, the whole record is every page of
+`factory show <work> --cursor <n> --limit <n>` plus the whole `factory history <work>`, every page of it. A single output with
+`compacted` or `omitted` not null, or a refusal with `VIEW_TOO_LARGE`, is not the whole record. The person who opens the Ticket
+removes the sensitive data by hand. A record that does not fit in one comment goes in several comments of the Ticket.
 
 You never read the state of an Installation and never invent it. When the recorded state of the motivating case is neither in the
 Ticket nor in a source the Builder reaches, the outcome is `needs-info`. When the Ticket carries only a description or an excerpt of
-that state, the outcome is `needs-info` too. In both cases ask for the whole record, without sensitive data, put on the Ticket (in
+that state, or only a compacted or paged output or a `VIEW_TOO_LARGE` refusal without the other pages and the whole history, the
+outcome is `needs-info` too. In both cases ask for the whole record, without sensitive data, put on the Ticket (in
 the Factory, the whole output of `factory show <work>`), or for the explicit decision not to resolve the case. The rules of reach,
 visibility and transcription of section 5 still hold.
 
