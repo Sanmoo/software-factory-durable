@@ -148,7 +148,8 @@ async function harness(
   const control: Control = await openControl({
     storagePath: join(dir, 'control.sqlite'),
     runtimeInventory: 'empty',
-    execution: ports(remote, calls, options.asks ?? 0, options.interrupts ?? 0),
+    // The persisted recovery wait runs on the calendar: it moves with the polling clock, never on the real one.
+    execution: { ...ports(remote, calls, options.asks ?? 0, options.interrupts ?? 0), calendar: { now: () => Date.now() + time.clock.monotonic() } },
     access: {
       tracker: github.tracker,
       repository: github.repository,
