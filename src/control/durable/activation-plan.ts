@@ -16,7 +16,7 @@ import {
   workflowsSection,
 } from '../rules/continuation.js';
 import { publicationFindings, publicationPrompt, publicationRepair, publicationReviewerNotes, usesVisualEvidence } from '../rules/publication.js';
-import { pendingWorkflowPatchOf } from '../rules/workflow-patch.js';
+import { pendingWorkflowPatchOf, repairWorkflowPatchOf } from '../rules/workflow-patch.js';
 import { lostCommit, reconciliationDivergence, reconciliationInForce } from '../rules/reconciliation.js';
 import { reconciliationNotice, reconciliationPrompt, reconciliationTip } from '../rules/divergence.js';
 import {
@@ -251,6 +251,7 @@ export function createActivationPlan(deps: {
           repairUpdate: repairRequest.update,
           baseTip: repairRequest.baseTip,
           humanTip: repairRequest.humanTip,
+          workflowPatch: repairWorkflowPatchOf(current, workflowsOf(scopeFor(prepared, work))),
         })
       : moved;
     // Ticket 23: a continuation of a CHARGED correction (human requests that entered during its activity) runs under its preserved charge.

@@ -18,6 +18,7 @@ import { humanTips } from './preservation-gate.js';
 import { rebaseOnly } from './checks.js';
 import { notYetPublished, type TrunkMove } from './base-merge.js';
 import { sinceRestart } from './environment.js';
+import { appliesWorkflowPatch, workflowPatchRepairLines, type RepairWorkflowPatch } from './workflow-patch.js';
 
 // Pure rules of ticket 22 (spec §4.3, §9.2, §9.3, §10): which observed facts of the Work's OWN pull request are EFFECTIVE impediments the
 // Builder can repair (confirmed conflict, a current required check that failed, a strict requirement that effectively demands updating
@@ -573,6 +574,8 @@ type RepairSectionInput = {
   baseTip?: string | null | undefined;
   /** The latest commit someone else pushed to the branch (`RepairRequest.humanTip`): it must stay an ancestor of HEAD. */
   humanTip?: string | undefined;
+  /** The Workflow patch of the Work while it is pending, with whether the configuration in force lets this Repair apply it. */
+  workflowPatch?: RepairWorkflowPatch | null | undefined;
 };
 /** A rebase rewrites the branch on `origin`: what the Builder does when the preservation gate refuses the rebased HEAD (`what`: the work kept). */
 const rewrittenBranch = (what: string) =>
@@ -639,9 +642,12 @@ export function repairSection(input: RepairSectionInput): string[] {
     ...repairEvidenceLines(input.reasons),
     ...strategy,
     ...feedbackSection(input.reasons),
+    ...workflowPatchRepairLines(input.workflowPatch, input.checkout),
     'Investigate each reason, fix only what it requires, run the applicable gates, and hand off for reviews as usual. If a reason is already resolved or does not apply, ' +
       'demonstrate it and change nothing for it. If you cannot fix it (it needs permissions, configuration, a base rule or a human decision), use ask_user instead of guessing.',
     'NEVER push in this activation: the Factory verifies your result and then requests a publication activation with an explicit lease. Never merge, approve, mark ready, ' +
-      'bypass or change base protection, rulesets, workflows or required checks, and never rewrite the base.',
+      (appliesWorkflowPatch(input.workflowPatch)
+        ? 'bypass or change base protection, rulesets or required checks, make no workflow change other than the Workflow patch, and never rewrite the base.'
+        : 'bypass or change base protection, rulesets, workflows or required checks, and never rewrite the base.'),
   ];
 }

@@ -815,6 +815,14 @@ export const leasedPublish = (remote: Remote, activation: Activation) => {
   if (existing) Object.assign(existing, { headSha: remote.refs?.[branch] ?? existing.headSha, body: withMarker(existing.body, marker) });
   else remote.pulls[3] = [...(remote.pulls[3] ?? []), ownPull(workId, branch, head, { body: ownBody(marker) })];
 };
+/** The Builder's publication with the lease, whose body copies every section the publication request gives, the Workflow patch's included. */
+export const publishWithPatchSection = (remote: Remote, activation: Activation) => {
+  leasedPublish(remote, activation);
+  const section = workflowPatchSectionOf(activation.prompt);
+  const { branch } = facts(activation.prompt);
+  const pull = (remote.pulls[3] ?? []).find(item => item.headRef === branch)!;
+  if (section.length) pull.body = `${pull.body}\n${section.join('\n')}`;
+};
 /** Ticket 21: a human pushes `sha` to the Work's branch (the own PR follows the branch). */
 export const humanPush = (remote: Remote, branch: string, sha: string) => {
   const before = remote.refs?.[branch];
@@ -885,15 +893,19 @@ export const publishWithVisualEvidence =
     }
     leasedPublish(remote, activation);
     remote.pulls[3]!.find(item => item.headRef === branch)!.body = body;
-    const observed = observedPull({ headSha: head, recheckHead: head });
-    observed.pullRequest = {
-      ...observed.pullRequest,
-      pullRequestId: 9004,
-      nodeId: 'PR_node4',
-      number: 4,
-      url: 'https://github.com/acme/project/pull/4',
-      headRef: branch,
-    };
-    observed.final = { baseTip: observed.baseTip, classic: observed.classic, rules: observed.rules, mergeSettings: observed.mergeSettings };
-    (remote.pullRequests ??= {})[4] = observed;
+    observeOwnPull(remote, branch, head);
   };
+/** The own pull request #4 of `branch` observed clean at `head` (ticket 15), for readiness. */
+export function observeOwnPull(remote: Remote, branch: string, head: string) {
+  const observed = observedPull({ headSha: head, recheckHead: head });
+  observed.pullRequest = {
+    ...observed.pullRequest,
+    pullRequestId: 9004,
+    nodeId: 'PR_node4',
+    number: 4,
+    url: 'https://github.com/acme/project/pull/4',
+    headRef: branch,
+  };
+  observed.final = { baseTip: observed.baseTip, classic: observed.classic, rules: observed.rules, mergeSettings: observed.mergeSettings };
+  (remote.pullRequests ??= {})[4] = observed;
+}

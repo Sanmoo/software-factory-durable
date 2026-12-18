@@ -20,7 +20,7 @@ import {
   wipCorrection,
   instructedMarker,
   withMarker,
-  workflowPatchSectionOf,
+  publishWithPatchSection,
   type Activation,
   type Script,
 } from './publication-doubles.js';
@@ -619,14 +619,6 @@ const workflowPatch = {
   bytes: 64,
   sha256: '9'.repeat(64),
   text: 'diff --git a/.github/workflows/ci.yml b/.github/workflows/ci.yml\n+  merge_group:\n',
-};
-/** The Builder's publication with the lease, whose body copies every section the publication request gives, the Workflow patch's included. */
-const publishWithPatchSection = (remote: Remote, activation: Activation) => {
-  leasedPublish(remote, activation);
-  const section = workflowPatchSectionOf(activation.prompt);
-  const { branch } = facts(activation.prompt);
-  const pull = (remote.pulls[3] ?? []).find(item => item.headRef === branch)!;
-  if (section.length) pull.body = `${pull.body}\n${section.join('\n')}`;
 };
 
 test("a Workflow patch reaches the pull request in its own section, the Block and the Notice keep it a draft, and the developer's push of the patch ends the Block", async t => {
