@@ -27,6 +27,7 @@ import { feedbackPublicationDue } from '../rules/repair.js';
 import { visualEvidenceOf } from './activation-plan.js';
 import { observeBaseMerge } from './base-merge.js';
 import { blockLivePublication, recordDiscovery } from './publication.js';
+import { pendingWorkflowPatch } from '../rules/workflow-patch.js';
 import type { Session } from './store.js';
 import type { WorkRecord } from './work-record.js';
 
@@ -242,6 +243,7 @@ export function createDiscovery(deps: {
     const publication = work.publication;
     return decideDiscovery({
       visualEvidence: descriptionVisualEvidenceOf(work.repository.repository, facts.visualEvidence.visualEvidence),
+      workflowPatch: pendingWorkflowPatch(publication.workflowPatch),
       expect: {
         workId: work.work_id,
         ...descriptionTicket(work.ticket),

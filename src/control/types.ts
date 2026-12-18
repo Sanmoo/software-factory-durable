@@ -1376,6 +1376,21 @@ export type DescriptionGateView = {
  * activation of the Builder is queued; `published`: the own draft PR is linked (opening never ends the Ticket/Work); `blocked`: repeating or
  * linking would be unsafe (unknown PR/change, several candidates, outcome not confirmed after an attempt...), explicit operator decision.
  */
+/**
+ * The Workflow patch of a Work (`rules/workflow-patch.ts`): what the capture of a verified basis read from the artifact area, the tree of
+ * `.github/workflows` at that head, and when the branch received a workflow change after it (`applied`; null while it has not).
+ */
+export type WorkflowPatchView = {
+  sha256: string;
+  bytes: number;
+  /** The patch itself, as the capture carried it; null when it did not fit or was not UTF-8 text. */
+  text: string | null;
+  tree: string | null;
+  executionId: string;
+  head: string;
+  recordedAt: string;
+  applied: { executionId: string; head: string; at: string } | null;
+};
 export type PublicationView = {
   /** `diverged` = the Factory's own head lost a commit someone else pushed: blocked until that commit is pushed back (re-read each cycle);
    * `reconciling` = the Factory incorporates a human change and a reconciliation Execution is queued/running; `base-changed` = the own PR's base was changed by
@@ -1439,6 +1454,8 @@ export type PublicationView = {
   /** The attempted head whose publication the delivery of the Base released: the attempt left no pull request, the Base's branch
    * (`branch`) deleted, and the Repair onto the trunk takes its place. The attempt stays in `attempts`. */
   baseDelivered?: { head: string; branch: string; at: string } | null;
+  /** The Workflow patch the verified bases carried, kept across bases until the branch receives a workflow change after it. */
+  workflowPatch?: WorkflowPatchView | null;
   /** Commits pushed by others whose loss an operator's answer authorized in an older record (`discard <tip>`): no longer required at linking. */
   waived?: string[];
   /** Ticket 61: the latest operator re-evaluation of a block (`reevaluate-publication`). `pending`: the next discovery pass re-reads the remote

@@ -26,6 +26,7 @@ export const impedimentOwners = {
   RECOVERY_CONTEXT_INSUFFICIENT: 'developer',
   REPAIR_EVENT_ALREADY_TREATED: 'developer',
   ORIGIN_BASE_ABSENT: 'developer',
+  WORKFLOWS_PATCH_NOT_APPLIED: 'developer',
   GLOBAL_PAUSE: 'operator',
   REPOSITORY_REMOVED_FROM_DEFINITION: 'operator',
   TICKET_SOURCE_REMOVED_FROM_DEFINITION: 'operator',

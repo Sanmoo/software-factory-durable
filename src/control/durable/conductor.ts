@@ -79,6 +79,7 @@ import {
   publicationPrompt,
   preservedTip,
 } from '../rules/publication.js';
+import { pendingWorkflowPatch, pendingWorkflowPatchOf } from '../rules/workflow-patch.js';
 import {
   descriptionCheckOf,
   descriptionCorrectionPrompt,
@@ -2248,6 +2249,7 @@ function conductorOf(deps: ConductorDependencies) {
         notes: publicationReviewerNotes(fresh, recorded.verified.executionId),
         visualEvidence: visualEvidenceOf(configured),
         repair: publicationRepair({ ...fresh, publication: recorded }, recorded.verified.executionId),
+        workflowPatch: pendingWorkflowPatch(fresh.publication.workflowPatch),
       };
       const prompt: BuilderPrompt = push => publicationPrompt({ ...facts, push });
       const grant = state.lifecycle?.current;
@@ -2387,6 +2389,7 @@ function conductorOf(deps: ConductorDependencies) {
         ticket: work.ticket,
         skillDirectory: executionSkillDirectory(execution),
         checkout: input.checkoutPath,
+        workflowPatch: pendingWorkflowPatchOf(await readWork(session, work.work_id)),
       };
       const outcome = await descriptionGate<NonNullable<NonNullable<typeof state.lifecycle>['current']>>({
         check: () => descriptionRead(),

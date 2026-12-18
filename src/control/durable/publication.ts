@@ -54,6 +54,7 @@ import {
 import { retryOrCancelStep } from '../rules/feedback.js';
 import { reviewIncompleteStepOf } from '../rules/recovery.js';
 import { notPublishableImpediment } from '../rules/dependencies.js';
+import { nextWorkflowPatch, pendingWorkflowPatch, withWorkflowPatchImpediment } from '../rules/workflow-patch.js';
 import { linkRequest } from './admission.js';
 import { allOf, currentExecution, guardedChange, loadWork, openCurrentWork, reconcilableWork, workExists, type WorkRecord } from './work-record.js';
 import { requestIn } from './documents.js';
@@ -240,6 +241,14 @@ function syncNotPublishableImpediment(work: WorkRecord, at: string) {
     }),
   );
 }
+/**
+ * The Workflow patch of the publication after a new basis: a verified basis reads it from its final capture (a new patch, or the workflow
+ * change the branch received after it); an unverified one changes nothing.
+ */
+const workflowPatchOf = (earlier: WorkRecord['publication'], basis: ExecutionView, verified: boolean, at: string) =>
+  verified
+    ? nextWorkflowPatch(earlier?.workflowPatch, { executionId: basis.executionId, summary: basis.review?.rounds.at(-1)?.handoff.summary ?? null }, at)
+    : (earlier?.workflowPatch ?? null);
 type Tx = Parameters<Parameters<Session['commit']>[0]>[0];
 /** `reconcile`: the discovery/observation commits, also allowed on a cancelled or closed-unmerged Work (review MED: never a request/advance). */
 // Ticket 25: a cancelled Work's attempted publication is still reconciled (publicationStep gates what may happen to it).
@@ -314,12 +323,14 @@ export async function evaluatePublication(session: Session, work_id: string, bas
       divergences: earlier?.divergences ?? [],
       reconciliation: earlier?.reconciliation ?? null,
       baseChange: earlier?.baseChange ?? null,
+      workflowPatch: workflowPatchOf(earlier, basis, decision.ok, now),
       nextStep: decision.ok
         ? 'The own publication is discovered (Git remote + pull requests) before anything is requested.'
         : 'Nothing is published: the Execution content is not verified (reasons). A new verified Execution (correction/scope update) is needed.',
       updatedAt: now,
     };
     syncNotPublishableImpediment(work, now);
+    work.impediments = withWorkflowPatchImpediment(work.impediments, work.publication.workflowPatch, now);
     history(
       work,
       'publication-evaluated',
@@ -374,12 +385,14 @@ export async function evaluateLivePublication(session: Session, work_id: string,
       divergences: earlier?.divergences ?? [],
       reconciliation: earlier?.reconciliation ?? null,
       baseChange: earlier?.baseChange ?? null,
+      workflowPatch: workflowPatchOf(earlier, basis, decision.ok, now),
       nextStep: decision.ok
         ? 'The own publication is discovered (Git remote + pull requests) before the Builder publishes in this same boot.'
         : 'Nothing is published: the Execution content is not verified (reasons). A new verified Execution (correction/scope update) is needed.',
       updatedAt: now,
     };
     syncNotPublishableImpediment(work, now);
+    work.impediments = withWorkflowPatchImpediment(work.impediments, work.publication.workflowPatch, now);
     history(
       work,
       'publication-evaluated',
@@ -708,6 +721,7 @@ export async function recordDiscovery(
           ...(input.card ? { workId: work.work_id, card: input.card } : { workId: work.work_id, ticketNumber: input.ticketNumber! }),
           ...descriptionReviewOf(publication),
           visualEvidence: descriptionVisualEvidenceOf(work.repository.repository, input.visualEvidence),
+          workflowPatch: pendingWorkflowPatch(publication.workflowPatch),
         });
         work.pullRequest = { number: pull.number, url: pull.url };
         // Jira ticket 08 (spec §5): fixing the own PR (draft included) records, in THIS commit, the intent of the Work's link on its Card.
