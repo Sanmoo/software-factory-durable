@@ -12,7 +12,7 @@ import { parseFileCostTolerance } from './cost-sentinel.ts';
 import { directivesOf, matchSuppressions, parseTolerance as parseLintTolerance } from './lint-suppressions.ts';
 import { checkInstalledDependencies } from './deps.ts';
 import { e2eResult } from './e2e.ts';
-import { capabilities, parseManifest, parseTapCounts, type Capability, type FileResult, type StepResult, type Tier } from './lib.ts';
+import { excludedLines, parseManifest, parseTapCounts, type Capability, type FileResult, type StepResult, type Tier } from './lib.ts';
 import { acquireMachineLock, machineLockPath } from './lock.ts';
 import type { E2ECheck, FileRun, Steps } from './runner.ts';
 import { matchSecrets, parseTolerance as parseSecretsTolerance, readGitleaks, scannedRecord, unscanned, type SecretFinding } from './secrets.ts';
@@ -631,17 +631,27 @@ export const gitleaksBinary = (root: string, env: NodeJS.ProcessEnv, signal: Abo
 export const goBinary = (root: string, env: NodeJS.ProcessEnv, signal: AbortSignal) =>
   pinnedBinary(root, env, signal, { name: 'go', variable: 'FACTORY_GO', installed: 'bin/go' });
 
+interface GoTestEvent {
+  Action?: string;
+  Package?: string;
+  Test?: string;
+  Output?: string;
+}
+
+/** The events of `go test -json` output; a line that is no event (build output) is left out. */
+function goTestEvents(output: string): GoTestEvent[] {
+  return output.split('\n').flatMap(line => {
+    try {
+      return [JSON.parse(line) as GoTestEvent];
+    } catch {
+      return []; // not an event: build output
+    }
+  });
+}
+
 /** `go test -json` events: one finding per failed test, or per failed package when no test of it failed (a build error). */
 export function goTestFindings(output: string): { rule: string; location: string }[] {
-  const failed: { Package?: string; Test?: string }[] = [];
-  for (const line of output.split('\n')) {
-    try {
-      const event = JSON.parse(line) as { Action?: string; Package?: string; Test?: string };
-      if (event.Action === 'fail') failed.push(event);
-    } catch {
-      /* not an event: build output */
-    }
-  }
+  const failed = goTestEvents(output).filter(event => event.Action === 'fail');
   const withTests = new Set(failed.filter(event => event.Test).map(event => event.Package));
   return failed
     .filter(event => event.Test || !withTests.has(event.Package))
@@ -652,21 +662,15 @@ export function goTestFindings(output: string): { rule: string; location: string
  * The Go tests that left themselves out because this host lacks a capability they require: each one skipped after naming, in the
  * words of agent/'s requires helper, a capability the runner said this host lacks. A test that skips for any other reason is not one.
  */
-export function goTestExclusions(output: string, lacking: ReadonlySet<Capability>): { capability: Capability; test: string }[] {
+export function goTestExclusions(output: string, lacking: ReadonlySet<Capability>): { capability: Capability; name: string }[] {
   const named = new Map<string, Capability>();
-  const exclusions: { capability: Capability; test: string }[] = [];
-  for (const line of output.split('\n')) {
-    let event: { Action?: string; Package?: string; Test?: string; Output?: string };
-    try {
-      event = JSON.parse(line) as typeof event;
-    } catch {
-      continue; // not an event: build output
-    }
+  const exclusions: { capability: Capability; name: string }[] = [];
+  for (const event of goTestEvents(output)) {
     if (!event.Test) continue;
-    const test = `${event.Package} ${event.Test}`;
+    const name = `${event.Package} ${event.Test}`;
     const capability = /this host lacks ([a-z-]+) \(not coverage\)/.exec(event.Output ?? '')?.[1] as Capability | undefined;
-    if (event.Action === 'output' && capability && lacking.has(capability)) named.set(test, capability);
-    if (event.Action === 'skip' && named.has(test)) exclusions.push({ capability: named.get(test)!, test });
+    if (event.Action === 'output' && capability && lacking.has(capability)) named.set(name, capability);
+    if (event.Action === 'skip' && named.has(name)) exclusions.push({ capability: named.get(name)!, name });
   }
   return exclusions;
 }
@@ -693,11 +697,7 @@ export async function runGoTests(root: string, env: NodeJS.ProcessEnv, signal: A
   const exit = await execute(go.path, ['test', '-json', './...'], join(root, 'agent'), goEnv, signal);
   const findings = goTestFindings(exit.stdout);
   if (exit.code !== 0 && !findings.length) findings.push({ rule: 'go-test:failed', location: exit.output.trimEnd().slice(-300) });
-  const exclusions = goTestExclusions(exit.stdout, lacking);
-  const section = capabilities.flatMap(capability => {
-    const tests = exclusions.filter(item => item.capability === capability).map(item => item.test);
-    return tests.length ? [`excluded, this host lacks ${capability} (not coverage): ${tests.join(', ')}`] : [];
-  });
+  const section = excludedLines(goTestExclusions(exit.stdout, lacking));
   return step(exit.code === 0 && !findings.length, findings, `${go.path}: go test ./... in agent/ ${exit.code === 0 ? 'passed' : 'failed'}`, section);
 }
 
