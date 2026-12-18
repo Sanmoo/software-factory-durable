@@ -279,6 +279,10 @@ function conversionWanted(decision: ReadinessEvaluation['decision'], observed: '
   return null;
 }
 
+/** A ready the Factory did not place is never undone, except while a Correction is open: the Repair only publishes on a draft. */
+const humanReadyStands = (evaluation: Pick<ReadinessEvaluation, 'reasons'>, view: Pick<ReadinessView, 'flag'>) =>
+  view.flag.factory !== 'ready' && !evaluation.reasons.some(item => item.code === 'CORRECTION_OPEN');
+
 /** `awaiting`: the not-applied conversion a repetition must be authorized for, when that is what blocks. */
 export type ReadinessAction = {
   action: 'none' | 'mark-ready' | 'convert-to-draft';
@@ -319,9 +323,10 @@ function implicitRepetition(effects: readonly ReadinessEffect[], failed: Readine
 
 /**
  * Which conversion applies to the OBSERVED flag. Ready → mark ready, whoever placed the draft (a person who wants to hold the PR
- * requests changes or cancels the Work); confirmed loss → back to draft only when the Factory placed ready; unknown → nothing (no flag
- * oscillation on a network failure). A not-applied conversion of the same basis is repeated by itself only after a transient failure, up to
- * `transientRepetitions` times in the same direction; otherwise it needs an authorization.
+ * requests changes or cancels the Work); confirmed loss → back to draft only when the Factory placed ready, or whoever placed it while a
+ * Correction is open (`CORRECTION_OPEN`); unknown → nothing (no flag oscillation on a network failure). A not-applied conversion of the
+ * same basis is repeated by itself only after a transient failure, up to `transientRepetitions` times in the same direction; otherwise it
+ * needs an authorization.
  */
 export function readinessAction(input: {
   evaluation: ReadinessEvaluation;
@@ -339,7 +344,7 @@ export function readinessAction(input: {
   if (!wanted) return none(asked === 'mark-ready' && labelPending ? ['DECLARED_GATE_LABEL_PENDING'] : []);
   // A disputed ownership (another PR identity, author, branch, repository, base or a head the Factory never linked) blocks EVERY mutation.
   if (evaluation.reasons.some(item => item.area === 'ownership')) return none(['OWNERSHIP_DISPUTED']);
-  if (wanted === 'convert-to-draft' && view.flag.factory !== 'ready') return none([], ['READY_FLAG_NOT_PLACED_BY_FACTORY']);
+  if (wanted === 'convert-to-draft' && humanReadyStands(evaluation, view)) return none([], ['READY_FLAG_NOT_PLACED_BY_FACTORY']);
   let authorization: string | null = null;
   const granted = view.authorization;
   const failed = [...view.effects].reverse().find(item => item.action === wanted);
