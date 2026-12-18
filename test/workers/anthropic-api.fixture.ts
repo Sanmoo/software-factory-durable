@@ -1,3 +1,4 @@
+import assert from 'node:assert/strict';
 import { createServer, type IncomingHttpHeaders } from 'node:http';
 import type { AddressInfo } from 'node:net';
 
@@ -11,6 +12,7 @@ export type ScriptedTurn = ({ text: string } | { toolUse: ToolUse } | { toolUses
   model?: string;
   overage?: true;
 };
+export type MessagesBody = { model: string; system?: unknown; tools?: { name: string }[]; messages: unknown[]; output_config?: { effort?: string } };
 export type ReceivedRequest = { method: string; path: string; headers: IncomingHttpHeaders; body: string };
 export type AnthropicApi = {
   baseUrl: string;
@@ -21,7 +23,7 @@ export type AnthropicApi = {
   /** Every request received, in order, whatever its path. */
   requests: ReceivedRequest[];
   /** The bodies of the Messages API calls, parsed. */
-  messages(): { model: string; system?: unknown; tools?: { name: string }[]; messages: unknown[]; output_config?: { effort?: string } }[];
+  messages(): MessagesBody[];
   close(): Promise<void>;
 };
 
@@ -110,4 +112,34 @@ export async function anthropicApi(turns: readonly ScriptedTurn[]): Promise<Anth
     messages: () => requests.filter(item => messagesPath.test(item.path)).map(item => JSON.parse(item.body)),
     close: () => new Promise<void>(resolve => server.close(() => resolve())),
   };
+}
+
+type Block = { cache_control?: unknown };
+/** `value` without its cache points: they mark where the cache is read, not what it holds. */
+const uncached = (value: unknown): unknown =>
+  Array.isArray(value)
+    ? value.map(uncached)
+    : value && typeof value === 'object'
+      ? Object.fromEntries(Object.entries(value).flatMap(([key, item]) => (key === 'cache_control' ? [] : [[key, uncached(item)]])))
+      : value;
+/** Each message with its content as blocks: a text content is its one text block. */
+const blocksOf = (body: MessagesBody) =>
+  (body.messages as { role: string; content: string | Block[] }[]).map(message => ({
+    role: message.role,
+    content: typeof message.content === 'string' ? [{ type: 'text', text: message.content }] : message.content,
+  }));
+
+/**
+ * `request` repeats `earlier` from the start up to the last cache point of `earlier`: the same tools, system prompt and messages, so the
+ * cache `earlier` wrote serves it. The cache points themselves are not compared.
+ */
+export function assertRepeatsCachedPrefix(request: MessagesBody, earlier: MessagesBody) {
+  assert.deepEqual(uncached(request.tools), uncached(earlier.tools));
+  assert.deepEqual(uncached(request.system), uncached(earlier.system));
+  const cached = blocksOf(earlier);
+  const index = cached.findLastIndex(message => message.content.some(block => (block as Block).cache_control !== undefined));
+  assert.ok(index >= 0, `no cache point in ${JSON.stringify(earlier.messages)}`);
+  const end = cached[index]!.content.findLastIndex(block => (block as Block).cache_control !== undefined) + 1;
+  const prefix = (messages: typeof cached) => uncached([...messages.slice(0, index), { ...messages[index]!, content: messages[index]?.content.slice(0, end) }]);
+  assert.deepEqual(prefix(blocksOf(request)), prefix(cached));
 }

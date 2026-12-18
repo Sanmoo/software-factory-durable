@@ -192,7 +192,7 @@ export async function preservedSession(
   return file;
 }
 
-const userMessage = (content: string | [], shouldQuery: boolean): SDKUserMessage => ({
+const userMessage = (content: string, shouldQuery: boolean): SDKUserMessage => ({
   type: 'user',
   message: { role: 'user', content },
   parent_tool_use_id: null,
@@ -529,8 +529,20 @@ function subprocessEnvironment(profile: ClaudeCodeProfile, credential: ClaudeCod
 }
 
 /**
+ * The text that starts a session's first turn, the same for every role and every session, with no instruction of its own: the prompt
+ * already says what to do.
+ *
+ * Never an empty message: the binary does not write an empty user message to the native session, yet hangs on it the environment
+ * section and the model and date notes, so the written chain breaks there. A resumed session then drops that branch and appends the
+ * environment at the end, and its first request diverges from the original's right after the prompt: only the tools and the system prompt
+ * are read from the prompt cache. With a text the chain is whole, and a resumed request repeats the original one, whatever the new
+ * worker's working directory.
+ */
+const sessionStartText = 'Begin.';
+
+/**
  * The session's input, open until closed. The prompt is first appended without inference: the binary announces its inventory before any
- * request to the model. Each later message asks for a turn: the start of the Builder's, then the results of each review round.
+ * request to the model. Each later message asks for a turn: `start` the first one, then the results of each review round.
  */
 export function sessionInput(prompt: string) {
   const queue = [userMessage(prompt, false)];
@@ -548,12 +560,15 @@ export function sessionInput(prompt: string) {
     wake?.();
     wake = undefined;
   };
+  const turn = (content: string) => {
+    if (content === '') throw new Error('an empty message never starts a turn');
+    queue.push(userMessage(content, true));
+    notify();
+  };
   return {
     input: input(),
-    turn(content: string | []) {
-      queue.push(userMessage(content, true));
-      notify();
-    },
+    start: () => turn(sessionStartText),
+    turn,
     close() {
       closed = true;
       notify();
@@ -619,7 +634,7 @@ async function builderTurns(
   signal: AbortSignal,
 ) {
   if (turns.sessionId() === undefined) throw new Error('WORKER_TOOLS_DRIFT');
-  input.turn([]);
+  input.start();
   let result = await turns.next();
   const { gate } = builder;
   // A round is due only after a turn that ended normally, without a Question.
@@ -658,7 +673,7 @@ async function reviewerTurns(
   closed: () => boolean,
 ) {
   if (turns.sessionId() === undefined) throw new Error('WORKER_TOOLS_DRIFT');
-  input.turn([]);
+  input.start();
   let result = await turns.next();
   for (;;) {
     const again = takeResubmissionTurn(attempt, finalText(), closed() || result?.subtype !== 'success');

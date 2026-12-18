@@ -71,7 +71,7 @@ async function converse(turns: ReturnType<typeof sessionTurns>, input: ReturnTyp
   await turns.next();
   // A binary that ended without announcing a session never ran: the attempt failed, with no inventory to call a drift.
   if (turns.sessionId() === undefined) throw new Error(sessionFailedCode);
-  input.turn([]);
+  input.start();
   return (await turns.next())?.subtype === 'success';
 }
 

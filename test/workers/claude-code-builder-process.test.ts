@@ -9,7 +9,7 @@ import { createWorkers } from '../../src/workers/index.js';
 import { piProfileId } from '../../src/contracts/index.js';
 import { skillPacks } from '../../src/workers/skill-pack.js';
 import { remainingMs, untilHolds } from '../runner/budget.js';
-import type { ScriptedTurn } from './anthropic-api.fixture.js';
+import { assertRepeatsCachedPrefix, type ScriptedTurn } from './anthropic-api.fixture.js';
 import { baseCommit, context, installation, modelId, pack, skill, summaryOf } from './claude-code-guest.fixture.js';
 import { booted, claudeCodeConfiguration, claudeCodeProcesses, launch } from './claude-code-worker.fixture.js';
 
@@ -551,6 +551,33 @@ suite('a Builder on Claude Code at the worker process boundary', { concurrency: 
       assert.equal(resultOf(resumed).status, 'completed');
       const [request] = resumed.api.messages();
       assert.match(JSON.stringify(request!.messages), /bash-ran.*NOT EXECUTED: the Factory is replacing this environment.*FACTORY NOTICE/);
+    },
+  );
+
+  test(
+    'a Builder session resumed by a new worker in other directories repeats the start of its last request up to its last cache point',
+    { timeout: remainingMs() },
+    async t => {
+      const installed = await installation(t);
+      const first = await installed.worker('boot-a', 'aaaa');
+      const original = await launch(t, [{ toolUse: { name: 'mcp__factory__bash', input: { command: 'echo first' } } }, { text: 'done' }], {
+        directory: first.profile,
+      });
+      assert.equal(original.code, 0);
+      const ended = resultOf(original);
+      assert.equal(ended.status, 'completed');
+      const ref = await observePreservedSession(installed.root, first.sessions, ended.sessionFile, ended.sessionTools, launched);
+      assert.ok(ref, 'the owner observes the preserved session');
+
+      // Another worker: another profile, so another working directory, configuration and temporary directory.
+      const second = await installed.worker('boot-b', 'bbbb');
+      const copied = await copyPreservedSession(installed.root, second.sessions, ref, ref.format);
+      const resumed = await launch(t, [{ text: 'done' }], { directory: second.profile, bootstrap: { prompt: 'FACTORY ANSWER: go on.', continuedSession: copied } });
+      assert.equal(resultOf(resumed).status, 'completed');
+
+      const [request] = resumed.api.messages();
+      assertRepeatsCachedPrefix(request!, original.api.messages().at(-1)!);
+      assert.match(JSON.stringify(request!.messages), /FACTORY ANSWER: go on\./);
     },
   );
 
