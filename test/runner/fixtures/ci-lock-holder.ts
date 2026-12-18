@@ -59,6 +59,9 @@ const outcome = await runTier(
     runFile: async () => {
       throw new Error('unused');
     },
+    runBatch: async () => {
+      throw new Error('unused');
+    },
   },
 );
 process.exitCode = outcome.exitCode;

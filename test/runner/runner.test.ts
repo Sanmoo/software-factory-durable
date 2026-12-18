@@ -6,7 +6,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { parseManifest, parseTapCounts, type FileResult } from '../../scripts/test-runner/lib.ts';
-import { runTier, type FileRun, type Steps } from '../../scripts/test-runner/runner.ts';
+import { runTier, type BatchRun, type FileRun, type Steps } from '../../scripts/test-runner/runner.ts';
 import {
   asAccount,
   childEnvironment,
@@ -111,6 +111,12 @@ function fakeSteps(overrides: Partial<Steps> = {}) {
       events.push(`run ${file}${run.randomSeed === undefined ? '' : ` seed=${run.randomSeed}`}`);
       clock += 10;
       return { file, ms: 10, ok: true, counts };
+    },
+    runBatch: async (files, run): Promise<BatchRun> => {
+      runs.push({ ...run });
+      events.push(`batch ${files.join(' ')}${run.randomSeed === undefined ? '' : ` seed=${run.randomSeed}`}`);
+      clock += 10 * files.length;
+      return { results: files.map(file => ({ file, ms: 10, ok: true, counts })), completed: true, ok: true, output: '' };
     },
     ...overrides,
   };
@@ -1125,6 +1131,165 @@ test("a failing test file is reported under the quality gate of its level; ci re
   assert.match(report, /ran unit-tests \[Unit tests\]: failed/);
   assert.match(report, /ran integration-tests \[Integration tests\]: passed/);
   assert.doesNotMatch(report, /quality gate Integration tests/);
+});
+
+// Five unit files and an integration one, on one CPU (two lanes): u1 4 s, u2 3 s, u3 2 s, u4 1 s and u5 0.5 s split into u1 + u4 + u5
+// (5.5 s) and u2 + u3 (5 s).
+const unitFiles = ['test/u1.test.ts', 'test/u2.test.ts', 'test/u3.test.ts', 'test/u4.test.ts', 'test/u5.test.ts'];
+const unitTimings = { 'test/u1.test.ts': 4_000, 'test/u2.test.ts': 3_000, 'test/u3.test.ts': 2_000, 'test/u4.test.ts': 1_000, 'test/u5.test.ts': 500 };
+const unitRun = (overrides: Partial<Steps> = {}) =>
+  fakeSteps({
+    cpus: 1,
+    listTests: async () => [...unitFiles, 'test/i.test.ts'],
+    loadLevels: async () => (file: string) => (file.startsWith('test/u') ? ('unit' as const) : ('integration' as const)),
+    loadTimings: async () => ({ ...unitTimings }),
+    ...overrides,
+  });
+const reported = (file: string, ms: number, ok = true) => ({ file, ms, ok, counts: { ...counts, tests: 2, pass: ok ? 2 : 1, fail: ok ? 0 : 1 } });
+
+test('the unit files run in at most one process per lane, and each file keeps its own time, count and line in the report', async () => {
+  let saved: Record<string, number> = {};
+  const { steps, events } = unitRun({
+    saveTimings: async timings => {
+      saved = timings;
+    },
+    runBatch: async files => {
+      events.push(`batch ${files.join(' ')}`);
+      return { results: files.map(file => reported(file, unitTimings[file as keyof typeof unitTimings] / 2)), completed: true, ok: true, output: '' };
+    },
+  });
+  const outcome = await runTier({ tier: 'ci', filters: [] }, steps);
+  assert.equal(outcome.exitCode, 0, outcome.report);
+  assert.deepEqual(
+    events.filter(event => event.startsWith('batch') || event.startsWith('run ')),
+    ['batch test/u1.test.ts test/u4.test.ts test/u5.test.ts', 'batch test/u2.test.ts test/u3.test.ts', 'run test/i.test.ts'],
+  );
+  assert.deepEqual(saved, {
+    'test/u1.test.ts': 2_000,
+    'test/u2.test.ts': 1_500,
+    'test/u3.test.ts': 1_000,
+    'test/u4.test.ts': 500,
+    'test/u5.test.ts': 250,
+    'test/i.test.ts': 10,
+  });
+  assert.match(outcome.report, /lane parallel: 6 files, N=2/);
+  assert.match(outcome.report, /tests: 11 \(pass 11, fail 0/);
+  assert.match(outcome.report, /slowest files:\n {2}1\. 2\.0 s test\/u1\.test\.ts\n {2}2\. 1\.5 s test\/u2\.test\.ts/);
+});
+
+test('a failing case in a batch is reported under its own file and fails the run; the files beside it pass', async () => {
+  const { steps } = unitRun({
+    runBatch: async files => ({
+      results: files.map(file => reported(file, 100, file !== 'test/u3.test.ts')),
+      completed: true,
+      ok: !files.includes('test/u3.test.ts'),
+      output: '',
+    }),
+  });
+  const outcome = await runTier({ tier: 'ci', filters: [] }, steps);
+  assert.equal(outcome.exitCode, 1);
+  assert.deepEqual(
+    outcome.report.split('\n').filter(line => line.startsWith('FAILURE')),
+    ['FAILURE: quality gate Unit tests (unit-tests): test/u3.test.ts failed'],
+  );
+  assert.match(outcome.report, /ran unit-tests \[Unit tests\]: failed/);
+});
+
+test('a batch whose process dies fails, and the report lists the files without a result; their recorded times stay', async () => {
+  let saved: Record<string, number> = {};
+  const { steps } = unitRun({
+    saveTimings: async timings => {
+      saved = timings;
+    },
+    runBatch: async files => ({
+      results: files.slice(0, 1).map(file => reported(file, 100)),
+      completed: false,
+      ok: false,
+      output: 'Killed',
+    }),
+  });
+  const outcome = await runTier({ tier: 'ci', filters: [] }, steps);
+  assert.equal(outcome.exitCode, 1);
+  assert.deepEqual(
+    outcome.report.split('\n').filter(line => line.startsWith('FAILURE')),
+    ['test/u4.test.ts', 'test/u5.test.ts', 'test/u3.test.ts'].map(
+      file => `FAILURE: quality gate Unit tests (unit-tests): ${file}: no result, the process of its batch ended before reporting it`,
+    ),
+  );
+  assert.equal(saved['test/u1.test.ts'], 100);
+  assert.equal(saved['test/u4.test.ts'], 1_000, 'a file without a result has no measurement');
+});
+
+test('a batch that reaches its end passes a file that ran no case, and fails every file when its process fails with no failing case', async () => {
+  const empty = unitRun({ runBatch: async files => ({ results: files.slice(1).map(file => reported(file, 100)), completed: true, ok: true, output: '' }) });
+  const passed = await runTier({ tier: 'ci', filters: [] }, empty.steps);
+  assert.equal(passed.exitCode, 0, passed.report);
+  const late = unitRun({
+    runBatch: async files => ({
+      results: files.map(file => reported(file, 100)),
+      completed: true,
+      ok: !files.includes('test/u2.test.ts'),
+      output: 'Error: Test "x" generated asynchronous activity after the test ended',
+    }),
+  });
+  const failed = await runTier({ tier: 'ci', filters: [] }, late.steps);
+  assert.equal(failed.exitCode, 1);
+  assert.deepEqual(
+    failed.report.split('\n').filter(line => line.startsWith('FAILURE')),
+    ['test/u2.test.ts', 'test/u3.test.ts'].map(
+      file => `FAILURE: quality gate Unit tests (unit-tests): ${file}: the process of its batch failed with no failing case (see its output)`,
+    ),
+  );
+});
+
+test("a batch's deadline is the sum of its files' deadlines: a hung batch stops there, and the report names the files without a result", async t => {
+  mock.timers.enable({ apis: ['setTimeout'] });
+  t.after(() => mock.timers.reset());
+  let hung!: () => void;
+  const hanging = new Promise<void>(resolve => {
+    hung = resolve;
+  });
+  let stopped = false;
+  const fake = unitRun();
+  const outcome = runTier(
+    { tier: 'ci', filters: [] },
+    {
+      ...fake.steps,
+      runBatch: (files, run, signal) => {
+        if (!files.includes('test/u1.test.ts')) return fake.steps.runBatch(files, run, signal);
+        hung();
+        return new Promise(resolve =>
+          signal.addEventListener('abort', () => {
+            stopped = true;
+            resolve({ results: [reported('test/u1.test.ts', 4_000)], completed: false, ok: false, output: '' });
+          }),
+        );
+      },
+    },
+  );
+  await hanging;
+  // u1, u4 and u5: (3 × 4 s + 60 s) + (3 × 1 s + 60 s) + (3 × 0.5 s + 60 s) = 196.5 s.
+  mock.timers.tick(196_499);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(stopped, false, 'not stopped before the sum');
+  mock.timers.tick(1);
+  const result = await outcome;
+  assert.equal(result.exitCode, 1);
+  assert.deepEqual(
+    result.report.split('\n').filter(line => line.startsWith('FAILURE')),
+    ['test/u4.test.ts', 'test/u5.test.ts'].map(
+      file =>
+        `FAILURE: quality gate Unit tests (unit-tests): ${file}: no result, its batch stopped at its deadline of 196.5 s (the sum of its files' deadlines)`,
+    ),
+  );
+});
+
+test('the random-order pass of integral validation runs the same batches, with the seed of the pass', async () => {
+  const { steps, events } = unitRun();
+  assert.equal((await runTier({ tier: 'full', filters: [], seed: 7 }, steps)).exitCode, 0);
+  const batches = events.filter(event => event.startsWith('batch'));
+  assert.deepEqual(batches.slice(0, 2), ['batch test/u1.test.ts test/u4.test.ts test/u5.test.ts', 'batch test/u2.test.ts test/u3.test.ts']);
+  assert.deepEqual(new Set(batches.slice(2)), new Set(batches.slice(0, 2).map(batch => `${batch} seed=7`)));
 });
 
 test('an unreadable test/levels.json is a precondition failure, before lock or compile', async () => {

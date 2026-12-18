@@ -7,6 +7,7 @@ import {
   fileDeadlineMs,
   formatReport,
   parseManifest,
+  planBatches,
   planLanes,
   shuffle,
   type RunSummary,
@@ -89,6 +90,83 @@ test('lanes: fast excludes slow, ci includes everything, serial runs after, quar
     ['test/b.test.ts', 'test/slow.test.ts', 'test/a.test.ts'],
     'longest known first',
   );
+});
+
+const unitGroup = (file: string) => (file.startsWith('test/unit/') ? 'unit' : undefined);
+
+test('batches: the files of a group split into as many batches as lanes, costliest first into the least loaded; the rest run alone', () => {
+  const parallel = ['test/unit/a.test.ts', 'test/unit/b.test.ts', 'test/unit/c.test.ts', 'test/unit/d.test.ts', 'test/unit/e.test.ts', 'test/x.test.ts'];
+  const timings = {
+    'test/unit/a.test.ts': 1_000,
+    'test/unit/b.test.ts': 5_000,
+    'test/unit/c.test.ts': 4_000,
+    'test/unit/d.test.ts': 2_000,
+    'test/unit/e.test.ts': 3_000,
+    'test/x.test.ts': 9_000,
+  };
+  // 5 s and 4 s apart, 3 s on the 4 s batch, 2 s on the 5 s one, then 1 s on the first of the two 7 s batches: 8 s and 7 s.
+  assert.deepEqual(planBatches(parallel, unitGroup, 2, timings), {
+    batches: [
+      ['test/unit/b.test.ts', 'test/unit/d.test.ts', 'test/unit/a.test.ts'],
+      ['test/unit/c.test.ts', 'test/unit/e.test.ts'],
+    ],
+    alone: ['test/x.test.ts'],
+  });
+  assert.deepEqual(
+    planBatches(parallel, unitGroup, 3, timings),
+    {
+      batches: [
+        ['test/unit/c.test.ts', 'test/unit/a.test.ts'],
+        ['test/unit/e.test.ts', 'test/unit/d.test.ts'],
+      ],
+      alone: ['test/unit/b.test.ts', 'test/x.test.ts'],
+    },
+    'three lanes: the 5 s file stays alone in its batch, so it runs alone',
+  );
+});
+
+test('batches: a file without a known time weighs the mean known time of its group; with none known, the files spread by count in lane order', () => {
+  const parallel = ['test/unit/a.test.ts', 'test/unit/b.test.ts', 'test/unit/c.test.ts', 'test/unit/d.test.ts', 'test/unit/e.test.ts'];
+  assert.deepEqual(planBatches(parallel, unitGroup, 2, {}).batches, [
+    ['test/unit/a.test.ts', 'test/unit/c.test.ts', 'test/unit/e.test.ts'],
+    ['test/unit/b.test.ts', 'test/unit/d.test.ts'],
+  ]);
+  assert.deepEqual(planBatches(parallel, unitGroup, 2, { 'test/unit/e.test.ts': 1_000 }).batches, [
+    ['test/unit/e.test.ts', 'test/unit/b.test.ts', 'test/unit/d.test.ts'],
+    ['test/unit/a.test.ts', 'test/unit/c.test.ts'],
+  ]);
+});
+
+test('batches: a group of one file, or a batch that would hold one file, runs alone as before', () => {
+  assert.deepEqual(planBatches(['test/unit/a.test.ts', 'test/x.test.ts'], unitGroup, 3, {}), { batches: [], alone: ['test/unit/a.test.ts', 'test/x.test.ts'] });
+  assert.deepEqual(planBatches(['test/unit/a.test.ts', 'test/unit/b.test.ts', 'test/unit/c.test.ts'], unitGroup, 2, {}), {
+    batches: [['test/unit/a.test.ts', 'test/unit/c.test.ts']],
+    alone: ['test/unit/b.test.ts'],
+  });
+});
+
+test('batches: only the files of the parallel lane are batched, so the marks of test/tiers.json keep their meaning per file', () => {
+  const manifest = parseManifest(
+    {
+      schemaVersion: 1,
+      files: {
+        'test/unit/serial.test.ts': { serial: true, reason: 'r' },
+        'test/unit/full.test.ts': { full: true, reason: 'r' },
+        'test/unit/flaky.test.ts': { quarantine: 'ticket 1', reason: 'r' },
+        'test/unit/slow.test.ts': { slow: true, reason: 'r' },
+      },
+    },
+    () => true,
+  );
+  const files = ['serial', 'full', 'flaky', 'slow', 'a', 'b'].map(name => `test/unit/${name}.test.ts`);
+  const fast = planLanes('fast', files, manifest, 2, {});
+  assert.deepEqual(planBatches(fast.parallel, unitGroup, fast.concurrency, {}).batches, [['test/unit/a.test.ts', 'test/unit/b.test.ts']]);
+  assert.deepEqual(fast.serial, ['test/unit/serial.test.ts'], 'a serial file stays alone in the serial lane');
+  const ci = planLanes('ci', files, manifest, 1, {});
+  assert.deepEqual(planBatches(ci.parallel, unitGroup, ci.concurrency, {}), {
+    batches: [['test/unit/slow.test.ts', 'test/unit/b.test.ts']],
+    alone: ['test/unit/a.test.ts'],
+  });
 });
 
 test('lanes: a full-only file runs only in full (both passes), never in fast or ci, and the report names it', () => {

@@ -509,6 +509,16 @@ test('estimated cost: a test without a measured time costs its share of the decl
   assert.equal(estimatedSeconds(wide, tests, lanes({ 'test/other.test.ts': 5_000 })), 11 + 20 + 5, 'two 20 s files on two lanes, 5 s after one');
 });
 
+test('estimated cost: the unit files run as batches, one per lane, each one unit of the lanes costing the sum of its files', () => {
+  const units = ['test/u1.test.ts', 'test/u2.test.ts', 'test/u3.test.ts', 'test/u4.test.ts'];
+  const all = ['test/control/b.test.ts', ...units];
+  const wide = planValidation('change', policy, change(['package.json']), graph(Object.fromEntries(all.map(file => [file, []]))), all, undefined);
+  const timings = Object.fromEntries([['test/control/b.test.ts', 6_000], ...units.map(file => [file, 3_000])]);
+  const levelOf = (file: string) => (units.includes(file) ? ('unit' as const) : ('integration' as const));
+  assert.equal(estimatedSeconds(wide, all, lanes(timings)), 11 + 9, 'one CPU, two lanes, a file each: 6 s + 3 s and 3 s + 3 s + 3 s');
+  assert.equal(estimatedSeconds(wide, all, { ...lanes(timings), levelOf }), 11 + 12, 'two batches of 6 s beside the 6 s file: 6 s + 6 s on one lane');
+});
+
 test('estimated cost: each scenario feature is one more unit of the lanes, and Dependency vulnerabilities runs alone before them', () => {
   const raw = JSON.parse(JSON.stringify(policy.raw));
   raw.checks.push(
