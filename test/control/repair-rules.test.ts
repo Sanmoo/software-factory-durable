@@ -1361,3 +1361,49 @@ test('an open Correction waits for its own pull request to be a draft, whoever m
   assert.equal(wait(ready, [conflict], 'blocked'), null, 'only a published pull request is converted by the readiness pass');
   assert.equal(wait(ready, []), 'REPAIR_REASONS_MISSING');
 });
+
+// The Repair a developer requests while the Workflow patch of the Work is pending: with the configuration in force letting the Factory change
+// workflows, it receives the patch and the instruction to apply it; otherwise it leaves the patch to the developer and the Block stays open.
+const patchText = 'diff --git a/.github/workflows/ci.yml b/.github/workflows/ci.yml\n+  merge_group:\n';
+const pendingPatch = { bytes: Buffer.byteLength(patchText), sha256: 'c'.repeat(64), text: patchText };
+const explicitRepair = [{ ...reason('EXPLICIT_REPAIR', 'Apply the Workflow patch.'), evidence: [] }];
+const repairContext = { correctionId: 'c1', base: 'main', branch: 'factory/3-x', checkout: '/workspace/checkout', reasons: explicitRepair };
+
+test('a Repair with the Workflow patch pending and workflows: true receives the patch whole and the instruction to apply and commit it', () => {
+  const text = repairSection({ ...repairContext, workflowPatch: { patch: pendingPatch, workflows: true } }).join('\n');
+  for (const fact of [
+    'WORKFLOWS_PATCH_NOT_APPLIED',
+    `sha256 ${pendingPatch.sha256}`,
+    'workflows: true',
+    'apply the Workflow patch in this repair',
+    'git -C /workspace/checkout apply --index',
+    'commit it on your branch',
+    'whatever an earlier instruction of this session said',
+    'leave /artifacts/workflow.patch as it is',
+    fenced(patchText.trimEnd()),
+  ])
+    assert.ok(text.includes(fact), fact);
+  assert.ok(!/change base protection, rulesets, workflows/.test(text), 'applying the patch is not forbidden by the general prohibition');
+  assert.match(text, /no workflow change other than the Workflow patch/);
+});
+
+test('a Repair whose Workflow patch did not fit the capture takes it from the section of the pull request description', () => {
+  const text = repairSection({ ...repairContext, workflowPatch: { patch: { ...pendingPatch, text: null }, workflows: true } }).join('\n');
+  assert.ok(text.includes('"Patch de workflow"') && text.includes(`${pendingPatch.bytes} bytes`), text);
+  assert.ok(text.includes('gh pr view') && text.includes('/artifacts/workflow.patch'), text);
+});
+
+test('a Repair with the Workflow patch pending and workflows not true leaves the patch alone: no workflow commit, the Block stays open', () => {
+  for (const workflows of [false, undefined]) {
+    const text = repairSection({ ...repairContext, workflowPatch: { patch: pendingPatch, workflows } }).join('\n');
+    assert.ok(text.includes('WORKFLOWS_PATCH_NOT_APPLIED') && text.includes('do NOT apply the Workflow patch'), text);
+    assert.ok(text.includes('commit no change under .github/workflows/') && text.includes('stays open'), text);
+    assert.ok(!text.includes('apply --index') && !text.includes(patchText.trimEnd()), 'neither the patch nor the way to apply it');
+    assert.match(text, /change base protection, rulesets, workflows or required checks/);
+  }
+});
+
+test('a Repair without a pending Workflow patch is exactly as before', () => {
+  assert.deepEqual(repairSection({ ...repairContext, workflowPatch: null }), repairSection(repairContext));
+  assert.ok(!repairSection(repairContext).join('\n').includes('WORKFLOWS_PATCH_NOT_APPLIED'));
+});

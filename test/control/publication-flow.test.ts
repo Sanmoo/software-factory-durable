@@ -13,7 +13,10 @@ import {
   app,
   visualEvidenceCommandOf,
   executionDoubles,
+  facts,
   publishOwn,
+  observeOwnPull,
+  publishWithPatchSection,
   publishWithVisualEvidence,
   pushAs,
   type Activation,
@@ -528,4 +531,97 @@ test('a Work recorded with codes the Factory no longer emits stays readable: a p
   const stopped = new AbortController();
   stopped.abort();
   await stored.run(stopped.signal);
+});
+
+// The Repair that applies the Workflow patch: with the Block WORKFLOWS_PATCH_NOT_APPLIED open, the developer asks for a Repair with the
+// existing correction command. Its Execution uses the configuration in force at its start: with `workflows: true` it receives the patch and
+// the instruction to apply it, and the workflow change its push brings to the branch ends the Block; with `workflows: false` it leaves the
+// patch alone, the Block stays open and nothing ends in a Loss.
+const workflowPatch = {
+  bytes: 64,
+  sha256: '9'.repeat(64),
+  text: 'diff --git a/.github/workflows/ci.yml b/.github/workflows/ci.yml\n+  merge_group:\n',
+};
+const patched = 'e'.repeat(40);
+/** The Builder's publication with the Workflow patch section, its own pull request then observed clean at the published head. */
+const publishObserved = (remote: Remote, activation: Activation) => {
+  publishWithPatchSection(remote, activation);
+  const { branch } = facts(activation.prompt);
+  observeOwnPull(remote, branch, remote.refs![branch]!);
+};
+/** The Work published with its Workflow patch pending: the Block, the Notice and the pull request a draft. */
+async function blockedByWorkflowPatch(h: Awaited<ReturnType<typeof harness>>, remote: Remote) {
+  await h.start();
+  await h.settle(async () => (await h.work()).notices?.[0]?.publication.state === 'published', 'the Notice on the pull request');
+  const work = await h.work();
+  assert.deepEqual(
+    work.impediments.map(item => item.code),
+    ['WORKFLOWS_PATCH_NOT_APPLIED'],
+  );
+  assert.ok(remote.pulls[3]![0]!.draft, 'the pull request is a draft');
+  return work;
+}
+const requestRepair = async (h: Awaited<ReturnType<typeof harness>>, work_id: string) =>
+  h.control().accept({ request_id: 'repair-workflow-patch', operation: 'repair', work_id, reason: 'Apply the Workflow patch.', origin: 'local-cli' });
+const repairPrompt = (h: Awaited<ReturnType<typeof harness>>) =>
+  h.activations().find(item => item.phaseId !== 'builder-publication' && item.prompt.includes('Factory repair (correction'))!.prompt;
+
+test('with workflows: true in force, the Repair receives the Workflow patch and applies it, its push ends the Block and the pull request leaves the draft', async t => {
+  const remote: Remote = { pulls: {}, issues: [remoteIssue(3)] };
+  const options: { repository: ConfiguredRepository } = { repository: { ...scope } };
+  const h = await harness(
+    t,
+    remote,
+    [
+      { kind: 'implement', head: 'd'.repeat(40), capture: { workflowPatch, workflowsTree: null } },
+      { kind: 'publish', publish: publishObserved, end: 'success' },
+      // The Repair commits the patch: the workflow directory now exists at its head; the patch file stays in the artifact area.
+      { kind: 'implement', head: patched, capture: { workflowPatch, workflowsTree: 'a'.repeat(40) } },
+      { kind: 'publish', publish: publishObserved, end: 'success' },
+    ],
+    options,
+  );
+  const blocked = await blockedByWorkflowPatch(h, remote);
+  // The operator grants `workflows: write` to the App and declares `workflows: true`: the configuration in force from the restart on.
+  await h.stop();
+  options.repository = { ...scope, workflows: true };
+  await h.start();
+  assert.equal(((await requestRepair(h, blocked.work_id)) as { outcome: string }).outcome, 'accepted');
+  const work = await readyForHumanReview(h);
+  const prompt = repairPrompt(h);
+  assert.ok(prompt.includes('WORKFLOWS_PATCH_NOT_APPLIED') && prompt.includes('workflows: true'), prompt);
+  assert.ok(prompt.includes('apply the Workflow patch in this repair') && prompt.includes('apply --index'), prompt);
+  assert.ok(prompt.includes(workflowPatch.text.trimEnd()), 'the patch, whole');
+  assert.equal(remote.refs![blocked.branch!], patched, "the Repair's commit reached the branch");
+  assert.deepEqual(work.impediments, [], 'the Block ended');
+  assert.deepEqual(publicationOf(work).workflowPatch!.applied?.head, patched);
+  assert.equal(remote.pullRequests![4]!.kind === 'observed' && remote.pullRequests![4]!.pullRequest.draft, false, 'the pull request left the draft');
+  assert.deepEqual(work.losses ?? [], []);
+});
+
+test('with workflows: false still in force, the Repair does not apply the Workflow patch, the Block stays open and nothing ends in a Loss', async t => {
+  const remote: Remote = { pulls: {}, issues: [remoteIssue(3)] };
+  const h = await harness(t, remote, [
+    { kind: 'implement', head: 'd'.repeat(40), capture: { workflowPatch, workflowsTree: null } },
+    { kind: 'publish', publish: publishObserved, end: 'success' },
+    // The Repair changes nothing for the patch: no workflow commit, the patch file stays in the artifact area.
+    { kind: 'implement', head: patched, capture: { workflowPatch, workflowsTree: null } },
+    { kind: 'publish', publish: publishObserved, end: 'success' },
+  ]);
+  const blocked = await blockedByWorkflowPatch(h, remote);
+  assert.equal(((await requestRepair(h, blocked.work_id)) as { outcome: string }).outcome, 'accepted');
+  await h.settle(async () => ((await h.work()).corrections ?? []).length === 1, 'the Repair closed');
+  const prompt = repairPrompt(h);
+  assert.ok(prompt.includes('do NOT apply the Workflow patch') && prompt.includes('stays open'), prompt);
+  assert.ok(!prompt.includes('apply --index'), 'never the instruction to apply it');
+  const work = await h.work();
+  assert.deepEqual(
+    work.impediments.map(item => item.code),
+    ['WORKFLOWS_PATCH_NOT_APPLIED'],
+  );
+  assert.equal(publicationOf(work).workflowPatch!.applied, null);
+  assert.ok(remote.pulls[3]![0]!.draft, 'the pull request stays a draft');
+  assert.deepEqual(work.losses ?? [], [], 'no Loss');
+  await h.cycles(2);
+  assert.equal(remote.comments![4]!.length, 1, 'the Notice is told once');
 });
