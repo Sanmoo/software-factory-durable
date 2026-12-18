@@ -33,6 +33,7 @@ import type {
   UsageObservation,
   TreatmentDetail,
   VerificationTreatment,
+  SessionRef,
   WorkView,
 } from '../types.js';
 
@@ -771,6 +772,21 @@ function searchedSession(work: Work, execution: ExecutionView): Pick<UsageSubjec
 }
 
 /**
+ * Every Builder session an Execution recorded beside the working session its end records, by the invocation that left it: the session the
+ * publication of the boot left and each fresh session a refusal of a gate was returned to. Each one is an activity of the Work and is
+ * preserved in Records before its environment goes.
+ */
+export function extraBuilderSessions(execution: ExecutionView): { invocationId: string; session: SessionRef }[] {
+  const publication = execution.inBootPublication;
+  return [
+    ...(publication?.session ? [{ invocationId: publication.invocationId, session: publication.session }] : []),
+    ...freshCorrections(execution).flatMap(({ correction }) =>
+      correction.fresh.session ? [{ invocationId: correction.invocationId, session: correction.fresh.session }] : [],
+    ),
+  ];
+}
+
+/**
  * The session that published in the boot, as its Description gate left it: read by its recorded reference and hash. A publication recorded
  * without it is looked up by its invocation once the Execution ended: in the boot a recorded loss took, else in the boot of the Execution.
  */
@@ -963,8 +979,14 @@ export function sessionCopy(
   };
 }
 
-/** Only the working session of the Builder has a Records copy: the copy of an Execution is never the session another activation left. */
-const copiedSessions = (work: Work, subject: UsageSubject) => (subject.activation && subject.activation !== 'working' ? [] : (work.retention?.sessions ?? []));
+/**
+ * The Records copies that may hold a subject's session: a Builder session the Execution recorded beside its working one is the copy of its
+ * own invocation, and the working session the copy of none.
+ */
+const copiedSessions = (work: Work, subject: UsageSubject) => {
+  const invocationId = subject.role === 'builder' && subject.activation && subject.activation !== 'working' ? subject.invocationId : null;
+  return (work.retention?.sessions ?? []).filter(item => (item.invocationId ?? null) === invocationId);
+};
 
 /** Ticket 30: a capture id the Work's retention or explicit cleanup removed (`log:<id>`): `expired` / `removed`, else null. */
 export function captureRemoval(work: Work, capture: string): 'expired' | 'removed' | null {

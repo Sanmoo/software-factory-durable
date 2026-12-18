@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context';
 import type {
   ControlInput,
@@ -14,7 +14,7 @@ import type {
   RetentionView,
 } from '../types.js';
 import { concluded, ownEnvironments } from '../rules/delivery.js';
-import { unreturnedFailure } from '../rules/inspection.js';
+import { extraBuilderSessions, unreturnedFailure } from '../rules/inspection.js';
 import {
   classifyDetails,
   defaultRetentionDays,
@@ -153,6 +153,13 @@ async function builderSessionOf(
   }
 }
 
+/**
+ * The name of the Records copy of a Builder session an Execution recorded beside its working one (`<execution>`): `<execution>--iv-<16 hex>`,
+ * the tag of the invocation that left it, so one Execution keeps one copy per Builder invocation.
+ */
+export const builderSessionCopyName = (executionId: string, invocationId: string) =>
+  `${executionId}--iv-${createHash('sha256').update(invocationId).digest('hex').slice(0, 16)}`;
+
 /** A failed copy keeps its environment; one already preserved keeps it only when its usage record cannot follow it. */
 function blocksRemoval(work: WorkRecord, id: string, result: Awaited<ReturnType<DetailPorts['preserveSession']>>) {
   if (result.status !== 'failed') return false;
@@ -161,8 +168,9 @@ function blocksRemoval(work: WorkRecord, id: string, result: Awaited<ReturnType<
 
 /**
  * Before an environment is removed (spec §12.1 "antes de remover ambiente preservar o que sustenta registros retidos"): every recorded Builder
- * session of the Work's Executions in that environment is copied to the Records area. `lost` (already gone) is recorded and does not block;
- * a failed copy blocks the removal of that environment.
+ * session of the Work's Executions in that environment is copied to the Records area: the working session as `<execution>`, and each other
+ * session the Execution recorded (#1169: the publication of the boot) as the copy of its invocation. `lost` (already gone) is recorded and
+ * does not block; a failed copy blocks the removal of that environment.
  */
 export async function preserveSessions(session: Session, details: DetailPorts, work: WorkRecord, environment: string): Promise<'preserved' | 'failed'> {
   const executions = [...work.previousExecutions, ...(work.execution ? [work.execution] : [])].filter(item => item.dispatch.environment === environment);
@@ -170,13 +178,26 @@ export async function preserveSessions(session: Session, details: DetailPorts, w
   // Settled: preserved with its usage record, or lost. A copy preserved without one is copied again (`already`) while its environment exists,
   // so a usage record beside it goes too.
   const done = (id: string) => work.retention?.sessions.some(item => item.id === id && ((item.state === 'preserved' && item.usage) || item.state === 'lost'));
-  const preserve = async (execution: { executionId: string }, role: 'builder' | 'reviewer', name: string, source: SessionSource) => {
+  const preserve = async (
+    execution: { executionId: string },
+    role: 'builder' | 'reviewer',
+    name: string,
+    source: SessionSource,
+    invocationId: string | null = null,
+  ) => {
     const id = `session:${name}`;
     if (done(id)) return 'preserved' as const;
     const result: Result = await details
-      .preserveSession({ workId: work.work_id, executionId: execution.executionId, ...(role === 'reviewer' ? { name } : {}), session: source })
+      .preserveSession({ workId: work.work_id, executionId: execution.executionId, ...(name !== execution.executionId ? { name } : {}), session: source })
       .catch((): Result => ({ status: 'failed', code: 'SESSION_PRESERVATION_FAILED' }));
-    const base = { id, role, executionId: execution.executionId, sourceRef: source.ref, at: new Date().toISOString() };
+    const base = {
+      id,
+      role,
+      executionId: execution.executionId,
+      sourceRef: source.ref,
+      at: new Date().toISOString(),
+      ...(invocationId ? { invocationId } : {}),
+    };
     await recordSessionPreservation(
       session,
       work.work_id,
@@ -190,6 +211,14 @@ export async function preserveSessions(session: Session, details: DetailPorts, w
     const recorded = await builderSessionOf(details, work, execution);
     if (recorded === 'failed') return 'failed';
     if (recorded && (await preserve(execution, 'builder', execution.executionId, recorded)) === 'failed') return 'failed';
+    const extras = extraBuilderSessions(execution);
+    for (const extra of extras)
+      if (
+        (await preserve(execution, 'builder', builderSessionCopyName(execution.executionId, extra.invocationId), extra.session, extra.invocationId)) ===
+        'failed'
+      )
+        return 'failed';
+    const builderRefs = new Set([recorded?.ref, ...extras.map(extra => extra.session.ref)]);
     // Supervisor decision (ticket 30): the other agent sessions of the same boot (reviewers) are retained details too, copied first as well.
     if (!execution.dispatch.boot || !details.runtimeSessions) continue;
     let found: Awaited<ReturnType<NonNullable<DetailPorts['runtimeSessions']>>>;
@@ -198,7 +227,7 @@ export async function preserveSessions(session: Session, details: DetailPorts, w
     } catch {
       return 'failed';
     }
-    for (const source of found.filter(item => item.ref !== recorded?.ref)) {
+    for (const source of found.filter(item => !builderRefs.has(item.ref))) {
       const name = details.reviewerSessionName({ executionId: execution.executionId, ref: source.ref });
       if ('code' in source) {
         // Not safely readable (e.g. a symlink or foreign file): never followed or copied; the environment is kept and the record names it.

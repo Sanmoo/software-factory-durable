@@ -146,8 +146,11 @@ export const triagerBudgetV1 = Object.freeze({ requests: 48, toolCalls: 160, req
 /** The format of the session each Harness preserves: the Pi's JSONL v3, read by its header; the Claude Code's own, opaque to the Factory. */
 export const sessionFormats = { pi: 'pi-session-jsonl-v3', 'claude-code': 'claude-code-native' } as const;
 export type SessionFormat = (typeof sessionFormats)[Harness];
-/** The name of a preserved session copy under the Work's Records `sessions/` directory: `<execution>` or `<execution>--rv-<16 hex>`, without `.jsonl`. */
-export const preservedSessionCopyName = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}(--rv-[0-9a-f]{16})?$/;
+/**
+ * The name of a preserved session copy under the Work's Records `sessions/` directory: `<execution>`, `<execution>--iv-<16 hex>` (another
+ * Builder session of the Execution) or `<execution>--rv-<16 hex>`, without `.jsonl`.
+ */
+export const preservedSessionCopyName = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}(--(?:iv|rv)-[0-9a-f]{16})?$/;
 /** One preserved session copy the Work's retention recorded, as the Retro asks for it. */
 export type RetroSessionCopy = {
   name: string;

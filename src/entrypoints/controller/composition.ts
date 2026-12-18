@@ -371,8 +371,9 @@ export function detailPorts(root: string): DetailPorts {
       return read.state === 'read' ? { ref: found.ref, sha256: read.sha256, bytes: read.data.length } : null;
     },
     async preserveSession({ workId, executionId, name, session }) {
-      // Another agent's session (a named copy) is opaque bytes; the recorded Builder session is read in its format.
-      const read = await readSessionToPreserve(await realpath(root), { ...session, opaque: Boolean(name) });
+      // A session found in the boot (a Reviewer's, named copy without a format) is opaque bytes; a recorded Builder session (the working
+      // one, or another its Execution recorded, named by its invocation) is read in its format.
+      const read = await readSessionToPreserve(await realpath(root), { ...session, opaque: Boolean(name) && !session.format });
       if (read.state !== 'read') return { status: read.state, code: read.code };
       return preserveSessionWithUsage(root, workId, name ?? executionId, read.session, read.usage);
     },

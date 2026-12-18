@@ -27,6 +27,8 @@ type PreservedSession = {
   state: 'preserved' | 'lost' | 'failed';
   code: string | null;
   usage?: { sha256: string; bytes: number };
+  /** The invocation of a Builder session the Execution recorded beside its working one; absent on the working and the Reviewers' copies. */
+  invocationId?: string;
 };
 /** What the sessions of one Work are read from: its id, its Executions and the preserved copies its retention records. */
 export type RetroSessionWork = {
@@ -75,10 +77,13 @@ const builderOf = (execution: ExecutionView): RetroSessionExecution['builder'] =
   return session ? { ref: session.ref, sha256: session.sha256, format: knownFormat(session.format) } : null;
 };
 
-/** The copies of one Execution, in the order the Work's retention recorded them. */
+/**
+ * The copies of one Execution, in the order the Work's retention recorded them: its working Builder session and the Reviewers'. Another
+ * Builder session the Execution recorded (the publication of the boot, named by its invocation) is no session the Retro reads.
+ */
 const copiesOf = (executionId: string, sessions: readonly PreservedSession[]): RetroSessionCopy[] =>
   sessions
-    .filter(session => session.executionId === executionId)
+    .filter(session => session.executionId === executionId && !session.invocationId)
     .map(session => ({
       name: session.id.startsWith('session:') ? session.id.slice('session:'.length) : session.id,
       role: session.role,

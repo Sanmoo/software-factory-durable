@@ -2140,6 +2140,44 @@ test('a publication recorded without its session is looked up by its invocation 
   assert.deepEqual(usageSubjects(refused)[2]!.missing, { state: 'absent', code: 'NOT_STARTED' });
 });
 
+test('#1169: each Builder session of an Execution reads its own Records copy: the publication the copy of its invocation, the working session the copy without one', () => {
+  const copy = (id: string, sha256: string, invocationId?: string) => ({
+    id,
+    executionId: 'e-1',
+    role: 'builder',
+    state: 'preserved',
+    sha256,
+    sourceRef: 'sessions/s.jsonl',
+    ...(invocationId ? { invocationId } : {}),
+  });
+  const owner = (removals: unknown[]) =>
+    work({
+      execution: publishedInBoot({ outcome: { at, status: 'completed', code: null }, session: publicationSession }),
+      retention: { sessions: [copy('session:e-1--iv-publication', 'sha-p', 'pub-inv'), copy('session:e-1', 'sha-w')], removals } as never,
+    });
+  const [working, , publication] = usageSubjects(owner([]));
+  const copies = (removals: unknown[]) =>
+    [working!, publication!].map(subject => sessionCopy(owner(removals), subject, sessionLocator(owner(removals), subject)));
+  assert.deepEqual(copies([]), [
+    { copy: { name: 'e-1', sha256: 'sha-w' }, removal: null },
+    { copy: { name: 'e-1--iv-publication', sha256: 'sha-p' }, removal: null },
+  ]);
+  // A copy the retention or an explicit cleanup removed says so, for that session only.
+  const removed = (origin: string) => [{ kind: 'session', id: 'session:e-1--iv-publication', outcome: 'removed', origin }];
+  assert.deepEqual(copies(removed('retention')), [
+    { copy: { name: 'e-1', sha256: 'sha-w' }, removal: null },
+    { copy: null, removal: 'expired' },
+  ]);
+  assert.deepEqual(copies(removed('explicit'))[1], { copy: null, removal: 'removed' });
+  // Without a copy of its own invocation, the publication is never measured from the working session's copy.
+  const alone = work({
+    execution: publishedInBoot({ outcome: { at, status: 'completed', code: null }, session: { ...publicationSession, sha256: 'sha-w' } }),
+    retention: { sessions: [copy('session:e-1', 'sha-w')], removals: [] } as never,
+  });
+  const published = usageSubjects(alone)[2]!;
+  assert.deepEqual(sessionCopy(alone, published, sessionLocator(alone, published)), { copy: null, removal: null });
+});
+
 test('the Records copy of the working session is never the copy of the publication session of the same Execution', () => {
   const retention = {
     sessions: [{ id: 'session:e-1', executionId: 'e-1', role: 'builder', state: 'preserved', sha256: 'sha-w', sourceRef: 's' }],
