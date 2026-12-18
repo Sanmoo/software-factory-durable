@@ -666,6 +666,8 @@ async function mergedBase(
     bringCommit?: string | false;
     /** What #2's record holds when the merge happens. */
     stacked?: (work: WorkRecord) => void;
+    /** The own pull requests are read for their delivery, as the controller reads them. */
+    deliveryReads?: boolean;
   } = {},
 ) {
   let shared: Remote | undefined;
@@ -677,7 +679,7 @@ async function mergedBase(
       shared = remote;
       if (rebased.graph) remote.graph = rebased.graph;
       // A merge whose commit GitHub gives only later: the delivery read is composed to bring it.
-      if (rebased.merged === null) remote.ownMerges = { mergedAt: {} };
+      if (rebased.merged === null || rebased.deliveryReads) remote.ownMerges = { mergedAt: {} };
       return executionDoubles(remote, []).ports;
     },
   });
@@ -791,6 +793,66 @@ test("a conflict with the trunk after GitHub's rebase opens the conflict repair 
     show.work.correction?.reasons?.map(item => [item.code, item.subject, item.headSha]),
     [['MERGE_CONFLICT', 'main', rebasedHead]],
   );
+});
+
+/** A person merges #8, adopted onto the trunk, into the trunk itself: GitHub's rebase-merge with its own merge commit. */
+function mergeOnTrunk(remote: Remote) {
+  const observed = observedOf(remote, 8);
+  observed.pullRequest = { ...observed.pullRequest, state: 'closed', merged: true, mergeCommitSha: '9'.repeat(40) };
+  if (observed.recheck.state === 'complete') observed.recheck.value = { ...observed.recheck.value, state: 'closed' };
+  remote.ownMerges!.mergedAt[8] = new Date().toISOString();
+}
+
+test("a Stacked Work adopted onto the trunk after its Base's merge is Delivered by its merge into the trunk, with no reach to prove", async t => {
+  const { h, ids, remote } = await mergedBase(t, githubRebase, { deliveryReads: true });
+  const adopted = await showOf(h, ids[2]!);
+  assert.deepEqual([adopted.publication?.base, Boolean(adopted.stack)], ['main', true], 'adopted onto the trunk, still stacked');
+  assert.deepEqual(
+    [adopted.delivery?.pullRequest.base, adopted.delivery?.pullRequest.heads.includes(rebasedHead)],
+    ['main', true],
+    'the delivery watches the adopted pull request, not the copy of its creation',
+  );
+  // The reach of a merge commit to the trunk cannot be read either: a merge into the trunk itself needs none.
+  remote.trunkReachUnread = true;
+  mergeOnTrunk(remote);
+  for (let round = 0; round < 3; round++) await h.cycle();
+  const work = await showOf(h, ids[2]!);
+  assert.equal(work.result, 'delivered');
+  assert.deepEqual([work.delivery?.merge?.number, work.delivery?.merge?.mergeCommitSha, work.delivery?.merge?.headSha], [8, '9'.repeat(40), rebasedHead]);
+  assert.ok(!work.history.some(item => item.event === 'delivery-observed' && item.detail.includes('MERGE_TRUNK_UNCONFIRMED')), 'never unconfirmed');
+  assert.deepEqual(
+    [work.delivery?.pullRequest.base, work.delivery?.pullRequest.heads.includes(rebasedHead)],
+    ['main', true],
+    'the delivery shows the adopted base and head, not those of its creation',
+  );
+});
+
+test('a Stacked Work adopted onto the trunk and left merge-unconfirmed by its merge into the trunk is Delivered on the next read (#1139)', async t => {
+  const { h, ids, remote } = await mergedBase(t, githubRebase, { deliveryReads: true });
+  mergeOnTrunk(remote);
+  // What the Factory recorded before this fix: the merge into the trunk read as a merge on the Base's branch, waiting for a reach never read.
+  await h.stop();
+  const opened = await openStore(h.storagePath);
+  await opened.session.commit(async tx => {
+    const work = (await tx.doc(works, ids[2]!, null)).work!;
+    const own = work.publication!.pullRequest!;
+    const at = new Date().toISOString();
+    work.delivery = {
+      state: 'watching',
+      pullRequest: { pullRequestId: own.pullRequestId, nodeId: own.nodeId, number: own.number, url: own.url, headRef: own.headRef, base: 'factory/1-a', heads: ['d'.repeat(40)] },
+      observations: [{ at, observedAt: at, outcome: 'merge-unconfirmed', reasons: ['MERGE_TRUNK_UNCONFIRMED'] }],
+      merge: null,
+      lastReadAt: at,
+      nextStep: '',
+    };
+  }, BACKGROUND_CONTEXT);
+  await opened.close();
+  await (await h.start()).time.sleeping();
+  for (let round = 0; round < 3; round++) await h.cycle();
+  const work = await showOf(h, ids[2]!);
+  assert.equal(work.result, 'delivered', 'no manual edit and no cancellation');
+  assert.equal(work.delivery?.merge?.mergeCommitSha, '9'.repeat(40));
+  assert.deepEqual([work.delivery?.pullRequest.base, work.delivery?.pullRequest.heads.includes(rebasedHead)], ['main', true]);
 });
 
 test("the Base's delivery releases the Stacked Work without satisfying the Dependency: its Repair runs while the Base's Ticket is not Done", async t => {

@@ -91,6 +91,8 @@ export async function recordMergeObservation(
     }
     const at = new Date().toISOString();
     const delivery: DeliveryView = work.delivery ?? { state: 'watching', pullRequest: copy(input.own), observations: [], merge: null, nextStep: '' };
+    // The identity this read was decided on: a base merge adopted since the last read moved its base and its heads.
+    delivery.pullRequest = copy(input.own);
     const { decision } = input;
     const reasons = decision.outcome === 'merged' ? [] : decision.reasons;
     const last = delivery.observations.at(-1);

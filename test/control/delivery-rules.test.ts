@@ -688,6 +688,34 @@ test("a Stacked Work's merged pull request is delivered only when its merge comm
   );
 });
 
+test("a Stacked Work whose adopted base is the trunk is merged as a direct merge: no reach to the trunk is asked for", () => {
+  // #1163: the adoption of the Base's merge moved the publication onto the trunk and kept the stack.
+  const adopted = mergeExpectation({ repository: { repositoryId: 3, base: 'main' }, branch: own.headRef, stack: {}, publication: { base: 'main' } });
+  assert.deepEqual(decideMerge(own, adopted, facts({ trunkReach: null })), {
+    outcome: 'merged',
+    merge: {
+      mergedAt: '2026-11-14T12:00:00Z',
+      mergeCommitSha: 'b'.repeat(40),
+      mergeCommitOrigin: { from: 'pull-request' },
+      headSha: 'a'.repeat(40),
+      pullRequestId: 9042,
+      number: 42,
+      url: own.url,
+      mergeCommitShaReport: 'value',
+    },
+  });
+  assert.deepEqual(
+    decideMerge(own, adopted, facts({ headSha: 'e'.repeat(40) })),
+    { outcome: 'identity-mismatch', reasons: ['HEAD_NOT_OWN_CONTENT'] },
+    'the direct merge rule still asks for an own head',
+  );
+  assert.deepEqual(
+    decideMerge(own, adopted, facts({ baseRef: 'factory/1-a' })),
+    { outcome: 'identity-mismatch', reasons: ['BASE_MISMATCH'] },
+    'once adopted onto the trunk, the old Base branch is no recorded base',
+  );
+});
+
 test("a Stacked Work's pull request on its Base's branch is open, or closed without merge, as any own pull request", () => {
   const stacked = { ...own, base: 'factory/1-a' };
   const onBase = { ...expect, stackedOn: 'factory/1-a' };
