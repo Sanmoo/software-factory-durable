@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { lstat, mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { z } from 'zod';
-import { isFailureDetail, type ProposalIdentity } from '../../contracts/index.js';
+import { failureDetailLimit, isFailureDetail, type ProposalIdentity } from '../../contracts/index.js';
 import type { ArtifactSeed } from '../artifact-seeds.js';
 import type { EvidenceExport } from '../evidence-export.js';
 import { guestRepositoryDirectory } from './guest-programs.js';
@@ -36,8 +36,8 @@ def digest(data): return hashlib.sha256(data).hexdigest()
 def answer(value):
     sys.stdout.write(json.dumps(value, sort_keys=True) + "\n")
     sys.exit(0)
-# The cause of a failure, as the host's contract takes it: "<type>: <message>" on one line, cut at 256 characters.
-def failure(error): return " ".join(("%s: %s" % (type(error).__name__, error)).split())[:256]
+# The cause of a failure, as the host's contract takes it: "<type>: <message>" on one line, cut at the contract's limit.
+def failure(error): return " ".join(("%s: %s" % (type(error).__name__, error)).split())[:${failureDetailLimit}]
 def parts_of(relative):
     parts = relative.split("/")
     if not relative or any(part in ("", ".", "..") for part in parts): return None
