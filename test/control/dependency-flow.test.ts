@@ -839,7 +839,15 @@ test('a Stacked Work adopted onto the trunk and left merge-unconfirmed by its me
     const at = new Date().toISOString();
     work.delivery = {
       state: 'watching',
-      pullRequest: { pullRequestId: own.pullRequestId, nodeId: own.nodeId, number: own.number, url: own.url, headRef: own.headRef, base: 'factory/1-a', heads: ['d'.repeat(40)] },
+      pullRequest: {
+        pullRequestId: own.pullRequestId,
+        nodeId: own.nodeId,
+        number: own.number,
+        url: own.url,
+        headRef: own.headRef,
+        base: 'factory/1-a',
+        heads: ['d'.repeat(40)],
+      },
       observations: [{ at, observedAt: at, outcome: 'merge-unconfirmed', reasons: ['MERGE_TRUNK_UNCONFIRMED'] }],
       merge: null,
       lastReadAt: at,
