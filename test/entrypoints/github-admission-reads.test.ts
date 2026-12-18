@@ -9,8 +9,8 @@ import { githubWorld, issue, pull, worldScope, crossReferenced, connected, type 
 const code = (observation: object) => ('code' in observation ? observation.code : undefined);
 // Real adapters/issuer/transport; only gh/GitHub (and App HTTPS) are substituted by the local world fixture.
 async function compose(t: Parameters<typeof githubWorld>[0], world: World, scenario?: string) {
-  const fixture = await githubWorld(t, world, scenario);
-  const github = createGitHubAccess({ root: fixture.root, executable: fixture.executable, appId: 1, privateKeyFile: 'credentials/app.pem' });
+  const fixture = await githubWorld(t, world, scenario, { inProcess: true });
+  const github = createGitHubAccess({ root: fixture.root, gh: fixture.gh!, appId: 1, privateKeyFile: 'credentials/app.pem' });
   return { ...fixture, tracker: createIssueTracker({ github, scopes: [worldScope] }), repository: createCodeRepository({ github }) };
 }
 
@@ -355,7 +355,7 @@ test('each Ticket reads only the pull requests its timeline links; a failed or m
 test('configured owner/repository casing differs from GitHub canonical URLs without breaking identity', async t => {
   const world = await compose(t, { issues: [issue(1, { timeline: [crossReferenced(10)] })], pulls: [pull(10, { body: 'Fixes #1' })] });
   const mixed = { ...worldScope, repository: 'Acme/Project' };
-  const github = createGitHubAccess({ root: world.root, executable: world.executable, appId: 1, privateKeyFile: 'credentials/app.pem' });
+  const github = createGitHubAccess({ root: world.root, gh: world.gh!, appId: 1, privateKeyFile: 'credentials/app.pem' });
   const listed = await createIssueTracker({ github, scopes: [mixed] }).listCandidates(mixed);
   assert.equal(listed.kind, 'observed');
   assert.deepEqual(listed.kind === 'observed' && listed.candidates.map(ticket => ticket.issueId), [7001]);
@@ -389,13 +389,18 @@ test('readEnvironmentDeclaration with a commit reads the declaration AT that com
 test('the .factory/ directory is read at the base tip commit through the narrow Contents grant, every file with its content and hash', async t => {
   const dockerfile = 'FROM debian:bookworm\nCOPY setup/install.sh /tmp/\n';
   const install = '#!/bin/sh\napt-get install -y git\n';
-  const fixture = await githubWorld(t, {
-    issues: [],
-    pulls: [],
-    refs: { main: 'a'.repeat(40) },
-    factoryDirectories: { 'acme/project': { Dockerfile: dockerfile, 'setup/install.sh': install } },
-  });
-  const github = createGitHubAccess({ root: fixture.root, executable: fixture.executable, appId: 1, privateKeyFile: 'credentials/app.pem' });
+  const fixture = await githubWorld(
+    t,
+    {
+      issues: [],
+      pulls: [],
+      refs: { main: 'a'.repeat(40) },
+      factoryDirectories: { 'acme/project': { Dockerfile: dockerfile, 'setup/install.sh': install } },
+    },
+    'world',
+    { inProcess: true },
+  );
+  const github = createGitHubAccess({ root: fixture.root, gh: fixture.gh!, appId: 1, privateKeyFile: 'credentials/app.pem' });
   const read = await createCodeRepository({ github }).readEnvironmentDeclaration!({ repo: worldScope, base: 'main' });
   const sha256 = (text: string) => createHash('sha256').update(text).digest('hex');
   assert.deepEqual(read.kind === 'listed' && [read.commit, read.entries], [
@@ -411,15 +416,15 @@ test('the .factory/ directory is read at the base tip commit through the narrow 
 
 test('an absent .factory/ is missing, a transport failure is never absence; symlinks and submodules are reported as such; a directory past the bounds is not downloaded', async t => {
   const read = async (directory: NonNullable<World['factoryDirectories']>) => {
-    const fixture = await githubWorld(t, { issues: [], pulls: [], factoryDirectories: directory });
-    const github = createGitHubAccess({ root: fixture.root, executable: fixture.executable, appId: 1, privateKeyFile: 'credentials/app.pem' });
+    const fixture = await githubWorld(t, { issues: [], pulls: [], factoryDirectories: directory }, 'world', { inProcess: true });
+    const github = createGitHubAccess({ root: fixture.root, gh: fixture.gh!, appId: 1, privateKeyFile: 'credentials/app.pem' });
     const observed = await createCodeRepository({ github }).readEnvironmentDeclaration!({ repo: worldScope, base: 'main' });
     return { observed, contents: (await fixture.trace()).filter(entry => entry.endpoint.includes('/contents/')).length };
   };
   const { observedAt: _observedAt, ...absent } = (await read({ 'acme/project': null })).observed;
   assert.deepEqual(absent, { kind: 'missing', commit: 'b'.repeat(40) });
-  const failing = await githubWorld(t, { issues: [], pulls: [], faults: { '/contents/': { status: 503 } } });
-  const failingAccess = createGitHubAccess({ root: failing.root, executable: failing.executable, appId: 1, privateKeyFile: 'credentials/app.pem' });
+  const failing = await githubWorld(t, { issues: [], pulls: [], faults: { '/contents/': { status: 503 } } }, 'world', { inProcess: true });
+  const failingAccess = createGitHubAccess({ root: failing.root, gh: failing.gh!, appId: 1, privateKeyFile: 'credentials/app.pem' });
   assert.equal((await createCodeRepository({ github: failingAccess }).readEnvironmentDeclaration!({ repo: worldScope, base: 'main' })).kind, 'unavailable');
   const odd = (await read({ 'acme/project': { Dockerfile: 'FROM alpine\n', link: { symlink: '../secrets' }, vendor: { submodule: true } } })).observed;
   assert.deepEqual(odd.kind === 'listed' && odd.entries.map(entry => [entry.path, entry.type]), [

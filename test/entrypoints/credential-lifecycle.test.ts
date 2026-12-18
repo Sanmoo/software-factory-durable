@@ -34,8 +34,13 @@ test(
   'ticket 20 AC1/AC2/AC4/AC7: a long Builder activity is renewed by real reduced issuances delivered over the host channel, and every known grant is self-revoked at the end',
   { timeout: remainingMs() },
   async t => {
-    const world = await githubWorld(t, { repositories: [{ name: 'acme/project', id: 3, installation: 2 }], issues: [], pulls: [], tokenLifetimeSeconds: 32 });
-    const github = createGitHubAccess({ root: world.root, executable: world.executable, appId: 1, privateKeyFile: 'credentials/app.pem' });
+    const world = await githubWorld(
+      t,
+      { repositories: [{ name: 'acme/project', id: 3, installation: 2 }], issues: [], pulls: [], tokenLifetimeSeconds: 32 },
+      'world',
+      { inProcess: true },
+    );
+    const github = createGitHubAccess({ root: world.root, gh: world.gh!, appId: 1, privateKeyFile: 'credentials/app.pem' });
     const real = createBuilderCredentials({ github, repositories: [{ repository: 'acme/project', installationId: 2, workflows: false }] });
     const grants: BuilderGrant[] = [];
     const credentials: AdapterExecutionPorts['credentials'] = {

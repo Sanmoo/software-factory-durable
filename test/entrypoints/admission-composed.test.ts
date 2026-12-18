@@ -16,10 +16,15 @@ import { crossReferenced, githubWorld, issue, pull } from './github-world-fixtur
 // driven by the test. Only gh/GitHub (and the App HTTPS endpoints) are the local world fixture: NOT evidence of the real GitHub boundary.
 // The CLI over the owner's socket (offline exit, list/show/status views, exit codes, SIGTERM): operational-cli and cli-arguments.
 test('the production access admits one durable Work per eligible Ticket across repeated polling and a restart of the Control', async t => {
-  const world = await githubWorld(t, {
-    issues: [issue(1), issue(2, { timeline: [crossReferenced(20)] }), issue(3, { labels: [] })],
-    pulls: [pull(20, { body: 'Fixes #2' })],
-  });
+  const world = await githubWorld(
+    t,
+    {
+      issues: [issue(1), issue(2, { timeline: [crossReferenced(20)] }), issue(3, { labels: [] })],
+      pulls: [pull(20, { body: 'Fixes #2' })],
+    },
+    'world',
+    { inProcess: true },
+  );
   const root = world.root;
   await prepareController(root);
   await writeMigratedConfiguration(
@@ -33,7 +38,7 @@ test('the production access admits one durable Work per eligible Ticket across r
   assert.equal(configuration.valid, true, JSON.stringify(configuration));
   if (!configuration.valid) return;
   const effective = configuration.effective;
-  const github = createGitHubAccess({ root, executable: world.executable, ...effective.githubApp });
+  const github = createGitHubAccess({ root, gh: world.gh!, ...effective.githubApp });
 
   /** One owner run: three polling rounds back to back on the driven clock, then asleep until stopped. */
   async function owner() {

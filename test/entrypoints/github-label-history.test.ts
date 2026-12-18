@@ -7,8 +7,8 @@ import { crossReferenced, githubWorld, issue, worldScope, type World } from './g
 // The label changes of an issue, from its timeline, are the origin's evidence that needs-triage was
 // withdrawn and applied again. I-local: real adapter, issuer and gh transport over the local world; not evidence of the real boundary.
 async function compose(t: Parameters<typeof githubWorld>[0], world: World) {
-  const fixture = await githubWorld(t, world);
-  const github = createGitHubAccess({ root: fixture.root, executable: fixture.executable, appId: 1, privateKeyFile: 'credentials/app.pem' });
+  const fixture = await githubWorld(t, world, 'world', { inProcess: true });
+  const github = createGitHubAccess({ root: fixture.root, gh: fixture.gh!, appId: 1, privateKeyFile: 'credentials/app.pem' });
   return { ...fixture, tracker: createIssueTracker({ github, scopes: [worldScope] }) };
 }
 const ticket: TicketRef = {
