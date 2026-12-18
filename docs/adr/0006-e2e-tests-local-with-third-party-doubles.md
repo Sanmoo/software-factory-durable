@@ -25,7 +25,7 @@ Status: aceita (2026-12-02, grilling de #43). Emendada em 2026-12-03 (grilling d
 **Riscos residuais.**
 
 - Dublê não comprova fronteira substituída: E2E verde não diz que a fábrica funciona com VM, modelo, AWS, GitHub ou Jira reais.
-- A fronteira do processo `gh` (argumentos, entrada, saída e código de saída) é provada só pelos testes de integração `github-*`.
+- A fronteira do processo `gh` (argumentos, entrada, saída e código de saída) é provada só pelos testes de integração que usam o executável do mundo do GitHub: o que compara os dois modos do mundo (`github-world-port.test.ts`), o caso do limite de saída do `gh` em `github-publication.test.ts` e os que iniciam a fábrica como processo.
 - O adapter Gondolin não é exercitado pelos cenários; fica com os testes de integração e com as provas reais.
 - Um defeito de empacotamento que só aparece no caminho de entrega da release não é visto por este quality gate (#247).
 - "Os cenários, juntos, alcançam todos os contextos" é declarado na adoção, não verificado por ferramenta.
