@@ -7,8 +7,8 @@ import { githubWorld, issue, pull, worldScope, type World } from './github-world
 // I-local: real IssueTracker adapter, issuer and gh transport; only gh/GitHub (and the App HTTPS endpoints) are substituted by the
 // local world fixture. NOT evidence of the real GitHub boundary (that is the ticket 10 real-run recipe).
 async function compose(t: Parameters<typeof githubWorld>[0], world: World) {
-  const fixture = await githubWorld(t, world);
-  const github = createGitHubAccess({ root: fixture.root, executable: fixture.executable, appId: 1, privateKeyFile: 'credentials/app.pem' });
+  const fixture = await githubWorld(t, world, 'world', { inProcess: true });
+  const github = createGitHubAccess({ root: fixture.root, gh: fixture.gh!, appId: 1, privateKeyFile: 'credentials/app.pem' });
   return { ...fixture, tracker: createIssueTracker({ github, scopes: [worldScope] }) };
 }
 const ticket: TicketRef = {

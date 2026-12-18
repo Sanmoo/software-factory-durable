@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { TestContext } from 'node:test';
 import { until } from '../runner/budget.js';
-import { createGitHubAccess, type GhPort } from '../../src/platform/github/index.js';
+import { createGitHubAccess } from '../../src/platform/github/index.js';
 import {
   openControl,
   type AdapterExecutionPorts,
@@ -479,27 +479,7 @@ export async function runComposedControl(
 /** All the Executions of a Work, the previous ones first. */
 export const executionsOf = (value: WorkView | undefined) => [...(value?.previousExecutions ?? []), ...(value?.execution ? [value.execution] : [])];
 
-/** What the Builder's `gh`/`git` do at GitHub with the token of their process environment (the gh world answers in process). */
-export async function builderGh(gh: GhPort, token: string, endpoint: string, body: object, method: 'POST' | 'PATCH' = 'POST'): Promise<number> {
-  const argv = [
-    'api',
-    '--hostname',
-    'github.com',
-    '--method',
-    method,
-    '--include',
-    '-H',
-    'Accept: application/vnd.github+json',
-    '-H',
-    'X-GitHub-Api-Version: 2026-03-10',
-    '--input',
-    '-',
-    '--',
-    endpoint,
-  ];
-  const { stdout } = await gh({ argv, env: { PATH: process.env.PATH ?? '', GH_TOKEN: token }, cwd: '/', input: JSON.stringify(body) });
-  return Number(/^HTTP\/[\d.]+ (\d{3})/.exec(stdout)?.[1] ?? 0);
-}
+export { builderGh } from './github-world-fixture.js';
 
 /** Every child process the test process creates from now until the test ends: the command of each (`node:child_process` is wrapped). */
 export function childProcesses(t: TestContext): string[] {

@@ -4,7 +4,7 @@
 import { appendFileSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { runInThisContext } from 'node:vm';
 import { mkdtemp, mkdir, writeFile, readFile, rm } from 'node:fs/promises';
-import { execFile, spawn } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { request, type IncomingMessage } from 'node:http';
 import { once } from 'node:events';
 import { tmpdir } from 'node:os';
@@ -1141,30 +1141,24 @@ async function underWorldLock(lock: string, critical: () => void): Promise<void>
   }
 }
 
-/** One write of a Builder through the world's `gh`, with the grant delivered to it (a ref or a pull request of its publication): the HTTP status. */
-export function builderGh(executable: string, token: string, endpoint: string, body: object): Promise<number> {
-  return new Promise(resolve => {
-    const child = execFile(
-      executable,
-      [
-        'api',
-        '--hostname',
-        'github.com',
-        '--method',
-        'POST',
-        '--include',
-        '-H',
-        'Accept: application/vnd.github+json',
-        '-H',
-        'X-GitHub-Api-Version: 2026-03-10',
-        '--input',
-        '-',
-        '--',
-        endpoint,
-      ],
-      { env: { PATH: process.env.PATH ?? '', GH_TOKEN: token }, encoding: 'utf8' },
-      (_error, stdout) => resolve(Number(/^HTTP\/[\d.]+ (\d{3})/.exec(stdout)?.[1] ?? 0)),
-    );
-    child.stdin?.end(JSON.stringify(body));
-  });
+/** One write of a Builder through the world's in-process port, with the grant delivered to it (a ref or a pull request of its publication): the HTTP status. */
+export async function builderGh(gh: GhPort, token: string, endpoint: string, body: object, method: 'POST' | 'PATCH' = 'POST'): Promise<number> {
+  const argv = [
+    'api',
+    '--hostname',
+    'github.com',
+    '--method',
+    method,
+    '--include',
+    '-H',
+    'Accept: application/vnd.github+json',
+    '-H',
+    'X-GitHub-Api-Version: 2026-03-10',
+    '--input',
+    '-',
+    '--',
+    endpoint,
+  ];
+  const { stdout } = await gh({ argv, env: { PATH: process.env.PATH ?? '', GH_TOKEN: token }, cwd: '/', input: JSON.stringify(body) });
+  return Number(/^HTTP\/[\d.]+ (\d{3})/.exec(stdout)?.[1] ?? 0);
 }

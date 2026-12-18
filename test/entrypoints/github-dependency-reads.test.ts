@@ -26,8 +26,8 @@ const remote = (repository: string, id: number, number: number, overrides: Param
   issue(number, { repository, id, node_id: `I_${id}`, labels: [], ...overrides });
 
 async function compose(t: Parameters<typeof githubWorld>[0], world: World, dependencyScopes = [depsScope, libScope]) {
-  const fixture = await githubWorld(t, { repositories, ...world });
-  const github = createGitHubAccess({ root: fixture.root, executable: fixture.executable, appId: 1, privateKeyFile: 'credentials/app.pem' });
+  const fixture = await githubWorld(t, { repositories, ...world }, 'world', { inProcess: true });
+  const github = createGitHubAccess({ root: fixture.root, gh: fixture.gh!, appId: 1, privateKeyFile: 'credentials/app.pem' });
   return { ...fixture, tracker: createIssueTracker({ github, scopes: [worldScope], dependencyScopes }) };
 }
 const nodes = (graph: DependencyGraphObservation) =>
