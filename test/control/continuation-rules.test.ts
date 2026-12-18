@@ -486,7 +486,7 @@ test('with workflows false, every first prompt of a Builder session forbids comm
     assert.ok(prompt.includes('write it as the Workflow patch at /artifacts/workflow.patch'));
     assert.ok(prompt.includes('before you hand off your Proposal'));
     assert.ok(prompt.includes('publishes it in the pull request, in a section of its own; ask no Question about it'));
-    // Only workflow: the Question of the previous ticket.
+    // A Ticket that only changes workflows still gets the Question.
     assert.ok(
       prompt.includes(
         'If the Ticket asks ONLY for a change under .github/workflows/, ask ONE Question with ask_user at the start, before implementing anything else',
