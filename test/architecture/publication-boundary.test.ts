@@ -93,11 +93,13 @@ test('AC1/AC5: no controller push/PR-creation path, no Git/gh wrapper or shell p
   );
   // Ticket 17: updateRefs only deletes ONE ref conditionally (beforeOid, afterOid zero, force false), under the single-use branch-cleanup grant.
   // v2 ticket 12 (V2-02 Remover): the same closed deletion also takes ONE loss marker ref of the Factory's own namespace
-  // (`refs/factory/lost/<work>/<boot>`, checked against the contract's pattern); every other name is a validated branch under `refs/heads/`.
+  // (`refs/factory/lost/<work>/<boot>`, checked against the contract's pattern); every other name is a branch under `refs/heads/`, validated
+  // by the one branch name rule of the contracts (`branchNamePattern`, #1103).
   assert.match(github, /refUpdates: \[\{ name, beforeOid, afterOid: '0'\.repeat\(40\), force: false \}\]/);
+  assert.match(github, /import \{[^}]*\bbranchNamePattern\b[^}]*\} from '\.\.\/\.\.\/contracts\/index\.js';/, 'the shared branch name rule');
   assert.match(
     github,
-    /const name = 'lostMarker' in input \? lostMarkerPattern\.test\(input\.lostMarker\) \? input\.lostMarker : null : \/[^ ]+\/\.test\(input\.branch\) \? `refs\/heads\/\$\{input\.branch\}` : null;/,
+    /const name = 'lostMarker' in input \? lostMarkerPattern\.test\(input\.lostMarker\) \? input\.lostMarker : null : branchNamePattern\.test\(input\.branch\) \? `refs\/heads\/\$\{input\.branch\}` : null;/,
   );
   assert.equal((github.match(/refUpdates: \[\{/g) ?? []).length, 1, 'one ref update site');
   assert.match(github, /'branch-cleanup': \{ metadata: 'read', contents: 'write', pull_requests: 'read' \}/);
@@ -113,8 +115,9 @@ test('AC1/AC5: no controller push/PR-creation path, no Git/gh wrapper or shell p
     /'checks-read': \{ metadata: 'read', contents: 'read', pull_requests: 'read', checks: 'read', statuses: 'read', administration: 'read' \}/,
   );
   // No shell parsing of Builder commands or effect-registration tool for push/PR (Q7): the Workers and Sandbox never look for them.
-  // Ticket 21 review (supervisor/operator decision): ONE Builder-Host REFUSAL policy (`src/workers/push-policy.ts`) names the exact leased push
-  // Control allows; it never publishes, registers effects or wraps git/gh, it only refuses other push forms before the guest sees them.
+  // Ticket 21 review (supervisor/operator decision): ONE Builder-Host REFUSAL policy (`src/workers/push-policy.ts`) allows only the exact leased
+  // push Control names, whose text is generated in ONE place, `pushCommand` (`src/contracts/push-command.ts`, #1165); the policy never
+  // publishes, registers effects or wraps git/gh, it only refuses other push forms before the guest sees them.
   // v2 ticket 12 (V2-16): ONE fixed program of the Lambda adapter pushes, from the guest and only when the terminate hook pulls its
   // trigger: the committed HEAD to the boot's loss marker ref. It is not a publication: the ref is no branch, the program takes no
   // parameter from the agent, and the ref it is given must match the marker pattern.
@@ -140,10 +143,25 @@ test('AC1/AC5: no controller push/PR-creation path, no Git/gh wrapper or shell p
   );
   const policy = files.find(item => item.path === 'src/workers/push-policy.ts')!.text;
   assert.match(policy, /visualEvidenceRef\(policy\.visualEvidenceWork, policy\.head\)/);
-  for (const file of files.filter(
-    item =>
-      /^src\/(workers|sandbox|platform)\//.test(item.path) &&
-      !['src/workers/push-policy.ts', 'src/sandbox/lambda/loss-marker.ts', 'src/sandbox/lambda/checkpoint.ts'].includes(item.path),
+  assert.match(policy, /const allowed = pushCommand\(policy\);/, 'the policy allows the text of the shared generator');
+  const scanned = files.filter(item => /^src\/(workers|sandbox|platform|contracts)\//.test(item.path));
+  // The program text that builds a git command line pushing: a template that names git and then push, or the push argument of an argv.
+  // Comment lines are left out: they name the push they document, they do not generate it.
+  const generator = /`[^`\n]*\bgit\b[^`\n]*\spush\b|['"]push['"]\s*,/;
+  const code = (text: string) => text.replace(/^\s*(?:\/\/|\/?\*).*$/gm, '');
+  assert.deepEqual(scanned.filter(item => generator.test(code(item.text))).map(item => item.path).sort(), [
+    'src/contracts/push-command.ts',
+    'src/contracts/visual-evidence.ts',
+    'src/sandbox/lambda/checkpoint.ts',
+    'src/sandbox/lambda/loss-marker.ts',
+  ]);
+  // Of them, the shared generator is the only one that pushes to a branch it names (`refs/heads/`); the three fixed programs above are the
+  // approved exceptions, each pinned to the one ref it is given.
+  const command = sourceShape(files.find(item => item.path === 'src/contracts/push-command.ts')!.text);
+  assert.match(command, /export const pushCommand = \(policy: PushPolicy\): string =>/);
+  assert.equal((command.match(/ push (?:--force-with-lease=refs\/heads\/\$\{policy\.branch\}:|\$\{policy\.remote \?\? 'origin'\} HEAD:refs\/heads\/)/g) ?? []).length, 2);
+  for (const file of scanned.filter(
+    item => !['src/workers/push-policy.ts', 'src/sandbox/lambda/loss-marker.ts', 'src/sandbox/lambda/checkpoint.ts'].includes(item.path),
   )) {
     assert.doesNotMatch(file.text, /registrar_efeito|register_effect|git push|gh pr create|pr create/, file.path);
   }
