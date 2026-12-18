@@ -24,18 +24,18 @@ export type PushPolicy = {
   /** Visual evidence on: the Work id whose evidence ref (`refs/factory/evidence/<work>/<head>`) this publication activation may write. */
   visualEvidenceWork?: string | undefined;
 };
-/** The Builder's checkout in the guest, where every push runs. */
-const checkout = '/workspace/checkout';
+/** The Builder's checkout in the guest, where every push of a Builder command runs, the Visual evidence one included. */
+export const builderCheckout = '/workspace/checkout';
 const hex40 = /^[0-9a-f]{40}$/;
 /** The Publication push: the head to the Work branch, leased on `expected` (empty only to create the branch). */
-const leasedPush = (policy: Pick<PushPolicy, 'branch' | 'expected' | 'head' | 'remote'>) =>
-  `git -C ${checkout} push --force-with-lease=refs/heads/${policy.branch}:${policy.expected ?? ''} ${policy.remote ?? 'origin'} ${policy.head}:refs/heads/${policy.branch}`;
+const leasedCommand = (policy: Pick<PushPolicy, 'branch' | 'expected' | 'head' | 'remote'>) =>
+  `git -C ${builderCheckout} push --force-with-lease=refs/heads/${policy.branch}:${policy.expected ?? ''} ${policy.remote ?? 'origin'} ${policy.head}:refs/heads/${policy.branch}`;
 /** The push of work in progress: HEAD, leased only on a tip Control read, and after the guest checked a human ancestor when there is one. */
-function wipPush(policy: Pick<PushPolicy, 'branch' | 'expected' | 'remote' | 'ancestor'>) {
+function wipCommand(policy: Pick<PushPolicy, 'branch' | 'expected' | 'remote' | 'ancestor'>) {
   const push = hex40.test(policy.expected ?? '')
-    ? leasedPush({ ...policy, head: 'HEAD' })
-    : `git -C ${checkout} push ${policy.remote ?? 'origin'} HEAD:refs/heads/${policy.branch}`;
-  return hex40.test(policy.ancestor ?? '') ? `git -C ${checkout} merge-base --is-ancestor ${policy.ancestor} HEAD && ${push}` : push;
+    ? leasedCommand({ ...policy, head: 'HEAD' })
+    : `git -C ${builderCheckout} push ${policy.remote ?? 'origin'} HEAD:refs/heads/${policy.branch}`;
+  return hex40.test(policy.ancestor ?? '') ? `git -C ${builderCheckout} merge-base --is-ancestor ${policy.ancestor} HEAD && ${push}` : push;
 }
 /** The exact text of the one push `policy` allows, chosen by its family: the push of work in progress (`wip`) or the Publication push. */
-export const pushCommand = (policy: PushPolicy): string => (policy.wip ? wipPush(policy) : leasedPush(policy));
+export const pushCommand = (policy: PushPolicy): string => (policy.wip ? wipCommand(policy) : leasedCommand(policy));
