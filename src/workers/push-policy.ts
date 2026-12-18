@@ -1,4 +1,4 @@
-import { pushCommand, visualEvidenceCommand, visualEvidenceRef, type PushPolicy } from '../contracts/index.js';
+import { builderCheckout, pushCommand, visualEvidenceCommand, visualEvidenceRef, type PushPolicy } from '../contracts/index.js';
 /**
  * Builder-side guard, Host policy (the Control-side preservation check before linking is the enforcement): the ONLY Git push a
  * Builder Bash command may contain is the exact command Control derived for its publication activation, with the lease oid Control recorded
@@ -27,7 +27,7 @@ export const hostPushPolicy = (policy: PushPolicy) => ({
 export function allowedVisualEvidencePush(policy: Pick<PushPolicy, 'head' | 'remote' | 'visualEvidenceWork' | 'wip'>): string | null {
   const ref = policy.visualEvidenceWork === undefined || policy.wip ? null : visualEvidenceRef(policy.visualEvidenceWork, policy.head);
   const remote = policy.remote ?? 'origin';
-  return ref && remoteToken.test(remote) ? visualEvidenceCommand({ checkout: '/workspace/checkout', remote, ref }) : null;
+  return ref && remoteToken.test(remote) ? visualEvidenceCommand({ checkout: builderCheckout, remote, ref }) : null;
 }
 /** Whether `command` is a push to refuse unless allowed: any `git … push` or `send-pack`, except exactly the allowed evidence command. */
 function isPush(command: string, policy: PushPolicy | undefined) {

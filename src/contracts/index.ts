@@ -609,7 +609,7 @@ export {
   visualEvidenceName,
   visualEvidenceRef,
 } from './visual-evidence.js';
-export { pushCommand, type PushPolicy } from './push-command.js';
+export { builderCheckout, pushCommand, type PushPolicy } from './push-command.js';
 export { isWorkerRefusal, workerRefusalCodes } from './worker-refusal.js';
 export {
   chooseHarness,
