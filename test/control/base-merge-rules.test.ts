@@ -144,7 +144,7 @@ test('GitHub only retargeting the pull request, at the same head, is a candidate
     assert.deepEqual(baseMergeReasons(retargeted, observed({ events, before: unknown, after: unknown })), reasons, events.join(','));
 });
 
-// The Factory's own push of the stacked pull request over the Base's branch, during GitHub's retarget after the Base's merge (#1124).
+// The Factory's own push of the stacked pull request over the Base's branch, during GitHub's retarget after the Base's merge.
 const ownPush = baseMergeCandidate(stacked, [base], pull, true)!;
 const contains = (overrides: Partial<Extract<BaseMergeFacts, { kind: 'observed' }>> = {}): BaseMergeFacts => ({
   kind: 'observed',

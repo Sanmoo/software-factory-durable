@@ -3459,7 +3459,7 @@ test('conflicts deferred on earlier tips while a Repair waits for its answer go 
   await h.stop();
 });
 
-// #1124: an Execution of #2 running while a person merges #1 ends and pushes its own head to #8 over #1's old branch, while GitHub only
+// An Execution of #2 running while a person merges #1 ends and pushes its own head to #8 over #1's old branch, while GitHub only
 // retargets #8 to the trunk. The push is the Factory's own: adopted, and the Repair onto the trunk moves the Work's commits.
 const pushedHead = '3'.repeat(40);
 /**
@@ -3512,7 +3512,7 @@ async function pushedDuringMerge(
 const refusals = (work: Awaited<ReturnType<typeof showOf>>) =>
   work.history.flatMap(item => (item.event === 'publication-base-merge-refused' ? [item.detail] : []));
 
-test("#959: the stacked Work's own push during its Base's merge is adopted on the trunk and its commits move onto the merge commit by a free Repair", async t => {
+test("the stacked Work's own push during its Base's merge is adopted on the trunk and its commits move onto the merge commit by a free Repair", async t => {
   const { h, work } = await pushedDuringMerge(t);
   assert.deepEqual([work.publication?.base, work.publication?.pullRequest?.number, work.publication?.pullRequest?.headSha], ['main', 8, pushedHead]);
   assert.deepEqual(work.publication?.baseMerge && [work.publication.baseMerge.from.head, work.publication.baseMerge.to.head], ['d'.repeat(40), pushedHead]);
@@ -3591,7 +3591,7 @@ test('a Work already stopped in BASE_TARGET_CHANGED by its own push over the del
     observedAt: at,
     evidence: [],
   };
-  // As the Factory before #1124 left #959: the publication in `base-changed`, the Repair closed by it.
+  // As the Factory left such a Work before this adoption existed: the publication in `base-changed`, the Repair closed by it.
   const { h, ids, work } = await pushedDuringMerge(t, retargetAroundPush, {
     stacked: blocked => {
       const publication = blocked.publication!;

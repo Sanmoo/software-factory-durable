@@ -9,7 +9,7 @@ import type { BaseMergeRefs } from './publication.js';
 // When a conflict with the trunk keeps GitHub from rebasing, it only retargets: the same head, no force push. That retarget is adopted on
 // `automatic_base_change_succeeded` alone (no base change by a person after it), and a Repair onto the trunk replays the own commits.
 // An Execution of the Stacked Work running during the Base's merge may push its own head over the Base's branch, before or after GitHub's
-// retarget (#1124): that head, recognized as the Factory's own by the Discovery's rule, is adopted on `automatic_base_change_succeeded` and the
+// retarget: that head, recognized as the Factory's own by the Discovery's rule, is adopted on `automatic_base_change_succeeded` and the
 // Base's merged head contained in it, whatever the order of the push; the Repair onto the trunk replays the own commits as after a retarget.
 
 /** One comparison of the own commits: where they sit and the identity of their patch (a structural subset of the CodeRepository read). */
