@@ -511,7 +511,13 @@ async function publishedPair(
       ...(options.overTrunk ? { 12: pull(12, 'factory/6-f', 'factory/5-e', options.heads?.[6]) } : {}),
     },
   };
-  const h = await harness(t, remote, { ...scope, stackedPullRequests: true, ...options.configured }, options.execution?.(remote), options.app ? app : undefined);
+  const h = await harness(
+    t,
+    remote,
+    { ...scope, stackedPullRequests: true, ...options.configured },
+    options.execution?.(remote),
+    options.app ? app : undefined,
+  );
   await (await h.start()).time.sleeping();
   const ids = Object.fromEntries(Object.entries(await h.byNumber()).map(([number, work]) => [number, work.work_id]));
   await h.stop();
@@ -3535,7 +3541,7 @@ test("the Execution's push is adopted whether it came before or after GitHub's r
   }
 });
 
-test('the own push is not adopted when a person changed the base after the retarget, the head is not the Factory\'s, or it lacks the Base\'s merged head', async t => {
+test("the own push is not adopted when a person changed the base after the retarget, the head is not the Factory's, or it lacks the Base's merged head", async t => {
   const cases: [string, Parameters<typeof pushedDuringMerge>[1], Parameters<typeof pushedDuringMerge>[2], string[]][] = [
     ['a person changed the base', { ...retargetAroundPush, events: ['automatic_base_change_succeeded', 'base_ref_changed'] }, {}, ['BASE_CHANGED_BY_PERSON']],
     // A person's push: neither the verified head nor a push of the Factory App.
@@ -3546,7 +3552,12 @@ test('the own push is not adopted when a person changed the base after the retar
       ['FORCE_PUSH_AFTER_BASE_CHANGE_ABSENT', 'NEW_HEAD_NOT_ON_BASE_MERGE'],
     ],
     // The Base was rebased during the Execution: the pushed head stands on an older head of it.
-    ["the Base's merged head not in it", { ...retargetAroundPush, before: samePatch('d'.repeat(40), pushedHead, 'a'.repeat(40)) }, {}, ['NEW_HEAD_WITHOUT_BASE_HEAD']],
+    [
+      "the Base's merged head not in it",
+      { ...retargetAroundPush, before: samePatch('d'.repeat(40), pushedHead, 'a'.repeat(40)) },
+      {},
+      ['NEW_HEAD_WITHOUT_BASE_HEAD'],
+    ],
   ];
   for (const [label, facts, options, reasons] of cases) {
     const { h, work } = await pushedDuringMerge(t, facts, options);
@@ -3572,7 +3583,14 @@ test('a refusal is in the history once while it repeats, and again when its reas
 
 test('a Work already stopped in BASE_TARGET_CHANGED by its own push over the delivered Base is released on the next cycle, with no migration', async t => {
   const at = new Date().toISOString();
-  const update = { code: 'BASE_UPDATE_REQUIRED' as const, subject: 'factory/1-a', headSha: 'd'.repeat(40), baseTip: 'd'.repeat(40), observedAt: at, evidence: [] };
+  const update = {
+    code: 'BASE_UPDATE_REQUIRED' as const,
+    subject: 'factory/1-a',
+    headSha: 'd'.repeat(40),
+    baseTip: 'd'.repeat(40),
+    observedAt: at,
+    evidence: [],
+  };
   // As the Factory before #1124 left #959: the publication in `base-changed`, the Repair closed by it.
   const { h, ids, work } = await pushedDuringMerge(t, retargetAroundPush, {
     stacked: blocked => {
