@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { lstat, mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { z } from 'zod';
-import type { ProposalIdentity } from '../../contracts/index.js';
+import { isFailureDetail, type ProposalIdentity } from '../../contracts/index.js';
 import type { ArtifactSeed } from '../artifact-seeds.js';
 import type { EvidenceExport } from '../evidence-export.js';
 import { guestRepositoryDirectory } from './guest-programs.js';
@@ -36,6 +36,8 @@ def digest(data): return hashlib.sha256(data).hexdigest()
 def answer(value):
     sys.stdout.write(json.dumps(value, sort_keys=True) + "\n")
     sys.exit(0)
+# The cause of a failure, as the host's contract takes it: "<type>: <message>" on one line, cut at 256 characters.
+def failure(error): return " ".join(("%s: %s" % (type(error).__name__, error)).split())[:256]
 def parts_of(relative):
     parts = relative.split("/")
     if not relative or any(part in ("", ".", "..") for part in parts): return None
@@ -108,7 +110,7 @@ if mode == "identity":
         answer({"status": "observed", "sha256": identity, "indexSha256": digest(raw), "entries": len(entries), "consistent": consistent})
     except OverflowError: answer({"status": "refused", "code": "PROPOSAL_TOO_LARGE"})
     except SystemExit: raise
-    except Exception: answer({"status": "unavailable", "code": "PROPOSAL_IDENTITY_UNAVAILABLE"})
+    except Exception as error: answer({"status": "unavailable", "code": "PROPOSAL_IDENTITY_UNAVAILABLE", "detail": failure(error)})
 
 if mode == "source":
     artifacts, kind, version, name = sys.argv[2], sys.argv[3], sys.argv[4], sys.argv[5]
@@ -210,8 +212,15 @@ const code = z.string().regex(/^[A-Z_]{1,64}$/);
 const sha256 = z.string().regex(/^[0-9a-f]{64}$/);
 const identitySchema = z.discriminatedUnion('status', [
   z.strictObject({ status: z.literal('observed'), sha256, indexSha256: sha256, entries: z.number().int().nonnegative(), consistent: z.boolean() }),
-  z.strictObject({ status: z.enum(['unavailable', 'refused']), code }),
+  z.strictObject({ status: z.enum(['unavailable', 'refused']), code, detail: z.string().refine(isFailureDetail).optional() }),
 ]);
+/** An answer whose `detail` is outside the contract keeps its code: the detail is dropped, never cut by the host (the guest is not trusted). */
+function identityOf(answer: unknown) {
+  const parsed = identitySchema.safeParse(answer);
+  if (parsed.success || !answer || typeof answer !== 'object' || !('detail' in answer)) return parsed;
+  const { detail: _dropped, ...rest } = answer;
+  return identitySchema.safeParse(rest);
+}
 
 /**
  * Decision 1A: the identity of the handed-off proposal of `round`, computed in the guest by the fixed program. Guest-attested: on this
@@ -219,9 +228,11 @@ const identitySchema = z.discriminatedUnion('status', [
  */
 export async function observeLambdaProposal(channel: LambdaChannel, round: number, roots: GuestRoots = defaultRoots): Promise<ProposalIdentity> {
   if (!Number.isInteger(round) || round < 1 || round > 99) return { status: 'refused', code: 'PROPOSAL_ROUND_INVALID' };
-  const parsed = identitySchema.safeParse(answerOf(await channel.exec(proposalIdentityProgram(round, roots))));
+  const parsed = identityOf(answerOf(await channel.exec(proposalIdentityProgram(round, roots))));
   if (!parsed.success) return { status: 'unavailable', code: 'PROPOSAL_IDENTITY_UNAVAILABLE' };
-  return parsed.data.status === 'observed' ? { ...parsed.data, observedAt: new Date().toISOString() } : parsed.data;
+  const { data } = parsed;
+  if (data.status === 'observed') return { ...data, observedAt: new Date().toISOString() };
+  return { status: data.status, code: data.code, ...(data.detail ? { detail: data.detail } : {}) };
 }
 
 const sourceSchema = z.strictObject({ status: z.enum(['verified', 'invalid']), code });
