@@ -36,6 +36,13 @@ import { lostCommitBlock, reconciliationLease, reincorporationFailed } from './r
 export const publicationMarker = (workId: string) => `<!-- ${publicationMarkerPrefix}${workId} -->`;
 const markerLine = new RegExp(`^<!-- ${publicationMarkerPrefix}([0-9a-f-]{36}) -->$`);
 
+/**
+ * The command that replaces the body of the Work's own pull request with the file the pr skill drafts. `gh pr edit` fails always in the
+ * guest's `gh` (it asks for the classic projects GitHub no longer serves); the REST call sends the file's text as the body, unchanged.
+ */
+export const pullRequestBodyEdit = (repository: string, pullRequest: number) =>
+  `gh api --method PATCH repos/${repository}/pulls/${pullRequest} -F body=@/artifacts/publication/pr-body.md`;
+
 /** Ticket 13's end-of-Execution verification (`review.verification`) and the content identity of the final capture (consumed, never re-derived). */
 const verificationOf = (execution: ExecutionView) => execution.review?.verification ?? null;
 const finalSummary = (execution: ExecutionView) => execution.review?.rounds.at(-1)?.handoff.summary ?? null;
@@ -1438,7 +1445,7 @@ export function publicationPrompt(input: {
           `4. Otherwise create ONE draft pull request, once: gh pr create --repo ${input.repository} --draft --base ${input.base} --head ${input.branch} --title "<short title>" --body-file /artifacts/publication/pr-body.md`,
         ]
       : [
-          `3. Do NOT create a pull request: #${input.pullRequest} follows your branch. Update its description once: gh pr edit ${input.pullRequest} --repo ${input.repository} --body-file /artifacts/publication/pr-body.md`,
+          `3. Do NOT create a pull request: #${input.pullRequest} follows your branch. Update its description once: ${pullRequestBodyEdit(input.repository, input.pullRequest)}`,
         ];
   const steps = [
     ...visualEvidenceStep(input, remote),

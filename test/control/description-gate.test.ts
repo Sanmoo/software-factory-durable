@@ -159,7 +159,7 @@ test('a read that decides nothing stops the gate before any record: the publicat
   assert.deepEqual([log.refusals, log.corrections, log.launched, log.blocked, log.activities], [[], [], [], [], []]);
 });
 
-test('the correction instruction names the reasons, the pull request, the exact gh pr edit and what the body must carry', () => {
+test('the correction instruction names the reasons, the pull request, the exact gh api PATCH and what the body must carry', () => {
   const prompt = descriptionCorrectionPrompt({ attempt: 2, reasons: ['LOCAL_PATH_AS_LINK', 'TICKET_LINK_MISSING'], pullRequest, facts });
   assert.match(prompt, /^Factory Description gate: the Builder of this boot published the Work/);
   assert.match(prompt, /refusal 2 of 3; after 3 in a row the Work stops with an Impediment and a Question on the Ticket/);
@@ -173,7 +173,8 @@ test('the correction instruction names the reasons, the pull request, the exact 
   assert.match(prompt, /The body must contain "Closes #3", keep the sections `## Summary`, `## Validation` and `## Risk`/);
   assert.match(prompt, /present no local path \(/);
   assert.match(prompt, /hold no transcript or long command output/);
-  assert.ok(prompt.includes('```\ngh pr edit 4 --repo acme/project --body-file /artifacts/publication/pr-body.md\n```'));
+  assert.ok(prompt.includes('```\ngh api --method PATCH repos/acme/project/pulls/4 -F body=@/artifacts/publication/pr-body.md\n```'));
+  assert.doesNotMatch(prompt, /gh pr edit/, 'gh pr edit always fails in the guest');
   assert.match(prompt, /Do not change, commit, amend, rebase or reset anything in \/workspace\/checkout: HEAD must stay/);
   assert.match(prompt, /Do not push\./);
   assert.match(prompt, /Never merge, approve, mark ready, close or create pull requests/);

@@ -1235,9 +1235,10 @@ test('the publication request states every fact and step exactly, and no size of
     '```',
     `git -C /workspace/checkout push --force-with-lease=refs/heads/${branch}:${lease} ${remote} ${head}:refs/heads/${branch}`,
     '```',
-    '3. Do NOT create a pull request: #4 follows your branch. Update its description once: gh pr edit 4 --repo acme/project --body-file /artifacts/publication/pr-body.md',
+    '3. Do NOT create a pull request: #4 follows your branch. Update its description once: gh api --method PATCH repos/acme/project/pulls/4 -F body=@/artifacts/publication/pr-body.md',
     `4. If a command fails or its outcome is unclear, never repeat it blindly: inspect (git ls-remote ${remote}, gh pr list --repo acme/project) and report what you observed.`,
   ]);
+  assert.ok(!update.some(line => line.includes('gh pr edit')), 'gh pr edit always fails in the guest');
   assert.equal(
     steps(lines(publicationPrompt({ ...input, expectedRemote: { state: 'present', sha: head } })))[0],
     `2. The remote branch ${branch} already holds the verified commit ${head}: do NOT push.`,

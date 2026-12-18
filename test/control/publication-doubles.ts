@@ -112,7 +112,7 @@ export type Script =
       swaps?: true;
     }
   | { kind: 'publish'; publish: (remote: Remote, activation: Activation) => void | Promise<void>; end: 'success' | 'failure' | 'receipt-lost' }
-  /** The Builder of a Description gate refusal: it corrects the body of the own pull request, as `gh pr edit` would. */
+  /** The Builder of a Description gate refusal: it corrects the body of the own pull request, as its `gh api` PATCH would. */
   | { kind: 'describe'; edit: (remote: Remote, activation: Activation) => void; end: 'success' | 'refused' }
   /** v2 ticket 07: the Builder asks the human (no handoff happened) leaving `head` checked out in the guest. */
   | {
@@ -202,7 +202,7 @@ export const publishOwnWithBody = (body: (workId: string) => string) => (remote:
   if (index >= 0) remote.pulls[3]![index] = pull;
   else remote.pulls[3] = [...(remote.pulls[3] ?? []), pull];
 };
-/** The Builder's correction of the description: it replaces the body of the own pull request the correction names, as `gh pr edit` does. */
+/** The Builder's correction of the description: it replaces the body of the own pull request the correction names, as its `gh api` PATCH does. */
 export const correctBody = (body: (workId: string) => string) => (remote: Remote, activation: Activation) => {
   const workId = /Work ([0-9a-f-]{36})/.exec(activation.prompt)![1]!;
   const number = Number(/your own pull request #(\d+)/.exec(activation.prompt)![1]);

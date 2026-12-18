@@ -650,7 +650,7 @@ exit "\${response%%"
     else { status = 201; body = { ...created, html_url: 'https://github.com/' + repo.name + '/pull/' + number }; }
   }
   } else if (method === 'PATCH' && /^\\/pulls\\/\\d+$/.test(rest)) {
-  // \`gh pr edit\`: the Builder updates the description of a pull request with ITS delivered grant.
+  // \`gh api --method PATCH .../pulls/<n> -F body=@<file>\`: the Builder updates the description of a pull request with ITS delivered grant.
   if (args[args.indexOf('--input') + 1] !== '-') process.exit(19);
   let input = ''; for await (const data of process.stdin) input += data;
   const request = JSON.parse(input);

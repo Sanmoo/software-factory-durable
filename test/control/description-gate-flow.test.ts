@@ -129,7 +129,7 @@ test('a description with a local path is refused, the session that published cor
   assert.equal(implementation!.phaseId, 'builder-initial');
   assert.match(correction!.prompt, /refusal 1 of 3/);
   assert.match(correction!.prompt, /LOCAL_PATH_AS_LINK/);
-  assert.match(correction!.prompt, /gh pr edit 4 --repo acme\/project --body-file \/artifacts\/publication\/pr-body\.md/);
+  assert.match(correction!.prompt, /gh api --method PATCH repos\/acme\/project\/pulls\/4 -F body=@\/artifacts\/publication\/pr-body\.md/);
   // The refusal and the correction are the Work's events; the description conforms and the own PR is linked without a block.
   assert.deepEqual([work.publication!.state, work.publication!.reasons, work.impediments], ['published', [], []]);
   assert.deepEqual(
