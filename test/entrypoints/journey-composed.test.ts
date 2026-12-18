@@ -361,10 +361,14 @@ test('production Builder prompt is per session mode and names ONLY the tools tha
   // The mode is the activation phase Control sets, never message text; any other combination has no production prompt (refused before launch).
   assert.throws(() => productionBuilderPrompt({ phaseId: 'builder-publication', tools: sessions.implementation.tools }), /BUILDER_SESSION_MODE_UNSUPPORTED/);
   assert.throws(() => productionBuilderPrompt({ phaseId: 'builder-initial', tools: sessions.publication.tools }), /BUILDER_SESSION_MODE_UNSUPPORTED/);
+  for (const tools of [sessions.publication.tools, sessions.preservation.tools])
+    assert.throws(
+      () => productionBuilderPrompt({ phaseId: 'builder-reconciliation', tools }),
+      /BUILDER_SESSION_MODE_UNSUPPORTED/,
+      'a reconciliation without handoff or edit has no prompt',
+    );
   assert.throws(() => productionBuilderPrompt({ phaseId: 'builder-unknown', tools: sessions.implementation.tools }), /BUILDER_SESSION_MODE_UNSUPPORTED/);
-  assert.throws(() => productionBuilderPrompt({ phaseId: 'builder-reconciliation', tools: sessions.publication.tools }), /BUILDER_SESSION_MODE_UNSUPPORTED/);
-  // The reconciliation of a human change (ADR 0018) works with the implementation tools, under the implementation prompt.
-  for (const phaseId of ['builder-recovery', 'builder-continuation', 'builder-reconciliation'])
+  for (const phaseId of ['builder-recovery', 'builder-continuation'])
     assert.equal(productionBuilderPrompt({ phaseId, tools: sessions.implementation.tools }), productionProfile.prompts.builder);
 });
 
