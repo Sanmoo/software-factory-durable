@@ -18,7 +18,7 @@ import type {
   OriginObservation,
   PreservationOccasion,
   PublicationView,
-  HarnessQuota,
+  HarnessWait,
   AdapterExecutionPorts,
   PollingClock,
 } from '../types.js';
@@ -1855,13 +1855,13 @@ function conductorOf(deps: ConductorDependencies) {
             'WORKER_POLICY_ROLE_DENIED',
           ].includes(error.message)));
     /** The durable hold of the Execution, and its event: the withdrawal of its credentials is the caller's. */
-    const recordHold = async (code: string, nextStep: string, provenNonStart: boolean, detail?: string, quota?: HarnessQuota) => {
+    const recordHold = async (code: string, nextStep: string, provenNonStart: boolean, detail?: string, quota?: HarnessWait) => {
       await holdExecution(session, work.work_id, executionId, code, nextStep, provenNonStart, detail, quota);
       observe(work.work_id, 'held', [code]);
     };
     // A held Execution is not authorized to advance: its credentials are withdrawn and known grants revocation is attempted, even if the
     // hold commit itself fails.
-    const hold = async (code: string, nextStep: string, provenNonStart = false, detail?: string, quota?: HarnessQuota) => {
+    const hold = async (code: string, nextStep: string, provenNonStart = false, detail?: string, quota?: HarnessWait) => {
       try {
         await recordHold(code, nextStep, provenNonStart, detail, quota);
       } finally {
@@ -1873,7 +1873,7 @@ function conductorOf(deps: ConductorDependencies) {
      * after the Factory's ONE check of the workspace: that check runs while the Builder's grant is still in force, so the work that is not
      * on `origin` is published by its checkpoint instead of being lost, and no reviewer ever receives that grant.
      */
-    const holdInReview = (code: string, nextStep: string, quota?: HarnessQuota) => recordHold(code, nextStep, false, undefined, quota);
+    const holdInReview = (code: string, nextStep: string, quota?: HarnessWait) => recordHold(code, nextStep, false, undefined, quota);
     /** The ordinary reconciliation of this Execution's hold, on the port the conductor and its phase actions share. */
     const reconcile: PhasePorts['reconcile'] = (shown, trigger, cessation) =>
       reconcileExecution({ session, ports: fixation(), controllerRunId: deps.controllerRunId ?? 'unknown', inventory: 'empty' }, shown, trigger, cessation);

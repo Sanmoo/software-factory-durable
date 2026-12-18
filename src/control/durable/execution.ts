@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context';
 import { defineDocFamily } from '@earendil-works/pi-durable';
 import { blockedRequestReference, type RevocationResult } from '../../contracts/index.js';
-import type { CredentialGrantRecord, CredentialWithdrawal, ExecutionCharge, ExecutionView, HarnessQuota, OriginObservation } from '../types.js';
+import type { CredentialGrantRecord, CredentialWithdrawal, ExecutionCharge, ExecutionView, HarnessWait, OriginObservation } from '../types.js';
 import { installationPaused } from '../rules/admission.js';
 import { discoveryAhead, feedbackPublicationDue, freeCorrection, observationDriven, repairablePublication, resumedIdentity } from '../rules/repair.js';
 import { ownPullRequestOf } from '../rules/delivery.js';
@@ -1167,7 +1167,7 @@ function settleReturnedFailure(work: WorkRecord, execution: ExecutionView, at: s
 }
 
 /** What a hold keeps beside its code: the Sandbox's detail of a refusal (bounded), and a quota wait's reset and credential. */
-const heldFacts = (detail: string | undefined, quota: HarnessQuota | undefined) => ({
+const heldFacts = (detail: string | undefined, quota: HarnessWait | undefined) => ({
   ...(detail ? { detail: detail.slice(0, 512) } : {}),
   ...(quota ? { quota } : {}),
 });
@@ -1187,7 +1187,7 @@ export async function holdExecution(
   /** Ticket 50: the Sandbox's detail of a refusal (changed identity fields, divergent seed file), shown with the block. */
   detail?: string,
   /** A review round stopped by the Harness quota or rate limit: the reset, credential and run its wait takes. */
-  quota?: HarnessQuota,
+  quota?: HarnessWait,
 ) {
   const written = await recordWrite(session, work_id, executionId, { kind: 'hold' }, (execution, work, at) => {
     // The hold copies the phase the record carries, which the write never changes.

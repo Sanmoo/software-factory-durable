@@ -703,7 +703,7 @@ export type ExecutionPorts = {
  * A Harness wait (a used-up quota, or a rate limit of the provider with the quota left): the reset the Harness gave (null: none) and the
  * credential it holds (null: the unnamed one). `streak`, of a rate limit only: how many rate limits of that credential came right before it.
  */
-export type HarnessQuota = { resetsAt: string | null; credential: string | null; streak?: number };
+export type HarnessWait = { resetsAt: string | null; credential: string | null; streak?: number };
 export type CredentialWithdrawal =
   'ended' | 'external-wait' | 'cancelled' | 'held' | 'refused' | 'owner-stopped' | 'controller-restart' | 'timeout' | 'delivered';
 /**
@@ -954,14 +954,14 @@ export type ExecutionView = {
     /** a request of the Builder's Harness ran in the subscription's paid overage, in some activation of the Execution. */
     overage?: true;
     /** the quota or rate limit that ended it: the reset the Harness gave (null: none) and the credential of the role it stopped. */
-    quota?: HarnessQuota;
+    quota?: HarnessWait;
     /** the Harness credentials the Execution used (its Builder's and, once it reviewed, its Reviewers'): an end without a 429 starts their
      * run of rate limits over. Absent: not recorded. */
     credentials?: (string | null)[];
   } | null;
   /** `detail` (ticket 50): what the Sandbox said about the refusal (changed identity fields, divergent seed file). */
   /** `quota`: a hold by `WORKER_HARNESS_QUOTA_LIMIT` or `WORKER_HARNESS_RATE_LIMIT` in a review round, the reset and credential its wait takes. */
-  held: { code: string; phase: string; at: string; nextStep: string; detail?: string; quota?: HarnessQuota } | null;
+  held: { code: string; phase: string; at: string; nextStep: string; detail?: string; quota?: HarnessWait } | null;
   completion: { automatic: false; reason: string };
   /** Review rounds of this Execution; absent when reviews are not composed. Reviewers never hold a Slot of their own.
    * `firstRound` continues the round numbers of earlier Executions of the Work; `verification` is Control's presence/correlation

@@ -29,26 +29,26 @@ const usageSchema = z.looseObject({
 
 /**
  * What the usage endpoint says of the credential's quota: a meter `rate-limited` (with the latest `resetsAt` among them, null when none gives
- * one), no meter `rate-limited`, or a request that failed (not-ok status, invalid body, timeout or exception) with a short reason. Bounded by
- * its own short timeout.
+ * one), no meter `rate-limited`, or a request that failed (not-ok status, invalid body, timeout or exception). Bounded by its own short
+ * timeout.
  */
-export type OpencodeGoUsage = { kind: 'exhausted'; resetsAt: string | null } | { kind: 'not-exhausted' } | { kind: 'failed'; reason: string };
+export type OpencodeGoUsage = { kind: 'exhausted'; resetsAt: string | null } | { kind: 'not-exhausted' } | { kind: 'failed' };
 export async function opencodeGoUsage(key: string, signal: AbortSignal, fetchUsage: typeof fetch = fetch): Promise<OpencodeGoUsage> {
   try {
     const response = await fetchUsage(opencodeGoUsageUrl, {
       headers: { authorization: `Bearer ${key}`, accept: 'application/json' },
       signal: AbortSignal.any([signal, AbortSignal.timeout(10_000)]),
     });
-    if (!response.ok) return { kind: 'failed', reason: `status ${response.status}` };
+    if (!response.ok) return { kind: 'failed' };
     const parsed = usageSchema.safeParse(await response.json().catch(() => null));
-    if (!parsed.success) return { kind: 'failed', reason: 'invalid body' };
+    if (!parsed.success) return { kind: 'failed' };
     const { rolling, weekly, monthly } = parsed.data.usage;
     const limited = [rolling, weekly, monthly].filter(item => item?.status === 'rate-limited');
     if (!limited.length) return { kind: 'not-exhausted' };
     const resets = limited.map(item => Date.parse(item?.resetsAt ?? '')).filter(Number.isFinite);
     return { kind: 'exhausted', resetsAt: resets.length ? new Date(Math.max(...resets)).toISOString() : null };
-  } catch (error) {
-    return { kind: 'failed', reason: error instanceof Error && error.name === 'TimeoutError' ? 'timeout' : 'exception' };
+  } catch {
+    return { kind: 'failed' };
   }
 }
 

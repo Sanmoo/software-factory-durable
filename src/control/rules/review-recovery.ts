@@ -1,11 +1,11 @@
 // Pure partial review recovery rules. No I/O, clock or randomness: callers supply every fact.
 import { reviewerRetriesPerRound, type ProposalHandoff, type ProposalIdentity, type ReviewerRole, type ReviewOpinion } from '../../contracts/index.js';
-import type { CarriedOpinionView, ExecutionView, HarnessQuota, ReviewerFailure, ReviewerView, ReviewRoundView, WorkView } from '../types.js';
+import type { CarriedOpinionView, ExecutionView, HarnessWait, ReviewerFailure, ReviewerView, ReviewRoundView, WorkView } from '../types.js';
 import { isGitHubWait } from './github-wait.js';
 import {
   credentialRenewal,
   harnessQuotaCode,
-  harnessQuotaHold,
+  harnessWaitHold,
   harnessRateCode,
   isReviewerStop,
   opencodeGoRefusalFix,
@@ -73,7 +73,7 @@ export function providerRefusals(rounds: readonly ReviewRoundView[], code: 'WORK
  * its Harness gave (null: none); null when none.
  * shortcut: one wait per stop; when both roles ran out on different credentials, the other's waits at its next round (its round barrier).
  */
-export function quotaLimitedReview(rounds: readonly ReviewRoundView[]): { role: ReviewerRole; code: string; resetsAt: string | null } | null {
+export function harnessLimitedReview(rounds: readonly ReviewRoundView[]): { role: ReviewerRole; code: string; resetsAt: string | null } | null {
   const code = [harnessQuotaCode, harnessRateCode].find(item => failedRoles(rounds, item).length);
   const role = code ? failedRoles(rounds, code)[0]! : null;
   return role ? { role, code: code!, resetsAt: rounds.at(-1)!.reviewers[role].opinion?.quotaResetsAt ?? null } : null;
@@ -85,12 +85,12 @@ export const reviewerCredential = (credentials: Partial<Record<ReviewerRole, str
  * A review round stopped for a wait: its hold code, next step, and for a Harness wait (quota or rate) the reset, credential and run its wait
  * takes. A rate limit without `streak` is a new one: its run is counted when the hold is recorded.
  */
-export type RoundStop = [code: string, nextStep: string, quota?: HarnessQuota];
+export type RoundStop = [code: string, nextStep: string, quota?: HarnessWait];
 const harnessStopCauses: Record<string, string> = {
   [harnessQuotaCode]: 'The Harness quota of %s ran out',
   [harnessRateCode]: "The provider's rate limit of %s held it",
 };
-const quotaStop = (code: string, credential: string | null, resetsAt: string | null, streak?: number): RoundStop => [
+const harnessWaitStop = (code: string, credential: string | null, resetsAt: string | null, streak?: number): RoundStop => [
   code,
   `${harnessStopCauses[code]!.replace('%s', credential ?? 'a reviewer credential')}; the own boot is stopped and the review round is redone by ` +
     `itself ${resetsAt ? `after ${resetsAt}` : code === harnessRateCode ? 'after the rate wait' : 'after the fixed wait'}, charging nothing.`,
@@ -98,10 +98,10 @@ const quotaStop = (code: string, credential: string | null, resetsAt: string | n
 ];
 /** The stop of a round whose reviewers' credentials are in a Harness wait at `now`: none of them starts, and the Work waits for it too. */
 export function quotaWaitOf(works: readonly Pick<WorkView, 'bootDeferral'>[], credentials: readonly (string | null)[], now: string): RoundStop | null {
-  const waiting = harnessQuotaHold(works, credentials, now);
+  const waiting = harnessWaitHold(works, credentials, now);
   // A rate wait that holds the round is not a new rate limit: it keeps the run of the one that started it.
   return waiting
-    ? quotaStop(waiting.code, waiting.credential ?? null, waiting.notBefore, waiting.code === harnessRateCode ? waiting.attempt : undefined)
+    ? harnessWaitStop(waiting.code, waiting.credential ?? null, waiting.notBefore, waiting.code === harnessRateCode ? waiting.attempt : undefined)
     : null;
 }
 /** Why the round stops once both reviewers ended: a refused credential, the Harness quota or rate limit (waits), or the retry limit; else null. */
@@ -121,8 +121,8 @@ export function roundStopOf(rounds: readonly ReviewRoundView[], retryLimited: bo
       `The model's provider refused the request of a reviewer for good; nothing is retried. The own boot is stopped now.` +
         `${providerSaid(providerRefusals(rounds, 'WORKER_PROVIDER_REFUSED'))} ${opencodeGoRefusalFix}; ${decide}`,
     ];
-  const quota = quotaLimitedReview(rounds);
-  if (quota) return quotaStop(quota.code, credentialOf(quota.role), quota.resetsAt);
+  const quota = harnessLimitedReview(rounds);
+  if (quota) return harnessWaitStop(quota.code, credentialOf(quota.role), quota.resetsAt);
   // Operator decision 2026-11-15: two failed retries of the same role in this round hold the Execution, whatever budget remains.
   if (!retryLimited) return null;
   return [
