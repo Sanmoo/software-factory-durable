@@ -34,6 +34,12 @@ import { createInProcessInvestigationEnvironment } from '../sandbox/investigatio
 import { githubDoubles, manualClock, scope, type Remote } from './doubles.js';
 import { jiraDoubles, type JiraRemote } from './jira-doubles.js';
 
+/**
+ * The fetch of the platform, taken when this module loads, before any test runs. A world restores it, never the fetch it found: with two
+ * worlds in one test, the after hooks run in the order they were added, and restoring the found fetch left the first world's double.
+ */
+const platformFetch = globalThis.fetch;
+
 export const repositoryCanary = 'ghs_' + 'TRIAGErepositoryCANARY';
 type ModelAnswer = { name: string; arguments: unknown }[] | string | typeof hang | typeof unavailable;
 /**
@@ -211,10 +217,9 @@ export async function triageWorld(
 
   const bodies: string[] = [];
   const script = [...options.script];
-  const originalFetch = globalThis.fetch;
   globalThis.fetch = async (input: string | URL | Request, init?: RequestInit) => {
     // Only the model provider is doubled here: a local MCP source of the test is reached for real.
-    if (new URL(input instanceof Request ? input.url : input).hostname === '127.0.0.1') return originalFetch(input, init);
+    if (new URL(input instanceof Request ? input.url : input).hostname === '127.0.0.1') return platformFetch(input, init);
     const body = input instanceof Request ? await input.text() : String(init?.body);
     bodies.push(body);
     const turn = (await script.shift()?.(body)) ?? 'The scripted provider has no further turn.';
@@ -227,7 +232,7 @@ export async function triageWorld(
       else signal?.addEventListener('abort', aborted, { once: true });
     });
   };
-  t.after(() => void (globalThis.fetch = originalFetch));
+  t.after(() => void (globalThis.fetch = platformFetch));
 
   const agents: InvestigationAgent[] = [];
   const environment = createInProcessInvestigationEnvironment({

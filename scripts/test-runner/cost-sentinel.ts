@@ -91,17 +91,17 @@ export function judgeTestFileCost(input: {
 
 /**
  * Estimated wall clock of the lanes: the longest unit first to the least loaded parallel lane, as the lanes take them, `units` (the
- * in-process scenarios) and the batches of the unit files (the sum of their files each, batched by `timings` as the run batches them)
+ * in-process scenarios) and the batches of each group (`groupOf`; the sum of their files each, batched by `timings` as the run batches them)
  * among the parallel files; the serial lane runs after the parallel one.
  */
 function lanesMs(
   plan: LanePlan,
   costOf: (file: string) => number,
   units: readonly number[],
-  levelOf: (file: string) => Level,
+  groupOf: (file: string) => string | undefined,
   timings: Readonly<Record<string, number>>,
 ): number {
-  const { batches, alone } = planBatches(plan.parallel, batchGroupOf(levelOf), plan.concurrency, timings);
+  const { batches, alone } = planBatches(plan.parallel, groupOf, plan.concurrency, timings);
   const sum = (files: readonly string[]) => files.reduce((total, file) => total + costOf(file), 0);
   const costs = [...batches.map(sum), ...alone.map(costOf), ...units].sort((a, b) => b - a);
   const load = Array.from({ length: plan.concurrency }, () => 0);
@@ -113,6 +113,8 @@ function lanesMs(
 export interface EstimateInput {
   levelOf?: (file: string) => Level;
   manifest: Manifest;
+  /** The test sources, read for the files that swap a module and so run alone. */
+  sources?: ReadonlyMap<string, string>;
   cpus: number;
   /** Milliseconds of the last measurement per test file and per scenario feature. */
   timings: Readonly<Record<string, number>>;
@@ -142,7 +144,8 @@ export function estimatedSeconds(plan: ValidationPlan, tests: readonly string[],
     else if (entry.check.id === 'vulnerabilities' || entry.check.id === 'go-tests') serialMs += declaredMs;
   }
   const lanes = planLanes('ci', [...declared.keys()], input.manifest, input.cpus, timings);
-  return (input.staticMs + serialMs + lanesMs(lanes, file => timings[file] ?? declared.get(file)!, units, levelOf, timings)) / 1000;
+  const groupOf = batchGroupOf(levelOf, input.manifest, input.sources);
+  return (input.staticMs + serialMs + lanesMs(lanes, file => timings[file] ?? declared.get(file)!, units, groupOf, timings)) / 1000;
 }
 
 /** How many of each canonical change's selected test files the report lists, costliest first. */
@@ -166,7 +169,8 @@ export function judgeCanonicalChanges(input: SentinelInput): { findings: { rule:
       : input.staticMs;
     const scenarios = ids.has('e2e-tests');
     const lanes = planLanes('ci', selected, input.manifest, input.cpus, measured);
-    const testsMs = lanesMs(lanes, file => measured[file] ?? 0, scenarios ? input.scenariosMs : [], input.levelOf ?? (() => 'integration'), measured);
+    const groupOf = batchGroupOf(input.levelOf ?? (() => 'integration'), input.manifest, input.sources);
+    const testsMs = lanesMs(lanes, file => measured[file] ?? 0, scenarios ? input.scenariosMs : [], groupOf, measured);
     const totalMs = staticMs + testsMs;
     const over = totalMs > canonical.limitSeconds * 1000;
     if (over && canonical.judged)
