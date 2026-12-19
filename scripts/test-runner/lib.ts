@@ -217,7 +217,7 @@ function swapsModule(file: string, sources: ReadonlyMap<string, string>): boolea
 }
 
 /**
- * The groups of files that share processes: the unit level, and the other files of test/control. A file that swaps a module with
+ * The groups of files that share processes: the unit level, and the other files of test/control and of test/workers, one group per folder. A file that swaps a module with
  * `mock.module` (the swap reaches the whole process), found in its source or in a module of test/ it imports, or that test/tiers.json
  * declares isolated, runs alone.
  */
@@ -226,11 +226,12 @@ export const batchGroupOf =
   (file: string): BatchGroup | undefined => {
     if (manifest.get(file)?.isolated || swapsModule(file, sources)) return undefined;
     if (levelOf(file) === 'unit') return 'unit';
-    return file.startsWith('test/control/') ? 'control' : undefined;
+    if (file.startsWith('test/control/')) return 'control';
+    return file.startsWith('test/workers/') ? 'workers' : undefined;
   };
 
-/** The groups whose files share a process per batch: the test files of the unit level and of test/control, and the scenario features. */
-export type BatchGroup = 'unit' | 'control' | 'features';
+/** The groups whose files share a process per batch: the test files of the unit level, of test/control and of test/workers, and the scenario features. */
+export type BatchGroup = 'unit' | 'control' | 'workers' | 'features';
 
 /** A batch: the files of one group run in one process, and its cost (the sum of its files' weights, as planBatches weighs them). */
 export interface Batch {
