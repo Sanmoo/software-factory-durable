@@ -19,6 +19,7 @@ export type AttemptDiagnosis = { code: string; at: string; credential: string | 
 
 /** What the rules read of an attempt record: the investigation time it spent and how its stop was answered (`end: null` = still open). */
 export type InvestigationAttemptFacts = {
+  attempt?: string | undefined;
   diagnosis?: AttemptDiagnosis | undefined;
   end: {
     at: string;
@@ -56,13 +57,33 @@ export const exemptAttemptCodes: readonly string[] = [
 ];
 export const exemptsAttempt = (code: string) => exemptAttemptCodes.includes(code);
 
+/**
+ * The failures that only the Operator fixes: the credential the provider refused and the model it does not know. No wait ends them and
+ * another session would be refused alike, so the investigation is blocked until the Operator asks for it to resume.
+ */
+export const blockingAttemptCodes: readonly string[] = [harnessFailureCodes['credential-refused'], harnessFailureCodes['model-not-found']];
+export const blocksInvestigation = (code: string) => blockingAttemptCodes.includes(code);
+
 /** The diagnosis of an attempt that ended with `code` (null: the end is no recognized failure of the provider, so it has no evidence to exempt). */
 export const attemptDiagnosis = (code: string, at: string, credential: string | null): AttemptDiagnosis | null =>
-  exemptsAttempt(code) ? { code, at, credential } : null;
+  exemptsAttempt(code) || blocksInvestigation(code) ? { code, at, credential } : null;
 
 /** How an attempt that ended with `code` is charged: exempt only when its own diagnosis recorded that very cause. */
 export const chargeOfEnd = (code: string, diagnosis: AttemptDiagnosis | undefined): AttemptCharge =>
-  diagnosis !== undefined && diagnosis.code === code && exemptsAttempt(code) ? 'exempt' : 'charged';
+  diagnosis !== undefined && diagnosis.code === code && (exemptsAttempt(code) || blocksInvestigation(code)) ? 'exempt' : 'charged';
+
+/**
+ * Why an investigation is blocked: the cause its latest attempt diagnosed before its environment was asked to stop, when it ended, which
+ * attempt it was and the credential it used. It stays on the record of the investigation until the Operator resumes it.
+ */
+export type InvestigationBlock = { code: string; since: string; attempt: string; credential: string | null };
+
+/** The block the latest attempt leaves: only an attempt that ended with a blocking cause its own diagnosis recorded (exempt) blocks. */
+export function blockAfter(attempts: readonly InvestigationAttemptFacts[]): InvestigationBlock | null {
+  const last = attempts.at(-1);
+  if (last?.end?.charge !== 'exempt' || !blocksInvestigation(last.end.code)) return null;
+  return { code: last.end.code, since: last.end.at, attempt: last.attempt ?? '', credential: last.diagnosis?.credential ?? null };
+}
 
 /**
  * The code an attempt another process left open ends with: what its recorded diagnosis says, so the cause, its deadline and its exemption
@@ -112,7 +133,7 @@ export function interruptedAttemptSpentMs(input: { startedAt: number; recorded: 
 }
 
 /** The state an investigation is in, as far as its next action goes. */
-export type InvestigationPhase = 'waiting' | 'running' | 'queued' | 'over';
+export type InvestigationPhase = 'blocked' | 'waiting' | 'running' | 'queued' | 'over';
 
 /** Why the next session of an investigation does not start now: the wait of its credential, from the registry the Works share. */
 export type InvestigationWait = {
@@ -129,6 +150,8 @@ export type InvestigationView = {
   attempts: { made: number; charged: number; left: number };
   time: { spentMs: number; remainingMs: number };
   waiting: InvestigationWait | null;
+  /** Why the investigation is blocked until the Operator resumes it (null: it is not). */
+  blocked: InvestigationBlock | null;
   nextAction: string;
 };
 
@@ -158,6 +181,18 @@ export const investigationWaitStep = (hold: InvestigationHold) =>
   (hold.code === harnessFailureCodes['credits-exhausted']
     ? ` Restore the credit balance of ${hold.credential ?? 'the credential'} with its provider first.`
     : '');
+/** What the Operator does about a block: renew the credential or fix the model, then ask for the same request to resume. */
+export function investigationBlockStep(block: InvestigationBlock, resume: string): string {
+  const cause =
+    block.code === harnessFailureCodes['model-not-found']
+      ? 'the provider does not know the model of the role'
+      : `the provider refused the credential ${block.credential ?? 'of the role'}`;
+  return (
+    `Blocked since ${block.since}: ${cause} (${block.code}, attempt ${block.attempt}). Nothing starts again by itself: the attempt was not charged, ` +
+    'the balance of time is kept and no capacity is held once its stop is confirmed. Renew the credential or fix the model in the Factory definition, ' +
+    `then run \`${resume}\`; applying the definition alone does not release it.`
+  );
+}
 const idleNextAction = (account: InvestigationAccount, phase: InvestigationPhase) => {
   if (phase === 'over') return 'Nothing: the investigation is over.';
   if (phase === 'running') return 'A session is running; its end decides whether another one starts.';
@@ -172,15 +207,19 @@ export function investigationView(input: {
   attempts: readonly InvestigationAttemptFacts[];
   phase: InvestigationPhase;
   hold: InvestigationHold | null;
+  /** The block of the investigation and the command that resumes it; read only in the phase `blocked`. */
+  block?: { block: InvestigationBlock; resume: string } | null;
   openMs?: number;
 }): InvestigationView {
   const account = investigationBalance(input.limits, input.attempts, input.openMs ?? 0);
+  const blocked = input.phase === 'blocked' ? (input.block ?? null) : null;
   const waiting = input.phase === 'waiting' ? input.hold : null;
   return {
     limits: { attempts: input.limits.attempts, investigationMinutes: Math.round(input.limits.investigationMs / 60_000) },
     attempts: { made: account.attemptsMade, charged: account.attemptsCharged, left: account.attemptsLeft },
     time: { spentMs: account.spentMs, remainingMs: account.remainingMs },
     waiting: waiting ? investigationWait(waiting) : null,
-    nextAction: waiting ? investigationWaitStep(waiting) : idleNextAction(account, input.phase),
+    blocked: blocked ? blocked.block : null,
+    nextAction: blocked ? investigationBlockStep(blocked.block, blocked.resume) : waiting ? investigationWaitStep(waiting) : idleNextAction(account, input.phase),
   };
 }

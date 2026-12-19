@@ -1,7 +1,7 @@
 // What a `factory triages`/`factory triage ...` command line asks of the controller, and the exit code of its answer: decided on the
 // arguments and the answer alone. `triage <id or Ticket reference>` shows one Triage request; every other form is
 // `triage <subcommand> <id> ...`, one entry of `triageSubcommands`: an entry names its own flags and builds its payload. The
-// interventions `cancel`, `release` and `complete` also take a Ticket reference.
+// interventions `cancel`, `release`, `complete` and `resume` also take a Ticket reference.
 import { triageAttemptPattern, triageReferencePattern } from '../contracts/index.js';
 import type { Envelope } from '../protocol/index.js';
 import { flagsOf as given, type FlagKind, type Given } from './command-flags.js';
@@ -21,7 +21,8 @@ type Subcommand = { usage: string; flags: FlagKind; request(given: Given): Triag
 export const triageUsage =
   'triages [--cursor <n> --limit <n>]|triage <request id|owner/repo#number|JIRA-KEY>|triage transcript <request id> [--attempt <attempt> [--offset <n>]|--verdict]|' +
   'triage cleanup <request id> [--yes]|triage cleanup-confirm <request id> <plan>|triage cancel <request id|Ticket reference>|' +
-  'triage release <request id|Ticket reference> --attempt <attempt> --reason <text>|triage complete <request id|Ticket reference> --impediment <reference>';
+  'triage release <request id|Ticket reference> --attempt <attempt> --reason <text>|triage complete <request id|Ticket reference> --impediment <reference>|' +
+  'triage resume <request id|Ticket reference>';
 const commonFlags: FlagKind = { '--root': 'value', '--json': 'flag', '--request-id': 'value' };
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const identity = /^[a-zA-Z0-9_-]{1,128}$/;
@@ -110,6 +111,7 @@ const triageSubcommands: Record<string, Subcommand> = {
     flags: { '--impediment': 'value' },
     request: given => intervention(given, 'triage-complete', completeFields(given.values)),
   },
+  resume: { usage: 'triage resume <request id|Ticket reference>', flags: {}, request: given => intervention(given, 'triage-resume', {}) },
 };
 /** `triage <id or Ticket reference>`: the detail of one request (for a reference, the Ticket's most recent one). */
 const show: Subcommand = {

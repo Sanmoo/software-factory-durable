@@ -5,7 +5,7 @@ import type { TicketRef } from '../../issue-tracker/index.js';
 import type { TriageAttempt, TriageRequest, TriageSourceRef, TriageTimelineEntry } from '../types.js';
 import { ticketKey } from '../rules/admission.js';
 import { isTerminalTriageState, startHold, triageTransitionAllowed, type TriageLabelApplication, type TriageRequestState } from '../rules/triage.js';
-import type { AttemptDiagnosis } from '../rules/investigation.js';
+import { blocksInvestigation, type AttemptDiagnosis, type InvestigationBlock } from '../rules/investigation.js';
 import { registerAttemptDiagnosis } from './credential-waits.js';
 import { installationIn } from './documents.js';
 import { ticketIndexIn } from './work-record.js';
@@ -186,9 +186,9 @@ export async function readTriageRequests(session: Session): Promise<TriageReques
 export async function liveTriageRequests(session: Session): Promise<TriageRequest[]> {
   return readMany(session, (await session.snapshot(triageIndex, BACKGROUND_CONTEXT))?.live ?? []);
 }
-/** The single installation-wide queue: `queued` requests, first arrived first. */
+/** The single installation-wide queue: `queued` requests that are not blocked, first arrived first. A blocked request keeps its place and starts nothing. */
 export async function triageQueue(session: Session): Promise<TriageRequest[]> {
-  return (await liveTriageRequests(session)).filter(request => request.state === 'queued').sort((a, b) => a.sequence - b.sequence);
+  return (await liveTriageRequests(session)).filter(request => request.state === 'queued' && !request.block).sort((a, b) => a.sequence - b.sequence);
 }
 /** Every request of one Ticket, oldest first (the last one is its latest). */
 export async function ticketTriageRequests(session: Session, ticket: TicketRef): Promise<TriageRequest[]> {
@@ -219,15 +219,16 @@ export async function holdTriageStart(session: Session, triage_request_id: strin
 /**
  * The end of one attempt, in ONE commit: its `end`, the timeline (`attempt-ended` with the attempt's code, `capacity-retained`
  * when the stop is not confirmed) and, when the request is still `investigating` (no Verdict moved it on), where it goes: `decide` reads
- * the request with the ended attempt and answers `queued` (event `requeued`) or `failed`. A request already elsewhere (publishing,
- * abandoned) keeps its state. An attempt that already has an end is left as it is (undefined).
+ * the request with the ended attempt and answers `queued` (event `requeued`, or `blocked` with the block it carries, which stays on the
+ * request until the Operator resumes it) or `failed`. A request already elsewhere (publishing, abandoned) keeps its state. An attempt that
+ * already has an end is left as it is (undefined).
  */
 export async function endTriageAttempt(
   session: Session,
   triage_request_id: string,
   attempt: string,
   ended: (attempt: TriageAttempt) => NonNullable<TriageAttempt['end']>,
-  decide: (request: TriageRequest) => { to: 'queued' } | { to: 'failed'; code: string },
+  decide: (request: TriageRequest) => { to: 'queued'; block?: InvestigationBlock } | { to: 'failed'; code: string },
 ): Promise<TriageRequest | undefined> {
   return session.commit(async tx => {
     const request = (await tx.doc(triageRequests, triage_request_id, null)).request;
@@ -240,8 +241,14 @@ export async function endTriageAttempt(
     if (request.state === 'investigating') {
       const next = decide(copy(request));
       const from = ['investigating'] as const;
-      const change = next.to === 'queued' ? { to: 'queued' as const, event: 'requeued' } : { to: 'failed' as const, event: 'failed', code: next.code };
-      await transitionTriageRequestIn(tx, triage_request_id, { from, ...change, at: end.at });
+      const blocked = next.to === 'queued' ? next.block : undefined;
+      const change =
+        next.to === 'queued'
+          ? { to: 'queued' as const, event: blocked ? 'blocked' : 'requeued', ...(blocked ? { code: blocked.code } : {}) }
+          : { to: 'failed' as const, event: 'failed', code: next.code };
+      await transitionTriageRequestIn(tx, triage_request_id, { from, ...change, at: end.at }, current => {
+        if (blocked) current.block = { ...blocked };
+      });
     }
     return copy(request);
   }, BACKGROUND_CONTEXT);
@@ -310,7 +317,7 @@ export async function recordTriageDiagnosis(session: Session, triage_request_id:
     const found = request?.attempts?.find(item => item.attempt === attempt);
     if (!request || !found || found.end || found.diagnosis) return;
     found.diagnosis = { ...diagnosis };
-    request.timeline.push({ at: diagnosis.at, event: 'provider-wait', code: diagnosis.code, attempt });
+    request.timeline.push({ at: diagnosis.at, event: blocksInvestigation(diagnosis.code) ? 'provider-refused' : 'provider-wait', code: diagnosis.code, attempt });
     registerAttemptDiagnosis(await installationIn(tx), { attempt, ...diagnosis });
   }, BACKGROUND_CONTEXT);
 }

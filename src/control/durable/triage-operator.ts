@@ -123,7 +123,7 @@ export function createTriageOperator(deps: {
     retentionDays: deps.retentionDays,
     calendar,
     queue: requests
-      .filter(request => request.state === 'queued')
+      .filter(request => request.state === 'queued' && !request.block)
       .sort((a, b) => a.sequence - b.sequence)
       .map(request => request.triage_request_id),
   });

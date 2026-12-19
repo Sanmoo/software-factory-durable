@@ -690,10 +690,14 @@ export function createRetroInvestigations(deps: {
   /** Whether some attempt of the installation still holds its unit of Retro capacity: an open one or a stop not yet confirmed. */
   const capacityHeld = (documents: readonly RetroDocument[]) => documents.some(document => (document.attempts ?? []).some(holdsRetroCapacity));
 
-  /** The Retro that is investigating and its attempts, once no attempt of the installation holds its unit of capacity. */
+  /**
+   * The Retro that is investigating and its attempts, once no attempt of the installation holds its unit of capacity. A blocked Retro (the
+   * provider refused its credential or its model) starts nothing until the Operator resumes it; it keeps the turn of the queue, which runs
+   * one Retro at a time, and holds no capacity once its stop is confirmed.
+   */
   async function pendingRetro(retros: readonly RetroSummaryView[]) {
     const next = retros.find(retro => retro.state === 'investigating');
-    if (!next) return null;
+    if (!next || next.block) return null;
     const documents = await readRetroDocuments(session);
     if (capacityHeld(documents)) return null;
     const target = documents.find(document => document.retro?.retro_id === next.retro_id);

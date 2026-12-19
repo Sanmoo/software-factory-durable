@@ -8,17 +8,27 @@ import { executionsOf } from '../rules/executions.js';
 import {
   difficultWorkSignals,
   holdsRetroCapacity,
+  retroAttemptsExhausted,
+  retroBalance,
   retroCancelledByOperator,
   retroEligible,
   retroEnabled,
   retroOutputs,
   retroSettlement,
+  retroTimeExhausted,
   retroWorkPasses,
   type RetroWorkFacts,
 } from '../rules/retro.js';
 import { retroNextDueAt } from '../rules/retro-schedule.js';
 import { investigationHold } from '../rules/investigation-wait.js';
-import { investigationView, type AttemptCharge, type AttemptDiagnosis, type InvestigationBudget, type InvestigationRow } from '../rules/investigation.js';
+import {
+  investigationView,
+  type AttemptCharge,
+  type AttemptDiagnosis,
+  type InvestigationBlock,
+  type InvestigationBudget,
+  type InvestigationRow,
+} from '../rules/investigation.js';
 import { readCredentialWaits, registerAttemptDiagnosis } from './credential-waits.js';
 import { retroPublicationPlan } from '../rules/retro-publication.js';
 import {
@@ -38,6 +48,7 @@ import type {
   RetroCandidatePublication,
   RetroCandidateView,
   RetroCancelReceipt,
+  RetroResumeReceipt,
   RetroOptions,
   RetroRepositoryOutput,
   RetroStatusView,
@@ -673,14 +684,15 @@ export async function completeRetroPublication(session: Session, retro_id: strin
 
 /**
  * The end of an attempt that registered no result, in ONE commit: the attempt keeps its end and the Retro either stays `investigating`
- * for its next attempt or fails with the code the outcome names. A Retro that already ended (cancelled by the operator) keeps its code.
+ * for its next attempt (with the `block` the outcome carries, when the provider refused its credential or its model: it stays until the
+ * Operator resumes the Retro) or fails with the code the outcome names. A Retro that already ended (cancelled by the operator) keeps its code.
  */
 export async function endRetroAttempt(
   session: Session,
   retro_id: string,
   attempt: string,
   end: RetroAttemptEnd,
-  outcome: (attempts: readonly RetroAttempt[], retro: RetroSummaryView) => { retry: true } | { retry: false; code: string },
+  outcome: (attempts: readonly RetroAttempt[], retro: RetroSummaryView) => { retry: true; block?: InvestigationBlock } | { retry: false; code: string },
 ): Promise<'retrying' | 'failed' | 'not-investigating'> {
   return session.commit(async tx => {
     const document = await tx.doc(retros, retro_id, null);
@@ -690,7 +702,10 @@ export async function endRetroAttempt(
     found.end = end;
     if (!document.retro || document.retro.state !== 'investigating') return 'not-investigating' as const;
     const decision = outcome(attempts, document.retro);
-    if (decision.retry) return 'retrying' as const;
+    if (decision.retry) {
+      if (decision.block) document.retro.block = { ...decision.block };
+      return 'retrying' as const;
+    }
     document.retro.state = 'failed';
     document.retro.code = decision.code;
     document.retro.endedAt = end.at;
@@ -729,6 +744,14 @@ const retroRunRequest = z.strictObject({
 const retroCancelRequest = z.strictObject({
   request_id: z.string().regex(/^[a-zA-Z0-9_-]{1,128}$/),
   operation: z.literal('retro-cancel'),
+  retro_id: z.uuid(),
+  origin: z.literal('local-cli'),
+});
+
+/** The `retro-resume` request: the identity of the command, the Retro it names and the origin. */
+const retroResumeRequest = z.strictObject({
+  request_id: z.string().regex(/^[a-zA-Z0-9_-]{1,128}$/),
+  operation: z.literal('retro-resume'),
   retro_id: z.uuid(),
   origin: z.literal('local-cli'),
 });
@@ -803,8 +826,77 @@ export async function acceptRetroCancel(
   return result;
 }
 
+const resumeSteps = {
+  notFound: cancelSteps.notFound,
+  ended: 'This Retro already ended: a Retro that completed or failed never moves, so there is nothing to resume.',
+  publishing: 'This Retro already recorded its result and is publishing: there is no investigation to resume.',
+  notBlocked: 'Only a Retro blocked by a refused credential or an unknown model resumes; this one is not blocked, so nothing changed.',
+  resumed:
+    'The Retro goes on with its Works, its place and its balance. Its next session applies the model and credential in force when it starts, once the stop of the blocked attempt is confirmed; ' +
+    'a new refusal blocks it again, with no repetition by itself.',
+  withdrawn: (code: string) =>
+    `The Factory definition in force no longer asks for this Retro (${code}), so it was cancelled instead of resumed: nothing was published and its Works stay eligible.`,
+  exhausted: (code: string) => `The Retro had no ${code === retroTimeExhausted ? 'investigation time' : 'attempt'} left, so it ended instead of resuming.`,
+};
+/** What the operator does after `retro resume`: what the command changed, or why nothing changed. */
+function resumeStep(retro_id: string, reason: string | null): string {
+  if (reason === null) return resumeSteps.resumed;
+  const shown = `factory retro ${retro_id} shows the Retro as it is now.`;
+  if (reason === 'RETRO_NOT_FOUND') return resumeSteps.notFound;
+  if (reason === 'RETRO_ALREADY_ENDED') return `${resumeSteps.ended} ${shown}`;
+  if (reason === 'RETRO_PUBLISHING') return `${resumeSteps.publishing} ${shown}`;
+  if (reason === 'RETRO_NOT_BLOCKED') return `${resumeSteps.notBlocked} ${shown}`;
+  if (reason === retroTimeExhausted || reason === retroAttemptsExhausted) return `${resumeSteps.exhausted(reason)} ${shown}`;
+  return `${resumeSteps.withdrawn(reason)} ${shown}`;
+}
+
 /**
- * The Retro's own commands, wrapped around the installation's: `retro run <owner/repo>` and `retro cancel <id>` are accepted here,
+ * `factory retro resume <id>`: the same Retro, blocked by a refused credential or an unknown model, runs again. Decided in ONE commit on the
+ * Retro as it is read there, so a duplicate or concurrent command finds it already released and starts nothing: the next session is the
+ * queue's, and it starts only once the stop of the blocked attempt is confirmed. Only the block is cleared: its Works, its place and its balance
+ * stay. A Retro the definition in force no longer asks for (its block off, or its repository removed) is cancelled with that reason and the
+ * command refused with it, as when a definition withdraws a waiting Retro; one without attempts or time left ends with the code of the axis.
+ */
+export async function acceptRetroResume(
+  session: Session,
+  input: { request_id: string; operation: 'retro-resume'; retro_id: string; origin: 'local-cli' },
+  deps: { now: () => string; options: RetroOptions | undefined },
+): Promise<RetroResumeReceipt | { kind: 'refused'; code: 'REQUEST_ID_CONFLICT' }> {
+  return acceptOnce(session, input, async tx => {
+    const document = await tx.doc(retros, input.retro_id, null);
+    const retro = document.retro;
+    const receipt = (outcome: RetroResumeReceipt['outcome'], reason: string | null): RetroResumeReceipt => ({
+      kind: 'durable',
+      request_id: input.request_id,
+      operation: 'retro-resume',
+      retro_id: input.retro_id,
+      outcome,
+      reason,
+      state: retro?.state ?? null,
+      code: retro?.code ?? null,
+      nextStep: resumeStep(input.retro_id, reason),
+    });
+    if (!retro) return receipt('not-applied', 'RETRO_NOT_FOUND');
+    if (retro.state === 'publishing') return receipt('not-applied', 'RETRO_PUBLISHING');
+    if (retro.state === 'failed' || retro.state === 'completed') return receipt('not-applied', 'RETRO_ALREADY_ENDED');
+    if (retro.state !== 'investigating' || !retro.block) return receipt('not-applied', 'RETRO_NOT_BLOCKED');
+    const ends = (code: string) => {
+      retro.state = 'failed';
+      retro.code = code;
+      retro.endedAt = deps.now();
+      return receipt('not-applied', code);
+    };
+    const withdrawn = retroWithdrawal(deps.options, retro.repository);
+    if (withdrawn) return ends(withdrawn);
+    const balance = retro.limits ? retroBalance(retro.limits, attemptsOfDocument(document)) : null;
+    if (balance && (balance.attemptsLeft <= 0 || balance.remainingMs <= 0)) return ends(balance.remainingMs <= 0 ? retroTimeExhausted : retroAttemptsExhausted);
+    retro.block = null;
+    return receipt('accepted', null);
+  });
+}
+
+/**
+ * The Retro's own commands, wrapped around the installation's: `retro run <owner/repo>`, `retro cancel <id>` and `retro resume <id>` are accepted here,
  * `retros`/`retro <id>` and the Retro section of `status` are read here; every other operation and query belongs to the installation's own
  * tables.
  */
@@ -832,6 +924,10 @@ export function retroDesk(
       if (input.operation === 'retro-cancel') {
         const parsed = retroCancelRequest.safeParse(input);
         return parsed.success ? acceptRetroCancel(session, parsed.data, deps) : { kind: 'refused' as const, code: 'INVALID_COMMAND' };
+      }
+      if (input.operation === 'retro-resume') {
+        const parsed = retroResumeRequest.safeParse(input);
+        return parsed.success ? acceptRetroResume(session, parsed.data, deps) : { kind: 'refused' as const, code: 'INVALID_COMMAND' };
       }
       if (input.operation !== 'retro-run') return inner(input);
       const parsed = retroRunRequest.safeParse(input);
@@ -965,12 +1061,13 @@ function retroInvestigationOf(
   const limits = retro.limits ?? context.limits;
   if (!limits || (!attempts.length && retro.state !== 'investigating')) return undefined;
   const open = attempts.find(attempt => !attempt.end);
-  const phase = retro.state === 'investigating' ? (open ? 'running' : context.hold ? 'waiting' : 'queued') : 'over';
+  const phase = retro.state === 'investigating' ? (open ? 'running' : retro.block ? 'blocked' : context.hold ? 'waiting' : 'queued') : 'over';
   return investigationView({
     limits,
     attempts,
     phase,
     hold: context.hold,
+    block: retro.block ? { block: retro.block, resume: `factory retro resume ${retro.retro_id}` } : null,
     openMs: open ? Math.max(0, context.now - Date.parse(open.startedAt)) : 0,
   });
 }

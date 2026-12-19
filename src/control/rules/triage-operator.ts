@@ -25,6 +25,7 @@ import { ticketLabel } from './admission.js';
 import { combineAggregates } from './inspection.js';
 import {
   investigationBalance,
+  investigationBlockStep,
   investigationView,
   investigationWait,
   investigationWaitStep,
@@ -104,12 +105,15 @@ function verdictOf(request: TriageRequest): TriageSummaryView['verdict'] {
 }
 
 const reapply = (request: TriageRequest) => `To request another Triage, remove and reapply ${request.authorization.label} on the Ticket.`;
+/** The command that resumes a blocked request. */
+const resumeCommand = (request: TriageRequest) => `factory triage resume ${request.triage_request_id}`;
 function queuedStep(request: TriageRequest, facts: TriageViewFacts) {
   const position = facts.queue.indexOf(request.triage_request_id) + 1;
   const made = attemptsOf(request).length;
   const charged = attemptsOf(request).filter(attempt => attempt.end?.charge !== 'exempt').length;
   const again = made ? ` Its next attempt is a new session (${made} attempt(s) made, ${charged} charged; the balance is kept).` : '';
   const queued = `In the single queue${position ? ` (position ${position})` : ''}`;
+  if (request.block) return `${queued} but blocked, not started. ${investigationBlockStep(request.block, resumeCommand(request))}${again}`;
   const hold = request.startHold;
   if (hold)
     return (
@@ -141,15 +145,17 @@ const stateSteps: Record<TriageRequestState, (request: TriageRequest, facts: Tri
  * Attempts made and charged, and investigation time spent and left; what is left is unknown (null) to a Control without Triage limits and to
  * a request recorded before its limits. The limits are the ones its investigation began with.
  */
-function balanceOf(request: TriageRequest, facts: TriageViewFacts): Pick<TriageSummaryView, 'attempts' | 'investigation' | 'waiting'> {
+function balanceOf(request: TriageRequest, facts: TriageViewFacts): Pick<TriageSummaryView, 'attempts' | 'investigation' | 'waiting' | 'blocked'> {
   const limits = limitsOf(request, facts);
   const attempts = attemptsOf(request);
   const account = investigationBalance(limits ?? { attempts: 0, investigationMs: 0 }, attempts, openMsOf(request, facts));
-  const waiting = request.state === 'queued' && facts.hold ? investigationWait(facts.hold) : null;
+  const blocked = request.state === 'queued' ? (request.block ?? null) : null;
+  const waiting = request.state === 'queued' && !blocked && facts.hold ? investigationWait(facts.hold) : null;
   return {
     attempts: { made: account.attemptsMade, charged: account.attemptsCharged, total: limits?.attempts ?? null },
     investigation: { spentMs: account.spentMs, remainingMs: limits ? account.remainingMs : null },
     waiting,
+    blocked,
   };
 }
 const endOf = (request: TriageRequest): Pick<TriageSummaryView, 'endCode' | 'endedAt'> =>
@@ -338,25 +344,47 @@ function investigationRows(requests: readonly TriageRequest[], facts: TriageView
     .flatMap(request => {
       const limits = limitsOf(request, facts);
       if (!limits) return [];
-      const phase = request.state === 'investigating' ? 'running' : facts.hold ? 'waiting' : 'queued';
+      const phase = request.state === 'investigating' ? 'running' : request.block ? 'blocked' : facts.hold ? 'waiting' : 'queued';
       return [
         {
           id: request.triage_request_id,
           subject: ticketLabel(request.ticket),
           state: request.state,
-          ...investigationView({ limits, attempts: attemptsOf(request), phase, hold: facts.hold ?? null, openMs: openMsOf(request, facts) }),
+          ...investigationView({
+            limits,
+            attempts: attemptsOf(request),
+            phase,
+            hold: facts.hold ?? null,
+            block: request.block ? { block: request.block, resume: resumeCommand(request) } : null,
+            openMs: openMsOf(request, facts),
+          }),
         },
       ];
     });
+}
+
+/** What `status` tells the Operator to do about the Triage: read the Impediments, resume the blocked requests, or nothing. */
+function statusStep(impediments: number, blocked: readonly string[]): string {
+  if (blocked.length)
+    return (
+      `${blocked.length} request(s) blocked by a refused credential or an unknown model (nothing is charged, nothing starts by itself): renew the credential or fix the model, ` +
+      `then \`factory triage resume <id>\` for each one; \`factory triage <id>\` shows its balance.` +
+      (impediments ? ' `factory triages` also lists each Impediment with its next step.' : '')
+    );
+  return impediments
+    ? '`factory triages` lists each Impediment with its next step; `factory triage <id>` shows one request.'
+    : '`factory triages` lists the requests; nothing needs the operator.';
 }
 
 /** The Triage section of `status`. */
 export function triageStatus(requests: readonly TriageRequest[], configured: number | null, held: number, facts: TriageViewFacts): TriageStatusView {
   const impediments = requests.flatMap(triageRequestImpediments);
   const states = triageStateCounts(requests);
+  const blocked = requests.filter(request => request.state === 'queued' && request.block).map(request => request.triage_request_id);
   return {
     capacity: triageCapacity(requests, configured),
     queued: states.queued,
+    blocked: blocked.length,
     states,
     intervention: {
       requests: new Set(impediments.map(item => item.triage_request_id)).size,
@@ -364,9 +392,7 @@ export function triageStatus(requests: readonly TriageRequest[], configured: num
     },
     held,
     investigations: investigationRows(requests, facts),
-    nextStep: impediments.length
-      ? '`factory triages` lists each Impediment with its next step; `factory triage <id>` shows one request.'
-      : '`factory triages` lists the requests; nothing needs the operator.',
+    nextStep: statusStep(impediments.length, blocked),
   };
 }
 
