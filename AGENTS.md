@@ -17,6 +17,7 @@ Software Factory: fábrica local que transforma tickets autorizados em PRs revis
 
 Antes de consultar ou alterar specs, tickets ou mapas, ler `docs/agents/issue-tracker.md`.
 Antes de classificar tickets, ler `docs/agents/triage-labels.md`.
+Numa sessão de grilling, antes da primeira rodada, ler `docs/agents/grilling.md`: a profundidade do plano e a revisão adversarial que antecede a publicação.
 
 Resultados e evidências de pesquisa, de ticket do Wayfinder ou de ensaio ficam em comentários da issue
 correspondente, nunca em arquivo do repositório nem em branch de pesquisa, mesmo que uma skill peça
