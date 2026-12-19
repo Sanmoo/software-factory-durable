@@ -1275,6 +1275,22 @@ test('a batch that reaches its end passes a file that ran no case, and fails eve
   );
 });
 
+test('a failing case that node:test reports under a module of no file of the batch (a shared helper that declares it) fails the batch', async () => {
+  const logs: string[] = [];
+  const { steps } = unitRun({
+    log: line => logs.push(line),
+    runBatch: async files => ({
+      results: [...files.map(file => reported(file, 100)), { ...reported('test/helper.ts', 100, false), output: 'not ok 1 - shared case' }],
+      completed: true,
+      ok: false,
+      output: '',
+    }),
+  });
+  const outcome = await runTier({ tier: 'ci', filters: [] }, steps);
+  assert.equal(outcome.exitCode, 1, outcome.report);
+  assert.ok(logs.includes('not ok 1 - shared case'), 'the failing case is in the log');
+});
+
 test("a batch's deadline is the sum of its files' deadlines: a hung batch stops there, and the report names the files without a result", async t => {
   mock.timers.enable({ apis: ['setTimeout'] });
   t.after(() => mock.timers.reset());
