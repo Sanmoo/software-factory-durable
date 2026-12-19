@@ -424,8 +424,7 @@ test(
   },
 );
 
-// The 402 of a plan whose limit is used up, as the Builders of #1234 and #1236 met it (19/12, ~11:51 UTC): the message below under the status
-// 402 instead of 429, with the plan's own error type, in the envelope of the other fixtures. The Pi delivers it as `402: {"type":...}`.
+// The 402 of a plan whose limit is used up and whose workspace balance is empty: the message below under the status 402 instead of 429, with the plan's own error type, in the envelope of the other fixtures. The Pi delivers it as `402: {"type":...}`.
 const planUsedUp402 =
   '{"type":"error","error":{"type":"GoUsageLimitError","message":"Your OpenCode Go limit is used up. Use balance is on, but the workspace balance is empty. Add balance to continue."}}';
 

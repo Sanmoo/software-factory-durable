@@ -16,7 +16,7 @@ const answers: Record<string, { status: number; body: string; usage?: object }> 
       usage: { rolling: { status: 'rate-limited', resetsAt: '2026-12-10T05:00:00Z' }, weekly: { status: 'rate-limited', resetsAt: '2026-12-14T00:00:00Z' } },
     },
   },
-  // The 402 of a plan used up (met by the Builders of #1234 and #1236, 19/12): the plan's own error type under a 402, and its meters rate-limited.
+  // The 402 of a plan used up (its workspace balance empty too): the plan's own error type under a 402, and its meters rate-limited.
   plan402: {
     status: 402,
     body: '{"type":"error","error":{"type":"GoUsageLimitError","message":"Your OpenCode Go limit is used up. Use balance is on, but the workspace balance is empty."}}',

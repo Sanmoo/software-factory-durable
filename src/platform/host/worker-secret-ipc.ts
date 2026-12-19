@@ -61,7 +61,7 @@ export const interruptionCauseSchema = z.discriminatedUnion('kind', [
   }),
 ]) as z.ZodType<InterruptionCause>;
 /** Why a Builder or Reviewer session failed in its Harness, a failure repeating at once cannot fix (the quota waits for its reset, the
- * provider's rate limit for its own wait; a lack of credits, a refused credential or an unknown model waits for the operator). */
+ * provider's rate limit for its own wait; what Control does with a lack of credits is its own decision). */
 export const harnessFailures = ['credential-refused', 'model-not-found', 'quota-limit', 'credits-exhausted', 'rate-limit', 'provider-refused'] as const;
 /** The cause a result may carry, dropped when it does not validate: a malformed cause never fails the result that carries it. */
 export const interruptionCauseField = interruptionCauseSchema.optional().catch(undefined);
