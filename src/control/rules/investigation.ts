@@ -85,6 +85,12 @@ export function blockAfter(attempts: readonly InvestigationAttemptFacts[]): Inve
   return { code: last.end.code, since: last.end.at, attempt: last.attempt ?? '', credential: last.diagnosis?.credential ?? null };
 }
 
+/** The axis an investigation has run out of, its time before its attempts (null: it still has balance). */
+export const exhaustedAxis = (account: Pick<InvestigationAccount, 'attemptsLeft' | 'remainingMs'>): 'time' | 'attempts' | null => {
+  if (account.remainingMs <= 0) return 'time';
+  return account.attemptsLeft <= 0 ? 'attempts' : null;
+};
+
 /**
  * The code an attempt another process left open ends with: what its recorded diagnosis says, so the cause, its deadline and its exemption
  * survive the interruption; without a diagnosis the end has no evidence and keeps `interrupted`.

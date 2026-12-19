@@ -22,6 +22,7 @@ import {
 import { retroNextDueAt } from '../rules/retro-schedule.js';
 import { investigationHold } from '../rules/investigation-wait.js';
 import {
+  exhaustedAxis,
   investigationView,
   type AttemptCharge,
   type AttemptDiagnosis,
@@ -884,10 +885,9 @@ function retroResumeRefusal(retro: RetroSummaryView | null): string | null {
 function retroResumeEnd(retro: RetroSummaryView, attempts: readonly RetroAttempt[], options: RetroOptions | undefined): string | null {
   const withdrawn = retroWithdrawal(options, retro.repository);
   if (withdrawn) return withdrawn;
-  const balance = retro.limits ? retroBalance(retro.limits, attempts) : null;
-  if (!balance) return null;
-  if (balance.remainingMs <= 0) return retroTimeExhausted;
-  return balance.attemptsLeft <= 0 ? retroAttemptsExhausted : null;
+  const axis = retro.limits ? exhaustedAxis(retroBalance(retro.limits, attempts)) : null;
+  if (!axis) return null;
+  return axis === 'time' ? retroTimeExhausted : retroAttemptsExhausted;
 }
 /** The receipt of `retro resume`: the Retro as the command left it; `reason` null means it resumed. */
 function resumeReceipt(input: { request_id: string; retro_id: string }, retro: RetroSummaryView | null, reason: string | null): RetroResumeReceipt {

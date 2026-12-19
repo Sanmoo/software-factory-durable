@@ -43,7 +43,7 @@ Tentativa de uma investigação (Triagem ou Retro) que gasta o limite de tentati
 _Avoid_: tentativa gasta, tentativa perdida
 
 **Investigation block** (Bloqueio da investigação):
-Estado de uma investigação (Triagem ou Retro) cuja última tentativa o provedor recusou por credencial recusada ou modelo inexistente: nenhuma espera resolve, então ela não avança a fila de modelos, não cobra a tentativa, não se repete sozinha e não ocupa capacidade depois da Cessação. Guarda o motivo, a identidade, o saldo real de tempo e tentativas e, na Retro, a seleção de Trabalhos. Só o Operador o libera, com `factory triage resume` ou `factory retro resume`, depois de renovar a credencial ou corrigir o modelo; aplicar a definição sozinha não o libera. Não é publicação pendente nem capacidade retida, e é uma Impediment da investigação, não de um Work.
+Estado de uma investigação (Triagem ou Retro) cuja última tentativa o provedor recusou por credencial recusada ou modelo inexistente: nenhuma espera resolve, então ela não avança a fila de modelos, não cobra a tentativa, não se repete sozinha e não ocupa capacidade depois da Cessação. Guarda o motivo, a identidade, o saldo real de tempo e tentativas e, na Retro, a seleção de Trabalhos. Só o Operador o libera, com `factory triage resume` ou `factory retro resume`, depois de renovar a credencial ou corrigir o modelo; aplicar a definição sozinha não o libera. Não é publicação pendente nem capacidade retida, e não é um Impediment, que é a condição de um Work.
 
 **Triage capacity** (Capacidade de Triagem):
 Máximo de Triagers investigando ao mesmo tempo na instalação; não é um Slot.

@@ -3,6 +3,7 @@ import { triageAttemptPattern, triageReferencePattern } from '../../contracts/in
 import type { InvestigationRecord, InvestigationStop } from '../../sandbox/index.js';
 import type { ControlInput, TriageAttempt, TriageInterventionReceipt, TriageRequest } from '../types.js';
 import { holdsTriageCapacity, isTerminalTriageState, triageAttemptsExhausted, triageBalance, triageTimeExhausted } from '../rules/triage.js';
+import { exhaustedAxis } from '../rules/investigation.js';
 import { cancelledByOperator, receiptEffects, releaseObservation } from '../rules/triage-intervention.js';
 import { resolveTriageRequest } from '../rules/triage-operator.js';
 import { acceptOnce, readInstallation, readRequestRecord, recordedReceipt } from './documents.js';
@@ -256,9 +257,9 @@ export function createTriageInterventions(deps: {
   /** The code of the limit a blocked request has run out of (null: it has balance, or no limits recorded yet: the queue checks them at its start). */
   function exhaustionOf(request: TriageRequest): string | null {
     const spent = request.limits ? triageBalance(request.limits, request.attempts ?? []) : null;
-    if (!spent) return null;
-    if (spent.remainingMs <= 0) return triageTimeExhausted;
-    return spent.attemptsLeft <= 0 ? triageAttemptsExhausted : null;
+    const axis = spent ? exhaustedAxis(spent) : null;
+    if (!axis) return null;
+    return axis === 'time' ? triageTimeExhausted : triageAttemptsExhausted;
   }
   /**
    * `triage resume`: the same request, blocked by a refused credential or an unknown model, goes back to the queue with its balance, its

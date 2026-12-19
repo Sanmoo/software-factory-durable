@@ -45,6 +45,7 @@ import { acceptOnce } from './documents.js';
 import { readCredentialWaits } from './credential-waits.js';
 import { investigationHold } from '../rules/investigation-wait.js';
 import { readWorks } from './work-record.js';
+import { startsTriage } from '../rules/triage.js';
 import { isTriageIntervention } from './triage-intervention.js';
 import { readTriageRequest, readTriageRequests, readTriageVerdictText, ticketTriageRequests, triageRequests, triageVerdicts } from './triage-requests.js';
 
@@ -123,7 +124,7 @@ export function createTriageOperator(deps: {
     retentionDays: deps.retentionDays,
     calendar,
     queue: requests
-      .filter(request => request.state === 'queued' && !request.block)
+      .filter(startsTriage)
       .sort((a, b) => a.sequence - b.sequence)
       .map(request => request.triage_request_id),
   });

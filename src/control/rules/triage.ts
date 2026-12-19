@@ -233,6 +233,13 @@ export function triageStarts(input: {
     .map(request => request.triage_request_id);
 }
 
+/** A `queued` request the Operator must resume before it starts anything: its last attempt ended with a refused credential or an unknown model. */
+export const isBlockedTriage = (request: { state: TriageRequestState; block?: InvestigationBlock | null | undefined }) =>
+  request.state === 'queued' && Boolean(request.block);
+/** A `queued` request that starts its next session when capacity is free: not blocked. */
+export const startsTriage = (request: { state: TriageRequestState; block?: InvestigationBlock | null | undefined }) =>
+  request.state === 'queued' && !request.block;
+
 /** An open obstacle of a Triage request the operator must know of. `ref` is what the intervention commands name. */
 export type TriageImpediment = {
   ref: string;

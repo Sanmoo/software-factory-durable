@@ -59,8 +59,9 @@ function showCommand(name: string, { positional, values }: Given): Decided | nul
     : null;
 }
 
-/** The command a line asks for, with the flags it was given: `retros`, `retro <id>`, `retro run <owner/repo>`, `retro cancel <id>` or `retro resume <id>`. */
+/** The subcommands of `factory retro`, by name. */
 const retroSubcommands: Record<string, (given: Given) => Decided | null> = { run: runCommand, cancel: cancelCommand, resume: resumeCommand };
+/** The command a line asks for, with the flags it was given: `retros`, `retro <id>`, `retro run <owner/repo>`, `retro cancel <id>` or `retro resume <id>`. */
 function commandOf(name: string, args: string[]): Decided | null {
   const subcommand = name === 'retro' && args[0] !== undefined && Object.hasOwn(retroSubcommands, args[0]) ? args[0] : undefined;
   const parsed = flagsOf(subcommand ? args.slice(1) : args, commonFlags);

@@ -35,6 +35,7 @@ import {
 
 import {
   holdsTriageCapacity,
+  isBlockedTriage,
   isTerminalTriageState,
   triageImpediments,
   triageRequestStates,
@@ -380,7 +381,7 @@ function statusStep(impediments: number, blocked: readonly string[]): string {
 export function triageStatus(requests: readonly TriageRequest[], configured: number | null, held: number, facts: TriageViewFacts): TriageStatusView {
   const impediments = requests.flatMap(triageRequestImpediments);
   const states = triageStateCounts(requests);
-  const blocked = requests.filter(request => request.state === 'queued' && request.block).map(request => request.triage_request_id);
+  const blocked = requests.filter(isBlockedTriage).map(request => request.triage_request_id);
   return {
     capacity: triageCapacity(requests, configured),
     queued: states.queued,

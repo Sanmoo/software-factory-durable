@@ -4,7 +4,14 @@ import { defineDoc, defineDocFamily } from '@earendil-works/pi-durable';
 import type { TicketRef } from '../../issue-tracker/index.js';
 import type { TriageAttempt, TriageRequest, TriageSourceRef, TriageTimelineEntry } from '../types.js';
 import { ticketKey } from '../rules/admission.js';
-import { isTerminalTriageState, startHold, triageTransitionAllowed, type TriageLabelApplication, type TriageRequestState } from '../rules/triage.js';
+import {
+  isTerminalTriageState,
+  startHold,
+  startsTriage,
+  triageTransitionAllowed,
+  type TriageLabelApplication,
+  type TriageRequestState,
+} from '../rules/triage.js';
 import { blocksInvestigation, type AttemptDiagnosis, type InvestigationBlock } from '../rules/investigation.js';
 import { registerAttemptDiagnosis } from './credential-waits.js';
 import { installationIn } from './documents.js';
@@ -188,7 +195,7 @@ export async function liveTriageRequests(session: Session): Promise<TriageReques
 }
 /** The single installation-wide queue: `queued` requests that are not blocked, first arrived first. A blocked request keeps its place and starts nothing. */
 export async function triageQueue(session: Session): Promise<TriageRequest[]> {
-  return (await liveTriageRequests(session)).filter(request => request.state === 'queued' && !request.block).sort((a, b) => a.sequence - b.sequence);
+  return (await liveTriageRequests(session)).filter(startsTriage).sort((a, b) => a.sequence - b.sequence);
 }
 /** Every request of one Ticket, oldest first (the last one is its latest). */
 export async function ticketTriageRequests(session: Session, ticket: TicketRef): Promise<TriageRequest[]> {

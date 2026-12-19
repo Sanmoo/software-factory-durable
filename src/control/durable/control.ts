@@ -67,6 +67,7 @@ import { installationPaused, ticketKey } from '../rules/admission.js';
 import { forgottenNextStep, forgottenNotRecoverable } from '../rules/forget.js';
 import { createPoller, systemClock } from './polling.js';
 import { triageCapacity, triageRequestImpediments } from '../rules/triage-operator.js';
+import { startsTriage } from '../rules/triage.js';
 import { createTriageOperator } from './triage-operator.js';
 import { createTriageDiscovery } from './triage-discovery.js';
 import { createTriageInvestigations, type TriageInvestigations } from './triage-investigation.js';
@@ -316,7 +317,7 @@ async function triageRequestsView(session: Session, capacity: number | null): Pr
     capacity: triageCapacity(requests, capacity),
     impediments: requests.flatMap(triageRequestImpediments),
     requests,
-    queue: requests.filter(request => request.state === 'queued' && !request.block).map(request => request.triage_request_id),
+    queue: requests.filter(startsTriage).map(request => request.triage_request_id),
   };
 }
 /** The investigation desk when the Triage ports, the access and the polling are all composed; a desk that does nothing otherwise. */

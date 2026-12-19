@@ -654,7 +654,7 @@ esquecido, e depois de um reinício do controlador.
   ocupa capacidade depois de o ambiente confirmar a parada. Uma queda do controlador entre o diagnóstico e a confirmação mantém a
   causa gravada e a tentativa sem cobrança. O pedido da Triagem segue `queued` (a Retro, `investigating`), com a identidade, o
   lugar, o saldo real de tempo e tentativas e, na Retro, a seleção de Trabalhos intactos; ele não é uma publicação pendente nem
-  capacidade retida. Uma Retro bloqueada mantém a vez na fila da instalação, que roda uma Retro por vez. Um registro sem
+  capacidade retida. Uma Retro bloqueada não segura a vez na fila da instalação: a Retro seguinte começa, e a retomada espera a sua vez, já que roda uma Retro por vez. Um registro sem
   diagnóstico gravado mantém a regra de sempre (modelo inexistente falha a investigação; credencial recusada é uma tentativa
   cobrada).
 - **Retomar.** Depois de renovar a credencial ou corrigir o modelo na definição, o Operador recoloca o **mesmo** pedido na fila:

@@ -276,3 +276,16 @@ test('a Control killed between the diagnosis and the confirmation of the stop ke
     ['RETRO_RESULT_RECORDED', 'charged'],
   ]);
 });
+
+test('a blocked Retro holds neither capacity nor the turn of the queue: the next Retro starts, and the resumed one runs although the other stays blocked', async t => {
+  const { w, retro_id } = await blockedWorld(t, refused, [1, 2]);
+  const second = await w.runRetro();
+  await w.poll();
+  await waitBlocked(w, second.retro_id);
+  assert.equal(w.bodies.length, 2, 'the next Retro started a session of its own while the first stayed blocked');
+  assert.equal((await w.retro(retro_id))?.block?.code, refused, 'the first one was not touched');
+  assert.equal((await resume(w, retro_id)).outcome, 'accepted');
+  await w.poll();
+  await w.waitFor('the resumed Retro to start its next session', () => (w.bodies.length === 3 ? true : undefined));
+  assert.equal((await w.retro(second.retro_id))?.block?.code, refused, 'the other one stays blocked until its own command');
+});
