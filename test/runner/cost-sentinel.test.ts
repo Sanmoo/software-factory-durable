@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { judgeCanonicalChanges, judgeTestFileCost, parseFileCostTolerance } from '../../scripts/test-runner/cost-sentinel.ts';
+import { judgeCanonicalChanges, judgeTestFileCost, parseFileCostTolerance, type SentinelInput } from '../../scripts/test-runner/cost-sentinel.ts';
 import { parseManifest } from '../../scripts/test-runner/lib.ts';
 import { fixturePolicy } from './policy-fixture.ts';
 
@@ -34,8 +34,8 @@ const graph = {
   ),
   unresolved: [],
 };
-const night = (staticMs: number, cpus = 1, withPolicy = policy, scenariosMs: readonly number[] = []) =>
-  judgeCanonicalChanges({
+const nightInput = (staticMs: number, cpus = 1, withPolicy = policy, scenariosMs: readonly number[] = []) =>
+  ({
     policy: withPolicy,
     graph,
     tests: ['test/a.test.ts', 'test/b.test.ts', 'test/c.test.ts', 'test/other.test.ts'],
@@ -49,7 +49,9 @@ const night = (staticMs: number, cpus = 1, withPolicy = policy, scenariosMs: rea
     ],
     staticMs,
     scenariosMs,
-  });
+    batchOverheadMs: {},
+  }) satisfies SentinelInput;
+const night = (...input: Parameters<typeof nightInput>) => judgeCanonicalChanges(nightInput(...input));
 
 test('a canonical change estimated exactly at the limit passes; over it, it fails naming the change, the cost and the limit', () => {
   // The selected tests (a 100 s, b 60 s, c 40 s) over 2 lanes end at 100 s; with 80 s of static stage, 180 s.
@@ -66,6 +68,13 @@ test('a canonical change estimated exactly at the limit passes; over it, it fail
   const over = night(81_000);
   assert.deepEqual(over.findings, [{ rule: 'canonical-cost:over-limit', location: 'control rule: estimated 181.0 s, over the 180 s limit' }]);
   assert.equal(over.section[1], '  over control rule: 181.0 s of 180 s (static 81.0 s, tests 100.0 s over 3 files)');
+});
+
+test('a batch of test files costs its files plus what a batch of its group took tonight beyond them', () => {
+  const unit = { ...nightInput(80_000), levelOf: (file: string) => (file === 'test/other.test.ts' ? ('integration' as const) : ('unit' as const)) };
+  // b and c (60 s and 40 s) share a batch beside a (100 s); with 80 s of static stage, 180 s, and 210 s with the batch's 30 s overhead.
+  assert.match(judgeCanonicalChanges(unit).section[1]!, /control rule: 180\.0 s of 180 s/);
+  assert.match(judgeCanonicalChanges({ ...unit, batchOverheadMs: { unit: 30_000 } }).section[1]!, /control rule: 210\.0 s of 180 s/);
 });
 
 test('a canonical change the policy does not judge is reported over its limit but never fails', () => {
@@ -116,6 +125,7 @@ test('a canonical change the planner cannot place widens to every test, and the 
     staticSteps: [],
     staticMs: 0,
     scenariosMs: [],
+    batchOverheadMs: {},
   });
   assert.deepEqual(result.section.slice(1), [
     '  ok moved rule: 2.0 s of 180 s (static 0.0 s, tests 2.0 s over 2 files; widened: impact unknown: the graph cannot place src/gone.ts)',
@@ -167,6 +177,7 @@ test('each canonical change lists its five costliest selected test files, with t
     staticSteps: [],
     staticMs: 0,
     scenariosMs: [],
+    batchOverheadMs: {},
   });
   assert.deepEqual(result.section.slice(2), [
     '    100.0 s test/a.test.ts (import graph)',
@@ -197,6 +208,7 @@ test('a canonical change that reaches a declared family leaves its files out of 
     staticSteps: [],
     staticMs: 0,
     scenariosMs: [],
+    batchOverheadMs: {},
   });
   assert.deepEqual(result.section.slice(2), ['    1.0 s test/a.test.ts (import graph)']);
 });

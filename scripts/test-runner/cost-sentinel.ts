@@ -9,7 +9,18 @@
 // periodic family) fails over the limit with tonight's time; the files over it at adoption are tolerated one by one, each with the
 // ticket that will reduce it, in scripts/test-runner/test-file-cost-tolerated.json, and an entry that fits again must go.
 // The budget pre-check of validation by change (estimatedSeconds) estimates its own plan over the same lanes, before any test starts.
-import { batchGroupOf, concurrencyFor, planBatches, planLanes, seconds, type BatchGroup, type LanePlan, type Manifest, type StepResult } from './lib.ts';
+import {
+  batchGroupOf,
+  batchOverheadKey,
+  concurrencyFor,
+  planBatches,
+  planLanes,
+  seconds,
+  type BatchGroup,
+  type LanePlan,
+  type Manifest,
+  type StepResult,
+} from './lib.ts';
 import { matchesAny, planValidation, type Graph, type Level, type Policy, type ValidationPlan } from './selection.ts';
 
 export interface SentinelInput {
@@ -27,6 +38,8 @@ export interface SentinelInput {
   staticMs: number;
   /** Wall clock of each Cucumber run (a batch of features) of tonight's in-process scenarios (check e2e-tests). */
   scenariosMs: readonly number[];
+  /** What a batch of test files of each group took tonight beyond its files' own times (the process start and the loading of its modules). */
+  batchOverheadMs: Readonly<Partial<Record<BatchGroup, number>>>;
 }
 
 export interface ToleratedFileCost {
@@ -90,7 +103,8 @@ export function judgeTestFileCost(input: {
 
 /**
  * Estimated wall clock of the lanes: the longest unit first to the least loaded parallel lane, as the lanes take them, `units` (the
- * in-process scenarios) and the batches of each group (`groupOf`; the sum of their files each, batched by `timings` as the run batches them) among the parallel files; the serial lane runs after the parallel one.
+ * in-process scenarios) and the batches of each group (`groupOf`; the sum of their files each plus the group's measured overhead, batched by
+ * `timings` as the run batches them) among the parallel files; the serial lane runs after the parallel one.
  */
 function lanesMs(
   plan: LanePlan,
@@ -98,9 +112,10 @@ function lanesMs(
   units: readonly number[],
   groupOf: (file: string) => BatchGroup | undefined,
   timings: Readonly<Record<string, number>>,
+  overheadOf: (group: BatchGroup) => number,
 ): number {
   const { batches, alone } = planBatches(plan.parallel, groupOf, plan.concurrency, timings);
-  const batchMs = batches.map(batch => batch.files.reduce((total, file) => total + costOf(file), 0));
+  const batchMs = batches.map(batch => batch.files.reduce((total, file) => total + costOf(file), overheadOf(batch.group)));
   const costs = [...batchMs, ...alone.map(costOf), ...units].sort((a, b) => b - a);
   const load = Array.from({ length: plan.concurrency }, () => 0);
   for (const ms of costs) load[load.indexOf(Math.min(...load))]! += ms;
@@ -114,7 +129,7 @@ export interface EstimateInput {
   /** The test sources, read for the files that swap a module and so run alone. */
   sources: ReadonlyMap<string, string>;
   cpus: number;
-  /** Milliseconds of the last measurement per test file and per scenario feature. */
+  /** Milliseconds of the last measurement per test file and per scenario feature, and of each group's batch overhead (batchOverheadKey). */
   timings: Readonly<Record<string, number>>;
   /** The scenario features, run in batches of the lanes when the plan selects the in-process scenarios. */
   features: readonly string[];
@@ -126,7 +141,7 @@ export interface EstimateInput {
  * Estimated seconds of validation by change, as the canonical change sentinel estimates it: the static stage, then Dependency
  * vulnerabilities and the Go tests alone when selected, then the selected tests and the batches of scenario features spread over the lanes. A
  * file or feature without a last time costs its declared share: an affected-tests check's costSeconds over its level's tests, e2e-tests'
- * over the features.
+ * over the features. Each batch, of test files or of features, also costs its group's last measured overhead (none before the first).
  */
 export function estimatedSeconds(plan: ValidationPlan, tests: readonly string[], input: EstimateInput): number {
   const { levelOf = () => 'integration', timings } = input;
@@ -145,11 +160,12 @@ export function estimatedSeconds(plan: ValidationPlan, tests: readonly string[],
   }
   const lanes = planLanes('ci', [...declared.keys()], input.manifest, input.cpus, timings);
   const groupOf = batchGroupOf(levelOf, input.manifest, input.sources);
+  const overheadOf = (group: BatchGroup) => timings[batchOverheadKey(group)] ?? 0;
   const features = planBatches(Object.keys(featureMs), () => 'features', lanes.concurrency, featureMs);
   const units = [...features.batches.map(batch => batch.files), ...features.alone.map(feature => [feature])].map(batch =>
-    batch.reduce((sum, feature) => sum + featureMs[feature]!, 0),
+    batch.reduce((sum, feature) => sum + featureMs[feature]!, overheadOf('features')),
   );
-  return (input.staticMs + serialMs + lanesMs(lanes, file => timings[file] ?? declared.get(file)!, units, groupOf, timings)) / 1000;
+  return (input.staticMs + serialMs + lanesMs(lanes, file => timings[file] ?? declared.get(file)!, units, groupOf, timings, overheadOf)) / 1000;
 }
 
 /** How many of each canonical change's selected test files the report lists, costliest first. */
@@ -174,7 +190,8 @@ export function judgeCanonicalChanges(input: SentinelInput): { findings: { rule:
     const scenarios = ids.has('e2e-tests');
     const lanes = planLanes('ci', selected, input.manifest, input.cpus, measured);
     const groupOf = batchGroupOf(input.levelOf ?? (() => 'integration'), input.manifest, input.sources);
-    const testsMs = lanesMs(lanes, file => measured[file] ?? 0, scenarios ? input.scenariosMs : [], groupOf, measured);
+    const overheadOf = (group: BatchGroup) => input.batchOverheadMs[group] ?? 0;
+    const testsMs = lanesMs(lanes, file => measured[file] ?? 0, scenarios ? input.scenariosMs : [], groupOf, measured, overheadOf);
     const totalMs = staticMs + testsMs;
     const over = totalMs > canonical.limitSeconds * 1000;
     if (over && canonical.judged)

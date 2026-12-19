@@ -246,6 +246,12 @@ export interface BatchPlan {
 }
 
 /**
+ * The key of the last measured time a batch of `group` takes beyond its files' own (the process start and the loading of its modules),
+ * kept with the times of the test files and features.
+ */
+export const batchOverheadKey = (group: BatchGroup) => `batch overhead: ${group}`;
+
+/**
  * A file of a group (`groupOf`, the unit level) shares a process with other files of its group: the group splits into as many batches as
  * `lanes`, the longest known time first (a file without one keeps the lane order), each into the least loaded batch; a file without a
  * known time weighs the mean of its group's known times (all weigh the same when none is known). Groups never mix. `parallel` is the

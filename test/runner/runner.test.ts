@@ -990,6 +990,7 @@ test('the features run in as many Cucumber executions as the lanes, grouped by t
     [saved['features/a.feature'], saved['features/d.feature'], saved['features/b.feature'], saved['features/c.feature']],
     [1_000, 2_000, 1_000, 2_000],
   );
+  assert.equal(saved['batch overhead: features'], 6_000, 'each 9 s run beyond its features (3 s): its setup and loading');
 });
 
 test('validation by change of a feature alone runs the E2E scenarios and no test file: a scenario file does not widen the validation', async () => {
@@ -1204,10 +1205,28 @@ test('the unit files run in at most one process per lane, and each file keeps it
     'test/u4.test.ts': 500,
     'test/u5.test.ts': 250,
     'test/i.test.ts': 10,
+    'batch overhead: unit': 0,
   });
   assert.match(outcome.report, /lane parallel: 6 files, N=2/);
   assert.match(outcome.report, /tests: 11 \(pass 11, fail 0/);
   assert.match(outcome.report, /slowest files:\n {2}1\. 2\.0 s test\/u1\.test\.ts\n {2}2\. 1\.5 s test\/u2\.test\.ts/);
+});
+
+test("what a batch takes beyond its files' own times (the process start, the loading of its modules) is saved for its group", async () => {
+  let saved: Record<string, number> = {};
+  const fake = unitRun({
+    saveTimings: async timings => {
+      saved = timings;
+    },
+    runBatch: async files => {
+      fake.advance(5_000);
+      return { results: files.map(file => reported(file, 400)), completed: true, ok: true, output: '' };
+    },
+  });
+  // fast on one CPU: one lane, so the five unit files share one batch, 5 s by its clock and 2 s by its files.
+  const outcome = await runTier({ tier: 'fast', filters: [] }, { ...fake.steps, cpus: 1 });
+  assert.equal(outcome.exitCode, 0, outcome.report);
+  assert.equal(saved['batch overhead: unit'], 3_000);
 });
 
 test('a batch takes its place in the lane weighing a file without a time as its batches were planned: the mean of its group', async () => {
