@@ -112,6 +112,12 @@ test('lanes: fast excludes slow, ci includes everything, serial runs after, quar
   );
 });
 
+// The files of each batch, as the runner runs them.
+const batchFiles = (...input: Parameters<typeof planBatches>) => {
+  const plan = planBatches(...input);
+  return { batches: plan.batches.map(batch => batch.files), alone: plan.alone };
+};
+
 const unitGroup = (file: string) => (file.startsWith('test/unit/') ? 'unit' : undefined);
 
 test('batches: the files of a group split into as many batches as lanes, costliest first into the least loaded; the rest run alone', () => {
@@ -125,7 +131,7 @@ test('batches: the files of a group split into as many batches as lanes, costlie
     'test/x.test.ts': 9_000,
   };
   // 5 s and 4 s apart, 3 s on the 4 s batch, 2 s on the 5 s one, then 1 s on the first of the two 7 s batches: 8 s and 7 s.
-  assert.deepEqual(planBatches(parallel, unitGroup, 2, timings), {
+  assert.deepEqual(batchFiles(parallel, unitGroup, 2, timings), {
     batches: [
       ['test/unit/b.test.ts', 'test/unit/d.test.ts', 'test/unit/a.test.ts'],
       ['test/unit/c.test.ts', 'test/unit/e.test.ts'],
@@ -133,7 +139,7 @@ test('batches: the files of a group split into as many batches as lanes, costlie
     alone: ['test/x.test.ts'],
   });
   assert.deepEqual(
-    planBatches(parallel, unitGroup, 3, timings),
+    batchFiles(parallel, unitGroup, 3, timings),
     {
       batches: [
         ['test/unit/c.test.ts', 'test/unit/a.test.ts'],
@@ -147,19 +153,27 @@ test('batches: the files of a group split into as many batches as lanes, costlie
 
 test('batches: a file without a known time weighs the mean known time of its group; with none known, the files spread by count in lane order', () => {
   const parallel = ['test/unit/a.test.ts', 'test/unit/b.test.ts', 'test/unit/c.test.ts', 'test/unit/d.test.ts', 'test/unit/e.test.ts'];
-  assert.deepEqual(planBatches(parallel, unitGroup, 2, {}).batches, [
+  assert.deepEqual(batchFiles(parallel, unitGroup, 2, {}).batches, [
     ['test/unit/a.test.ts', 'test/unit/c.test.ts', 'test/unit/e.test.ts'],
     ['test/unit/b.test.ts', 'test/unit/d.test.ts'],
   ]);
-  assert.deepEqual(planBatches(parallel, unitGroup, 2, { 'test/unit/e.test.ts': 1_000 }).batches, [
+  assert.deepEqual(batchFiles(parallel, unitGroup, 2, { 'test/unit/e.test.ts': 1_000 }).batches, [
     ['test/unit/e.test.ts', 'test/unit/b.test.ts', 'test/unit/d.test.ts'],
     ['test/unit/a.test.ts', 'test/unit/c.test.ts'],
   ]);
+  assert.deepEqual(
+    planBatches(parallel, unitGroup, 2, { 'test/unit/e.test.ts': 1_000 }).batches.map(batch => [batch.group, batch.ms]),
+    [
+      ['unit', 3_000],
+      ['unit', 2_000],
+    ],
+    'each batch costs the weights of its files',
+  );
 });
 
 test('batches: a group of one file, or a batch that would hold one file, runs alone as before', () => {
-  assert.deepEqual(planBatches(['test/unit/a.test.ts', 'test/x.test.ts'], unitGroup, 3, {}), { batches: [], alone: ['test/unit/a.test.ts', 'test/x.test.ts'] });
-  assert.deepEqual(planBatches(['test/unit/a.test.ts', 'test/unit/b.test.ts', 'test/unit/c.test.ts'], unitGroup, 2, {}), {
+  assert.deepEqual(batchFiles(['test/unit/a.test.ts', 'test/x.test.ts'], unitGroup, 3, {}), { batches: [], alone: ['test/unit/a.test.ts', 'test/x.test.ts'] });
+  assert.deepEqual(batchFiles(['test/unit/a.test.ts', 'test/unit/b.test.ts', 'test/unit/c.test.ts'], unitGroup, 2, {}), {
     batches: [['test/unit/a.test.ts', 'test/unit/c.test.ts']],
     alone: ['test/unit/b.test.ts'],
   });
@@ -180,10 +194,10 @@ test('batches: only the files of the parallel lane are batched, so the marks of 
   );
   const files = ['serial', 'full', 'flaky', 'slow', 'a', 'b'].map(name => `test/unit/${name}.test.ts`);
   const fast = planLanes('fast', files, manifest, 2, {});
-  assert.deepEqual(planBatches(fast.parallel, unitGroup, fast.concurrency, {}).batches, [['test/unit/a.test.ts', 'test/unit/b.test.ts']]);
+  assert.deepEqual(batchFiles(fast.parallel, unitGroup, fast.concurrency, {}).batches, [['test/unit/a.test.ts', 'test/unit/b.test.ts']]);
   assert.deepEqual(fast.serial, ['test/unit/serial.test.ts'], 'a serial file stays alone in the serial lane');
   const ci = planLanes('ci', files, manifest, 1, {});
-  assert.deepEqual(planBatches(ci.parallel, unitGroup, ci.concurrency, {}), {
+  assert.deepEqual(batchFiles(ci.parallel, unitGroup, ci.concurrency, {}), {
     batches: [['test/unit/slow.test.ts', 'test/unit/b.test.ts']],
     alone: ['test/unit/a.test.ts'],
   });
@@ -222,7 +236,7 @@ test('batch groups: the unit files and the files of test/control share processes
     ['unit', 'unit', 'control', undefined, undefined, undefined, undefined],
   );
   const parallel = ['test/control/a-flow.test.ts', 'test/control/b-flow.test.ts', 'test/control/c-rules.test.ts', 'test/control/d-rules.test.ts'];
-  assert.deepEqual(planBatches(parallel, groupOf, 1, {}).batches, [
+  assert.deepEqual(batchFiles(parallel, groupOf, 1, {}).batches, [
     ['test/control/a-flow.test.ts', 'test/control/b-flow.test.ts'],
     ['test/control/c-rules.test.ts', 'test/control/d-rules.test.ts'],
   ]);

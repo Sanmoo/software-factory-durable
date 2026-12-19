@@ -223,15 +223,25 @@ function swapsModule(file: string, sources: ReadonlyMap<string, string>): boolea
  */
 export const batchGroupOf =
   (levelOf: (file: string) => Level, manifest: Manifest, sources: ReadonlyMap<string, string>) =>
-  (file: string): string | undefined => {
+  (file: string): BatchGroup | undefined => {
     if (manifest.get(file)?.isolated || swapsModule(file, sources)) return undefined;
     if (levelOf(file) === 'unit') return 'unit';
     return file.startsWith('test/control/') ? 'control' : undefined;
   };
 
+/** The groups whose files share a process per batch: the test files of the unit level and of test/control, and the scenario features. */
+export type BatchGroup = 'unit' | 'control' | 'features';
+
+/** A batch: the files of one group run in one process, and its cost (the sum of its files' weights, as planBatches weighs them). */
+export interface Batch {
+  group: BatchGroup;
+  files: string[];
+  ms: number;
+}
+
 /** The parallel lane's files that share processes: each group's batches (one process each), and the files that run alone, one process each. */
 export interface BatchPlan {
-  batches: string[][];
+  batches: Batch[];
   alone: string[];
 }
 
@@ -244,31 +254,31 @@ export interface BatchPlan {
  */
 export function planBatches(
   parallel: readonly string[],
-  groupOf: (file: string) => string | undefined,
+  groupOf: (file: string) => BatchGroup | undefined,
   lanes: number,
   timings: Readonly<Record<string, number>>,
 ): BatchPlan {
-  const groups = new Map<string, string[]>();
+  const groups = new Map<BatchGroup, string[]>();
   for (const file of [...parallel].sort((a, b) => (timings[b] ?? -1) - (timings[a] ?? -1))) {
     const group = groupOf(file);
     if (group !== undefined) groups.set(group, [...(groups.get(group) ?? []), file]);
   }
-  const batches = [...groups.values()].flatMap(files => {
+  const batches = [...groups].flatMap(([group, files]) => {
     const known = files.flatMap(file => timings[file] ?? []);
     const unknownMs = known.length ? known.reduce((sum, ms) => sum + ms, 0) / known.length : 1;
-    const loads = Array.from({ length: lanes }, () => ({ files: [] as string[], ms: 0 }));
+    const loads: Batch[] = Array.from({ length: lanes }, () => ({ group, files: [], ms: 0 }));
     for (const file of files) {
       const least = loads.reduce((min, batch) => (batch.ms < min.ms ? batch : min));
       least.files.push(file);
       least.ms += timings[file] ?? unknownMs;
     }
-    return loads.map(batch => batch.files).filter(batch => batch.length > 1);
+    return loads.filter(batch => batch.files.length > 1);
   });
-  const batched = new Set(batches.flat());
+  const batched = new Set(batches.flatMap(batch => batch.files));
   return { batches, alone: parallel.filter(file => !batched.has(file)) };
 }
 
-const seconds = (ms: number) => (ms / 1000).toFixed(1);
+export const seconds = (ms: number) => (ms / 1000).toFixed(1);
 
 export function budgetExceeded(tier: Tier, elapsedMs: number, budgetMs: number | undefined): string | undefined {
   if (budgetMs === undefined || elapsedMs <= budgetMs) return undefined;
