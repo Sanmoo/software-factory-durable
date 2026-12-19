@@ -20,6 +20,7 @@ test('each Work falls in the group the rule gives, evaluated in order', () => {
     ['open', 'blocked', 'impediment:RECOVERY_BLOCKED', 'Sua vez'],
     ['open', 'awaiting-human', 'human-review-and-merge', 'Sua vez'],
     ['open', 'awaiting-readiness', 'readiness', 'Vez da fábrica'],
+    ['open', 'held', 'held:START_SANDBOX_START_UNCONFIRMED', 'Vez da fábrica'],
     ['open', 'executing', null, 'Vez da fábrica'],
     ['open', 'reviewing', null, 'Vez da fábrica'],
     ['open', 'queued', 'slot-or-dependencies', 'Vez da fábrica'],
@@ -57,6 +58,9 @@ const queued = work('w-2', {
   phase: { code: 'queued-repair', waitingFor: 'slot-or-dependencies', nextStep: null },
 });
 const delivered = work('w-3', { result: 'delivered', phase: { code: 'delivered', waitingFor: null, nextStep: null } });
+const held = work('w-4', {
+  phase: { code: 'held', waitingFor: 'held:START_SANDBOX_START_UNCONFIRMED', nextStep: 'Restart the controller to confirm that the Sandbox did not start.' },
+});
 
 const page0 = { cursor: 0, limit: 50, returned: 3, filtered: 3, total: 3, nextCursor: null, fitted: false };
 const list = (works: object[], extra: object = {}) =>
@@ -145,11 +149,15 @@ const refusing = (refusals: object) =>
   }) as unknown as ControlStatus;
 
 test('the main screen shows the Works by whose turn it is, titled by the next step or a label of the phase', async () => {
-  const { text } = await rendered(() => list([blocked, queued, delivered]));
+  const { text } = await rendered(() => list([blocked, queued, held, delivered]));
   const yours = section(text, 'Sua vez');
   assert.ok(yours.includes('Run factory resume w-1.') && yours.includes('w-1') && yours.includes('acme/app#1'), yours);
   const factory = section(text, 'Vez da fábrica');
   assert.ok(factory.includes('Na fila de reparo') && factory.includes('w-2'), factory);
+  assert.ok(
+    factory.includes(held.phase.nextStep!) && factory.includes('w-4') && factory.includes('>held<'),
+    'a held Work shows the next step of its Hold and the phase code the CLI gives it',
+  );
   assert.ok(section(text, 'Encerrados').includes('w-3'));
 });
 

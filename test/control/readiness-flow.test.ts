@@ -1237,3 +1237,33 @@ test('such a Work whose conversion failed on the same basis by an error never re
     ],
   );
 });
+
+test('a Hold occupying the Slot puts EXECUTION_HELD in the readiness instead of RECOVERY_PENDING, keeping ACTIVITY_UNSETTLED', async t => {
+  const h = await world(t, { pullRequests: { 7: observedPull() } });
+  const since = '2026-11-15T10:00:00.000Z';
+  const held = {
+    ...basisExecution('e-held'),
+    state: 'held' as const,
+    end: null,
+    slot: { held: true, capacity: 1, reservedAt: since, releasedAt: null },
+    held: {
+      code: 'START_SANDBOX_START_UNCONFIRMED',
+      phase: 'booted' as const,
+      at: since,
+      nextStep: 'Restart the controller to confirm that the Sandbox did not start.',
+    },
+  };
+  await h.session.commit(async tx => {
+    const document = await tx.doc(works, h.id, null);
+    document.work!.previousExecutions = [basisExecution()];
+    document.work!.execution = held as never;
+    document.work!.pendingRecovery = { reason: 'self-recovery:unexpected-failure', requestedAt: since };
+  }, BACKGROUND_CONTEXT);
+  await h.cycle();
+  const readiness = (await h.work()).readiness!;
+  assert.deepEqual(
+    readiness.latest.reasons.filter(item => item.area === 'concurrency').map(item => `${item.certainty}:${item.code}${item.subject ? `:${item.subject}` : ''}`),
+    ['confirmed:ACTIVITY_UNSETTLED:e-held', 'confirmed:EXECUTION_HELD'],
+  );
+  assert.equal(readiness.internal, 'not-ready');
+});

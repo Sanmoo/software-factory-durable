@@ -26,6 +26,7 @@ import {
 } from '../rules/readiness.js';
 import { gateNotPassedLabel } from '../../contracts/index.js';
 import { maskedFailureDetail } from '../rules/execution-phases.js';
+import { heldExecutionOf } from '../rules/inspection.js';
 import { readinessTarget, recordChecks, type ChecksTarget } from './checks.js';
 import { evaluateWorkDependencies } from './polling.js';
 import type { TicketAccessOf } from './ticket-access.js';
@@ -172,7 +173,7 @@ export async function intendConversion(
     const local = evaluateReadiness({
       at: new Date().toISOString(),
       source: 'recheck',
-      facts: { ...work, current: true, base: await committedBase(tx, work) },
+      facts: { ...work, current: true, base: await committedBase(tx, work), heldExecution: heldExecutionOf(work) },
       checks: view.latest.basis.headSha === work.checks?.latest.pullRequest.headSha ? (work.checks?.latest ?? null) : null,
       installation: 'settled',
       dependencyAttempt: null,
@@ -538,7 +539,7 @@ export function createReadinessDesk(deps: ReadinessDeskOptions) {
           await observe(work.readiness.effect);
           continue;
         }
-        const facts = { ...work, current: true, base: baseHeadOf(baseOf(work, listing)) };
+        const facts = { ...work, current: true, base: baseHeadOf(baseOf(work, listing)), heldExecution: heldExecutionOf(work) };
         const recorded = evaluateReadiness({
           at: new Date().toISOString(),
           source: 'recorded',
@@ -580,7 +581,7 @@ export function createReadinessDesk(deps: ReadinessDeskOptions) {
         const rechecked = evaluateReadiness({
           at: new Date().toISOString(),
           source: 'recheck',
-          facts: { ...fresh, current: true, base: baseHeadOf(baseOf(fresh, reread)) },
+          facts: { ...fresh, current: true, base: baseHeadOf(baseOf(fresh, reread)), heldExecution: heldExecutionOf(fresh) },
           checks,
           installation: deps.installation(),
           dependencyAttempt: dependenciesRead ? dependencyAttempt : 'not-read',

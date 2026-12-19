@@ -262,6 +262,7 @@ export function readinessFacts(workId: string, overrides: Partial<ReadinessFacts
     queue: { pending: false },
     correction: null,
     pendingRecovery: null,
+    heldExecution: null,
     ...overrides,
   };
 }

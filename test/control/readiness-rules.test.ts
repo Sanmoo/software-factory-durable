@@ -728,6 +728,44 @@ test('dependencies are satisfied only by a current evaluation; activity, recover
   assert.deepEqual(evaluate({ facts: { scopeUpdates: [{ state: 'consumed' }], correction: { consumed: true } } }).reasons, []);
 });
 
+test('a Hold occupying the Slot replaces RECOVERY_PENDING with EXECUTION_HELD and keeps ACTIVITY_UNSETTLED', () => {
+  const held = {
+    ...basisExecution('e-held'),
+    state: 'held',
+    end: null,
+    slot: { held: true, capacity: 1, reservedAt: at, releasedAt: null },
+    held: {
+      code: 'START_SANDBOX_START_UNCONFIRMED',
+      phase: 'booted',
+      at,
+      nextStep: 'Restart the controller to confirm that the Sandbox did not start.',
+    },
+  } as ExecutionView;
+  const hold = { executionId: 'e-held', code: 'START_SANDBOX_START_UNCONFIRMED' };
+  const concurrency = (overrides: Partial<ReadinessFacts>) => evaluate({ facts: overrides }).reasons.filter(item => item.area === 'concurrency');
+  assert.deepEqual(
+    concurrency({ execution: held, pendingRecovery: { reason: 'self-recovery' }, heldExecution: hold }),
+    [reason('concurrency', 'confirmed', 'ACTIVITY_UNSETTLED', 'e-held'), reason('concurrency', 'confirmed', 'EXECUTION_HELD')],
+    'the pending Recovery does not run while the Hold occupies the Slot: the Hold replaces it and the unsettled activity stays',
+  );
+  assert.deepEqual(
+    concurrency({ execution: held, heldExecution: hold }),
+    [reason('concurrency', 'confirmed', 'ACTIVITY_UNSETTLED', 'e-held'), reason('concurrency', 'confirmed', 'EXECUTION_HELD')],
+    'a Hold occupying the Slot is shown with or without a pending Recovery',
+  );
+  assert.deepEqual(
+    concurrency({ pendingRecovery: { reason: 'self-recovery' } }),
+    [reason('concurrency', 'confirmed', 'RECOVERY_PENDING')],
+    'without a Hold, a pending Recovery is announced as before',
+  );
+  assert.deepEqual(
+    concurrency({ execution: held, pendingRecovery: { reason: 'self-recovery' }, heldExecution: null }),
+    [reason('concurrency', 'confirmed', 'ACTIVITY_UNSETTLED', 'e-held'), reason('concurrency', 'confirmed', 'RECOVERY_PENDING')],
+    'a held Execution without a Hold occupying the Slot is no EXECUTION_HELD',
+  );
+  assert.deepEqual(evaluate({ facts: { execution: held, pendingRecovery: { reason: 'self-recovery' }, heldExecution: hold } }).decision, 'not-ready');
+});
+
 test('an Execution is unsettled while reserved, started, held, holding its slot or ended without confirmed cessation', () => {
   const unsettled = (execution: Partial<ExecutionView>) =>
     evaluate({ facts: { execution: { ...basisExecution(), ...execution }, previousExecutions: [basisExecution()] } }).reasons.some(
