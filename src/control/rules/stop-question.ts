@@ -1,5 +1,6 @@
 import type { BlockedRequestView, BudgetCounter } from '../types.js';
 import { availableOf } from './budget.js';
+import { bootEndText, contactLoss, type BootEnding } from './boot-rotation.js';
 import { budgetAnswerKeywords, continueAmount } from './budget-question.js';
 import { catalogedFailure, failurePhases } from './impediment-owner.js';
 import { markerCorrection, protectionUnavailableOnPlanReason } from './publication.js';
@@ -109,16 +110,24 @@ const protectionUnavailableOnPlanWhy = (detail: string, repository: string) =>
   `nothing was published. The Operator sets \`requireBaseProtection: false\` in the \`repositories[]\` entry of ${repository} and restarts ` +
   'the controller, accepting that the branch `base` is not verified there; then you reply continue.';
 
-const why: Record<StopCode, (detail: string, publication: boolean, unexpected: boolean) => string> = {
+type Why = (detail: string, publication: boolean, unexpected: boolean, boots?: readonly BootEnding[]) => string;
+/** The reason of the no-progress block: what each of the two boots recorded, and the usual long step only when neither lost contact. */
+const noProgressWhy = (boots?: readonly BootEnding[]) => {
+  const listed = boots?.length ? ` (${boots.map(bootEndText).join('; ')})` : '';
+  const usual =
+    boots?.some(contactLoss) === true
+      ? 'Trying again starts counting boots from zero.'
+      : 'The cause is usually a single step longer than one boot (a long build or test run); trying again starts counting boots from zero.';
+  return `its last two boots each ended without a new commit on the Work branch${listed}. ${usual}`;
+};
+const why: Record<StopCode, Why> = {
   RECOVERY_BLOCKED: (failure, publication, unexpected) =>
     unexpected
       ? `its Execution stopped before any worker started, with an unexpected failure of the Factory (${failure}), and the Factory does not try again by itself.`
       : publication
         ? `its publication activation ended with ${failure}, and a publication is never repeated by itself.`
         : `its Execution ended with ${failure}, the same failure as the Execution before it, so the Factory does not try again by itself.`,
-  NO_PROGRESS_BETWEEN_BOOTS: () =>
-    'its last two boots each ended without a new commit on the Work branch. The cause is usually a single step longer than one boot ' +
-    '(a long build or test run); trying again starts counting boots from zero.',
+  NO_PROGRESS_BETWEEN_BOOTS: (_detail, _publication, _unexpected, boots) => noProgressWhy(boots),
   EXECUTION_TIMEOUT: () => 'its Execution reached its time limit and was interrupted. Trying again starts a new Execution with a new clock.',
   RECOVERY_CONTEXT_INSUFFICIENT: () =>
     'the context the Builder needs to resume the work could not be assembled. Shorten the Ticket or make it state what is still to do, then try again.',
@@ -157,6 +166,8 @@ type StopQuestionInput = {
   reviewNotStarted?: string | null;
   /** The marker the body of the own pull request must start with, shown where the description describes another head. */
   marker?: string | null;
+  /** The last two boots of the Work, how each ended and its recorded cause: the diagnostic of `NO_PROGRESS_BETWEEN_BOOTS`. */
+  boots?: readonly BootEnding[] | undefined;
 };
 
 /** Why the Work stopped: a publication GitHub's plan blocks names the Operator's act first, every other stop its own reason. */
@@ -165,7 +176,7 @@ function reasonOf(input: StopQuestionInput) {
     return protectionUnavailableOnPlanWhy(input.detail ?? protectionUnavailableOnPlanReason, input.repository);
   if (input.code === 'PUBLICATION_NOT_PUBLISHABLE' && input.reviewNotStarted)
     return `nothing was published: the review did not start (\`${input.reviewNotStarted}\`), so the result of its Execution is not verified (${input.detail ?? 'a failure'}).`;
-  const stopped = why[input.code](input.detail ?? 'a failure', input.publication, Boolean(input.unexpected));
+  const stopped = why[input.code](input.detail ?? 'a failure', input.publication, Boolean(input.unexpected), input.boots);
   return input.code === 'PUBLICATION_BLOCKED' && input.marker ? `${stopped}${markerCorrection(input.reasons, input.marker)}` : stopped;
 }
 

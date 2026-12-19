@@ -164,6 +164,44 @@ test('the Question says what stopped and why, with the probable cause or what to
   }
 });
 
+test('the Question of NO_PROGRESS_BETWEEN_BOOTS lists how each boot ended and its cause, and the usual long step only when neither is a Contact loss', () => {
+  const question = (boots: NonNullable<Parameters<typeof stopQuestion>[0]['boots']>) =>
+    stopQuestion({
+      questionId,
+      workId: 'w1',
+      code: 'NO_PROGRESS_BETWEEN_BOOTS',
+      detail: null,
+      publication: false,
+      reasons: [],
+      repository,
+      boots,
+    }).question;
+  const contact = question([
+    { boot: 'boot-1', end: 'loss', cause: 'GATE_OBSERVATION_UNAVAILABLE (PRESERVATION_OBSERVATION_FAILED)' },
+    { boot: 'boot-2', end: 'loss', cause: 'SANDBOX_CHANNEL_UNRECOVERABLE' },
+  ]);
+  assert.ok(contact.includes('boot-1 ended by a loss: GATE_OBSERVATION_UNAVAILABLE (PRESERVATION_OBSERVATION_FAILED)'), contact);
+  assert.ok(contact.includes('boot-2 ended by a loss: SANDBOX_CHANNEL_UNRECOVERABLE'), contact);
+  assert.doesNotMatch(contact, /a single step longer than one boot/);
+  assert.match(contact, /Trying again starts counting boots from zero/);
+  // An old entry has no recorded cause: the Question says so and does not invent one.
+  const old = question([
+    { boot: 'boot-1', end: 'loss' },
+    { boot: 'boot-2', end: 'planned-swap' },
+  ]);
+  assert.ok(old.includes('boot-1 ended by a loss (cause not recorded)'), old);
+  assert.ok(old.includes('boot-2 ended by a planned swap (cause not recorded)'), old);
+  assert.match(old, /The cause is usually a single step longer than one boot \(a long build or test run\); trying again starts counting boots from zero\./);
+  // One Contact loss in the pair is enough to omit the usual cause of a single long step.
+  const mixed = question([
+    { boot: 'boot-1', end: 'loss', cause: 'HEAD_NOT_PUBLISHED' },
+    { boot: 'boot-2', end: 'loss', cause: 'GATE_OBSERVATION_UNAVAILABLE (ANOTHER_OBSERVATION)' },
+  ]);
+  assert.doesNotMatch(mixed, /a single step longer than one boot/);
+  assert.ok(mixed.includes('boot-1 ended by a loss: HEAD_NOT_PUBLISHED'), mixed);
+  assert.ok(mixed.includes('boot-2 ended by a loss: GATE_OBSERVATION_UNAVAILABLE (ANOTHER_OBSERVATION)'), mixed);
+});
+
 test('a Question without a detail names a failure and gives the stop alone as its context; a publication block names its reasons', () => {
   const ask = (code: Parameters<typeof stopQuestion>[0]['code'], detail: string | null) =>
     stopQuestion({ questionId, workId: 'w1', code, detail, publication: false, reasons: [], repository });

@@ -48,7 +48,12 @@ export type GateRefusalCode =
   | typeof workflowsRefusalCode
   | typeof mergeCommitRefusalCode
   | typeof checkpointCommitRefusalCode;
-export type GateRefusal = { code: GateRefusalCode; detail: string };
+export type GateRefusal = {
+  code: GateRefusalCode;
+  detail: string;
+  /** The observation code when the guest workspace could not be observed: the cause of a lost boot names it after the refusal code. */
+  observation?: string;
+};
 export type GateDecision = { outcome: 'accepted'; commit: string } | ({ outcome: 'refused' } & GateRefusal);
 
 /** A refusal of an unpublished HEAD: the only one whose correction is leased on Control's read of origin. */
@@ -64,7 +69,11 @@ export type GateLease = { sha: string; human: boolean };
  */
 export function checkpointRefusal(refusal: GateRefusal, outcome: Exclude<CheckpointOutcome, { status: 'pushed' }>): GateRefusal {
   const cause = outcome.status === 'refused' ? `refused (${outcome.code}): ${outcome.detail}` : `not made (${outcome.code})`;
-  return { code: refusal.code, detail: `${refusal.detail.slice(0, 200)}; the Factory's checkpoint of it was ${cause}`.slice(0, 400) };
+  return {
+    code: refusal.code,
+    detail: `${refusal.detail.slice(0, 200)}; the Factory's checkpoint of it was ${cause}`.slice(0, 400),
+    ...(refusal.observation === undefined ? {} : { observation: refusal.observation }),
+  };
 }
 
 /**

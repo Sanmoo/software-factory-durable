@@ -56,8 +56,19 @@ const originShown = (origin: OriginObservation | null) =>
  * tip Control cannot confirm each refuse under their own reason; the local state comes first because it is what the Builder corrects
  * first. A null `origin` (not read) confirms nothing.
  */
-const refusedDecision = (code: GateRefusalCode, detail: string): GateDecision => ({ outcome: 'refused', code, detail: detail.slice(0, 400) });
-const refusedFrom = (refusal: GateRefusal): GateDecision => refusedDecision(refusal.code, refusal.detail);
+const refusedDecision = (code: GateRefusalCode, detail: string, observation?: string): GateDecision => ({
+  outcome: 'refused',
+  code,
+  detail: detail.slice(0, 400),
+  ...(observation === undefined ? {} : { observation }),
+});
+const refusedFrom = (refusal: GateRefusal): GateDecision => refusedDecision(refusal.code, refusal.detail, refusal.observation);
+/** A refusal decision as the refusal the caller keeps and the loss names. */
+const refusalOf = (decision: Extract<GateDecision, { outcome: 'refused' }>): GateRefusal => ({
+  code: decision.code,
+  detail: decision.detail,
+  ...(decision.observation === undefined ? {} : { observation: decision.observation }),
+});
 
 /** What the guest's own workspace refuses: dirty, stashed, or off the Work branch. */
 function localRefusal(observation: Extract<PreservationObservation, { status: 'observed' }>, branch: string | null): GateRefusal | null {
@@ -111,6 +122,7 @@ function gateDecision({
     return refusedDecision(
       'GATE_OBSERVATION_UNAVAILABLE',
       `the guest workspace could not be observed (${observation.code}${observation.detail ? `: ${observation.detail}` : ''})`,
+      observation.code,
     );
   const local = localRefusal(observation, branch) ?? workflowsRefusal(observation, workflows);
   if (local) return refusedFrom(local);
@@ -697,7 +709,7 @@ export function preservationGate<Grant>({
       for (const head of unpublishedHeads(observation)) refused.add(head);
       if (!(await recorded(occasion, decision, lease, discarded))) return { outcome: 'stale' };
       if (accepted(decision)) return { outcome: 'accepted' };
-      refusal = { code: decision.code, detail: decision.detail };
+      refusal = refusalOf(decision);
       const seconds = gateWaitSeconds(refusal, checked.origin);
       if (seconds !== null) {
         await effects.wait(effects.sleep(seconds * 1000));
@@ -761,7 +773,7 @@ export function preservationGate<Grant>({
         // The decision is observed below and decides what follows; its record is detail.
       });
     observedOnce(decision);
-    if (!accepted(decision)) return { refusal: { code: decision.code, detail: decision.detail }, saved: null };
+    if (!accepted(decision)) return { refusal: refusalOf(decision), saved: null };
     return { refusal: outcome.unkept ? checkpointUnkept(outcome.unkept) : null, saved: outcome.commit };
   }
   /**
@@ -773,7 +785,7 @@ export function preservationGate<Grant>({
    */
   async function checkOnce(occasion: PreservationOccasion, cloned?: string): Promise<CheckOutcome> {
     const { observation, decision } = await check();
-    const refusal = accepted(decision) ? null : { code: decision.code, detail: decision.detail };
+    const refusal = accepted(decision) ? null : refusalOf(decision);
     const uncommitted = refusal !== null && uncommittedRefusals.includes(refusal.code);
     if (refusal && !uncommitted && headOf(observation) === cloned) return { outcome: 'nothing-unpublished' };
     const recording = effects.recordCheck({ occasion, decision, lease: null, discarded: [] });

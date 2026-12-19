@@ -130,11 +130,14 @@ export async function recordBootEnd(session: Session, work_id: string, entry: Bo
       event: 'boot-ended',
       origin: 'controller-dispatch',
       executionId: entry.executionId,
-      detail: `${entry.boot}:${entry.begin}->${entry.end}:${entry.startTip.state === 'present' ? entry.startTip.sha : entry.startTip.state}..${entry.endTip.state === 'present' ? entry.endTip.sha : entry.endTip.state}`,
+      detail:
+        `${entry.boot}:${entry.begin}->${entry.end}:${entry.startTip.state === 'present' ? entry.startTip.sha : entry.startTip.state}..${entry.endTip.state === 'present' ? entry.endTip.sha : entry.endTip.state}` +
+        (entry.cause ? `:${entry.cause}` : ''),
     });
     const decision = bootLoopDecision(work.bootLedger);
     if (decision.outcome === 'blocked' && !work.impediments.some(item => item.code === decision.code)) {
-      work.impediments.push(noProgressImpediment({ boots: decision.boots, tip: decision.tip, branch, workId: work_id }, entry.at));
+      const boots = work.bootLedger.slice(-2) as [BootLedgerEntry, BootLedgerEntry];
+      work.impediments.push(noProgressImpediment({ boots, tip: decision.tip, branch, workId: work_id }, entry.at));
       work.history.push({
         at: entry.at,
         event: 'boot-loop-blocked',
