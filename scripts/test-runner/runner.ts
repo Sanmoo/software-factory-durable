@@ -7,7 +7,9 @@ import {
   formatReport,
   planBatches,
   planLanes,
+  seconds,
   shuffle,
+  type Batch,
   type Capability,
   type FileResult,
   type LaneResult,
@@ -136,40 +138,81 @@ interface Progress {
   running: Set<string>;
 }
 
-/** A unit of the lanes that is not a test file (a feature of in-process scenarios): it reports itself, so the lane keeps only files. */
-interface CheckUnit {
-  name: string;
-  run(): Promise<void>;
+/** What the units of a pass share: the run's effects, the run, the tier's signal and the last times. */
+interface Pass {
+  steps: Steps;
+  run: FileRun;
+  signal: AbortSignal;
+  timings: Readonly<Record<string, number>>;
 }
+
+/**
+ * A unit of the lanes, one process: a test file, a batch of test files or a Cucumber run over a batch of features. `names` are what it runs,
+ * for the report of an interrupted run; `cost`, its last time, orders the lanes; `run` returns the results of its test files (none for the
+ * features, which report themselves as a check step).
+ */
+interface LaneUnit {
+  names: readonly string[];
+  cost: number;
+  run(): Promise<FileResult[]>;
+}
+
+const resultLine = (ok: boolean, ms: number, name: string) => `${ok ? 'ok  ' : 'FAIL'} ${seconds(ms).padStart(6)} s ${name}`;
+
+/** Runs `start` under its own deadline of `ownMs`, never past the tier budget's end; `stopped`: its own deadline stopped it. */
+async function underDeadline<T>(
+  ownMs: number,
+  pass: Pass,
+  start: (signal: AbortSignal) => Promise<T>,
+): Promise<{ value: T; deadlineMs: number; stopped: boolean }> {
+  const remainingMs = pass.run.deadline === undefined ? undefined : pass.run.deadline - pass.steps.now();
+  const deadlineMs = remainingMs === undefined ? ownMs : Math.min(ownMs, remainingMs);
+  // At the tier budget's end the tier's own abort stops it; only a tighter limit needs a timer of its own.
+  const own = new AbortController();
+  const timer = remainingMs !== undefined && deadlineMs >= remainingMs ? undefined : setTimeout(() => own.abort(), deadlineMs);
+  try {
+    const value = await start(AbortSignal.any([pass.signal, own.signal]));
+    return { value, deadlineMs, stopped: own.signal.aborted && !pass.signal.aborted };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function fileUnit(file: string, pass: Pass): LaneUnit {
+  return {
+    names: [file],
+    cost: pass.timings[file] ?? -1,
+    run: async () => {
+      const ownMs = fileDeadlineMs(pass.timings[file], undefined);
+      const { value: result, deadlineMs, stopped } = await underDeadline(ownMs, pass, signal => pass.steps.runFile(file, pass.run, signal));
+      if (!stopped) return [result];
+      const output = `${file}: stopped after ${seconds(result.ms)} s, over its per-file deadline of ${seconds(deadlineMs)} s`;
+      return [{ ...result, ok: false, pastDeadline: true, output }];
+    },
+  };
+}
+
+/** A batch costs its files' weights, as planBatches weighs them. */
+const batchUnit = (batch: Batch, pass: Pass): LaneUnit => ({
+  names: batch.files,
+  cost: batch.ms,
+  run: () => runBatchUnit(batch, pass),
+});
 
 /**
  * A batch runs in one process under the sum of its files' deadlines, never past the tier budget's end. Each file reported keeps its result;
  * a file without one fails, named in the report; a process that fails with no failing file fails every file of the batch.
  */
-async function batch(
-  files: readonly string[],
-  run: FileRun,
-  steps: Steps,
-  signal: AbortSignal,
-  timings: Readonly<Record<string, number>>,
-): Promise<FileResult[]> {
-  const remainingMs = run.deadline === undefined ? undefined : run.deadline - steps.now();
-  const ownMs = files.reduce((sum, file) => sum + fileDeadlineMs(timings[file], undefined), 0);
-  const deadlineMs = remainingMs === undefined ? ownMs : Math.min(ownMs, remainingMs);
-  const own = new AbortController();
-  const timer = remainingMs !== undefined && deadlineMs >= remainingMs ? undefined : setTimeout(() => own.abort(), deadlineMs);
-  let outcome: BatchRun;
-  try {
-    outcome = await steps.runBatch(files, run, AbortSignal.any([signal, own.signal]));
-  } finally {
-    clearTimeout(timer);
-  }
+async function runBatchUnit({ files }: Batch, pass: Pass): Promise<FileResult[]> {
+  const { steps, signal } = pass;
+  const ownMs = files.reduce((sum, file) => sum + fileDeadlineMs(pass.timings[file], undefined), 0);
+  const { value: outcome, deadlineMs, stopped } = await underDeadline(ownMs, pass, own => steps.runBatch(files, pass.run, own));
   const byFile = new Map(outcome.results.map(result => [result.file, result]));
   const missing = (file: string): FileResult => {
     if (outcome.completed) return { file, ms: 0, ok: true, counts: emptyCounts() };
     const failure = signal.aborted
       ? `${file}: stopped by the tier budget or an interruption`
-      : own.signal.aborted
+      : stopped
         ? `${file}: no result, its batch stopped at its deadline of ${seconds(deadlineMs)} s (the sum of its files' deadlines)`
         : `${file}: no result, the process of its batch ended before reporting it`;
     return { file, ms: 0, ok: false, counts: emptyCounts(), noResult: true, failure };
@@ -181,7 +224,7 @@ async function batch(
   const results = files.map(file => byFile.get(file) ?? missing(file));
   // A batch held past its deadline after reporting every file (a handle left open) fails them all: no file says which one held it.
   const failure =
-    own.signal.aborted && !signal.aborted && results.every(result => !result.noResult)
+    stopped && results.every(result => !result.noResult)
       ? (file: string) => `${file}: its batch stopped at its deadline of ${seconds(deadlineMs)} s (the sum of its files' deadlines)`
       : !outcome.ok && outcome.completed && results.every(result => result.ok)
         ? (file: string) => `${file}: the process of its batch failed with no failing case (see its output)`
@@ -189,67 +232,24 @@ async function batch(
   return failure ? results.map(result => (result.ok ? { ...result, ok: false, failure: failure(result.file) } : result)) : results;
 }
 
-const seconds = (ms: number) => (ms / 1000).toFixed(1);
-
-async function lane(
-  name: string,
-  files: readonly (string | string[] | CheckUnit)[],
-  concurrency: number,
-  run: FileRun,
-  steps: Steps,
-  signal: AbortSignal,
-  progress: Progress,
-  timings: Readonly<Record<string, number>>,
-): Promise<LaneResult> {
+async function lane(name: string, units: readonly LaneUnit[], concurrency: number, steps: Steps, signal: AbortSignal, progress: Progress): Promise<LaneResult> {
   const started = steps.now(),
     results: FileResult[] = [],
-    queue = [...files];
+    queue = [...units];
   progress.stage = `lane ${name}`;
   const worker = async () => {
-    for (let file = queue.shift(); file !== undefined && !signal.aborted; file = queue.shift()) {
-      if (Array.isArray(file)) {
-        for (const item of file) progress.running.add(item);
-        for (const result of await batch(file, run, steps, signal, timings)) {
-          progress.running.delete(result.file);
-          results.push(result);
-          steps.log(`${result.ok ? 'ok  ' : 'FAIL'} ${seconds(result.ms).padStart(6)} s ${result.file}`);
-          const detail = result.output ?? result.failure;
-          if (!result.ok && detail) steps.log(detail.trimEnd());
-        }
-        continue;
+    for (let unit = queue.shift(); unit !== undefined && !signal.aborted; unit = queue.shift()) {
+      for (const item of unit.names) progress.running.add(item);
+      for (const result of await unit.run()) {
+        results.push(result);
+        steps.log(resultLine(result.ok, result.ms, result.file));
+        const detail = result.output ?? result.failure;
+        if (!result.ok && detail) steps.log(detail.trimEnd());
       }
-      if (typeof file !== 'string') {
-        progress.running.add(file.name);
-        await file.run();
-        progress.running.delete(file.name);
-        continue;
-      }
-      progress.running.add(file);
-      const remainingMs = run.deadline === undefined ? undefined : run.deadline - steps.now();
-      const deadlineMs = fileDeadlineMs(timings[file], remainingMs);
-      // At the tier budget's end the tier's own abort stops the file; only a tighter limit needs a timer of its own.
-      const own = new AbortController();
-      const timer = remainingMs !== undefined && deadlineMs >= remainingMs ? undefined : setTimeout(() => own.abort(), deadlineMs);
-      let result: FileResult;
-      try {
-        result = await steps.runFile(file, run, AbortSignal.any([signal, own.signal]));
-      } finally {
-        clearTimeout(timer);
-      }
-      if (own.signal.aborted && !signal.aborted)
-        result = {
-          ...result,
-          ok: false,
-          pastDeadline: true,
-          output: `${file}: stopped after ${(result.ms / 1000).toFixed(1)} s, over its per-file deadline of ${(deadlineMs / 1000).toFixed(1)} s`,
-        };
-      progress.running.delete(file);
-      results.push(result);
-      steps.log(`${result.ok ? 'ok  ' : 'FAIL'} ${(result.ms / 1000).toFixed(1).padStart(6)} s ${file}`);
-      if (!result.ok && result.output) steps.log(result.output.trimEnd());
+      for (const item of unit.names) progress.running.delete(item);
     }
   };
-  await Promise.all(Array.from({ length: Math.min(concurrency, files.length) }, worker));
+  await Promise.all(Array.from({ length: Math.min(concurrency, units.length) }, worker));
   return { name, concurrency, ms: steps.now() - started, files: results };
 }
 
@@ -425,35 +425,39 @@ export async function runTier(options: RunOptions, steps: Steps): Promise<Outcom
         // The unit files and those of test/control share a process per batch, one unit of the parallel lane each, placed by the sum of
         // their files' last times.
         const batchPlan = planBatches(lanePlan.parallel, batchGroupOf(levelOf, manifest, sources), lanePlan.concurrency, timings);
-        const cost = (unit: string | string[] | CheckUnit) =>
-          typeof unit === 'string'
-            ? (timings[unit] ?? -1)
-            : Array.isArray(unit)
-              ? unit.reduce((sum, file) => sum + (timings[file] ?? 0), 0)
-              : unit.name.split(' ').reduce((sum, feature) => sum + (timings[feature] ?? Infinity), 0);
-        const units = [...batchPlan.batches, ...batchPlan.alone].sort((a, b) => cost(b) - cost(a));
+        const testUnits = (pass: Pass) =>
+          [...batchPlan.batches.map(batch => batchUnit(batch, pass)), ...batchPlan.alone.map(file => fileUnit(file, pass))].sort((a, b) => b.cost - a.cost);
+        const firstPass: Pass = { steps, run, signal: controller.signal, timings };
         // The features of in-process scenarios run in batches, by the same rule as the test files', one Cucumber run each: one more unit of
         // the parallel lane, placed by the sum of its features' last times as the costliest files (first when one has none). Each feature's
         // time is saved under its path, beside the test files'.
-        const parallel: (string | string[] | CheckUnit)[] = [...units];
+        const parallel = testUnits(firstPass);
         const featureBatches = planBatches(features, () => 'features', lanePlan.concurrency, timings);
-        for (const batch of [...featureBatches.batches, ...featureBatches.alone.map(feature => [feature])]) {
-          const name = batch.join(' ');
-          const unit: CheckUnit = {
-            name,
+        for (const batch of [...featureBatches.batches.map(item => item.files), ...featureBatches.alone.map(feature => [feature])]) {
+          const unit: LaneUnit = {
+            names: batch,
+            cost: batch.reduce((sum, feature) => sum + (timings[feature] ?? Infinity), 0),
             run: async () => {
               const step = await steps.e2e('e2e-tests', run, controller.signal, batch);
-              steps.log(`${step.ok ? 'ok  ' : 'FAIL'} ${(step.ms / 1000).toFixed(1).padStart(6)} s ${name} (e2e-tests, ${step.name})`);
-              record({ ...step, name: `${step.name} ${name}` });
+              steps.log(resultLine(step.ok, step.ms, `${batch.join(' ')} (e2e-tests, ${step.name})`));
+              record({ ...step, name: `${step.name} ${batch.join(' ')}` });
               Object.assign(timings, step.features);
+              return [];
             },
           };
-          const at = parallel.findIndex(item => cost(item) < cost(unit));
+          const at = parallel.findIndex(item => item.cost < unit.cost);
           parallel.splice(at === -1 ? parallel.length : at, 0, unit);
         }
         const first = [
-          await lane('parallel', parallel, lanePlan.concurrency, run, steps, controller.signal, progress, timings),
-          await lane('serial', lanePlan.serial, 1, run, steps, controller.signal, progress, timings),
+          await lane('parallel', parallel, lanePlan.concurrency, steps, controller.signal, progress),
+          await lane(
+            'serial',
+            lanePlan.serial.map(file => fileUnit(file, firstPass)),
+            1,
+            steps,
+            controller.signal,
+            progress,
+          ),
         ];
         summary.lanes.push(...first);
         const firstOk = first.every(item => item.files.every(file => file.ok));
@@ -470,10 +474,17 @@ export async function runTier(options: RunOptions, steps: Steps): Promise<Outcom
         if (tier === 'full') {
           const seed = options.seed ?? Math.floor(Math.random() * 2 ** 31);
           summary.seed = seed;
-          const random = { ...run, randomSeed: seed };
+          const random: Pass = { ...firstPass, run: { ...run, randomSeed: seed } };
           const second = [
-            await lane('random-parallel', shuffle(units, seed), lanePlan.concurrency, random, steps, controller.signal, progress, timings),
-            await lane('random-serial', shuffle(lanePlan.serial, seed), 1, random, steps, controller.signal, progress, timings),
+            await lane('random-parallel', shuffle(testUnits(random), seed), lanePlan.concurrency, steps, controller.signal, progress),
+            await lane(
+              'random-serial',
+              shuffle(lanePlan.serial, seed).map(file => fileUnit(file, random)),
+              1,
+              steps,
+              controller.signal,
+              progress,
+            ),
           ];
           summary.lanes.push(...second);
           outcomes['random-order'] = second.every(item => item.files.every(file => file.ok)) ? 'passed' : 'failed';
@@ -550,7 +561,7 @@ export async function runTier(options: RunOptions, steps: Steps): Promise<Outcom
     if (exceeded) summary.failures.unshift(exceeded);
     if (interrupted !== undefined)
       summary.failures.unshift(
-        `INTERRUPTED: tier ${tier} stopped by ${String(options.interrupt?.reason)} after ${(summary.totalMs / 1000).toFixed(1)} s, during ${interrupted}`,
+        `INTERRUPTED: tier ${tier} stopped by ${String(options.interrupt?.reason)} after ${seconds(summary.totalMs)} s, during ${interrupted}`,
       );
     if (mode === 'integral' && plan && !summary.filtered) {
       for (const entry of plan.entries) if (entry.decision === 'run' && !(entry.check.id in outcomes)) outcomes[entry.check.id] = 'not run';

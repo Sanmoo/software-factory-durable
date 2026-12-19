@@ -9,7 +9,7 @@
 // periodic family) fails over the limit with tonight's time; the files over it at adoption are tolerated one by one, each with the
 // ticket that will reduce it, in scripts/test-runner/test-file-cost-tolerated.json, and an entry that fits again must go.
 // The budget pre-check of validation by change (estimatedSeconds) estimates its own plan over the same lanes, before any test starts.
-import { batchGroupOf, concurrencyFor, planBatches, planLanes, type LanePlan, type Manifest, type StepResult } from './lib.ts';
+import { batchGroupOf, concurrencyFor, planBatches, planLanes, seconds, type BatchGroup, type LanePlan, type Manifest, type StepResult } from './lib.ts';
 import { matchesAny, planValidation, type Graph, type Level, type Policy, type ValidationPlan } from './selection.ts';
 
 export interface SentinelInput {
@@ -28,8 +28,6 @@ export interface SentinelInput {
   /** Wall clock of each Cucumber run (a batch of features) of tonight's in-process scenarios (check e2e-tests). */
   scenariosMs: readonly number[];
 }
-
-const seconds = (ms: number) => (ms / 1000).toFixed(1);
 
 export interface ToleratedFileCost {
   file: string;
@@ -92,19 +90,18 @@ export function judgeTestFileCost(input: {
 
 /**
  * Estimated wall clock of the lanes: the longest unit first to the least loaded parallel lane, as the lanes take them, `units` (the
- * in-process scenarios) and the batches of each group (`groupOf`; the sum of their files each, batched by `timings` as the run batches them)
- * among the parallel files; the serial lane runs after the parallel one.
+ * in-process scenarios) and the batches of each group (`groupOf`; the sum of their files each, batched by `timings` as the run batches them) among the parallel files; the serial lane runs after the parallel one.
  */
 function lanesMs(
   plan: LanePlan,
   costOf: (file: string) => number,
   units: readonly number[],
-  groupOf: (file: string) => string | undefined,
+  groupOf: (file: string) => BatchGroup | undefined,
   timings: Readonly<Record<string, number>>,
 ): number {
   const { batches, alone } = planBatches(plan.parallel, groupOf, plan.concurrency, timings);
-  const sum = (files: readonly string[]) => files.reduce((total, file) => total + costOf(file), 0);
-  const costs = [...batches.map(sum), ...alone.map(costOf), ...units].sort((a, b) => b - a);
+  const batchMs = batches.map(batch => batch.files.reduce((total, file) => total + costOf(file), 0));
+  const costs = [...batchMs, ...alone.map(costOf), ...units].sort((a, b) => b - a);
   const load = Array.from({ length: plan.concurrency }, () => 0);
   for (const ms of costs) load[load.indexOf(Math.min(...load))]! += ms;
   return Math.max(...load) + plan.serial.reduce((sum, file) => sum + costOf(file), 0);
@@ -149,7 +146,9 @@ export function estimatedSeconds(plan: ValidationPlan, tests: readonly string[],
   const lanes = planLanes('ci', [...declared.keys()], input.manifest, input.cpus, timings);
   const groupOf = batchGroupOf(levelOf, input.manifest, input.sources);
   const features = planBatches(Object.keys(featureMs), () => 'features', lanes.concurrency, featureMs);
-  const units = [...features.batches, ...features.alone.map(feature => [feature])].map(batch => batch.reduce((sum, feature) => sum + featureMs[feature]!, 0));
+  const units = [...features.batches.map(batch => batch.files), ...features.alone.map(feature => [feature])].map(batch =>
+    batch.reduce((sum, feature) => sum + featureMs[feature]!, 0),
+  );
   return (input.staticMs + serialMs + lanesMs(lanes, file => timings[file] ?? declared.get(file)!, units, groupOf, timings)) / 1000;
 }
 

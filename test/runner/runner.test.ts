@@ -1210,6 +1210,19 @@ test('the unit files run in at most one process per lane, and each file keeps it
   assert.match(outcome.report, /slowest files:\n {2}1\. 2\.0 s test\/u1\.test\.ts\n {2}2\. 1\.5 s test\/u2\.test\.ts/);
 });
 
+test('a batch takes its place in the lane weighing a file without a time as its batches were planned: the mean of its group', async () => {
+  const { steps, events } = unitRun({
+    listTests: async () => ['test/u1.test.ts', 'test/u2.test.ts', 'test/u3.test.ts', 'test/u4.test.ts', 'test/i.test.ts'],
+    // u3 and u4 weigh 3 s each: two batches of 6 s, before the 5 s file.
+    loadTimings: async () => ({ 'test/u1.test.ts': 3_000, 'test/u2.test.ts': 3_000, 'test/i.test.ts': 5_000 }),
+  });
+  assert.equal((await runTier({ tier: 'ci', filters: [] }, steps)).exitCode, 0);
+  assert.deepEqual(
+    events.filter(event => event.startsWith('batch') || event.startsWith('run ')),
+    ['batch test/u1.test.ts test/u3.test.ts', 'batch test/u2.test.ts test/u4.test.ts', 'run test/i.test.ts'],
+  );
+});
+
 test('a failing case in a batch is reported under its own file and fails the run; the files beside it pass', async () => {
   const { steps } = unitRun({
     runBatch: async files => ({
