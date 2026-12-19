@@ -2,6 +2,7 @@ import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context';
 import { defineDoc, defineDocFamily, type DocFamilyToken } from '@earendil-works/pi-durable';
 import type { Session } from './store.js';
 import type { ControlInput, ControlReceipt } from '../types.js';
+import type { CredentialWaits } from '../rules/credential-waits.js';
 
 type History = { request_id: string; operation: 'pause' | 'unpause'; before: boolean; after: boolean; origin: 'local-cli' };
 /** Ticket 33: one controller run of this storage (spec §11.4: only a confirmed cessation/persistence is a clean stop; a crash leaves `current`). */
@@ -32,6 +33,12 @@ export type Installation = {
   lifecycle: { current: ControllerRun | null; last: ControllerRunEnd | null };
   /** Per prefix, the last short reference the installation handed out (`Q-17`); never handed out again (format 9; absent: none yet). */
   references?: Record<string, number>;
+  /**
+   * The wait of each Harness credential of the Installation, by its identity (never its value, never a Profile's name): one deadline per
+   * reason and the failures of pace in a row. It outlives the Work that met the failure, and every Execution of the Installation reads it.
+   * Absent: no credential has waited yet, which is also how every storage written before it reads (no migration: the format stays 10).
+   */
+  credentialWaits?: CredentialWaits;
 };
 /** factory-storage-1-to-2 (ticket 33): format 1 recorded no controller lifecycle, so nothing proves how its last run ended and nothing is invented. */
 const installationOneToTwo = (value: Record<string, unknown>) => ({

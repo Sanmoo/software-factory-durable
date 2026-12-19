@@ -43,6 +43,7 @@ export type {
   ControlQuery,
   ControlReceipt,
   ControlStatus,
+  CredentialWaitView,
   RefusedTicketView,
   ListView,
   ListWorkSummary,

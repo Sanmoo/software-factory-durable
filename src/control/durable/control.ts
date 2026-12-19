@@ -99,9 +99,10 @@ import { dispatchBlockers, selectNext, type StackDependencies } from '../rules/d
 import { budgetCounters, costCeilingView, durationView, executionTimeoutSeconds, maxGrantAmount } from '../rules/budget.js';
 import { grantBudget, openCorrection, requestOperationalRecovery } from './budget.js';
 import { reconcileBoot, unsettled } from './recovery.js';
-import { dispatchGate, harnessWaitHold, harnessRateCode } from '../rules/recovery.js';
-import { reviewerRoles } from '../rules/review.js';
-import { reviewerCredential } from '../rules/review-recovery.js';
+import { dispatchGate, harnessRateCode } from '../rules/recovery.js';
+import { credentialHold, credentialHoldReason, credentialNextAction, credentialStatuses } from '../rules/credential-waits.js';
+import { readCredentialWaits } from './credential-waits.js';
+import { executionCredentials } from '../rules/review-recovery.js';
 import { impediment, ownedImpediment } from '../rules/impediment-owner.js';
 import { attributed, blockedReferencePattern, blockedStartCodePattern, startRetryRemedies } from '../../contracts/index.js';
 import type { GitHubOrigin } from '../../contracts/index.js';
@@ -273,14 +274,9 @@ const triggers = new WeakMap<
   { correction(work_id: string, reason: string): Promise<string>; recovery(work_id: string, reason: string): Promise<string> }
 >();
 /** Opens a correction of a Work (charged once at its confirmed start); `refused` while an Execution is active or the Work is not current. */
-type HarnessWaitHold = ReturnType<typeof harnessWaitHold>;
-/** The Harness credentials an Execution uses: its Builder's and, with reviews, each Reviewer's (null: the unnamed one). */
-const executionCredentials = (execution: AdapterExecutionPorts | undefined) => [
-  execution?.builderCredential ?? null,
-  ...(execution?.reviews ? reviewerRoles.map(role => reviewerCredential(execution.reviewerCredentials, role)) : []),
-];
+type HarnessWaitHold = ReturnType<typeof credentialHold>;
 /** The dispatch reason of a Harness wait: a used-up quota, or a rate limit of the provider. */
-const harnessWaitReason = (quota: NonNullable<HarnessWaitHold>) => (quota.code === harnessRateCode ? 'HARNESS_RATE_WAIT' : 'HARNESS_QUOTA_WAIT');
+const harnessWaitReason = credentialHoldReason;
 /** The Harness wait a held Work shows: its code, until when, and whose credential. */
 const quotaWaitView = (reasons: string[], quota: HarnessWaitHold) =>
   quota && reasons.includes(harnessWaitReason(quota)) ? { quotaWait: { code: quota.code, until: quota.notBefore, credential: quota.credential ?? null } } : {};
@@ -621,7 +617,25 @@ export async function openControl(input: {
   // Boot facts of THIS run: a repository whose host Git cache was being prepared stays blocked (a fetch/clone may still run).
   // The Harness wait (quota or rate) of a credential the Execution uses (its Builder's or a Reviewer's), which holds every Work's start until it ends.
   const credentials = executionCredentials(options.execution);
-  const quotaHold = (works: readonly WorkRecord[]) => harnessWaitHold(works, credentials, new Date(calendar.now()).toISOString());
+  // The waits are the Installation's, by the identity of each credential: they outlive the Work that met the failure and the controller run.
+  const credentialWaitsOf = (works: readonly WorkRecord[]) => readCredentialWaits(state, works);
+  /** The waiting credentials as `status` shows them at this instant (nothing when none waits). */
+  const credentialWaitsView = (waits: Awaited<ReturnType<typeof credentialWaitsOf>>) => {
+    const waiting = credentialStatuses(waits, new Date(calendar.now()).toISOString());
+    return waiting.length
+      ? {
+          credentialWaits: waiting.map(status => ({
+            credential: status.credential,
+            state: status.state,
+            until: status.until,
+            exhaustedUntil: status.exhaustedUntil,
+            waits: status.waits.map(wait => ({ reason: wait.reason, observedAt: wait.observedAt, until: wait.notBefore, waitSeconds: wait.waitSeconds, source: wait.source })),
+            nextAction: credentialNextAction(status),
+          })),
+        }
+      : {};
+  };
+  const quotaHold = async (works: readonly WorkRecord[]) => credentialHold(await credentialWaitsOf(works), credentials, new Date(calendar.now()).toISOString());
   const runBlockers = (work: WorkRecord, quota: HarnessWaitHold): string[] => [
     ...(recovery?.cachePreparing.includes(work.repository.repositoryId) ? ['CACHE_RECONCILIATION_REQUIRED'] : []),
     ...(backoffRunning(work, calendar.now()) ? ['RECOVERY_BACKOFF'] : []),
@@ -853,7 +867,8 @@ export async function openControl(input: {
       questionRecorded: () => conversation?.kick(),
       controllerRunId: controller_run_id,
       definition: options.definition,
-      runBlockers: (work, works) => runBlockers(work, quotaHold(works)),
+      credentialHold: quotaHold,
+      runBlockers,
       unavailableAdapters: unavailableAdapters(options.runtimeInventory),
     });
   // Authorization reads of open Works and the reopen effects, before the dispatcher tick. A Work its reads cancel is interrupted like after
@@ -1028,8 +1043,8 @@ export async function openControl(input: {
     };
   };
   // Ticket 22 (spec §4.3): repairs first, FIFO in each category; impeded Works are skipped without losing their position.
-  const selection = (works: WorkRecord[]) => {
-    const quota = quotaHold(works);
+  const selection = async (works: WorkRecord[]) => {
+    const quota = await quotaHold(works);
     return selectNext(
       queueOrder(works.filter(work => work.result === 'open' && work.queue.pending)).map(work => ({ work_id: work.work_id, blockers: blockers(work, quota) })),
     );
@@ -1310,7 +1325,7 @@ export async function openControl(input: {
           lastPolledAt: lastPolled?.observedAt ?? null,
           lastPolledCompleteness: lastPolled ? (polled?.completeness ?? null) : null,
         });
-        const presented = present(work, current.paused, quotaHold(await readWorks(state)), await costOf(work));
+        const presented = present(work, current.paused, await quotaHold(await readWorks(state)), await costOf(work));
         return fitShow({ kind: 'work', work: presented, lastPolled, questions, chain, omitted: null }, query);
       }
       const works = await readWorks(state);
@@ -1323,13 +1338,13 @@ export async function openControl(input: {
           slots: await slotsView(),
           works: [],
           queues: { normal: queued(works, 'normal'), repair: queued(works, 'repair') },
-          selection: selection(works),
+          selection: await selection(works),
           polling: pollingView(),
           limitations,
           forgotten: await readForgotten(state),
           page: { cursor: 0, limit: works.length, returned: works.length, filtered: works.length, total: works.length, nextCursor: null, fitted: false },
         };
-        const quota = quotaHold(works);
+        const quota = await quotaHold(works);
         const listed = (items: typeof works) =>
           Promise.all(
             items.map(async work => ({
@@ -1369,6 +1384,7 @@ export async function openControl(input: {
         dispatchReason,
         slots,
         heldExecutions: heldExecutions(works),
+        ...credentialWaitsView(await credentialWaitsOf(works)),
         historyLength: current.history.length,
         ...githubUsage(),
         works: {
@@ -1433,7 +1449,7 @@ export async function openControl(input: {
           publications: pendingByState(allQuestions.map(item => item.publication)),
         },
         ...conversationStatus(works, [...(await readRefusals(state)), ...(await readCardRefusals(state))]),
-        selection: { next: selection(works).next },
+        selection: { next: (await selection(works)).next },
         polling: {
           ...polling,
           repositories: polling.repositories.map(({ candidates: _candidates, ...repo }) => {

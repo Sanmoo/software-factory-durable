@@ -42,6 +42,7 @@ import {
 } from '../rules/recovery.js';
 import { credentialRefusedRoles, providerRefusals, settleInterruptedReviews } from '../rules/review-recovery.js';
 import { applyBootDeferral, applyRecoveryRequest } from './recovery-request.js';
+import { installationIn } from './documents.js';
 import { interruptedEnd, questionRecordFound, recoveredQuestionDecision } from '../rules/questions.js';
 import { allOf, currentExecution, guardedChange, readTicketIndex, readWork, type WorkRecord } from './work-record.js';
 import {
@@ -471,7 +472,7 @@ export async function settleInterruption(
       }
       recordLostNotes(work, execution, input.notes, now);
       // Shared with the live release (ticket 11 scope consumption/requeue, question/timeout/stop positions, ONE operational recovery).
-      const answered = applyConfirmedCessation(work, execution, occupancy, now, { returned });
+      const answered = applyConfirmedCessation(work, execution, occupancy, now, { returned, installation: await installationIn(tx) });
       if (execution.end.outcome === 'failure') {
         const classified = classifyInterruption(execution.end.code);
         // The returned failure was answered by ONE automatic operational recovery (pending), or waits for the Harness quota's reset: nothing blocks.

@@ -42,6 +42,8 @@ import {
   withPendingReasons,
 } from '../rules/repair.js';
 import { ownPullRequestOf } from '../rules/delivery.js';
+import type { CredentialHold } from '../rules/credential-waits.js';
+import { executionCredentials } from '../rules/review-recovery.js';
 import { observeRepair, ontoTrunkDue, recordRepairRevalidation } from './repair.js';
 import { baseMergeCommitUnread } from '../rules/base-merge.js';
 import { observeFeedback } from './feedback.js';
@@ -105,9 +107,11 @@ export function createDispatcher(deps: {
   questionRecorded?(): void;
   /** Identity of this controller process: origin of the monotonic elapsed values it records. */
   controllerRunId?: string;
-  /** Ticket 26: boot facts of this run and the persisted recovery wait, blocking a Work's start beyond its durable impediments; from all the
-   * Works, the Harness quota wait of the Builder's credential. */
-  runBlockers?(work: WorkRecord, works: readonly WorkRecord[]): string[];
+  /** Ticket 26: boot facts of this run and the persisted recovery wait, blocking a Work's start beyond its durable impediments, and the Harness
+   * wait of a credential the Builder or a Reviewer uses. */
+  /** The wait of the credentials this definition's Builder and Reviewers use, at this instant (the Installation's and the Works' own). */
+  credentialHold?(works: readonly WorkRecord[]): Promise<CredentialHold | null>;
+  runBlockers?(work: WorkRecord, hold: CredentialHold | null): string[];
   /** The adapters whose inventory is unknown this run; admission never reserves their Slots. */
   unavailableAdapters?: readonly string[];
 }) {
@@ -576,13 +580,14 @@ export function createDispatcher(deps: {
   }
   async function dispatchOne(tried: Set<string>, pass: string): Promise<boolean> {
     const works = await deps.readWorks();
+    const hold = (await deps.credentialHold?.(works)) ?? null;
     // Ticket 22 (spec §4.3): repairs before normal Works, FIFO in each category, no preemption of a running activity.
     const candidates = queueOrder(
       works.filter(work => work.result === 'open' && work.queue.pending && !handles.has(work.work_id) && !tried.has(work.work_id)),
     ).map(work => ({
       work_id: work.work_id,
       blockers: dispatchBlockers({ impediments: work.impediments, evaluation: work.dependencies.latest, currentAttempt: deps.currentAttempt(work) }).concat(
-        deps.runBlockers?.(work, works) ?? [],
+        deps.runBlockers?.(work, hold) ?? [],
         publicationOverDeliveredBase(work, works),
       ),
     }));
@@ -761,6 +766,7 @@ export function createDispatcher(deps: {
       })),
       authorizationObservedAt: authorization.observedAt,
       definitionCommit: fixation.commit,
+      credentials: executionCredentials(fixed),
       request: {
         ticket: work.ticket.url,
         repository: work.repository.repository,

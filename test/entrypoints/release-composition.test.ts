@@ -183,10 +183,12 @@ test('a Builder on the Claude Code Harness runs its configured model with the in
   // The same Factory prompt as the Builder on the Pi.
   assert.equal(composed.summary.profiles.builder.systemPromptSha256, createHash('sha256').update(productionProfile.prompts.builder).digest('hex'));
   assert.equal(composed.summary.profiles.spec.harness, 'pi');
-  // A quota wait of the Harness holds every Builder of this credential.
+  // A wait of the Harness holds every Builder of this credential.
   assert.equal(composed.ports.builderCredential, 'credentials/claude-code.json');
+  // The Reviewers on the Pi name the OAuth login of the Installation, by its provider.
+  assert.deepEqual(composed.ports.reviewerCredentials, { standards: 'login:openai', spec: 'login:openai' });
   const pi = await composeProductionExecution({ root: '/installation', effective, github });
-  assert.equal(pi.status === 'composed' && 'builderCredential' in pi.ports, false);
+  assert.equal(pi.status === 'composed' && pi.ports.builderCredential, 'login:openai', 'a role on the OAuth login is identified by it, never by a value');
 });
 
 test("each Reviewer on the Claude Code Harness runs its own configured model and its own entry's credential, with the Factory's prompt", async () => {
@@ -214,11 +216,11 @@ test("each Reviewer on the Claude Code Harness runs its own configured model and
       systemPromptSha256: createHash('sha256').update(productionProfile.prompts[role]).digest('hex'),
     });
   assert.equal(composed.summary.profiles.builder.harness, 'pi', 'the Builder stays where it is configured');
-  // A quota wait of the Harness holds every Reviewer of its credential; the Builder on the Pi names none.
+  // A wait of the Harness holds every Reviewer of its credential; the Builder on the Pi is held by the OAuth login of the Installation.
   assert.deepEqual(composed.ports.reviewerCredentials, { standards: 'credentials/claude-code.json', spec: 'credentials/claude-code.json' });
-  assert.equal('builderCredential' in composed.ports, false);
+  assert.equal(composed.ports.builderCredential, 'login:openai');
   const pi = await composeProductionExecution({ root: '/installation', effective, github });
-  assert.equal(pi.status === 'composed' && 'reviewerCredentials' in pi.ports, false);
+  assert.deepEqual(pi.status === 'composed' && pi.ports.reviewerCredentials, { standards: 'login:openai', spec: 'login:openai' });
 });
 
 test("a Builder and a Reviewer on opencode-go run on the Pi with the installation's key file, beside a role on the OAuth login; their quota wait is that file's", async () => {
@@ -250,7 +252,7 @@ test("a Builder and a Reviewer on opencode-go run on the Pi with the installatio
     });
   assert.deepEqual([composed.summary.profiles.standards.providerId, composed.summary.profiles.standards.modelId], ['openai', 'gpt-6-luna']);
   assert.equal(composed.ports.builderCredential, 'credentials/opencode-go.json');
-  assert.deepEqual(composed.ports.reviewerCredentials, { spec: 'credentials/opencode-go.json' });
+  assert.deepEqual(composed.ports.reviewerCredentials, { standards: 'login:openai', spec: 'credentials/opencode-go.json' });
   // The Triager keeps the model of the release: opencode-go is refused for it.
   const triage = await composeProductionTriage({
     root: '/installation',

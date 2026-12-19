@@ -25,6 +25,8 @@ import {
   identityChange,
   refusedFailure,
   incorporable,
+  harnessLimitedReviews,
+  limitedWait,
   quotaWaitOf,
   reviewerCredential,
   roundStopOf,
@@ -35,7 +37,8 @@ import {
   launchRefusal,
   type CarryPlan,
 } from '../rules/review-recovery.js';
-import { harnessRateCode, harnessRateStreak } from '../rules/recovery.js';
+import { harnessRateCode } from '../rules/recovery.js';
+import { pacedStreak, readCredentialWaits, registerHarnessFailures, type HarnessFailure } from './credential-waits.js';
 import { recordNotRetried, recordReviewerRetry, releaseReviewerRetry } from './review-recovery.js';
 import type { AccessDependencies, AdapterExecutionPorts, ExecutionPorts, ExecutionView, HarnessWait, PollingClock, ReviewRoundView } from '../types.js';
 import { readWork, type WorkRecord } from './work-record.js';
@@ -155,11 +158,15 @@ export function createReviewRound(deps: {
     // The Execution's own hold. Control withdraws the Builder credentials in the settle of the stop that follows the round, after
     // its check of the workspace, so the work that is not on origin is published by the Factory's checkpoint; no reviewer gets that grant.
     // A new rate limit of a reviewer's credential counts the rate limits of that credential right before it, from what every Work recorded.
+    // The rate limits in a row of each credential right before the ones this round registered: registering them moves the sequence on.
+    const streaksBefore = new Map<string | null, number>();
+    const streakBefore = async (credential: string | null) => {
+      if (!streaksBefore.has(credential)) streaksBefore.set(credential, await pacedStreak(session, await deps.readWorks(), credential));
+      return streaksBefore.get(credential)!;
+    };
     const hold = async (code: string, nextStep: string, quota?: HarnessWait) => {
       const counted =
-        code === harnessRateCode && quota && quota.streak === undefined
-          ? { ...quota, streak: harnessRateStreak(await deps.readWorks(), quota.credential) }
-          : quota;
+        code === harnessRateCode && quota && quota.streak === undefined ? { ...quota, streak: await streakBefore(quota.credential) } : quota;
       await holdExecution(code, nextStep, counted);
       return false;
     };
@@ -499,6 +506,19 @@ export function createReviewRound(deps: {
       const stop = roundStopOf(rounds, retryLimited, credentialOf);
       return stop && !(await stillRunning(work.work_id, executionId, round)) ? stop : null;
     };
+    /** The Harness limits of every reviewer of this round, registered in the Installation: each credential waits for its own deadline. */
+    const registerLimited = async () => {
+      const shown = (await deps.readWorks()).find(item => item.work_id === work.work_id)?.execution;
+      const rounds = shown?.executionId === executionId ? (shown.review?.rounds.filter(item => item.round === round) ?? []) : [];
+      const at = new Date().toISOString();
+      const failures: HarnessFailure[] = [];
+      for (const limited of harnessLimitedReviews(rounds)) {
+        const quota = limitedWait(limited, credentialOf(limited.role));
+        const streak = limited.code === harnessRateCode ? { streak: await streakBefore(quota.credential) } : {};
+        failures.push({ executionId, code: limited.code, quota: { ...quota, ...streak }, at });
+      }
+      await registerHarnessFailures(session, failures);
+    };
     const runReviewer = async (first: ReviewPlan) => {
       await attemptWithContext(first);
       if (!recovery) return;
@@ -508,7 +528,7 @@ export function createReviewRound(deps: {
       const launched = plans.filter(plan => !carried[plan.role]);
       // A quota wait of a reviewer's credential: no reviewer of it starts; the Work waits for that reset like one that met it.
       const waiting = quotaWaitOf(
-        await deps.readWorks(),
+        await readCredentialWaits(session, await deps.readWorks()),
         launched.map(plan => credentialOf(plan.role)),
         nowOf(ports),
       );
@@ -524,6 +544,8 @@ export function createReviewRound(deps: {
             'The partial review recovery failed unexpectedly; both reviewers ended, nothing is retried automatically and the Builder stays suspended. Operator recovery (ticket 26/28).',
           );
       }
+      // Every wait the round observed is registered before the round decides its reaction: a Block of one reviewer never erases another's wait.
+      await registerLimited();
       const stop = await reviewerStop();
       if (stop) return hold(...stop);
     }

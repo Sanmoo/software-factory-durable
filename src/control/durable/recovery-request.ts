@@ -4,17 +4,18 @@ import {
   bootCapacityWait,
   harnessCreditsCode,
   harnessRateCode,
-  harnessQuotaWait,
-  harnessRateWait,
   harnessRateWaitsSeconds,
   harnessRetryAfterMaxSeconds,
-  harnessRetryAfterWait,
+  harnessWaitOf,
   isHarnessWait,
+  type HarnessWaitSource,
   recoveryBackoff,
   recoveryRequest,
 } from '../rules/recovery.js';
 import type { WorkRecord } from './work-record.js';
 import type { HarnessWait } from '../types.js';
+import type { Installation } from './documents.js';
+import { registerHarnessFailure } from './credential-waits.js';
 
 /**
  * Inside a commit (ticket 26, spec §4.4): an interrupted Execution whose failure is a transient operational one returns the Work to its SAME
@@ -158,26 +159,6 @@ export function applyBootDeferral(work: WorkRecord, input: { executionId: string
   work.queue = { ...work.queue, pending: true };
 }
 
-/** Where the wait's deadline came from, as the wait's history event names it. */
-type HarnessWaitSource = 'retry-after' | 'usage-reset' | 'rate-backoff' | 'fixed-interval';
-/**
- * The wait of a Harness limit at `atMs` and where its deadline came from: the provider's `Retry-After` (bounded), else the reset the
- * usage endpoint gave, else the fixed interval (quota) or the rate wait of its run (fixed interval once its run outgrows the schedule).
- */
-function harnessWaitOf(code: string, quota: HarnessWait | undefined, atMs: number) {
-  if (quota?.retryAfterSeconds !== undefined) return { ...harnessRetryAfterWait(quota.retryAfterSeconds, atMs), source: 'retry-after' as const };
-  const reset = resetAhead(quota, atMs);
-  if (reset !== null) return { ...harnessQuotaWait(reset, atMs), source: 'usage-reset' as const };
-  const streak = quota?.streak ?? 0;
-  if (code !== harnessRateCode) return { ...harnessQuotaWait(null, atMs), source: 'fixed-interval' as const };
-  const source = streak < harnessRateWaitsSeconds.length ? ('rate-backoff' as const) : ('fixed-interval' as const);
-  return { ...harnessRateWait(streak, atMs), source };
-}
-/** The reset the Harness gave, when it is still ahead of `atMs`; else null. */
-function resetAhead(quota: HarnessWait | undefined, atMs: number) {
-  const reset = quota?.resetsAt ? Date.parse(quota.resetsAt) : Number.NaN;
-  return Number.isFinite(reset) && reset > atMs ? reset : null;
-}
 /** The `Retry-After` the provider asked for, as the wait's event says it, cut when it passed the ceiling. */
 const retryAfterWhy = (quota: HarnessWait | undefined, waitSeconds: number) =>
   (quota?.retryAfterSeconds ?? 0) > harnessRetryAfterMaxSeconds ? `Retry-After cut to ${waitSeconds} s` : `Retry-After: ${waitSeconds} s`;
@@ -225,7 +206,13 @@ function harnessWaitDetail(code: string, quota: HarnessWait | undefined, notBefo
  * reset the Harness gave, else the fixed interval (quota) or the rate wait that grows with the rate limits in a row of the credential
  * (`HarnessWait.streak`); the wait is the credential's (`harnessWaitHold`). No budget unit is touched and nothing blocks.
  */
-export function applyHarnessWait(work: WorkRecord, input: { executionId: string; code: string; quota: HarnessWait | undefined; at: string }) {
+export function applyHarnessWait(
+  work: WorkRecord,
+  input: { executionId: string; code: string; quota: HarnessWait | undefined; at: string },
+  /** The Installation's registry of credential waits, in the same commit: the wait is the credential's, whatever becomes of this Work. */
+  installation?: Installation,
+) {
+  if (installation) registerHarnessFailure(installation, input);
   const credential = input.quota?.credential ?? null;
   const rate = input.code === harnessRateCode;
   const streak = rate ? (input.quota?.streak ?? 0) : 0;

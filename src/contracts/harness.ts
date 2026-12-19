@@ -13,6 +13,11 @@ export const harnesses = ['pi', 'claude-code'] as const;
 export type Harness = (typeof harnesses)[number];
 export const harnessOf = (harness: Harness | undefined): Harness => harness ?? 'pi';
 
+/** The prefix of the identity of an OAuth login of the Installation: `login:<provider>`, a reference that is never a secret and never the name of a Profile. */
+export const loginCredentialPrefix = 'login:';
+/** The identity of the OAuth login of the Installation for a provider (the roles on the Pi without an API key file share it). */
+export const loginCredential = (provider: string) => `${loginCredentialPrefix}${provider}`;
+
 /** The credential file of the provider opencode-go: the one `factory login --provider opencode-go` writes and the worker reads. */
 export const opencodeGoCredentialFile = 'credentials/opencode-go.json';
 /**
