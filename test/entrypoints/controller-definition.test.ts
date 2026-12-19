@@ -104,12 +104,13 @@ test(
   { timeout: remainingMs() },
   async t => {
     const [invalid, next] = ['2'.repeat(40), '3'.repeat(40)];
+    const nextDefinition = `# the definition of the new tip\n${definition}`;
     const world = await githubWorldServer(t, {
       issues: [],
       pulls: [],
       repositories: [{ name: 'acme/factory-definition', id: 9, installation: 7 }],
       refs: { main: commit },
-      definitionFiles: { [commit]: definition, [invalid]: 'schemaVersion: 1\nmodels: {}\n', [next]: definition },
+      definitionFiles: { [commit]: definition, [invalid]: 'schemaVersion: 1\nmodels: {}\n', [next]: nextDefinition },
     });
     const root = world.root;
     await prepareController(root);
