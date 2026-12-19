@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
 import { createGitHubAccess, type GhPort } from '../../src/platform/github/index.js';
 import { createCodeRepository } from '../../src/code-repository/index.js';
@@ -311,6 +312,80 @@ test('readPatchProof: both comparisons with where their commits sit and the iden
     [],
     'only the two comparisons are read: no timeline events',
   );
+});
+
+/** What `readPatchProof` reports for each pair of GitHub comparisons of a changed file: the identity of the `before` patch and of the `after` patch. */
+async function patchIdentities(
+  t: Parameters<typeof githubWorld>[0],
+  pair: { before: object[]; after: object[] },
+  names: { before: [string, string]; after: [string, string] } = { before: ['1'.repeat(40), '2'.repeat(40)], after: ['3'.repeat(40), '4'.repeat(40)] },
+) {
+  const compared = (mergeBase: string, files: object[]) => ({ status: 'ahead', ahead_by: 1, behind_by: 0, merge_base_commit: { sha: mergeBase }, files });
+  const world = await githubWorld(t, {
+    issues: [],
+    pulls: [],
+    checks: {
+      compare: {
+        [names.before.join('...')]: compared(names.before[0], pair.before),
+        [names.after.join('...')]: compared(names.after[0], pair.after),
+      },
+    },
+  });
+  const [before, after] = [names.before, names.after].map(([from, to]) => ({ from, to }));
+  const observed = await adapter(world.root, world.gh).readPatchProof!(worldScope, { before: before!, after: after! });
+  assert.equal(observed.kind, 'observed');
+  if (observed.kind !== 'observed' || observed.before.state !== 'complete' || observed.after.state !== 'complete') throw new Error('comparisons not complete');
+  return { before: observed.before.patch, after: observed.after.patch };
+}
+const changed = (patch: string, overrides: object = {}) => [{ filename: 'src/a.ts', status: 'modified', patch, ...overrides }];
+
+test('readPatchProof: the two real comparisons of the Stacked Work whose Base was merged give the same identity, although the trunk changed a context line', async t => {
+  const real = async (name: string) => JSON.parse(await readFile(`test/entrypoints/fixtures/base-merge-1096/${name}.json`, 'utf8')) as { files: object[] };
+  const [before, after] = [await real('compare-before'), await real('compare-after')];
+  assert.notDeepEqual(before.files, after.files, 'the two answers do differ: a context line of src/workers/worker-session.ts changed on the trunk');
+  const identities = await patchIdentities(
+    t,
+    { before: before.files, after: after.files },
+    {
+      before: ['80a4e758a6a9341d3cc5982eef06bdb0ff24c232', 'b4325cf295457e9b0ac66da621d106f3cd82ed07'],
+      after: ['b41b676f945184f609c85354fb82122f864c279f', '641fbd6f837881a35a30073904f2dac15d7adbed'],
+    },
+  );
+  assert.equal(identities.before, identities.after);
+});
+
+test('readPatchProof: the context lines and the hunk boundaries do not decide the identity, the added and removed lines do', async t => {
+  const hunks =
+    '@@ -1,3 +1,3 @@ function first() {\n context\n-old one\n+new one\n context\n@@ -40,3 +40,3 @@ function second() {\n context\n-old two\n+new two\n context';
+  const joined =
+    '@@ -3,12 +3,12 @@ function other() {\n different context\n-old one\n+new one\n context\n kept\n lines\n between\n-old two\n+new two\n another context';
+  const same = await patchIdentities(t, { before: changed(hunks), after: changed(joined) });
+  assert.equal(same.before, same.after, 'two hunks that become one, over other context and another function line');
+  const edited = await patchIdentities(t, { before: changed(hunks), after: changed(joined.replace('+new two', '+new 2')) });
+  assert.notEqual(edited.before, edited.after, 'an added line that differs');
+  const removed = await patchIdentities(t, { before: changed(hunks), after: changed(joined.replace('-old two', '-old 2')) });
+  assert.notEqual(removed.before, removed.after, 'a removed line that differs');
+  const moved = await patchIdentities(t, { before: changed(hunks), after: changed(joined.replace('-old one\n+new one', '+new one\n-old one')) });
+  assert.notEqual(moved.before, moved.after, 'the added and removed lines in another order');
+  const dropped = await patchIdentities(t, { before: changed(hunks), after: changed(joined.replace('\n-old two\n+new two', '')) });
+  assert.notEqual(dropped.before, dropped.after, 'a change that is gone');
+});
+
+test('readPatchProof: a file renamed or in another status is another patch, whatever its lines', async t => {
+  const patch = '@@ -1 +1 @@\n-a\n+b';
+  const base = await patchIdentities(t, { before: changed(patch), after: changed(patch) });
+  assert.equal(base.before, base.after);
+  const renamed = await patchIdentities(t, { before: changed(patch), after: changed(patch, { status: 'renamed', previous_filename: 'src/old.ts' }) });
+  assert.notEqual(renamed.before, renamed.after, 'a rename');
+  const previous = await patchIdentities(t, {
+    before: changed(patch, { status: 'renamed', previous_filename: 'src/old.ts' }),
+    after: changed(patch, { status: 'renamed', previous_filename: 'src/other.ts' }),
+  });
+  assert.notEqual(previous.before, previous.after, 'another previous name');
+  const status = await patchIdentities(t, { before: changed(patch), after: changed(patch, { status: 'added' }) });
+  assert.notEqual(status.before, status.after, 'another status');
+  const other = await patchIdentities(t, { before: changed(patch), after: [{ filename: 'src/b.ts', status: 'modified', patch }] });
+  assert.notEqual(other.before, other.after, 'another file');
 });
 
 test('readBaseMerge: the pull request timeline events and both comparisons, each with where its commits sit and the identity of its patch', async t => {

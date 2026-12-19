@@ -99,8 +99,13 @@ const compareSchema = z.object({
     )
     .optional(),
 });
-/** The line numbers of a hunk header: a clean rebase over a trunk that changed lines above the hunk shifts them, never the patch. */
-const hunkLines = /^@@ -\d+(?:,\d+)? \+\d+(?:,\d+)? @@/gm;
+/**
+ * What a file's patch changes: its added and removed lines, in order. The context lines, the hunk headers (their line numbers and the
+ * function text after them) and the boundaries between hunks are left out: a clean rebase over a trunk that changed a line next to a hunk,
+ * or that removed the lines between two hunks, changes all of those and never the patch. Accepted limits: an added or removed line identical
+ * to another one that moved elsewhere in the same file keeps the identity, and so does a change only of the end-of-file newline marker.
+ */
+const changedLines = (patch: string) => patch.split('\n').filter(line => line.startsWith('+') || line.startsWith('-'));
 /** GitHub lists at most 300 files in a comparison: that many may be a capped list. */
 const compareFileCap = 300;
 function patchOf(from: string, to: string, body: unknown): PatchRead {
@@ -110,8 +115,8 @@ function patchOf(from: string, to: string, body: unknown): PatchRead {
   if (files.length >= compareFileCap) return { state: 'unknown', from, to, code: 'COMPARISON_FILES_CAPPED' };
   if (files.some(file => file.patch === undefined)) return { state: 'unknown', from, to, code: 'FILE_PATCH_ABSENT' };
   const identity = files
-    .map(file => [file.filename, file.status, file.previous_filename ?? '', file.patch!.replace(hunkLines, '@@')])
-    .sort((a, b) => a[0]!.localeCompare(b[0]!));
+    .map((file): [string, string, string, string[]] => [file.filename, file.status, file.previous_filename ?? '', changedLines(file.patch!)])
+    .sort((a, b) => a[0].localeCompare(b[0]));
   return {
     state: 'complete',
     from,
