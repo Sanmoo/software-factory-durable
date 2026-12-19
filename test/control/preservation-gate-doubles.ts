@@ -8,7 +8,7 @@ import {
   type GateCorrection,
   type GateEffects,
   type GateOriginRead,
-  type OwnMerges,
+  type OwnRange,
   type TipFacts,
 } from '../../src/control/rules/preservation-gate.js';
 
@@ -62,8 +62,8 @@ export type GateWorld = {
   facts?: Partial<Omit<TipFacts, 'activity'>>;
   /** The merge methods the repository accepts; unknown when absent. */
   methods?: AcceptedMergeMethods;
-  /** The merge commits of the Work's own range over its base; none when absent. */
-  merges?: OwnMerges;
+  /** The merge and automatic checkpoint commits of the Work's own range over its base; none when absent. */
+  range?: OwnRange;
   /** The heads the Work verified or published; none when absent. */
   verified?: string[];
   /** Whether a capture of the Execution already went back to the Builder for its merge commit. */
@@ -94,7 +94,7 @@ export function gateOver(world: GateWorld) {
     observed: 0,
     facts: 0,
     methods: 0,
-    merges: [] as string[],
+    ranges: [] as string[],
     reads: [] as Read[],
     compares: [] as [string, string][],
     checks: [] as Parameters<GateEffects<string>['recordCheck']>[0][],
@@ -134,9 +134,9 @@ export function gateOver(world: GateWorld) {
     },
     verifiedHeads: async () => world.verified ?? [],
     handoffRefused: async () => world.handoffRefused ?? false,
-    ownMerges: async commit => {
-      log.merges.push(commit);
-      return world.merges ?? { state: 'complete', merges: [] };
+    ownRange: async commit => {
+      log.ranges.push(commit);
+      return world.range ?? { merges: { state: 'complete', commits: [] }, checkpoints: { state: 'complete', commits: [] } };
     },
     recordCheck: async check => {
       log.checks.push(check);

@@ -1,4 +1,4 @@
-import { pushCommand, workflowsDirectory, type CheckpointOutcome, type PushPolicy } from '../../contracts/index.js';
+import { checkpointCommitSubject, pushCommand, workflowsDirectory, type CheckpointOutcome, type PushPolicy } from '../../contracts/index.js';
 import type { PreservationOccasion, PreservationView } from '../types.js';
 
 // The facts of the preservation gate its callers share with it (preservation-gate.ts runs the gate): its refusals, the Factory's
@@ -16,6 +16,15 @@ export const mergeCommitRefusalCode = 'MERGE_COMMIT_REBASE_ONLY';
 export const mergeCommitDetail = (head: string, merges: readonly string[], base: string) =>
   `${head} holds the merge commit(s) ${merges.join(', ')} in the Work's own range over ${base}: the repository accepts only rebase, ` +
   'and a rebase-merge drops a merge commit';
+/**
+ * The refusal of a Work branch whose own range over its base holds an automatic checkpoint commit: returned to the Builder once per
+ * return of control, to give it a message that says what it changes, and never counted toward the loss.
+ */
+export const checkpointCommitRefusalCode = 'CHECKPOINT_COMMIT_UNREWRITTEN';
+/** Why a head is refused for its automatic checkpoint commits, as the gate says it. */
+export const checkpointCommitDetail = (head: string, checkpoints: readonly string[], base: string) =>
+  `${head} holds the automatic checkpoint commit(s) ${checkpoints.join(', ')} in the Work's own range over ${base}: ` +
+  `the message does not say what changes, and a commit whose subject is "${checkpointCommitSubject}" must be rewritten`;
 /**
  * The refusal of commits to send that change `.github/workflows/` in a repository that does not let the Factory change
  * workflows (`workflows: false`): GitHub would refuse their push. It counts toward the loss like the other refusals.
@@ -37,7 +46,8 @@ export type GateRefusalCode =
   | 'HUMAN_TIP_REPLACED'
   | 'GATE_OBSERVATION_UNAVAILABLE'
   | typeof workflowsRefusalCode
-  | typeof mergeCommitRefusalCode;
+  | typeof mergeCommitRefusalCode
+  | typeof checkpointCommitRefusalCode;
 export type GateRefusal = { code: GateRefusalCode; detail: string };
 export type GateDecision = { outcome: 'accepted'; commit: string } | ({ outcome: 'refused' } & GateRefusal);
 

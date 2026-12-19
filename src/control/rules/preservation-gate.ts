@@ -1,5 +1,6 @@
 import {
   branchStateLabel,
+  checkpointCommitSubject,
   pushCommand,
   workflowPatchPath,
   workflowsDirectory,
@@ -23,6 +24,8 @@ import { githubWaitDefaultSeconds, isGitHubWait } from './github-wait.js';
 import { rebaseOnly } from './checks.js';
 import type { BuilderPrompt } from './builder-activation.js';
 import {
+  checkpointCommitDetail,
+  checkpointCommitRefusalCode,
   checkpointRefusal,
   checkpointUnkept,
   correctionPushPolicy,
@@ -201,12 +204,15 @@ function gateWaitSeconds(refusal: GateRefusal, origin: OriginObservation | null)
 }
 /** Refusals no correction under the lease can resolve: origin left the leased tip, or a human tip was already replaced. */
 const endingRefusals: readonly GateRefusalCode[] = ['REMOTE_DIVERGED', 'HUMAN_TIP_REPLACED'];
+/** Refusals the Builder receives once per return of control and that never count toward the loss: a merge commit and a checkpoint. */
+const onceWithoutCounting: readonly GateRefusalCode[] = [mergeCommitRefusalCode, checkpointCommitRefusalCode];
+const uncounted = (code: GateRefusalCode) => onceWithoutCounting.includes(code);
 /**
- * Whether a refusal that is no wait for GitHub ends the return of control as a loss: the last refusal, or a divergence; never the merge
- * commit refusal, which does not count toward the loss.
+ * Whether a refusal that is no wait for GitHub ends the return of control as a loss: the last refusal, or a divergence; never a refusal
+ * that is returned once and never counted.
  */
 const endsReturn = (attempt: number, refusal: GateRefusal) =>
-  refusal.code !== mergeCommitRefusalCode && (attempt >= gateRefusalLimit || endingRefusals.includes(refusal.code));
+  !uncounted(refusal.code) && (attempt >= gateRefusalLimit || endingRefusals.includes(refusal.code));
 
 /** A workspace the guest could observe. */
 type Observed = Extract<PreservationObservation, { status: 'observed' }>;
@@ -265,7 +271,7 @@ const occasionText: Record<PreservationOccasion, string> = {
 
 /** The line that names the refusal: its place among the refusals that make the loss, or that it is returned once and never counted. */
 const refusedLine = ({ refusal, attempt }: { refusal: GateRefusal; attempt: number }) =>
-  refusal.code === mergeCommitRefusalCode
+  uncounted(refusal.code)
     ? `The gate refused, once and without counting toward the loss: ${refusal.code}: ${refusal.detail}`
     : `The gate refused (refusal ${attempt} of ${gateRefusalLimit}; after ${gateRefusalLimit} in a row this environment is ended and what is not on origin is LOST): ${refusal.code}: ${refusal.detail}`;
 /**
@@ -299,6 +305,15 @@ export function gateCorrectionPrompt(input: {
       ? [
           `- Redo the update of the Work branch over its base ${input.base} by rebase, never by merge: git -C /workspace/checkout fetch ${input.remote} ` +
             `refs/heads/${input.base} && git -C /workspace/checkout rebase FETCH_HEAD replays your own commits without the merge commit; resolve any conflict yourself in them.`,
+        ]
+      : []),
+    ...(input.refusal.code === checkpointCommitRefusalCode
+      ? [
+          `- Rewrite each automatic checkpoint commit in the Work's range (subject "${checkpointCommitSubject}"): give it a message that says what it ` +
+            'changes with git -C /workspace/checkout commit --amend, or fold it into your own next commit (keep its content and commit it together with ' +
+            'your next change); no commit with that subject may stay in the branch.',
+          `- Then publish with the leased push below, on ${input.push.expected ?? 'the tip the Factory read'}, the Factory's own tip the gate read: ` +
+            'the lease replaces only that tip.',
         ]
       : []),
     // A Publication Execution only publishes the verified head: it rewrites no commit, so the refusal detail is all it is told.
@@ -349,26 +364,35 @@ const wipCorrectionLines = (input: { branch: string; remote: string; push: PushP
 
 /** The commits the gate confirmed on `origin` for a Work: the Factory's own history on the Work branch. */
 export const preservedHeads = (work: { preservation?: PreservationView | undefined }): string[] => [...(work.preservation?.heads ?? [])];
+/** One kind of commit of the Work's own range: `unknown` when the read did not conclude, or was cut before showing one of that kind. */
+export type OwnRangeCommits = { state: 'complete'; commits: readonly string[] } | { state: 'unknown'; code: string };
 /**
- * The merge commits of the Work's own range over its base (the commits of the Work branch the base does not have), as Control read them
- * on origin; `unknown` when the read did not conclude, or was cut before it showed a merge commit.
+ * The commits of the Work's own range over its base (the commits of the Work branch the base does not have), as Control read them on
+ * origin: its merge commits and its automatic checkpoint commits (by the exact checkpoint subject, never by the author, which a correct
+ * rewrite keeps).
  */
-export type OwnMerges = { state: 'complete'; merges: readonly string[] } | { state: 'unknown'; code: string };
+export type OwnRange = { merges: OwnRangeCommits; checkpoints: OwnRangeCommits };
 /**
- * The merge commits of the Work's own range from GitHub's comparison of the base tip `from` with the Work branch tip `to`; unknown when the
- * comparison is not of exactly those commits, or when it was cut without showing one.
+ * The merge and automatic checkpoint commits of the Work's own range from GitHub's comparison of the base tip `from` with the Work branch
+ * tip `to`; each kind is unknown when the comparison is not of exactly those commits, or when it was cut without showing one of it.
  */
-export function ownMergesOf(comparison: OriginComparison | null, from: string, to: string): OwnMerges {
-  if (comparison?.state !== 'complete' || comparison.from !== from || comparison.to !== to) return { state: 'unknown', code: 'OWN_RANGE_NOT_READ' };
-  const merges = comparison.commits.filter(item => item.merge === true).map(item => item.sha);
-  if (merges.length === 0 && comparison.truncated) return { state: 'unknown', code: 'OWN_RANGE_TRUNCATED' };
-  return { state: 'complete', merges };
+export function ownRangeOf(comparison: OriginComparison | null, from: string, to: string): OwnRange {
+  const unknown = (code: string): OwnRange => ({
+    merges: { state: 'unknown', code },
+    checkpoints: { state: 'unknown', code },
+  });
+  if (comparison?.state !== 'complete' || comparison.from !== from || comparison.to !== to) return unknown('OWN_RANGE_NOT_READ');
+  const kind = (commits: string[]): OwnRangeCommits =>
+    commits.length === 0 && comparison.truncated ? { state: 'unknown', code: 'OWN_RANGE_TRUNCATED' } : { state: 'complete', commits };
+  return {
+    merges: kind(comparison.commits.filter(item => item.merge === true).map(item => item.sha)),
+    checkpoints: kind(comparison.commits.filter(item => item.subject === checkpointCommitSubject).map(item => item.sha)),
+  };
 }
 /**
  * The heads of a Work that reviewers or a developer already saw: the content its end-of-Execution verification established (and the head
  * that verification named before GitHub's rebase after the Base's merge) and every head a publication attempted or linked. A rebase over
- * one of them would leave its pull request on content no review round and no validation saw, so the merge commit refusal never turns one
- * down.
+ * one of them would leave its pull request on content no review round and no validation saw, so a refusal never turns one down.
  */
 export function verifiedHeads(publication: Pick<PublicationView, 'verified' | 'attempts' | 'linkedHeads'> | null | undefined): string[] {
   const verified = publication?.verified;
@@ -423,8 +447,8 @@ export type GateEffects<Grant> = {
   tipFacts(): Promise<Omit<TipFacts, 'activity'>>;
   /** The merge methods the repository accepts, as Control last read them; unknown when it did not. */
   mergeMethods(): Promise<AcceptedMergeMethods>;
-  /** Control's own read on origin of the merge commits of the Work's own range over its base, up to `commit`. */
-  ownMerges(commit: string): Promise<OwnMerges>;
+  /** Control's own read on origin of the merge and checkpoint commits of the Work's own range over its base, up to `commit`. */
+  ownRange(commit: string): Promise<OwnRange>;
   /** The heads the Work verified or published (`verifiedHeads`), as Control recorded them. */
   verifiedHeads(): Promise<readonly string[]>;
   /** Whether a capture of this Execution already went back to the Builder for its merge commit, before any reviewer (`mergeCommitCapture`). */
@@ -484,6 +508,30 @@ const accepted = (decision: GateDecision): decision is Extract<GateDecision, { o
 const checkEvent = (decision: GateDecision): [string, string[]] =>
   accepted(decision) ? ['preservation-accepted', [decision.commit]] : ['preservation-refused', [decision.code]];
 
+/** Whether an own-range refusal (a merge commit or an automatic checkpoint commit) may apply to this check at all. */
+const ownRangeAllowed = (lease: GateLease | null, publication: boolean, due: { merge: boolean; checkpoint: boolean }) =>
+  !publication && !lease?.human && (due.merge || due.checkpoint);
+/** What an accepted head's own range is refused for, merge commit first, or null when it holds neither kind of commit. */
+function pickOwnRangeRefusal(
+  commit: string,
+  own: OwnRange,
+  kinds: { merge: boolean; checkpoint: boolean },
+  base: string,
+): { kind: 'merge' | 'checkpoint'; refusal: GateRefusal } | null {
+  const merges = own.merges.state === 'complete' ? own.merges.commits : [];
+  const checkpoints = own.checkpoints.state === 'complete' ? own.checkpoints.commits : [];
+  if (kinds.merge && merges.length > 0)
+    return {
+      kind: 'merge',
+      refusal: {
+        code: mergeCommitRefusalCode,
+        detail: `${mergeCommitDetail(commit, merges, base)}, so the update of the Work branch over its base must be redone by rebase`,
+      },
+    };
+  if (kinds.checkpoint && checkpoints.length > 0)
+    return { kind: 'checkpoint', refusal: { code: checkpointCommitRefusalCode, detail: checkpointCommitDetail(commit, checkpoints, base) } };
+  return null;
+}
 /**
  * The preservation gate of one Execution, on its Work branch `branch`; `base` is the branch it started over and `remote` the token of the
  * correction push.
@@ -579,45 +627,52 @@ export function preservationGate<Grant>({
     return true;
   }
   /**
-   * The refusal of an accepted check whose Work branch holds a merge commit the repository cannot integrate: rebase is the only method it
-   * accepts, the branch holds no commit someone else pushed (none recorded, no human lease, and its tip is the Factory's own by `humanTip`)
-   * and its own range over the base holds a merge commit. Null otherwise: methods, a range or a tip Control could not read never refuse, and
-   * neither does a Publication Execution, which only publishes the verified head and never rebases, nor a head the Work already verified
-   * or published (`verifiedHeads`), which a rebase would leave its pull request without review.
+   * Which own-range refusals are still possible for an accepted head: a merge commit needs a rebase-only repository and no handoff refusal
+   * already made in this Execution; a head the Work already verified or published is never refused for either.
    */
-  async function mergeRefusal(decision: GateDecision, lease: GateLease | null): Promise<GateRefusal | null> {
-    if (!accepted(decision) || !(await mergeRefusable(decision.commit, lease))) return null;
+  async function ownRangeKinds(commit: string, due: { merge: boolean; checkpoint: boolean }): Promise<{ merge: boolean; checkpoint: boolean }> {
+    if (!due.merge && !due.checkpoint) return { merge: false, checkpoint: false };
+    if ((await effects.verifiedHeads()).includes(commit)) return { merge: false, checkpoint: false };
+    const merge = due.merge && rebaseOnly(await effects.mergeMethods()) && !(await effects.handoffRefused());
+    return { merge, checkpoint: due.checkpoint };
+  }
+  /**
+   * The refusal of an accepted check whose own range over the base holds a merge commit the repository cannot integrate (in a rebase-only
+   * repository) or an automatic checkpoint commit whose message says nothing of the change. Outside a Publication Execution, over no human
+   * lease, for a head the Work neither verified nor published, and with no commit someone else pushed (no recorded human tip and a tip
+   * that is the Factory's own by `humanTip`); a range Control could not read never refuses. Each kind goes back to the Builder once per
+   * return of control: its due flag clears once made.
+   */
+  async function ownRangeRefusal(
+    decision: GateDecision,
+    lease: GateLease | null,
+    due: { merge: boolean; checkpoint: boolean },
+  ): Promise<{ kind: 'merge' | 'checkpoint'; refusal: GateRefusal } | null> {
+    if (!accepted(decision) || !ownRangeAllowed(lease, publication, due)) return null;
+    const { commit } = decision;
+    const kinds = await ownRangeKinds(commit, due);
+    if (!kinds.merge && !kinds.checkpoint) return null;
     const facts = await effects.tipFacts();
     if (facts.human.length > 0) return null;
-    const { commit } = decision;
-    const own = await effects.wait(effects.ownMerges(commit));
-    if (own.state !== 'complete' || own.merges.length === 0) return null;
+    const own = await effects.wait(effects.ownRange(commit));
+    const candidate = pickOwnRangeRefusal(commit, own, kinds, base);
+    if (!candidate) return null;
     const { activity } = await effects.wait(effects.readOrigin({ compareFrom: undefined, activity: true }));
     if (humanTip(commit, { ...facts, activity })) return null;
-    return {
-      code: mergeCommitRefusalCode,
-      detail: `${mergeCommitDetail(commit, own.merges, base)}, so the update of the Work branch over its base must be redone by rebase`,
-    };
+    return candidate;
   }
   /**
-   * Whether the merge commit refusal may turn `commit` down before its range is read: outside a Publication Execution, over no human lease,
-   * in a repository that accepts only rebase, for a head the Work neither verified nor published, and in an Execution whose handoff did not
-   * already make that refusal: it goes back to the Builder once.
+   * One check of a return of control and the lease its correction carries. While each kind is due (`due`, cleared once it is returned), an
+   * acceptance it turns down is leased on the tip the gate read, the Factory's own, which the corrected branch replaces.
    */
-  async function mergeRefusable(commit: string, lease: GateLease | null): Promise<boolean> {
-    if (publication || lease?.human || !rebaseOnly(await effects.mergeMethods())) return false;
-    return !(await effects.verifiedHeads()).includes(commit) && !(await effects.handoffRefused());
-  }
-  /**
-   * One check of a return of control and the lease its correction carries. While it is due (`merges.due`, cleared once it is made), an
-   * acceptance the merge commit refusal turns down is leased on the tip the gate read, the Factory's own, which the rebased branch replaces.
-   */
-  async function leasedCheck(lease: GateLease | null, merges: { due: boolean }): Promise<GateCheck & { merge: boolean; lease: GateLease | null }> {
+  async function leasedCheck(lease: GateLease | null, due: { merge: boolean; checkpoint: boolean }): Promise<GateCheck & { lease: GateLease | null }> {
     const checked = await effects.wait(check(lease, true));
-    const merge = merges.due ? await mergeRefusal(checked.decision, lease) : null;
-    merges.due &&= merge === null;
-    if (merge) return { ...checked, decision: refusedFrom(merge), merge: true, lease: { sha: headOf(checked.observation)!, human: false } };
-    return { ...checked, merge: false, lease: gateLease(lease, checked.decision, checked.origin, await tipFacts(checked.activity)) };
+    const refusal = await ownRangeRefusal(checked.decision, lease, due);
+    if (refusal) {
+      due[refusal.kind] = false;
+      return { ...checked, decision: refusedFrom(refusal.refusal), lease: { sha: headOf(checked.observation)!, human: false } };
+    }
+    return { ...checked, lease: gateLease(lease, checked.decision, checked.origin, await tipFacts(checked.activity)) };
   }
   /**
    * The gate before a return of control whose boot is about to end. A refusal is returned to the session that returned control
@@ -630,13 +685,13 @@ export function preservationGate<Grant>({
     let lease: GateLease | null = null;
     let refusal: GateRefusal | null = null;
     const refused = new Set<string>();
-    // The merge commit refusal goes back to the Builder once: the next check accepts what the Builder left.
-    const merges = { due: true };
+    // Each refusal that does not count goes back to the Builder once: the next check accepts what the Builder left.
+    const due = { merge: true, checkpoint: true };
     let attempt = 1;
     for (; attempt <= gateRefusalLimit; attempt += 1) {
       effects.checkStop();
-      const checked = await leasedCheck(lease, merges);
-      const { observation, decision, merge } = checked;
+      const checked = await leasedCheck(lease, due);
+      const { observation, decision } = checked;
       const discarded = await effects.wait(discardedBy(decision, refused));
       lease = checked.lease;
       for (const head of unpublishedHeads(observation)) refused.add(head);
@@ -656,8 +711,8 @@ export function preservationGate<Grant>({
         !(await correct({ occasion, attempt, refusal, head: observation.head, since: listedSince(observation), lease, returned }))
       )
         return { outcome: 'stale' };
-      // The merge commit refusal never counts toward the loss.
-      if (merge) attempt -= 1;
+      // The merge commit and checkpoint refusals never count toward the loss.
+      if (uncounted(refusal.code)) attempt -= 1;
     }
     return { outcome: 'lost', occasion, refusal: refusal!, refusals: attempt };
   }
