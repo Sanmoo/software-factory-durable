@@ -80,7 +80,7 @@ Confirmação de que o Builder de uma Execution parou e não escreve mais; só e
 Execution parada à espera de uma decisão ou de uma prova de cessação; nunca é retomada sozinha e mantém o Slot enquanto a cessação não é confirmada. Não é um Impediment.
 
 **Recovery** (Recuperação):
-Execution que a fábrica começa sozinha depois de uma falha que não pede o julgamento de ninguém, como uma Perda; cada uma gasta uma unidade do orçamento de recuperações do Work. A retomada depois de um reinício feito pelo operador não é uma Recovery.
+Execution que a fábrica começa sozinha depois de uma falha que não pede o julgamento de ninguém, como uma Perda; cada uma gasta uma unidade do orçamento de recuperações do Work. A retomada depois de um reinício feito pelo operador não é uma Recovery, nem a que volta depois da espera de uma **Credential wait** (cota, créditos, limite de ritmo ou indisponibilidade reconhecida do provedor): essa espera não gasta o limite de Recoveries do Work nem uma tentativa automática de um Reviewer.
 
 **Checkpoint**:
 Publicação que a própria fábrica faz na branch do Work, num Sandbox ainda vivo quando já não há sessão do Builder para corrigir o workspace, do trabalho que o Builder deixou sem commit (num commit com a identidade fixa dela, marcado como automático) ou commitado e não publicado. Evita uma Perda; a Recovery seguinte é avisada do que ele publicou: um commit automático e possivelmente incompleto, ou commits do Builder que nenhuma rodada de revisão aprovou. O commit automático não chega ao PR do Work como está: a Recovery confere o conteúdo dele e o reescreve com uma mensagem que diz o que ele muda. Um stash que não se aplica sobre ele fica de fora e é registrado como Perda, com o motivo.
