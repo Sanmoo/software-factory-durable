@@ -225,9 +225,12 @@ function boundDiscoveredDuration(work: WorkRecord, execution: ExecutionView, rec
   });
 }
 
-/** The history entry of the periodic probe that proved an Unconfirmed start absent (nothing else records a probe). */
-function recordProbeProof(work: WorkRecord, execution: ExecutionView, trigger: RecoveryRecord['trigger'], at: string) {
-  if (trigger !== 'probe') return;
+/**
+ * The history entry of the periodic probe that proved an Unconfirmed start absent (nothing else records a probe): only a settlement the
+ * proof led to (anything but `kept`, which leaves the Hold unproven) records it.
+ */
+function recordProbeProof(work: WorkRecord, execution: ExecutionView, input: Pick<RecoveryRecord, 'trigger' | 'decision'>, at: string) {
+  if (input.trigger !== 'probe' || input.decision === 'kept') return;
   work.history.push({
     at,
     event: 'unconfirmed-start-probed',
@@ -266,7 +269,6 @@ export async function settleInterruption(
     async (work, tx) => {
       const execution = work.execution!;
       const now = new Date().toISOString();
-      recordProbeProof(work, execution, input.trigger, now);
       let questionNote: string | null = questionNoteOf(input.question);
       const found: RecoveryRecord['found'] = {
         state: execution.state,
@@ -291,6 +293,7 @@ export async function settleInterruption(
             ...(questionNote ? { question: questionNote } : {}),
           },
         ];
+        recordProbeProof(work, execution, { trigger: input.trigger, decision }, now);
         work.history.push({
           at: now,
           event: 'execution-reconciled',

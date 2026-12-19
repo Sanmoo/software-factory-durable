@@ -399,12 +399,16 @@ const restartControllerAct =
   'Inspect the environment (`factory show`) and stop what still runs on the host; then restart the controller (`factory run`, or its service): its boot ';
 
 /**
- * What the Hold of an unconfirmed start tells the Operator: the Slot stays occupied until a controller restart proves, by the adapter
- * inventory, that the Sandbox did not start; the restart is the Operator's act.
+ * What the Hold of an unconfirmed start tells the Operator: the Slot stays occupied until the adapter answers again and its inventory
+ * proves that the Sandbox did not start; the periodic probe (every 5 minutes) then releases it by itself. The controller restart is only
+ * the Operator's resource when the Hold persists.
  */
 export const unconfirmedStartNextStep =
-  'The Sandbox did not answer the boot request, so it is unknown whether it started: the Slot stays occupied until a controller restart ' +
-  `confirms that the Sandbox did not start. ${restartControllerAct}checks the adapter inventory and, when the Sandbox did not start, releases the Slot.`;
+  'The Sandbox did not answer the boot request, so it is unknown whether it started: the Slot stays occupied until the adapter answers ' +
+  'again and its inventory proves that the Sandbox did not start. The controller probes this every 5 minutes and, once proven, releases ' +
+  'the Slot by itself, charges nothing and returns the Work to the capacity wait: no Operator act is needed. Only if the Hold persists ' +
+  '(for example, an orphan Sandbox of this installation prevents the proof), inspect the environment (`factory show`), stop what still ' +
+  'runs on the host and restart the controller (`factory run`, or its service).';
 
 /** What the Hold of a Sandbox refusal of the preparation or the boot tells the Operator. */
 export function sandboxRefusalNextStep(phase: 'prepare' | 'start', code: string): string {
