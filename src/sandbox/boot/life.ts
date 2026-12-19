@@ -628,6 +628,84 @@ export async function closeUnansweredStart(
   return true;
 }
 
+/** One unanswered start: a boot record whose start was asked (`requested`) and never received a machine id. */
+export type UnansweredStart = { environment: string; boot: string; workId: string };
+/** The adapter's unanswered starts, optionally only the ones of the given Works. */
+export function unansweredStarts<A extends BootAdapter>(adapter: A, records: readonly BootRecordOf[A][], workIds?: readonly string[]): UnansweredStart[] {
+  return records
+    .filter(record => record.phase === 'requested' && !machineIdOf(adapter, record) && (!workIds || workIds.includes(record.workId)))
+    .map(record => ({ environment: record.environment, boot: record.boot, workId: record.workId }));
+}
+/**
+ * What could still be an Unconfirmed start in an inventory: `running` are the Installation's resources no open boot record holds
+ * still running, and `unverifiable` the ones the inventory could not attribute (or read directly). Another Work's live boot holds its
+ * own resource, which is accounted for and never one of these.
+ */
+export type InventoryAbsenceFacts = { running: number; unverifiable: number };
+/**
+ * The decision both the controller-start reconciliation and the periodic probe take to close unanswered starts: only when the
+ * inventory found nothing of the Installation running unaccounted and nothing unverifiable.
+ */
+export const inventoryProvesAbsence = ({ running, unverifiable }: InventoryAbsenceFacts) => running === 0 && unverifiable === 0;
+/**
+ * Closes the adapter's unanswered starts ONLY when the inventory proved the Sandbox absent (`inventoryProvesAbsence`); nothing is closed
+ * otherwise. Both the controller-start reconciliation and the periodic probe call this same decision; the probe may limit it to one
+ * Work's starts. The returned entries say which records were closed.
+ */
+export async function closeUnansweredStarts<A extends BootAdapter>(
+  dependencies: Pick<BootDependencies, 'root' | 'clock'>,
+  records: readonly BootRecordOf[A][],
+  adapter: A,
+  /** The adapter's code of a start whose answer never came. */ code: string,
+  facts: InventoryAbsenceFacts,
+  workIds?: readonly string[],
+): Promise<(UnansweredStart & { closed: boolean })[]> {
+  const proven = inventoryProvesAbsence(facts);
+  const result: (UnansweredStart & { closed: boolean })[] = [];
+  for (const start of unansweredStarts(adapter, records, workIds)) {
+    const closed =
+      proven &&
+      (await closeUnansweredStart(dependencies, { environment: start.environment as EnvironmentRef, boot: start.boot as BootRef }, adapter, code).catch(
+        () => false,
+      ));
+    result.push({ ...start, closed });
+  }
+  return result;
+}
+
+/** The probe answer after the shared decision: closes the requested Works' unanswered starts when the facts prove absence. */
+export async function probeUnansweredStarts<A extends BootAdapter>(
+  dependencies: Pick<BootDependencies, 'root' | 'clock'>,
+  records: readonly BootRecordOf[A][],
+  adapter: A,
+  code: string,
+  facts: InventoryAbsenceFacts,
+  workIds: readonly string[],
+  at: string,
+): Promise<RuntimeProbeResult> {
+  const closed = await closeUnansweredStarts(dependencies, records, adapter, code, facts, workIds);
+  return {
+    status: 'probed',
+    at,
+    proven: inventoryProvesAbsence(facts),
+    closed: closed.filter(item => item.closed).map(({ environment, boot, workId }) => ({ environment, boot, workId })),
+  };
+}
+/** The boot-record entries of a reconciliation round from the closure decision's outcomes. */
+export const unansweredStartOutcomes = (starts: readonly (UnansweredStart & { closed: boolean })[]) =>
+  starts.map(({ environment, boot, workId, closed }) => ({ environment, boot, workId, action: closed ? ('closed' as const) : ('left-open' as const) }));
+
+/** The probe mode answer of the reconciliation port: whether the inventory proved nothing running unaccounted and nothing unverifiable,
+ * and the unanswered starts of the requested Works it closed. */
+export type RuntimeProbeResult = {
+  status: 'probed';
+  at: string;
+  proven: boolean;
+  closed: UnansweredStart[];
+};
+/** What the reconciliation port answers in probe mode for one adapter: the inventory's proof, or why it could not answer. */
+export type RuntimeProbe = RuntimeProbeResult | { status: 'unavailable'; code: string; detail: string } | { status: 'not-applicable' };
+
 /**
  * The record of a stop without a channel: no final guest evidence. A stop asked again after one that collected keeps the evidence as that
  * stop left it.

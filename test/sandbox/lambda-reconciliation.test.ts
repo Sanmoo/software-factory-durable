@@ -8,6 +8,7 @@ import {
   installationTagKey,
   planLambdaReconciliation,
   reconcileLambdaRuntime,
+  reconcileRuntime,
   workTagKey,
   type BootRef,
   type EnvironmentRef,
@@ -49,6 +50,8 @@ async function installation(t: TestContext) {
   const start = () => sandbox.start({ environment, configuration, checkout });
   /** The controller start's reconciliation, as a NEW process would run it: same root, same account, nothing shared in memory. */
   const reconcile = () => reconcileLambdaRuntime({ root, configuration, ...lambda });
+  /** The periodic probe of an Unconfirmed start: the same adapter reconciliation port, in probe mode. */
+  const probe = (workIds: readonly string[] = [workId]) => reconcileRuntime({ adapter: 'lambda', root, configuration, ...lambda, probe: { workIds } });
   const terminations = () => fake.mutations.filter(call => call.operation === 'terminateMicrovm').map(call => call.input);
   const records = async () => {
     const names = await readdir(join(root, 'lambda', 'reconciliations')).catch(() => [] as string[]);
@@ -82,7 +85,7 @@ async function installation(t: TestContext) {
     fake.account.clock.now += 3000;
     return { boot: (started as { boot: BootRef }).boot, microvmId: fake.account.microvms.at(-1)!.microvmId };
   };
-  return { root, fake, guest, sandbox, environment, start, reconcile, terminations, records, unrecordedStart };
+  return { root, fake, guest, sandbox, environment, start, reconcile, probe, terminations, records, unrecordedStart };
 }
 
 test('AC1: the MicroVMs, the image and the build artifact all carry the installation tag and the Work tag', async t => {
@@ -194,6 +197,78 @@ test('AC4: a MicroVM held by a boot that has not ended is not terminated by the 
   assert.equal(record?.end?.seconds, (microvm.terminatedAt! - microvm.startedAt) / 1000);
   const usage = await sandbox.usage({ environment });
   assert.deepEqual(usage.status === 'reported' && usage.boots.map(item => [item.boot, item.state, item.seconds]), [[boot, 'measured', record!.end!.seconds]]);
+});
+
+test('a probe closes an unanswered start only when the inventory proves nothing of the installation running or unverifiable, and terminates nothing', async t => {
+  const { fake, sandbox, environment, probe, terminations, records, unrecordedStart } = await installation(t);
+  const { boot, microvmId } = await unrecordedStart();
+  fake.settle();
+  // The MicroVM the lost start could have left is still running with no record holding it: the probe leaves the start open and touches nothing.
+  const running = await probe();
+  assert.deepEqual(running, { status: 'probed', at: new Date(fake.account.clock.now).toISOString(), proven: false, closed: [] });
+  assert.deepEqual(terminations(), [], 'the probe never terminates a MicroVM');
+  assert.equal(fake.account.microvms.find(item => item.microvmId === microvmId)!.state, 'RUNNING');
+  assert.equal((await sandbox.bootRecord({ environment, boot }))!.phase, 'requested');
+  assert.deepEqual(await records(), [], 'a probe leaves no reconciliation round of the controller start');
+
+  // With nothing of the installation running, the same decision closes the unanswered start; still nothing is terminated or recorded.
+  fake.kill(microvmId);
+  const closed = await probe([workId]);
+  assert.deepEqual(closed, {
+    status: 'probed',
+    at: new Date(fake.account.clock.now).toISOString(),
+    proven: true,
+    closed: [{ environment, boot, workId }],
+  });
+  assert.deepEqual(terminations(), []);
+  const record = await sandbox.bootRecord({ environment, boot });
+  assert.deepEqual([record?.phase, record?.end?.reason, record?.end?.code], ['ended', 'end', 'MICROVM_START_UNCONFIRMED']);
+  assert.deepEqual(await records(), []);
+});
+
+test('a probe that finds an installation resource it cannot verify, or the account cannot be listed, never closes the start', async t => {
+  const { fake, sandbox, environment, probe, terminations, unrecordedStart } = await installation(t);
+  const { boot, microvmId } = await unrecordedStart();
+  fake.settle();
+  // The MicroVM's image tags cannot be read: of the installation or not is unverifiable, so the start stays open.
+  fake.account.denied.push('lambda:GetMicrovmImage');
+  const unverifiable = await probe();
+  assert.deepEqual(unverifiable, { status: 'probed', at: new Date(fake.account.clock.now).toISOString(), proven: false, closed: [] });
+  assert.equal((await sandbox.bootRecord({ environment, boot }))!.phase, 'requested');
+  assert.equal(fake.account.microvms.find(item => item.microvmId === microvmId)!.state, 'RUNNING');
+  assert.deepEqual(terminations(), []);
+  fake.account.denied.pop();
+
+  // The listing itself is refused: unknown inventory, the start stays open and nothing changes.
+  fake.account.denied.push('lambda:ListMicrovms');
+  const unavailable = await probe();
+  assert.deepEqual([unavailable.status, unavailable.status === 'unavailable' && unavailable.code], ['unavailable', 'MICROVM_INVENTORY_UNAVAILABLE']);
+  assert.equal((await sandbox.bootRecord({ environment, boot }))!.phase, 'requested');
+  assert.equal(fake.account.microvms.find(item => item.microvmId === microvmId)!.state, 'RUNNING');
+  assert.deepEqual(terminations(), []);
+});
+
+test('a probe ignores another installation and leaves a Sandbox of another Work it holds; it closes the unanswered start nothing of this installation runs for', async t => {
+  const { fake, environment, probe, terminations, unrecordedStart } = await installation(t);
+  const other = fake.plantOtherInstallation('acme-2');
+  const { boot, microvmId } = await unrecordedStart();
+  // Another Work's live boot holds its MicroVM: the inventory lists it for Control, the probe does not touch or count it as unaccounted.
+  const running = await probe();
+  assert.equal(running.status === 'probed' && running.proven, false, "the lost start's own unrecorded MicroVM still runs");
+  assert.equal(fake.account.microvms.find(item => item.microvmId === microvmId)!.state, 'RUNNING');
+  assert.equal(fake.account.microvms.find(item => item.microvmId === other.microvmId)!.state, 'RUNNING');
+  assert.deepEqual(terminations(), []);
+  fake.kill(microvmId);
+  const closed = await probe();
+  assert.deepEqual(closed, {
+    status: 'probed',
+    at: new Date(fake.account.clock.now).toISOString(),
+    proven: true,
+    closed: [{ environment, boot, workId }],
+  });
+  assert.deepEqual(terminations(), [], 'neither the lost start nor another installation is terminated by the probe');
+  assert.equal(fake.account.microvms.find(item => item.microvmId === other.microvmId)!.state, 'RUNNING');
+  assert.equal(JSON.stringify(closed).includes(other.microvmId), false);
 });
 
 test('a listing the account refuses is an UNKNOWN inventory: nothing is terminated, nothing is closed, and dispatch stays closed', async t => {

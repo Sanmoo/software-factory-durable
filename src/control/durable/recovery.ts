@@ -225,6 +225,18 @@ function boundDiscoveredDuration(work: WorkRecord, execution: ExecutionView, rec
   });
 }
 
+/** The history entry of the periodic probe that proved an Unconfirmed start absent (nothing else records a probe). */
+function recordProbeProof(work: WorkRecord, execution: ExecutionView, trigger: RecoveryRecord['trigger'], at: string) {
+  if (trigger !== 'probe') return;
+  work.history.push({
+    at,
+    event: 'unconfirmed-start-probed',
+    origin: 'controller-recovery',
+    executionId: execution.executionId,
+    detail: `${execution.held?.code ?? 'START_UNCONFIRMED'}: inventory proved the Sandbox absent; nothing charged`.slice(0, 512),
+  });
+}
+
 /**
  * ONE commit settling an interrupted Execution after the host observation (spec §3.4 "Confirmar efeito/cessação"): the recorded old evidence
  * is incorporated explicitly; a complete receipt confirms the start and its single consumption; proven non-start releases the reservation; an
@@ -254,6 +266,7 @@ export async function settleInterruption(
     async (work, tx) => {
       const execution = work.execution!;
       const now = new Date().toISOString();
+      recordProbeProof(work, execution, input.trigger, now);
       let questionNote: string | null = questionNoteOf(input.question);
       const found: RecoveryRecord['found'] = {
         state: execution.state,

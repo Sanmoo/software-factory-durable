@@ -16,6 +16,7 @@ import type {
   LimitsView,
   ListView,
   PollingOptions,
+  PollingClock,
   FactoryDefinitionPort,
   RetroOptions,
   RetroPorts,
@@ -101,6 +102,7 @@ import { dispatchBlockers, selectNext, type StackDependencies } from '../rules/d
 import { budgetCounters, costCeilingView, durationView, executionTimeoutSeconds, maxGrantAmount } from '../rules/budget.js';
 import { grantBudget, openCorrection, requestOperationalRecovery } from './budget.js';
 import { reconcileBoot, unsettled } from './recovery.js';
+import { createUnconfirmedStartProbe } from './unconfirmed-start-probe.js';
 import { dispatchGate, harnessWaitHold, harnessRateCode } from '../rules/recovery.js';
 import { reviewerRoles } from '../rules/review.js';
 import { reviewerCredential } from '../rules/review-recovery.js';
@@ -556,6 +558,23 @@ const storeDurability = (durability: StorageDurability | undefined) => (durabili
 const retroReportsFor = (input: { storagePath: string; dataRoot?: string | undefined; retroReports?: RetroReports | undefined }) =>
   input.retroReports ?? createRetroReports(input.dataRoot ?? dirname(input.storagePath));
 
+/** The periodic probe of Unconfirmed start Holds, wired to the storage, the execution ports and the poller's clock (system clock by default). */
+const unconfirmedStartProbe = (
+  session: Session,
+  options: { execution?: AdapterExecutionPorts | undefined; polling?: { clock?: PollingClock | undefined } | undefined },
+  controllerRunId: string,
+  stopped: () => boolean,
+) =>
+  createUnconfirmedStartProbe({
+    session,
+    ports: () => options.execution,
+    controllerRunId,
+    readWorks: () => readWorks(session),
+    live: isLiveExecution,
+    clock: options.polling?.clock ?? systemClock,
+    stopped,
+  });
+
 export async function openControl(input: {
   storagePath: string;
   /**
@@ -754,6 +773,7 @@ export async function openControl(input: {
             await cyclePass('jira-links', async () => jiraLinks?.pass());
             // Ticket 23: human feedback of the own PRs is recorded before the tick (whatever the Work is doing; recording is never delivery).
             await cyclePass('feedback', () => attributedTo('feedback', async () => feedback?.pass()));
+            await cyclePass('unconfirmed-start-probe', () => probe.pass());
             if (dispatchReason === null) await dispatcher?.tick();
             await afterTick();
             await cyclePass('factory-definition', applyFactoryDefinition);
@@ -919,6 +939,8 @@ export async function openControl(input: {
             retentionProtections(work, { running: dispatcher?.running(work.work_id) ?? false, questions: await readQuestions(state, work) }),
         })
       : undefined;
+  // The periodic probe of Unconfirmed start Holds: the adapter's own reconciliation in probe mode, in the owner loop.
+  const probe = unconfirmedStartProbe(state, options, controller_run_id, () => stopped);
   // Ticket 30: detail retention (boot sweep after the reconciliation, then daily) and explicit cleanup plans, after the resource cleanup.
   const retention =
     options.access && options.polling

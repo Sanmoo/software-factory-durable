@@ -57,6 +57,7 @@ import type {
   InvestigationLimits,
   InvestigationRecord,
   InvestigationStop,
+  RuntimeProbe,
 } from '../sandbox/index.js';
 import type { TriageIntendedEffect, TriageOutcome, VerdictCategory, VerdictError } from './rules/triage-verdict.js';
 import type { TriageActivationText } from './rules/triage-prompt.js';
@@ -482,7 +483,7 @@ export type RecoveryRecord = {
    * unexpected error that proved no worker started, settled live with the confirmed cessation of its boot. `planned-swap`: a swap held
    * because the cessation of its old boot was not confirmed, settled live once a later check confirmed it.
    */
-  trigger: 'boot' | 'administrative-stop' | 'review-retry-limit' | 'start-refused' | 'unexpected-failure' | 'planned-swap';
+  trigger: 'boot' | 'administrative-stop' | 'review-retry-limit' | 'start-refused' | 'unexpected-failure' | 'planned-swap' | 'probe';
   /** Old evidence incorporated explicitly: the phase/hold/end found, and whose origin measured the Execution. */
   found: { state: ExecutionView['state']; phase: ExecutionView['dispatch']['phase']; held: string | null; end: string | null; origin: string | null };
   cessation: { result: 'confirmed' | 'unconfirmed'; basis: string; environment: string | null; boot: string | null };
@@ -599,6 +600,12 @@ export type SandboxAdapterPort = { adapter: string; capacity: number; configurat
 /** The execution ports with the installation's Sandbox adapters as an ordered list, in the order of preference. */
 export type AdapterExecutionPorts = Omit<ExecutionPorts, 'sandbox' | 'configuration' | 'capacity'> & {
   sandboxes: readonly SandboxAdapterPort[];
+  /**
+   * The Sandbox module's reconciliation port as the periodic probe of an Unconfirmed start calls it: the same per-adapter
+   * reconciliation (`reconcileRuntime`), in its probe mode (it closes an unanswered start only when the inventory proves nothing of the
+   * installation running unaccounted or unverifiable, and never stops or removes a Sandbox). Absent: no probe is composed.
+   */
+  reconcile?(input: { adapter: string; workIds: readonly string[] }): Promise<RuntimeProbe>;
 };
 /**
  * Injected execution boundaries: public Sandbox lifecycle, Workers activation and the Builder credential projection, bound to
@@ -2745,6 +2752,7 @@ export type WorkView = {
         detail?: string;
       }
     | { at: string; event: 'execution-reconciled' | 'recovery-wait-kept'; origin: 'controller-recovery'; executionId: string | null; detail: string }
+    | { at: string; event: 'unconfirmed-start-probed'; origin: 'controller-recovery'; executionId: string; detail: string }
     | {
         at: string;
         event:
