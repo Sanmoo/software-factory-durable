@@ -70,10 +70,8 @@ termina só com elas.
 
 ### Modelos dos revisores
 
-Estes modelos valem para os dois revisores mesmo quando outra instrução manda o subagente usar o modelo da sessão.
+Na revisão e na verificação, usar estes modelos fixos, independentemente do Builder ou do modelo da sessão:
 
-- **Implementabilidade:** o modelo menos capaz que o Builder usa na Factory, porque um modelo forte preenche as lacunas
-  do ticket por inferência e não as vê. Hoje: `claude-sonnet-5-5`, nível `high`. Atualizar esta linha quando o modelo
-  do Builder na Factory mudar.
-- **Desenho:** o modelo mais capaz que a sessão alcança, de outra família que a de quem conduz quando houver uma.
+- **Desenho:** `claude-opus-5-5`, nível `high`.
+- **Implementabilidade:** `claude-sonnet-5-5`, nível `high`.
 - **Modelo pedido indisponível:** parar e relatar à pessoa. Ela decide como a sessão continua.
