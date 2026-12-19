@@ -143,7 +143,9 @@ function bashCalls(session: { format: SessionFormat; data: string }): BashCall[]
 }
 
 const gitPush = /(?:^|[\s;&|(])git(?:\s+-[cC]\s+\S+|\s+--?[\w-]+(?:=\S+)?)*\s+push(?:\s|$)/;
-/** The line `git commit` prints: `[<branch> <hash>] <subject>` (the branch may say `(root-commit)` or be `detached HEAD`). */
+/** A command that creates a commit: `git commit` (with `--amend`), `git cherry-pick` or `git revert`. */
+const gitCommit = /(?:^|[\s;&|(])git(?:\s+-[cC]\s+\S+|\s+--?[\w-]+(?:=\S+)?)*\s+(?:commit|cherry-pick|revert)(?:\s|$)/;
+/** The line a commit prints: `[<branch> <hash>] <subject>` (the branch may say `(root-commit)` or be `detached HEAD`). */
 const commitLine = /^\[(.+?) ([0-9a-f]{7,40})\] (.*)$/;
 const hexWords = /\b[0-9a-f]{7,40}\b/g;
 /** A hash a later push names (its command or its result, abbreviated either way). */
@@ -151,8 +153,9 @@ const named = (hash: string, words: readonly string[]) => words.some(word => wor
 
 /**
  * The lost commits of a substitute's window (`substituteWindow`, its sessions oldest first): in each session, every commit line a bash
- * result printed after the last `git push` that succeeded (from the start without one), less those whose hash a later successful push of
- * the window names. Deterministic, no model and no summary; one session that could not be read makes the whole list unknown.
+ * result printed when the command ran `git commit`, `git cherry-pick` or `git revert`, after the last `git push` that succeeded
+ * (from the start without one), less those whose hash a later successful push of the window names. Deterministic, no model and no summary;
+ * one session that could not be read makes the whole list unknown.
  * shortcut: a commit that prints no such line (`git commit -q`, a rebase, a merge) is not found; read the git objects instead if a real
  * case shows that this gap matters.
  */
@@ -170,6 +173,7 @@ export function lostCommits(sessions: readonly LostSession[]): LostCommits {
       at += 1;
       if (call.succeeded && gitPush.test(call.command)) pushes.push({ at, words: `${call.command}\n${call.text}`.match(hexWords) ?? [] });
       if (index <= pushed) return;
+      if (!gitCommit.test(call.command)) return;
       for (const text of call.text.split('\n')) {
         const match = commitLine.exec(text.trimEnd());
         if (match) found.push({ hash: match[2]!, subject: line(match[3]!, 200), at });

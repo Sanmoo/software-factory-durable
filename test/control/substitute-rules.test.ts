@@ -507,6 +507,15 @@ test('the lost commits are the [<branch> <hash>] <subject> lines bash printed af
   };
   assert.deepEqual(lostCommits([read('execution-1', 'pi-session-jsonl-v3', piSession(...unpushed))]), both);
   assert.deepEqual(lostCommits([read('execution-1', 'claude-code-native', claudeSession(...unpushed))]), both);
+  // Extra spaces or no argument still make the last successful git push the one of the call list.
+  const spaced = [
+    commitOf('1234567', 'feat: before the push'),
+    { command: 'git  push', output: 'Everything up-to-date' },
+    commitOf('89abcde', 'feat: after the push'),
+  ];
+  const afterSpaced = { state: 'read', commits: [{ hash: '89abcde', subject: 'feat: after the push' }], omitted: 0 };
+  assert.deepEqual(lostCommits([read('execution-1', 'pi-session-jsonl-v3', piSession(...spaced))]), afterSpaced);
+  assert.deepEqual(lostCommits([read('execution-1', 'claude-code-native', claudeSession(...spaced))]), afterSpaced);
   // A commit and a push in the same call were published; a root commit and a detached HEAD print their line too.
   assert.deepEqual(
     lostCommits([
@@ -529,6 +538,53 @@ test('the lost commits are the [<branch> <hash>] <subject> lines bash printed af
       omitted: 0,
     },
   );
+});
+
+test('a commit line counts only when the same bash call runs git commit, cherry-pick or revert; text another command printed never does', () => {
+  const printed = (hash: string, subject: string) => `[${branch} ${hash}] ${subject}\n 1 file changed`;
+  const calls = [
+    { command: 'cat notes.md', output: printed('9999001', 'feat: read from a file') },
+    { command: 'gh issue view 9', output: printed('9999002', 'feat: read from an issue') },
+    { command: 'gh pr view 10', output: printed('9999003', 'feat: read from a pull request') },
+    { command: 'git commit-tree 1234567', output: printed('9999004', 'feat: not a commit command') },
+    { command: 'git status', output: printed('9999005', 'feat: not a commit command either') },
+    { command: 'git -c user.name=x commit -m one', output: printed('aaaaaaa', 'feat: one') },
+    { command: 'git commit --amend --no-edit', output: printed('bbbbbbb', 'feat: amended') },
+    { command: 'git -C work cherry-pick 1234567', output: printed('ccccccc', 'feat: picked') },
+    { command: 'git --no-pager revert abcdef0', output: printed('ddddddd', 'feat: reverted') },
+    { command: 'git add -A && git commit -m after', output: printed('eeeeeee', 'feat: after a chained add') },
+    { command: 'cd /tmp;git commit -m semicolon', output: printed('fffffff', 'feat: after a semicolon') },
+    { command: 'echo x|git commit -m pipe', output: printed('0000000', 'feat: after a pipe') },
+    { command: '(git commit -m paren)', output: printed('1111111', 'feat: inside a subshell') },
+    { command: 'git  -c user.name=x commit -m spaced', output: printed('2222222', 'feat: spaced before a value option') },
+    { command: 'git -c  user.name=x commit -m spaced', output: printed('3333333', 'feat: spaced after a value option') },
+    { command: 'git  --no-pager revert abcdef0', output: printed('4444444', 'feat: spaced before a global option') },
+    { command: 'git -p commit -m paged', output: printed('5555555', 'feat: paged') },
+    { command: 'git --git-dir=.git commit -m gitdir', output: printed('6666666', 'feat: git directory option') },
+    { command: 'git  commit -m spaced', output: printed('7777777', 'feat: spaced before the subcommand') },
+  ];
+  const expected = {
+    state: 'read',
+    commits: [
+      { hash: 'aaaaaaa', subject: 'feat: one' },
+      { hash: 'bbbbbbb', subject: 'feat: amended' },
+      { hash: 'ccccccc', subject: 'feat: picked' },
+      { hash: 'ddddddd', subject: 'feat: reverted' },
+      { hash: 'eeeeeee', subject: 'feat: after a chained add' },
+      { hash: 'fffffff', subject: 'feat: after a semicolon' },
+      { hash: '0000000', subject: 'feat: after a pipe' },
+      { hash: '1111111', subject: 'feat: inside a subshell' },
+      { hash: '2222222', subject: 'feat: spaced before a value option' },
+      { hash: '3333333', subject: 'feat: spaced after a value option' },
+      { hash: '4444444', subject: 'feat: spaced before a global option' },
+      { hash: '5555555', subject: 'feat: paged' },
+      { hash: '6666666', subject: 'feat: git directory option' },
+      { hash: '7777777', subject: 'feat: spaced before the subcommand' },
+    ],
+    omitted: 0,
+  };
+  assert.deepEqual(lostCommits([read('execution-1', 'pi-session-jsonl-v3', piSession(...calls))]), expected);
+  assert.deepEqual(lostCommits([read('execution-1', 'claude-code-native', claudeSession(...calls))]), expected);
 });
 
 test('the window of the lost commits is the one of the effects; a commit a later successful push published leaves it; an unreadable session is its code, never an empty list', () => {
