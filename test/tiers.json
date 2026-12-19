@@ -164,6 +164,14 @@
     "test/workers/claude-code-retrospector-process.test.ts": {
       "slow": true,
       "reason": "Launches the real Claude Code binary under a Retrospector agent process in each of its 2 tests: the accepted result ends the session and a Host refusal is terminal. 2.5 s alone (2026-12-14). The Retrospector policies run in the doubled Harness in claude-code-retrospector-session.test.ts."
+    },
+    "test/workers/factory-oauth.test.ts": {
+      "isolated": true,
+      "reason": "Closes the transport of the whole process at load, before the native SDK evaluates: it replaces the socket, TLS, HTTP, DNS, UDP and child process functions, process.dlopen and the credential reads of node:fs, and globalThis.fetch, for the life of the process. In a batch, every other file's server and child process meets TEST_TRANSPORT_CLOSED."
+    },
+    "test/workers/first-login.test.ts": {
+      "isolated": true,
+      "reason": "Closes the transport of the whole process at load, before the native SDK evaluates, as factory-oauth.test.ts does, and also replaces http.createServer; its top-level after asserts that no other code touched the closed transport. In a batch, every other file's server and child process meets the closed transport."
     }
   }
 }
