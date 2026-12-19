@@ -14,7 +14,7 @@ import {
   type CredentialWaitObservation,
   type CredentialWaits,
 } from '../../src/control/rules/credential-waits.js';
-import { harnessWaitAt } from '../../src/control/durable/credential-waits.js';
+import { harnessWaitOf } from '../../src/control/rules/recovery.js';
 
 // The day of the examples: A runs out at 12h, and the instants of the spec's table are hours of it.
 const at = (hour: number, minute = 0) => `2026-12-04T${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}:00.000Z`;
@@ -41,8 +41,8 @@ const observed = (...list: CredentialWaitObservation[]) =>
 
 test("the deadline of each signal follows the spec's table: a reset ahead, the fixed hour without one or with a past one, the steps of pace", () => {
   const now = hourMs(12);
-  const wait = (code: string, quota: Parameters<typeof harnessWaitAt>[1], sdkError?: 'overloaded') => {
-    const { notBeforeMs, waitSeconds, source } = harnessWaitAt(code, quota, new Date(now).toISOString());
+  const wait = (code: string, quota: Parameters<typeof harnessWaitOf>[1], sdkError?: 'overloaded') => {
+    const { notBeforeMs, waitSeconds, source } = harnessWaitOf(code, quota, now, quota?.resetsAt ? Date.parse(quota.resetsAt) : Number.NaN);
     return { reason: waitReasonOf(code, sdkError), until: new Date(notBeforeMs).toISOString(), waitSeconds, source };
   };
   const quota = 'WORKER_HARNESS_QUOTA_LIMIT';
