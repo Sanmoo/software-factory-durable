@@ -3557,7 +3557,8 @@ export type ChainView = {
     role: InspectionRole;
     provider: string;
     model: string;
-    /** The name of the Model profile the role ran under; absent in a record that has none. */ profile?: string;
+    /** The name of the Model profile the role ran under; absent in a record that has none. */
+    modelProfile?: string;
     source: 'builder-session' | 'opinion';
   }[];
   configuration: { builder: ExecutionView['request']['policies'] | null; timeoutSeconds: number | null };
