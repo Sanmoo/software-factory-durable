@@ -1034,6 +1034,11 @@ test('a repair whose start fell into a start-remedy begins charged as a recovery
     [false, 'repair', true, 0],
     'the refused attempt started nothing: the Correction waits, its reservation released',
   );
+  assert.deepEqual(
+    [refused.pendingRecovery!.kind, refused.pendingRecovery!.waitSeconds, refused.budget!.recoveries.consumed],
+    [undefined, 5, 0],
+    'the retry is an ordinary operational recovery behind its wait (the budget bounds it once it starts)',
+  );
   // The retry (charged as an operational recovery, never as a second correction) runs the repair and ends without anything publishable.
   h.shift(120000);
   await h.settle(work => (work.corrections ?? []).length === 1, 'correction closed');

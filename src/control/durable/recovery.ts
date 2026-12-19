@@ -820,10 +820,16 @@ function automaticStartOf(work: WorkRecord, code: string | null): AutomaticStart
   return automaticStartRemedy(code);
 }
 
-/** A refused automatic attempt still spends its recovery unit (the budget, not the operator, bounds the retries); any other is released. */
+/**
+ * A refused automatic attempt is always bounded by the budget (the budget, not the operator, bounds the retries), whatever the charge of the
+ * refused Execution. A `recovery` still spends its unit even though nothing started. Any other charge releases its reservation without
+ * consumption (no start happened) and gives way to an ordinary operational recovery: a pending continuation is dropped, so the request the
+ * retry makes opens a recovery with its wait and the next activation draws on `recoveries`, never on `continuations` again for free.
+ */
 function settleRefusedCharge(work: WorkRecord, execution: ExecutionView, automatic: AutomaticStart, at: string) {
-  if (automatic && execution.charge?.kind === 'recovery') spendRefusedAttempt(work, execution, at);
-  else releaseReservation(work, execution, at);
+  if (automatic && execution.charge?.kind === 'recovery') return spendRefusedAttempt(work, execution, at);
+  releaseReservation(work, execution, at);
+  if (automatic && work.pendingRecovery?.kind === 'budget-continuation') work.pendingRecovery = null;
 }
 
 /**
