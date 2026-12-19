@@ -44,8 +44,8 @@ A fonte fica na Factory definition, o `factory.yaml` da [instalação local](loc
 `tokenFile` precisa existir na instalação: sem ele, a definição é recusada com `CREDENTIAL_FILE_MISSING`.
 
 ```yaml
-schemaVersion: 1
-# ... models como na instalação local ...
+schemaVersion: 2
+# ... modelProfiles e models como na instalação local ...
 repositories:
   - { repository: equipe/payments-api, base: main, installationId: 456, workflows: false }
   - { repository: equipe/checkout-web, base: main, installationId: 456, workflows: false }
