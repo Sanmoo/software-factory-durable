@@ -477,8 +477,10 @@ espera termina, e a espera vale para todos os papéis que usam a mesma credencia
 Execução nova começa com ela enquanto durar. O `factory show` (`quotaWait`), o `factory status` (`credentialWaits`) e o Painel mostram o fim da
 espera e a credencial; a [espera por credencial](#esperas-por-credencial) é da Instalação e sobrevive ao Work. O mesmo vale para um Revisor: a credencial recusada bloqueia o Trabalho nomeando a
 credencial daquele papel, e a cota, a falta de créditos ou o limite de ritmo (incluindo a sobrecarga) faz a rodada esperar. Um modelo que o
-provedor não conhece termina o Revisor com `WORKER_MODEL_NOT_FOUND` (falha, nunca uma interrupção): a fábrica não repete
-a rodada com o mesmo modelo como falha transitória. Um
+provedor não conhece termina o Revisor com `WORKER_MODEL_NOT_FOUND` (falha, nunca uma interrupção) e para a rodada com
+`REVIEWER_MODEL_NOT_FOUND`: o Bloqueio nomeia o papel (`models.<papel>`) e o ajuste (corrigir o `modelId` e reiniciar a
+fábrica), e a decisão é do Operador, `factory resume <work> --new-review-round --request-id <id>` ou `factory cancel <work>`.
+A fábrica não repete a rodada nem espera, não troca de modelo e não gasta Recuperação nem tentativa do Revisor. Um
 `server_error` final continua sendo uma falha transitória do provedor (`WORKER_PROVIDER_UNAVAILABLE`), que
 gasta uma Recuperação. No Triager e no Retrospector, a tentativa não segura a credencial, mas termina com
 a mesma causa que o Builder e os Revisores informam: a credencial recusada (`WORKER_CREDENTIAL_REFUSED`), o modelo
@@ -621,6 +623,27 @@ esquecido, e depois de um reinício do controlador.
   espera". Uma espera vigente que um Work gravou antes desta mudança (`bootDeferral` de cota, créditos ou ritmo) continua valendo
   depois da atualização: a leitura a trata como espera da credencial, e uma espera registrada sem credencial pertence ao login
   OAuth. Antes de voltar para uma Release anterior, espere as esperas vencerem: ela ignora o campo e não as respeita.
+
+- **Recuperações e tentativas.** Cota, créditos, limite de ritmo e indisponibilidade reconhecida (a sobrecarga do provedor) não
+  gastam Recuperação do Trabalho nem tentativa automática do Revisor, e valem também para um Trabalho sem Recuperação nenhuma
+  sobrando: depois da espera, o Trabalho volta com o saldo que tinha. Isso vale antes da primeira resposta do modelo e depois de
+  trabalho parcial (a sessão preservada é retomada). A espera cresce além das tentativas normais e nunca se repete na hora: 1, 2, 4,
+  8 e 16 minutos e, depois, 1 h a cada vez, sem teto de repetições. A tentativa do Revisor da rodada seguinte é sempre a primeira dela:
+  o provedor não gasta o limite de 2 repetições por papel. A credencial recusada e o modelo inexistente são o oposto: exigem a
+  ação do Operador, sem repetição, sem espera, sem troca e sem cobrança. O tempo ativo e o custo observado da Execução que falhou
+  continuam somados (o teto de custo e o limite de tempo de cada Execução valem como antes), e uma falha do agente, uma Perda, a
+  interrupção pelo Host, um efeito incerto e o limite da sessão seguem a regra própria de cada um, nunca viram espera do provedor.
+- **Cessação e reinício.** O Slot só é liberado depois que a Cessação do ambiente é confirmada: sem confirmação, a proteção atual
+  fica (o Slot continua ocupado) e nenhum outro Builder começa em paralelo. O reinício do controlador não repete a cobrança nem a
+  retomada: uma espera conta uma vez no histórico, e há uma única Execução de retomada. O cancelamento e o fim da autorização do
+  Ticket prevalecem sobre a espera: o Trabalho não volta no prazo.
+- **Revisão parcial.** Quando só o Revisor de Spec precisa esperar, a Execução termina com segurança, com a Cessação confirmada, e o
+  Trabalho volta pela espera como uma retomada operacional que não cobra Recuperação. Na nova Execução, o resultado do Revisor de
+  Standards é conservado só quando está completo (`clean` ou `findings`), correlacionado à tentativa que o produziu e ainda válido
+  para a mesma Proposta, o mesmo contexto, o mesmo pacote de skills e as mesmas políticas do Revisor; qualquer diferença revisa os
+  dois de novo. O reaproveitamento atravessa as Execuções que só esperaram o provedor sem revisar (o Builder encontrou o limite da
+  própria credencial antes de entregar), e não depende de cobrar Recuperação. Uma parada administrativa mantém a regra própria:
+  depois dela, os dois Revisores revisam de novo.
 
 A troca de Perfil quando a cota acaba não faz parte desta entrega: a fábrica só espera e informa.
 

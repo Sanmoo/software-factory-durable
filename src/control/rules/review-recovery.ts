@@ -15,11 +15,14 @@ import {
   harnessCreditsCode,
   harnessQuotaCode,
   harnessRateCode,
+  isHarnessWait,
   isReviewerStop,
   opencodeGoRefusalFix,
   providerSaid,
   recoveryWait,
   reviewerCredentialCode,
+  reviewerModelCode,
+  reviewerModelFix,
   reviewerProviderRefusedCode,
   type ReviewerRefusal,
 } from './recovery.js';
@@ -67,6 +70,8 @@ function failedRoles(rounds: readonly ReviewRoundView[], code: string): Reviewer
 }
 /** The reviewers of the last round whose credential the Harness refused. */
 export const credentialRefusedRoles = (rounds: readonly ReviewRoundView[]) => failedRoles(rounds, 'WORKER_CREDENTIAL_REFUSED');
+/** The reviewers of the last round whose model the Harness does not know. */
+export const modelNotFoundRoles = (rounds: readonly ReviewRoundView[]) => failedRoles(rounds, 'WORKER_MODEL_NOT_FOUND');
 /**
  * What the provider answered to the reviewers of the last round that failed with `code` (a refused credential, or a request refused for
  * good), as their opinions recorded it.
@@ -182,6 +187,12 @@ export function roundStopOf(rounds: readonly ReviewRoundView[], retryLimited: bo
       reviewerProviderRefusedCode,
       `The model's provider refused the request of a reviewer for good; nothing is retried. The own boot is stopped now.` +
         `${providerSaid(providerRefusals(rounds, 'WORKER_PROVIDER_REFUSED'))} ${opencodeGoRefusalFix}; ${decide}`,
+    ];
+  // A model the Harness does not know: only the Operator fixes it, so it is neither retried nor waited for.
+  if (modelNotFoundRoles(rounds).length)
+    return [
+      reviewerModelCode,
+      `The Harness does not know the model of a reviewer; nothing is retried. The own boot is stopped now. ${reviewerModelFix}; ${decide}`,
     ];
   const quota = harnessLimitedReview(rounds);
   if (quota) return harnessWaitStop(quota.code, limitedWait(quota, credentialOf(quota.role)));
@@ -352,6 +363,33 @@ export function incorporable(
 /** Operator decision 2026-11-15: opinions are carried ONLY into an operational recovery; after an administrative stop both review again. */
 export function carryBasis(interruption: ExecutionView['interruption'] | undefined): string | null {
   return interruption?.reason === 'OPERATIONAL_RECOVERY' ? interruption.previousExecutionId : null;
+}
+
+/** An Execution that only waited for the provider: it ended on a Harness wait with its cessation confirmed, before any reviewer ran. */
+const waitedForProvider = (execution: Pick<ExecutionView, 'end' | 'review'>) =>
+  execution.end?.outcome === 'failure' &&
+  isHarnessWait(execution.end.code) &&
+  execution.end.cessation === 'confirmed' &&
+  !(execution.review?.rounds ?? []).some(round => (round.kind ?? 'review') === 'review');
+
+/**
+ * The Execution an operational recovery carries opinions from: the one it recovers or, when that one only waited for the provider before any
+ * reviewer ran (its Builder met a limit of its own credential), the one it was itself a recovery of, and so on. The waits of the provider
+ * thus never cost a valid opinion; any other end of an Execution stops the walk at it.
+ */
+export function carryOrigin<T extends Pick<ExecutionView, 'executionId' | 'end' | 'review' | 'interruption'>>(
+  executions: readonly T[],
+  basisId: string | null,
+): T | null {
+  const visited = new Set<string>();
+  let execution = executions.find(item => item.executionId === basisId) ?? null;
+  while (execution && waitedForProvider(execution)) {
+    if (visited.has(execution.executionId)) return null;
+    visited.add(execution.executionId);
+    const basis = carryBasis(execution.interruption);
+    execution = executions.find(item => item.executionId === basis) ?? null;
+  }
+  return execution;
 }
 
 /** The interrupted round a recovery Execution may carry opinions from: the LAST review round of the interrupted Execution, if its cessation is confirmed. */

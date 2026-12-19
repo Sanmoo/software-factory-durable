@@ -57,7 +57,9 @@ type Behaviour =
   | 'invalid'
   | 'credential'
   | 'quota'
+  | 'credits'
   | 'rate'
+  | 'model'
   | 'lost'
   | 'lost-unreadable'
   | 'config'
@@ -106,6 +108,8 @@ function doubles(
     captures: HandoffEvent[];
     /** The captures of the n-th Builder activation (1-based) when a later Execution hands off again; default `captures`. */
     capturesOf?: (activation: number) => HandoffEvent[];
+    /** The code the n-th Builder activation (1-based) fails with before handing anything off (absent: it hands off its captures). */
+    builderFailure?: (activation: number) => string | undefined;
     behaviour: (role: Role, round: number, attempt: number) => Behaviour;
     /** The Host identity of round N at its k-th observation (default: the capture's content). */ identity?: (round: number, call: number) => string | null;
     /** A retry wait (ms) that never ends before an interruption, or that fails. Other durations (the Execution timer) sleep briefly for real. */
@@ -139,10 +143,12 @@ function doubles(
   const timers: (() => void)[] = [];
   const records = new Map<string, ReviewOpinion>();
   const observations = new Map<number, number>();
+  /** The captures the Builder activations already handed off: the Host observes the index of whichever round it is asked about. */
+  const served: HandoffEvent[] = [];
   const identity = (round: number): ProposalIdentity => {
     const call = (observations.get(round) ?? 0) + 1;
     observations.set(round, call);
-    const event = [...script.captures, ...(script.capturesOf?.(2) ?? [])].find(item => item.round === round);
+    const event = [...script.captures, ...served].find(item => item.round === round);
     const content = script.identity?.(round, call) ?? (event?.status === 'captured' ? (event.summary.content?.sha256 ?? 'x') : 'x');
     return {
       status: 'observed',
@@ -314,6 +320,18 @@ function doubles(
         if (role === 'builder') {
           kinds.push('activate-builder');
           const queue = [...(script.capturesOf?.(invocations.filter(item => item.context.role === 'builder').length) ?? script.captures)];
+          served.push(...queue);
+          const failure = script.builderFailure?.(invocations.filter(item => item.context.role === 'builder').length);
+          if (failure)
+            return {
+              worker: invocation.context.invocationId,
+              started: Promise.resolve(receipt(invocation)),
+              completed: Promise.resolve({ status: 'failure' as const, code: failure }),
+              handoffs: { next: async () => null },
+              close() {
+                kinds.push('close-builder');
+              },
+            };
           let finish!: () => void;
           const done = new Promise<void>(resolve => {
             finish = resolve;
@@ -374,6 +392,18 @@ function doubles(
                 providerRefusal: script.providerRefusal ?? { status: 429, message: 'Usage limit reached' },
                 usageQuery: script.usageQuery ?? { kind: 'exhausted', resetsAt: resetOf(role as Role) },
               },
+            };
+          if (behaviour === 'credits')
+            return {
+              status: 'success' as const,
+              receipt: receipt(invocation).receipt,
+              opinion: opinionOf(invocation, [], 'failure', 'WORKER_HARNESS_CREDITS_EXHAUSTED'),
+            };
+          if (behaviour === 'model')
+            return {
+              status: 'success' as const,
+              receipt: receipt(invocation).receipt,
+              opinion: opinionOf(invocation, [], 'failure', 'WORKER_MODEL_NOT_FOUND'),
             };
           if (behaviour === 'rate')
             return {
@@ -1475,4 +1505,146 @@ test('a credential the Harness refused to Standards blocks the Work but erases n
   );
   assert.deepEqual(other.dispatch.quotaWait, { code: 'WORKER_HARNESS_QUOTA_LIMIT', until: resetsAt, credential: 'credentials/b.json' });
   assert.equal(activations(h.execution.kinds).length, 3, 'the other request started nothing');
+});
+
+const creditsCode = 'WORKER_HARNESS_CREDITS_EXHAUSTED';
+const reviewers = {
+  builderCredential: 'credentials/builder.json',
+  reviewerCredentials: { standards: 'credentials/a.json', spec: 'credentials/b.json' },
+} as const;
+
+test('a reviewer without credits waits the fixed hour of its credential, charges no retry nor recovery, and the redone round reviews only the missing role', async t => {
+  const h = await harness(t, {
+    captures: [capture(1, '1', true)],
+    capturesOf: activation => [capture(activation, '1', true)],
+    behaviour: (role, round) => (role === 'spec' && round === 1 ? 'credits' : 'clean'),
+    credentials: reviewers,
+  });
+  const work = await h.settle('credits wait settled', value => value.execution?.state === 'ended' && value.execution.slot.held === false);
+  assert.deepEqual(activations(h.execution.kinds), ['activate-builder', 'activate-standards-r1a1', 'activate-spec-r1a1'], 'never retried');
+  assert.deepEqual([work.execution!.end?.code, work.impediments, work.pendingRecovery, work.budget!.recoveries.consumed], [creditsCode, [], null, 0]);
+  const deferral = work.bootDeferral!;
+  assert.deepEqual([deferral.code, deferral.waitSeconds, deferral.credential], [creditsCode, 3600, 'credentials/b.json']);
+  assert.match(work.execution!.held!.nextStep, /redone by itself after the fixed wait, charging nothing/);
+  assert.deepEqual(
+    (await credentialWaitsOf(h.control)).map(item => [item[0], item[1]]),
+    [['credentials/b.json', 'exhausted']],
+  );
+  h.execution.jumpCalendar(3600_000 + 1000);
+  const after = await h.settle(
+    'reviewed again',
+    value => value.execution?.executionId !== work.execution!.executionId && value.execution?.end?.outcome === 'completed',
+  );
+  assert.deepEqual(activations(h.execution.kinds).slice(3), ['activate-builder', 'activate-spec-r2a1']);
+  const round = after.execution!.review!.rounds[0]!;
+  assert.deepEqual([after.budget!.recoveries.consumed, round.reviewers.standards.source, round.reviewers.spec.attempt ?? 1], [0, 'carried', 1]);
+});
+
+test('a reviewer limited by the provider again and again waits longer each time, past its two automatic retries, and the valid Standards opinion survives them', async t => {
+  const h = await harness(
+    t,
+    {
+      captures: [capture(1, '1', true)],
+      capturesOf: activation => [capture(activation, '1', true)],
+      behaviour: (role, round) => (role === 'spec' && round <= 7 ? 'rate' : 'clean'),
+      credentials: reviewers,
+    },
+    { recoveryLimit: 1 },
+  );
+  let work = await h.settle('the first rate wait', value => value.execution?.state === 'ended' && value.execution.slot.held === false);
+  const waited: number[] = [];
+  for (let round = 1; round <= 7; round++) {
+    const deferral = work.bootDeferral!;
+    waited.push(deferral.waitSeconds);
+    assert.deepEqual([work.execution!.end?.code, work.impediments, work.budget!.recoveries.consumed], ['WORKER_HARNESS_RATE_LIMIT', [], 0], `round ${round}`);
+    const failedExecution = work.execution!.executionId;
+    h.execution.jumpCalendar(deferral.waitSeconds * 1000 + 1000);
+    work = await h.settle(
+      `round ${round + 1}`,
+      value => value.execution?.executionId !== failedExecution && value.execution?.state === 'ended' && value.execution.slot.held === false,
+    );
+  }
+  assert.deepEqual(waited, [60, 120, 240, 480, 960, 3600, 3600]);
+  assert.equal(work.execution!.end?.outcome, 'completed');
+  assert.deepEqual([work.budget!.recoveries.consumed, work.impediments.filter(item => item.code !== 'PUBLICATION_NOT_PUBLISHABLE')], [0, []]);
+  const attempts = activations(h.execution.kinds).filter(kind => kind.startsWith('activate-spec'));
+  assert.deepEqual(
+    attempts,
+    [1, 2, 3, 4, 5, 6, 7, 8].map(round => `activate-spec-r${round}a1`),
+    'a first attempt every time: the provider never spent a retry',
+  );
+  assert.equal(work.execution!.review!.rounds[0]!.reviewers.standards.source, 'carried');
+});
+
+test('a model the Harness does not know stops the round for the Operator: no retry, no wait, no switch, nothing charged', async t => {
+  const h = await harness(t, {
+    captures: [capture(1, '1', true)],
+    capturesOf: activation => [capture(activation, '1', true)],
+    behaviour: role => (role === 'spec' ? 'model' : 'clean'),
+    credentials: reviewers,
+  });
+  const work = await h.settle(
+    'stopped for the Operator',
+    value => value.execution?.end?.code === 'REVIEWER_MODEL_NOT_FOUND' && value.execution.slot.held === false,
+  );
+  h.execution.jumpCalendar(24 * 3600_000);
+  await h.settle('a day later', value => value.impediments.length > 0);
+  assert.deepEqual(activations(h.execution.kinds), ['activate-builder', 'activate-standards-r1a1', 'activate-spec-r1a1'], 'never retried nor started again');
+  assert.deepEqual([work.pendingRecovery, work.budget!.recoveries.consumed, work.bootDeferral ?? null], [null, 0, null]);
+  assert.deepEqual(await credentialWaitsOf(h.control), [], 'no wait is recorded for a model that does not exist');
+  const [blocked] = work.impediments;
+  assert.deepEqual([work.impediments.length, blocked!.code, blocked!.owner], [1, 'RECOVERY_BLOCKED', 'developer']);
+  assert.match(
+    blocked!.nextStep,
+    /does not know the model of the spec reviewer \(`models.spec`\) \(REVIEWER_MODEL_NOT_FOUND\).*nothing is retried and no other model is tried/,
+  );
+  assert.ok(blocked!.nextStep.includes(`factory resume ${work.work_id} --new-review-round --request-id <id>`), blocked!.nextStep);
+});
+
+test('after the wait of Spec, a changed proposal is reviewed again by both roles: the Standards opinion of the old one is not carried', async t => {
+  const resetsAt = new Date(Date.now() + 2 * 3600_000).toISOString();
+  const h = await harness(t, {
+    captures: [capture(1, '1', true)],
+    capturesOf: activation => [capture(activation, activation === 1 ? '1' : '2', true)],
+    behaviour: (role, round) => (role === 'spec' && round === 1 ? 'quota' : 'clean'),
+    quotaResetsAt: resetsAt,
+    credentials: reviewers,
+  });
+  const work = await h.settle('quota wait settled', value => value.execution?.state === 'ended' && value.execution.slot.held === false);
+  h.execution.jumpCalendar(2 * 3600_000 + 1000);
+  const after = await h.settle(
+    'reviewed again',
+    value => value.execution?.executionId !== work.execution!.executionId && value.execution?.end?.outcome === 'completed',
+  );
+  assert.deepEqual(
+    activations(h.execution.kinds).slice(3),
+    ['activate-builder', 'activate-standards-r2a1', 'activate-spec-r2a1'],
+    'both roles review the new proposal',
+  );
+  assert.deepEqual([after.budget!.recoveries.consumed, after.execution!.review!.rounds[0]!.reviewers.standards.source], [0, 'notification']);
+});
+
+test('the Builder wait between two rounds does not lose the valid Standards opinion: the round after it carries it from the Execution that reviewed', async t => {
+  const h = await harness(t, {
+    captures: [capture(1, '1', true)],
+    capturesOf: activation => [capture(activation === 1 ? 1 : 2, '1', true)],
+    behaviour: (role, round) => (role === 'spec' && round === 1 ? 'rate' : 'clean'),
+    builderFailure: activation => (activation === 2 ? 'WORKER_HARNESS_RATE_LIMIT' : undefined),
+    credentials: reviewers,
+  });
+  const first = await h.settle('Spec limited', value => value.execution?.state === 'ended' && value.execution.slot.held === false);
+  h.execution.jumpCalendar(61_000);
+  const second = await h.settle(
+    'the Builder limited',
+    value => value.execution?.executionId !== first.execution!.executionId && value.execution?.state === 'ended' && value.execution.slot.held === false,
+  );
+  assert.equal(second.execution!.end?.code, 'WORKER_HARNESS_RATE_LIMIT');
+  assert.deepEqual(second.execution!.review?.rounds ?? [], [], 'it reviewed nothing');
+  h.execution.jumpCalendar(3 * 3600_000);
+  const third = await h.settle(
+    'reviewed again',
+    value => value.execution?.executionId !== second.execution!.executionId && value.execution?.end?.outcome === 'completed',
+  );
+  assert.deepEqual(activations(h.execution.kinds).slice(-2), ['activate-builder', 'activate-spec-r2a1'], 'only Spec reviews again');
+  assert.deepEqual([third.budget!.recoveries.consumed, third.execution!.review!.rounds[0]!.reviewers.standards.source], [0, 'carried']);
 });

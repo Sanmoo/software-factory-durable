@@ -32,6 +32,8 @@ import {
   recoveryImpediment,
   reviewerCredentialCode,
   reviewerCredentialImpediment,
+  reviewerModelCode,
+  reviewerModelImpediment,
   reviewerProviderRefusedCode,
   reviewerProviderRefusedImpediment,
   reviewerRetryLimitCode,
@@ -40,7 +42,7 @@ import {
   withoutCessationBlock,
   automaticStartRemedy,
 } from '../rules/recovery.js';
-import { credentialRefusedRoles, providerRefusals, settleInterruptedReviews } from '../rules/review-recovery.js';
+import { credentialRefusedRoles, modelNotFoundRoles, providerRefusals, settleInterruptedReviews } from '../rules/review-recovery.js';
 import { applyBootDeferral, applyRecoveryRequest } from './recovery-request.js';
 import { installationIn } from './documents.js';
 import { interruptedEnd, questionRecordFound, recoveredQuestionDecision } from '../rules/questions.js';
@@ -507,6 +509,7 @@ function blockOf(work: WorkRecord, execution: NonNullable<WorkRecord['execution'
   const rounds = execution.review?.rounds ?? [];
   if (code === reviewerCredentialCode)
     return reviewerCredentialImpediment(work.work_id, credentialRefusedRoles(rounds), now, providerRefusals(rounds, 'WORKER_CREDENTIAL_REFUSED'));
+  if (code === reviewerModelCode) return reviewerModelImpediment(work.work_id, modelNotFoundRoles(rounds), now);
   if (code === reviewerProviderRefusedCode) return reviewerProviderRefusedImpediment(work.work_id, providerRefusals(rounds, 'WORKER_PROVIDER_REFUSED'), now);
   return recoveryImpediment('RECOVERY_BLOCKED', code, now);
 }

@@ -801,9 +801,13 @@ export function reviewerRetryLimitImpediment(workId: string, since: string): Imp
 export const reviewerCredentialCode = 'REVIEWER_CREDENTIAL_REFUSED';
 /** The code of an Execution stopped because the model's provider refused a reviewer's request for good: retrying cannot fix it. */
 export const reviewerProviderRefusedCode = 'REVIEWER_PROVIDER_REFUSED';
+/** The code of an Execution stopped because the Harness does not know the model of a reviewer: retrying, waiting or switching cannot fix it. */
+export const reviewerModelCode = 'REVIEWER_MODEL_NOT_FOUND';
 /** An Execution stopped in its review round for the operator's decision: a new review round, or cancel. */
 export const isReviewerStop = (code: string | null | undefined) =>
-  code === reviewerRetryLimitCode || code === reviewerCredentialCode || code === reviewerProviderRefusedCode;
+  code === reviewerRetryLimitCode || code === reviewerCredentialCode || code === reviewerProviderRefusedCode || code === reviewerModelCode;
+/** What the operator fixes when the Harness does not know the model of a reviewer. */
+export const reviewerModelFix = 'Fix the `modelId` of its entry in `models` in the configuration and restart the Factory';
 
 /** `RECOVERY_BLOCKED` by REVIEWER_CREDENTIAL_REFUSED, naming the credential of each refused reviewer, the API's answer and the login that renews it. */
 export function reviewerCredentialImpediment(
@@ -841,6 +845,23 @@ export function reviewerProviderRefusedImpediment(workId: string, refusals: read
         `The model's provider refused the request of ${roles} for good (REVIEWER_PROVIDER_REFUSED); its own boot was stopped and nothing is ` +
         `retried automatically.${providerSaid(refusals)} ${opencodeGoRefusalFix}; then ` +
         `\`factory resume ${workId} --new-review-round --request-id <id>\` (one operational recovery unit), or \`factory cancel ${workId}\`.`,
+    },
+    blockedRecoveryOwner(null),
+  );
+}
+
+/** `RECOVERY_BLOCKED` by REVIEWER_MODEL_NOT_FOUND, naming the reviewers whose model the Harness does not know: only the Operator fixes it. */
+export function reviewerModelImpediment(workId: string, roles: readonly ReviewerRole[], since: string): Impediment {
+  const named = roles.map(role => `the ${role} reviewer (\`models.${role}\`)`).join(' and of ') || 'a reviewer';
+  return impediment(
+    {
+      code: 'RECOVERY_BLOCKED',
+      scope: 'work',
+      since,
+      nextStep:
+        `The Harness does not know the model of ${named} (REVIEWER_MODEL_NOT_FOUND); its own boot was stopped, nothing is retried and no ` +
+        `other model is tried. ${reviewerModelFix}; then \`factory resume ${workId} --new-review-round --request-id <id>\` (one operational ` +
+        `recovery unit), or \`factory cancel ${workId}\`.`,
     },
     blockedRecoveryOwner(null),
   );

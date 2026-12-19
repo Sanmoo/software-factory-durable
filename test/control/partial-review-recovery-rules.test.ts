@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import { opinionCorrelated, verifyExecution } from '../../src/control/rules/review.js';
 import {
   carryBasis,
+  carryOrigin,
   carryPlan,
   carrySource,
   countedRetries,
@@ -521,6 +522,44 @@ test('operator decision 2026-11-15: opinions are carried ONLY after an operation
   assert.equal(carryBasis({ previousExecutionId: 'e1', reason: 'ADMINISTRATIVE_STOP', code: 'ADMINISTRATIVE_STOP' }), null);
   assert.equal(carryBasis(null), null);
   assert.equal(carryBasis(undefined), null);
+});
+
+test('opinions are carried across the Executions that only waited for the provider, and from no further: any other end stops the walk', () => {
+  type Walk = Parameters<typeof carryOrigin>[0][number];
+  const ran = [round(1)] as ReviewRoundView[];
+  const ended = (id: string, from: string | null, end: Partial<NonNullable<ExecutionView['end']>>, rounds: ReviewRoundView[] = []) =>
+    ({
+      executionId: id,
+      end: { outcome: 'failure', code: 'WORKER_HARNESS_RATE_LIMIT', cessation: 'confirmed', ...end },
+      review: { rounds },
+      interruption: from ? { previousExecutionId: from, reason: 'OPERATIONAL_RECOVERY', code: 'WORKER_HARNESS_RATE_LIMIT' } : null,
+    }) as unknown as Walk;
+  const reviewed = ended('e1', null, { code: 'WORKER_HARNESS_QUOTA_LIMIT' }, ran);
+  const waited = ended('e2', 'e1', {});
+  const waitedAgain = ended('e3', 'e2', { code: 'WORKER_HARNESS_CREDITS_EXHAUSTED' });
+  const id = (execution: { executionId: string } | null) => execution?.executionId ?? null;
+  assert.equal(id(carryOrigin([reviewed, waited, waitedAgain], 'e1')), 'e1', 'the Execution it recovers, when it reviewed');
+  assert.equal(id(carryOrigin([reviewed, waited, waitedAgain], 'e2')), 'e1', 'through one wait of the provider');
+  assert.equal(id(carryOrigin([reviewed, waited, waitedAgain], 'e3')), 'e1', 'through waits of the provider in a row');
+  assert.equal(
+    id(carryOrigin([reviewed, ended('e2', 'e1', { code: 'WORKER_EXECUTION_UNCERTAIN' })], 'e2')),
+    'e2',
+    'a failure of any other kind ends the walk where it is',
+  );
+  assert.equal(
+    id(carryOrigin([reviewed, ended('e2', 'e1', { cessation: 'unconfirmed' })], 'e2')),
+    'e2',
+    'a wait whose cessation was never confirmed ends the walk (carrySource then refuses it)',
+  );
+  assert.equal(
+    id(carryOrigin([reviewed, { ...waited, interruption: { previousExecutionId: 'e1', reason: 'ADMINISTRATIVE_STOP', code: 'ADMINISTRATIVE_STOP' } }], 'e2')),
+    null,
+    'never through an administrative stop',
+  );
+  assert.equal(id(carryOrigin([waited], 'e2')), null, 'the Execution it was a recovery of is not there');
+  assert.equal(id(carryOrigin([reviewed], null)), null);
+  const loop = [ended('e1', 'e2', {}), ended('e2', 'e1', {})];
+  assert.equal(id(carryOrigin(loop, 'e1')), null, 'a record that loops ends the walk');
 });
 
 test('the preserved review state reads the last review round, fences its body beyond any backtick run and degrades to the bound', () => {

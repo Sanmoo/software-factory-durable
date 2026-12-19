@@ -20,6 +20,7 @@ import type { OwnerStop } from './owner-stop.js';
 import { recordConclusion, recordDelivery, recordHandoff, recordReviewerEnd, recordReviewerStart } from './review.js';
 import {
   carryBasis,
+  carryOrigin,
   carryPlan,
   carrySource,
   identityChange,
@@ -603,7 +604,7 @@ export function createReviewRound(deps: {
     if (!execution || execution.executionId !== executionId) return null;
     // Ticket 26's interruption basis, ONLY an operational recovery (operator decision 2026-11-15; after an administrative stop both review again).
     const previousId = carryBasis(execution.interruption);
-    return previousId ? (work.previousExecutions.find(item => item.executionId === previousId) ?? null) : null;
+    return carryOrigin(work.previousExecutions, previousId);
   }
 
   async function stillRunning(work_id: string, executionId: string, round: number) {
