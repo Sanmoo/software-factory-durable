@@ -9,10 +9,10 @@ import { works, type WorkRecord } from '../../src/control/durable/work-record.js
 import { baseHeadOf } from '../../src/control/durable/repair.js';
 import { repairSection, repeatedImpediment } from '../../src/control/rules/repair.js';
 import { dependencyImpedimentCodes } from '../../src/control/rules/dependencies.js';
-import type { PullRequestObservation } from '../../src/code-repository/index.js';
+import type { BranchComparison, PullRequestObservation } from '../../src/code-repository/index.js';
 import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context';
 import type { GitHubConsumption } from '../../src/contracts/index.js';
-import { basisExecution, observedPull, readyPublication, seedReady } from './readiness-seed.js';
+import { basisExecution, branch as readyBranch, head as readyHead, observedPull, readyPublication, seedReady } from './readiness-seed.js';
 import { app, executionDoubles, facts, ownPull, pushAs, withMarker, type Activation, type Script } from './publication-doubles.js';
 import {
   closeIssue,
@@ -4062,4 +4062,112 @@ test('a Work already stopped in BASE_TARGET_CHANGED by its own push over the del
   assert.notEqual(work.correction?.correctionId, 'c-old');
   const closed = (await showOf(h, ids[2]!)).corrections?.find(item => item.correctionId === 'c-old');
   assert.equal(closed?.outcome, 'publication-base-changed', 'the closed Correction stays as it is');
+});
+
+/** The merge commit on the trunk of #2, which the pile of #3 did not leave the trunk with. */
+const trunkMerge = '9'.repeat(40);
+const comparison = (to: string, status: 'ahead' | 'diverged'): BranchComparison => ({
+  state: 'complete',
+  from: trunkMerge,
+  to,
+  status,
+  aheadBy: status === 'ahead' ? 1 : 0,
+  behindBy: status === 'diverged' ? 1 : 0,
+  commits: [],
+  files: [],
+  truncated: false,
+});
+/** What GitHub says of the Base of #3 (its branch and the head its pull request was last seen at) against the merge commit of #2. */
+const baseHolds = (remote: Remote, holds: 'ahead' | 'diverged' | 'unknown') => {
+  remote.comparisons = Object.fromEntries(
+    [readyBranch, readyHead].map(ref => [`${trunkMerge}...${ref}`, holds === 'unknown' ? ('unknown' as const) : comparison(ref, holds)]),
+  );
+};
+/**
+ * #1 depends on #2, Done and delivered on the trunk (merge commit `trunkMerge`), and on #3, pending with its pull request ready for human
+ * review on a pile that left the trunk before that merge. The repository stacks, and the Executions are doubled so that nothing could start
+ * unseen.
+ */
+async function overOlderPile(t: { after(fn: () => Promise<void>): void }) {
+  const remote: Remote = {
+    pulls: {},
+    issues: [remoteIssue(1, { blockedBy: [2, 3] }), remoteIssue(2), remoteIssue(3)],
+    pullRequests: { 7: observedPull() },
+  };
+  baseHolds(remote, 'diverged');
+  const doubles = executionDoubles(remote, []);
+  const h = await harness(t, remote, { ...scope, stackedPullRequests: true }, doubles.ports);
+  await (await h.start()).time.sleeping();
+  const ids = Object.fromEntries(Object.entries(await h.byNumber()).map(([number, work]) => [number, work.work_id]));
+  await h.stop();
+  const opened = await openStore(h.storagePath);
+  await seedReady(opened.session, ids[3]!);
+  await seedReady(opened.session, ids[2]!, work => deliver(work, trunkMerge));
+  await opened.close();
+  Object.assign(remote.issues[1]!, { state: 'closed', stateReason: 'completed' });
+  await (await h.start()).time.sleeping();
+  for (let round = 0; round < 5 && (await h.byNumber())[3]!.readiness?.flag.observed !== 'ready'; round++) await h.cycle();
+  await h.cycle();
+  return { h, remote, doubles, ids };
+}
+const waiting = async (h: Awaited<ReturnType<typeof overOlderPile>>['h']) => {
+  const work = (await h.byNumber())[1]!;
+  const show = await showOf(h, work.work_id);
+  return { work, show };
+};
+
+test('a Work whose Base lacks the delivery of a Dependency already satisfied on the trunk waits with its own code, with no Execution, no Slot and no Question, and starts by itself once the Base holds it', async t => {
+  const { h, remote, doubles, ids } = await overOlderPile(t);
+  const dependency = (await h.byNumber())[2]!.dependencies;
+  assert.equal(dependency.latest?.conclusion, 'satisfied', '#2 is Done on the trunk');
+  let { work, show } = await waiting(h);
+  assert.deepEqual(
+    work.dependencies.latest!.blockers.map(item => [item.label, item.satisfied]),
+    [
+      ['#2', true],
+      ['#3', false],
+    ],
+  );
+  assert.equal(work.dependencies.latest!.stackedOn, undefined, 'never stacked over the older pile');
+  assert.deepEqual(work.dependencies.latest!.notStacked, { code: 'STACK_BASE_MISSING_DEPENDENCY', dependency: { label: '#2', url: remoteIssue(2).ref.url } });
+  const wait = work.impediments.find(item => item.code === 'STACK_BASE_MISSING_DEPENDENCY');
+  assert.match(wait?.nextStep ?? '', /does not contain the delivery of its Dependency #2 \(.*issues\/2\).*no Execution and no Question/);
+  assert.ok(work.dispatch.reasons.includes('STACK_BASE_MISSING_DEPENDENCY'), 'it holds the dispatch');
+  assert.deepEqual([show.execution, show.previousExecutions, work.queue.pending], [null, [], true], 'queued, and never started');
+  assert.deepEqual(show.questions, [], 'no Question');
+  assert.deepEqual(doubles.calls, [], 'no Builder, Sandbox or Reviewer was called');
+  assert.deepEqual(
+    h.github.calls.filter(call => call.method === 'compareCommits').map(call => call.args),
+    [{ from: trunkMerge, to: readyBranch }],
+    'the Base is compared once, and a Base that lacks the delivery needs no second read',
+  );
+  for (let round = 0; round < 3; round++) await h.cycle();
+  ({ work, show } = await waiting(h));
+  assert.deepEqual([show.execution, show.previousExecutions, show.questions, doubles.calls], [null, [], [], []], 'still waiting a few cycles later');
+
+  baseHolds(remote, 'ahead');
+  await h.cycle();
+  ({ work } = await waiting(h));
+  assert.deepEqual(work.dependencies.latest!.stackedOn?.work_id, ids[3], 'the Base holds the delivery: it stacks as before');
+  assert.equal(work.dependencies.latest!.notStacked, undefined);
+  assert.ok(!work.impediments.some(item => item.code === 'STACK_BASE_MISSING_DEPENDENCY'), 'the wait ended without a human act');
+  assert.ok(!work.dispatch.reasons.includes('STACK_BASE_MISSING_DEPENDENCY'));
+});
+
+test('a comparison of the Base that cannot be read never lets the Work start: the wait says it was inconclusive, and ends once it is read', async t => {
+  const { h, remote, doubles } = await overOlderPile(t);
+  baseHolds(remote, 'unknown');
+  await h.cycle();
+  const { work, show } = await waiting(h);
+  assert.deepEqual(work.dependencies.latest!.notStacked, {
+    code: 'STACK_BASE_MISSING_DEPENDENCY',
+    dependency: { label: '#2', url: remoteIssue(2).ref.url },
+    unread: true,
+  });
+  const wait = work.impediments.find(item => item.code === 'STACK_BASE_MISSING_DEPENDENCY');
+  assert.match(wait?.nextStep ?? '', /could not be read.*never starts over an unread Base/);
+  assert.deepEqual([show.execution, show.questions, doubles.calls], [null, [], []]);
+  baseHolds(remote, 'ahead');
+  await h.cycle();
+  assert.ok(!(await waiting(h)).work.impediments.some(item => item.code === 'STACK_BASE_MISSING_DEPENDENCY'));
 });
