@@ -8,6 +8,7 @@ import { admitTicket, initialize, ownCycles, recordDependencies } from '../../sr
 import { readWork, readWorks, works } from '../../src/control/durable/work-record.js';
 import type { Session } from '../../src/control/durable/store.js';
 import { heldSlots } from '../../src/control/durable/execution.js';
+import { unconfirmedStartNextStep } from '../../src/control/rules/recovery.js';
 import { createChecksTracker, checksTarget } from '../../src/control/durable/checks.js';
 import { acceptReadinessAuthorization, createReadinessDesk } from '../../src/control/durable/readiness.js';
 import { settleFactoryQuestions } from '../../src/control/durable/factory-question.js';
@@ -1248,9 +1249,9 @@ test('a Hold occupying the Slot puts EXECUTION_HELD in the readiness instead of 
     slot: { held: true, capacity: 1, reservedAt: since, releasedAt: null },
     held: {
       code: 'START_SANDBOX_START_UNCONFIRMED',
-      phase: 'booted' as const,
+      phase: 'prepared' as const,
       at: since,
-      nextStep: 'Restart the controller to confirm that the Sandbox did not start.',
+      nextStep: unconfirmedStartNextStep,
     },
   };
   await h.session.commit(async tx => {

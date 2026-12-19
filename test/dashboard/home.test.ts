@@ -59,7 +59,14 @@ const queued = work('w-2', {
 });
 const delivered = work('w-3', { result: 'delivered', phase: { code: 'delivered', waitingFor: null, nextStep: null } });
 const held = work('w-4', {
-  phase: { code: 'held', waitingFor: 'held:START_SANDBOX_START_UNCONFIRMED', nextStep: 'Restart the controller to confirm that the Sandbox did not start.' },
+  phase: {
+    code: 'held',
+    waitingFor: 'held:START_SANDBOX_START_UNCONFIRMED',
+    nextStep:
+      'The Sandbox did not answer the boot request, so it is unknown whether it started: the Slot stays occupied until a controller restart ' +
+      'confirms that the Sandbox did not start. Inspect the environment (`factory show`) and stop what still runs on the host; then restart the ' +
+      'controller (`factory run`, or its service): its boot checks the adapter inventory and, when the Sandbox did not start, releases the Slot.',
+  },
 });
 
 const page0 = { cursor: 0, limit: 50, returned: 3, filtered: 3, total: 3, nextCursor: null, fitted: false };

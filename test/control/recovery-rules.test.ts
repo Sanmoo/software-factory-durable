@@ -32,7 +32,9 @@ import {
   reviewerCredentialImpediment,
   reviewerRetryLimitImpediment,
   reviewIncompleteStep,
+  sandboxRefusalNextStep,
   startDecision,
+  unconfirmedStart,
   withoutCessationBlock,
 } from '../../src/control/rules/recovery.js';
 import { reviewNotStarted } from '../../src/control/rules/review.js';
@@ -564,6 +566,33 @@ test('every known preparation refusal proves that nothing of the preparation sti
   assert.equal(retriesEnvironmentBase('PREPARE_ENVIRONMENT_BASE_PREPARATION_FAILED'), true);
   assert.equal(retriesEnvironmentBase('PREPARE_ENVIRONMENT_BASE_PREPARATION_INCOMPLETE'), true);
   assert.equal(retriesEnvironmentBase('PREPARE_ENVIRONMENT_PREPARATION_INCOMPLETE'), false);
+});
+
+test('an unconfirmed start keeps the Slot until a controller restart proves the Sandbox did not start; the refusal step names the act', () => {
+  for (const code of ['START_SANDBOX_START_UNCONFIRMED', 'START_MICROVM_START_UNCONFIRMED']) assert.equal(unconfirmedStart(code), true, code);
+  for (const code of [
+    'START_SANDBOX_START_REFUSED',
+    'START_MICROVM_START_REFUSED',
+    'PREPARE_SANDBOX_START_UNCONFIRMED',
+    'SANDBOX_START_UNCONFIRMED',
+    'START_SANDBOX_START_UNCONFIRMED_TWICE',
+    '',
+    null,
+    undefined,
+  ])
+    assert.equal(unconfirmedStart(code), false, String(code));
+  const unconfirmed = sandboxRefusalNextStep('start', 'START_SANDBOX_START_UNCONFIRMED');
+  assert.match(unconfirmed, /the Slot stays occupied until a controller restart confirms that the Sandbox did not start/);
+  assert.match(unconfirmed, /restart the controller \(`factory run`, or its service\)/);
+  assert.match(unconfirmed, /`factory show`/);
+  assert.equal(
+    sandboxRefusalNextStep('start', 'START_SANDBOX_START_REFUSED'),
+    'The boot did not become operational; no automatic retry. Observe/stop the environment explicitly.',
+  );
+  assert.equal(
+    sandboxRefusalNextStep('prepare', 'PREPARE_SANDBOX_REFUSED'),
+    'Preparation did not complete; it is never retried automatically. Inspect the environment (ticket 26 recovery).',
+  );
 });
 
 test('each recovery impediment says what is kept and what the operator inspects, with its detail', () => {

@@ -254,6 +254,28 @@ test('AC2: an indeterminate refusal is never settled live (host evidence first):
   assert.deepEqual(outcome(await h.retry(work.work_id, 'PREPARE_ENVIRONMENT_PREPARATION_INCOMPLETE', 'r50-held')), ['not-applied', 'RECOVERY_NOT_BLOCKED']);
 });
 
+test('an unconfirmed start keeps the Hold and its Slot; the phase held shows the controller restart step that proves the Sandbox did not start', async t => {
+  const h = await harness(t, { start: [{ status: 'indeterminate', code: 'SANDBOX_START_UNCONFIRMED', detail: 'the service gave no readable answer' }] });
+  await h.until(async () => (await h.work())?.execution?.state === 'held', 'held with its Slot');
+  const work = await h.work();
+  const execution = work.execution!;
+  assert.deepEqual(
+    [execution.state, execution.slot.held, execution.held!.code, execution.held!.phase],
+    ['held', true, 'START_SANDBOX_START_UNCONFIRMED', 'prepared'],
+    'the answer the adapter never gave leaves the start unconfirmed, under a Hold that still occupies the Slot',
+  );
+  const listed = ((await h.control.inspect({ kind: 'list' })) as ListView).works.find(item => item.ticket.number === 3)!;
+  assert.deepEqual(
+    listed.phase,
+    { code: 'held', waitingFor: 'held:START_SANDBOX_START_UNCONFIRMED', nextStep: execution.held!.nextStep },
+    'the phase held shows the Hold the refusal recorded, not awaiting-readiness',
+  );
+  assert.match(listed.phase.nextStep!, /the Slot stays occupied until a controller restart confirms that the Sandbox did not start/);
+  assert.match(listed.phase.nextStep!, /restart the controller \(`factory run`, or its service\)/);
+  assert.deepEqual((await h.show(work.work_id)).chain.phase, listed.phase, 'list and show give the same held phase');
+  assert.deepEqual([h.doubles.calls('activate').length, work.budget!.recoveries.consumed, work.pendingRecovery], [0, 0, null]);
+});
+
 test('AC1/AC2 after a restart (pilot 35 state): held refusals of an earlier controller are settled by the boot reconciliation the same way', async t => {
   // `indeterminate` keeps the live hold with its Slot, exactly like every START_/PREPARE_ refusal before this ticket (#124, #126).
   const h = await harness(t, { start: [{ status: 'indeterminate', code: 'INSUFFICIENT_MEMORY_FOR_BOOT' }] });

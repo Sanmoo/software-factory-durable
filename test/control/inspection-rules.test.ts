@@ -32,6 +32,7 @@ import {
 } from '../../src/control/rules/inspection.js';
 import { costCeilingView, costGap, costSpent } from '../../src/control/rules/budget.js';
 import { executionsOf } from '../../src/control/rules/executions.js';
+import { unconfirmedStartNextStep } from '../../src/control/rules/recovery.js';
 import type { ExecutionView, UsageObservation, WorkView } from '../../src/control/types.js';
 
 type Work = Omit<WorkView, 'dispatch' | 'limits'>;
@@ -1068,13 +1069,13 @@ test('the phase follows priority: delivered, a cancellation stopping on a held E
       state: 'held',
       slot: { held: true, capacity: 1, reservedAt: at, releasedAt: null },
       end: null,
-      held: { code: 'START_SANDBOX_START_UNCONFIRMED', phase: 'booted', at, nextStep: 'Restart the controller to confirm that the Sandbox did not start.' },
+      held: { code: 'START_SANDBOX_START_UNCONFIRMED', phase: 'prepared', at, nextStep: unconfirmedStartNextStep },
     }),
   } as Partial<Work>;
   const heldPhase = {
     code: 'held',
     waitingFor: 'held:START_SANDBOX_START_UNCONFIRMED',
-    nextStep: 'Restart the controller to confirm that the Sandbox did not start.',
+    nextStep: unconfirmedStartNextStep,
   };
   const blocking = { impediments: [{ code: 'X', scope: 'work', owner: 'operator', nextStep: 'fix' }] } as Partial<Work>;
   const open = [{ questionId: 'q-9', state: 'open' }] as never[];
