@@ -63,7 +63,7 @@ Given('uma release da Factory sem assets de guest, extraída numa raiz de instal
   for (const directory of [this.env.HOME!, this.env.XDG_CONFIG_HOME!]) await mkdir(directory);
 });
 
-/** The `models` entry of a role on the Claude Code Harness, with the credential file `factory login --harness claude-code` writes. */
+/** The Model profile of the roles on the Claude Code Harness, with the credential file `factory login --harness claude-code` writes. */
 const claudeCode = '{ provider: anthropic, model: claude-sonnet-5-5, harness: claude-code, credentialFile: credentials/claude-code.json }';
 
 Given(/^uma instalação configurada com o adapter de Sandbox `(gondolin|lambda)`$/, function (this: ReleaseWorld, adapter: string) {
@@ -113,7 +113,9 @@ async function configured(world: ReleaseWorld, adapter: string, claudeCodeRoles:
   await writeFile(path, configuration);
   const definitionPath = join(world.root, 'factory.yaml');
   let definition = await readFile(definitionPath, 'utf8');
-  for (const role of claudeCodeRoles) definition = definition.replace(`${role}: { provider: null, model: null }`, `${role}: ${claudeCode}`);
+  // A Profile of its own for Claude Code, named by the roles that run on it.
+  if (claudeCodeRoles.length) definition = definition.replace('modelProfiles:\n', `modelProfiles:\n  claude: ${claudeCode}\n`);
+  for (const role of claudeCodeRoles) definition = definition.replace(`${role}: default`, `${role}: claude`);
   await writeFile(definitionPath, definition.replaceAll('{ provider: null, model: null }', '{ provider: openai, model: gpt-6-luna }'));
   // Synthetic: the doctor never reads the key.
   await writeFile(join(world.root, 'credentials', 'github-app.pem'), 'synthetic-never-read', { mode: 0o600 });

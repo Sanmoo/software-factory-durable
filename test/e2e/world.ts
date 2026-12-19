@@ -180,7 +180,7 @@ repositories: []
 ticketSources: []
 `).definition;
 /** A factory.yaml the validator refuses: no model for any role. */
-const invalidDefinition = 'schemaVersion: 1\nmodels: {}\n';
+const invalidDefinition = 'schemaVersion: 2\nmodels: {}\n';
 /**
  * A factory.yaml the validator accepts and the composition refuses: the schema lets a Pi model the release does not run through, and no
  * Harness accepts it for the Builder.

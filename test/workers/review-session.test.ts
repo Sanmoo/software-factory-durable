@@ -147,7 +147,7 @@ const clean = (role: string) => ({
 });
 const review = (required: string[], missing: string[] = []) => ({ round: 1, attempt: 1, handoffIndexSha256: 'e'.repeat(64), required, missing });
 
-async function reviewerSession(t: Parameters<typeof provider>[0] & { after(fn: () => Promise<void>): void }, role: 'standards' | 'spec') {
+async function reviewerSession(t: Parameters<typeof provider>[0] & { after(fn: () => Promise<void>): void }, role: 'standards' | 'spec', modelProfile?: string) {
   guestReads.length = 0;
   const f = await nativeOwner(reviewer(role), vm, { imageSourceMaxBytes: 1048576 });
   t.after(() => f.close());
@@ -156,12 +156,26 @@ async function reviewerSession(t: Parameters<typeof provider>[0] & { after(fn: (
   return {
     f,
     session: createWorkerSession({
-      profile: profile(directory),
+      profile: { ...profile(directory), ...(modelProfile === undefined ? {} : { modelProfile }) },
       records: f.records,
       sandbox: createSandbox({ adapter: 'lambda', root: f.root, toolEndpoint: f.owner.endpoint }),
     }),
   };
 }
+
+test(
+  'the opinion of a reviewer names the Model profile it ran under, and one run without a name records none',
+  { timeout: remainingMs() },
+  async t => {
+    for (const modelProfile of ['shared', undefined]) {
+      provider(t, [{ text: verdict(clean('spec')) }]);
+      const { f, session } = await reviewerSession(t, 'spec', modelProfile);
+      const result = await session.activate({ context: reviewer('spec'), prompt: 'Review round 1.', signal: f.authority.signal, review: review([]) });
+      assert.ok('opinion' in result && result.opinion);
+      assert.deepEqual(result.opinion.model, { providerId: 'offline-fixture', modelId: 'reader', ...(modelProfile === undefined ? {} : { modelProfile }) });
+    }
+  },
+);
 
 test(
   "AC4/AC5: the Spec reviewer gets native read (confined guest backend) and the sandbox's bash, reads beyond the hunks and preserves a complete durable opinion before returning",

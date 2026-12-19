@@ -211,7 +211,13 @@ Agente que avalia sozinho um Ticket ainda não especificado e decide seu estado 
 Avaliação de um Ticket pelo Triager, anterior a qualquer Work e distinta de uma Execution.
 
 **Harness**:
-Runtime de agente substituível em que Builder, Revisores, Triager e Retrospector rodam, escolhido por papel: Pi ou Claude Code. As ferramentas executam no Sandbox, não no Harness.
+Runtime de agente substituível em que Builder, Revisores, Triager e Retrospector rodam, escolhido pelo **Perfil de modelo** do papel: Pi ou Claude Code. As ferramentas executam no Sandbox, não no Harness.
+
+**Model profile** (Perfil de modelo):
+Combinação nomeada de **Harness**, provedor, modelo, nível de raciocínio e, quando aplicável, referência à credencial que o agente usa. O Operador a declara uma vez, em `modelProfiles` da **Factory definition**, e cada papel a cita pelo nome em `models`; o mesmo Perfil serve a papéis diferentes, mas cada papel mantém as restrições dele (um Perfil válido no Builder pode não valer no Triager). Sem herança nem sobrescrita por papel. A CLI e o Painel mostram o nome efetivo; um registro anterior aos nomes não o tem e continua legível.
+
+**Model queue** (Fila de modelos):
+Sequência ordenada de **Perfis de modelo** que expressa a preferência do **Operador** para um papel quando a cota ou os créditos acabam. Hoje cada papel resolve um único Perfil, dado como um nome ou como uma lista de um nome; uma lista com alternativas é recusada pela validação até o papel passar a executá-las, para nunca aceitar uma alternativa e ignorá-la.
 
 **MCP Profile** (Perfil MCP):
 Seleção nomeada de ferramentas de um servidor MCP que um agente usa depois de ativada: o Triager numa Triage, o Builder numa Execution.
@@ -310,4 +316,4 @@ Uma Factory instalada num host a partir de uma Release. Reúne, sob um diretóri
 O que depende do host, das contas e do custo de uma Installation: o GitHub App, os Sandbox adapters com os seus Slots, o Painel, o webhook de alerta, o intervalo de polling e a retenção. Vive no `config.yaml` da Installation.
 
 **Factory definition** (Definição da fábrica):
-O comportamento da fábrica: os modelos de cada papel, os repositórios atendidos e os só de dependência, as Ticket sources, os MCP servers e os MCP Profiles, e o Triager. Vive num `factory.yaml` e cita credenciais só pelo caminho, sob `credentials/` da Installation. O `factory.yaml` fica na raiz da Installation ou na raiz de um repositório GitHub que a Installation configuration declara; com o repositório, a Installation guarda a **cópia aplicada** (_applied copy_): a última Factory definition válida da branch, com o commit que a aplicou. Um commit que não muda o texto do `factory.yaml` não é uma Factory definition nova. Uma definição nova vale a partir da aplicação; cada Execution e cada Triage usa a definição em vigor no seu início e a mantém até o fim.
+O comportamento da fábrica: os **Perfis de modelo** e o Perfil de cada papel, os repositórios atendidos e os só de dependência, as Ticket sources, os MCP servers e os MCP Profiles, e o Triager. Vive num `factory.yaml` e cita credenciais só pelo caminho, sob `credentials/` da Installation. O `factory.yaml` fica na raiz da Installation ou na raiz de um repositório GitHub que a Installation configuration declara; com o repositório, a Installation guarda a **cópia aplicada** (_applied copy_): a última Factory definition válida da branch, com o commit que a aplicou. Um commit que não muda o texto do `factory.yaml` não é uma Factory definition nova. Uma definição nova vale a partir da aplicação; cada Execution e cada Triage usa a definição em vigor no seu início e a mantém até o fim, com o Perfil que o papel citava então. O `factory.yaml` tem versão de schema própria (hoje a 2, que exige `modelProfiles`), independente da versão da Installation configuration.
