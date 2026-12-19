@@ -206,11 +206,12 @@ async function retiredActivity(root: string, configured: readonly string[]) {
   return undefined;
 }
 
-/** What stands under each adapter, as `reconcileRuntime` takes it: the same options of the inventory. */
-const inventoryOptions = (input: Pick<ProductionInput, 'lambda' | 'daytona' | 'lizard'>) => ({
-  ...adapterOptions('lambda', input.lambda ?? {}),
-  ...adapterOptions('daytona', input.daytona ?? {}),
-  ...adapterOptions('lizard', input.lizard ?? {}),
+/** What stands under each adapter's inventory, under the prefix the Sandbox takes (`lambdaService`, `lizardBootClock`): one table names the
+ * options, so a field added to `AdapterUnder` reaches the inventory without a second map. */
+const inventoryServices = ({ lambda, daytona, lizard }: Parameters<typeof composeRuntimeInventory>[0]) => ({
+  ...adapterOptions('lambda', lambda ?? {}),
+  ...adapterOptions('daytona', daytona ?? {}),
+  ...adapterOptions('lizard', lizard ?? {}),
 });
 
 /**
@@ -229,18 +230,10 @@ async function reconcileRuntimeProbe(
     root: input.root,
     configuration,
     probe: { workIds },
-    ...inventoryOptions(input),
+    ...inventoryServices(input),
   });
   return reconciled.status === 'probed' || reconciled.status === 'unavailable' ? reconciled : { status: 'not-applicable' };
 }
-
-/** What stands under each adapter's inventory, under the prefix the Sandbox takes (`lambdaService`, `lizardBootClock`): one table names the
- * options, so a field added to `AdapterUnder` reaches the inventory without a second map. */
-const inventoryServices = ({ lambda, daytona, lizard }: Parameters<typeof composeRuntimeInventory>[0]) => ({
-  ...adapterOptions('lambda', lambda ?? {}),
-  ...adapterOptions('daytona', daytona ?? {}),
-  ...adapterOptions('lizard', lizard ?? {}),
-});
 
 /**
  * Each configured adapter's part of the inventory, by its own means (for Lambda, its account; for Daytona, its organization; for Lizard, its

@@ -630,10 +630,12 @@ export async function closeUnansweredStart(
 
 /** One unanswered start: a boot record whose start was asked (`requested`) and never received a machine id. */
 export type UnansweredStart = { environment: string; boot: string; workId: string };
+/** The fields of a boot record the shared unanswered-start rule reads. */
+export type UnansweredStartFields = Pick<BootRecord, 'phase' | 'environment' | 'boot' | 'workId'>;
 /** The adapter's unanswered starts, optionally only the ones of the given Works. */
-export function unansweredStarts<A extends BootAdapter>(adapter: A, records: readonly BootRecordOf[A][], workIds?: readonly string[]): UnansweredStart[] {
+export function unansweredStarts<A extends BootAdapter>(adapter: A, records: readonly UnansweredStartFields[], workIds?: readonly string[]): UnansweredStart[] {
   return records
-    .filter(record => record.phase === 'requested' && !machineIdOf(adapter, record) && (!workIds || workIds.includes(record.workId)))
+    .filter(record => record.phase === 'requested' && !machineIdOf(adapter, record as BootRecord) && (!workIds || workIds.includes(record.workId)))
     .map(record => ({ environment: record.environment, boot: record.boot, workId: record.workId }));
 }
 /**
@@ -666,6 +668,8 @@ export async function closeUnansweredStarts<A extends BootAdapter>(
     const closed =
       proven &&
       (await closeUnansweredStart(dependencies, { environment: start.environment as EnvironmentRef, boot: start.boot as BootRef }, adapter, code).catch(
+        // A record that could not be closed stays open: the failure is never claimed as closed and the next reconciliation or
+        // probe reads the record again, so nothing is released from an unproven record.
         () => false,
       ));
     result.push({ ...start, closed });

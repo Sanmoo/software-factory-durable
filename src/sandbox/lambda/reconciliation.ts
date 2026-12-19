@@ -3,9 +3,10 @@ import { mkdir, realpath, rename, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import {
   closeUnansweredStarts,
-  inventoryProvesAbsence,
   listBoots,
   listBootEnvironments,
+  probeUnansweredStarts,
+  unansweredStarts,
   type BootClock,
   type LambdaBootRecord,
   type RuntimeProbeResult,
@@ -91,10 +92,7 @@ export function planLambdaReconciliation({
     if (holder) held.push({ microvmId: microvm.microvmId, environment: holder.environment, boot: holder.boot, workId: holder.workId });
     else orphans.push({ microvmId: microvm.microvmId, workId: microvm.tags?.[workTagKey] ?? null });
   }
-  const unansweredStarts = open
-    .filter(record => record.phase === 'requested' && !record.microvmId)
-    .map(record => ({ environment: record.environment, boot: record.boot, workId: record.workId }));
-  return { held, orphans, unverifiable, unansweredStarts, otherInstallations };
+  return { held, orphans, unverifiable, unansweredStarts: unansweredStarts('lambda', records), otherInstallations };
 }
 
 export type LambdaRuntimeReconciliation =
@@ -137,13 +135,7 @@ export async function reconcileLambdaInstallation(
     // The probe never terminates or removes anything: an own MicroVM no record holds (an orphan) and one the inventory cannot
     // attribute stay exactly as found; a MicroVM an open boot record holds is another boot's, accounted for. Nothing closed otherwise.
     const facts = { running: planned.orphans.length, unverifiable: planned.unverifiable.length };
-    const closed = await closeUnansweredStarts({ root, clock }, records, 'lambda', 'MICROVM_START_UNCONFIRMED', facts, probe.workIds);
-    return {
-      status: 'probed',
-      at,
-      proven: inventoryProvesAbsence(facts),
-      closed: closed.filter(item => item.closed).map(({ environment, boot, workId }) => ({ environment, boot, workId })),
-    };
+    return probeUnansweredStarts({ root, clock }, records, 'lambda', 'MICROVM_START_UNCONFIRMED', facts, probe.workIds, at);
   }
   const unknown = planned.unverifiable.map(microvmId => `lambda/microvm/${microvmId}`);
   const microvms: {
