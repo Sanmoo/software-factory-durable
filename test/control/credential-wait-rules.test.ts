@@ -39,7 +39,7 @@ const observation = (
 const observed = (...list: CredentialWaitObservation[]) =>
   list.reduce<CredentialWaits | undefined>((waits, item) => observeCredentialWait(waits, item), undefined);
 
-test("the deadline of each signal: a reset ahead, the fixed hour without one or with a past one, the steps of pace", () => {
+test('the deadline of each signal: a reset ahead, the fixed hour without one or with a past one, the steps of pace', () => {
   const now = hourMs(12);
   const wait = (code: string, quota: Parameters<typeof harnessWaitOf>[1], sdkError?: 'overloaded') => {
     const { notBeforeMs, waitSeconds, source } = harnessWaitOf(code, quota, now, quota?.resetsAt ? Date.parse(quota.resetsAt) : Number.NaN);
