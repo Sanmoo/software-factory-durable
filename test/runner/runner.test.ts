@@ -1253,6 +1253,17 @@ test('a batch whose process dies fails, and the report lists the files without a
   assert.equal(saved['test/u4.test.ts'], 1_000, 'a file without a result has no measurement');
 });
 
+test('a file without a result is not measured tonight: the per-file limit does not judge it at 0 s', async () => {
+  const ceilingCheck = { ...mutationCheck, id: 'test-file-cost', gate: 'Validation cost', costSeconds: 1, fileLimitSeconds: 5 };
+  const { steps } = unitRun({
+    loadPolicy: async () => fixturePolicy({ checks: [...fixturePolicy().checks, ceilingCheck] }),
+    loadFileCostTolerance: async () => [{ file: 'test/u4.test.ts', ticket: '#500' }],
+    runBatch: async files => ({ results: files.slice(0, 1).map(file => reported(file, 100)), completed: false, ok: false, output: 'Killed' }),
+  });
+  const outcome = await runTier({ tier: 'full', filters: [], seed: 3 }, steps);
+  assert.match(outcome.report, /file-cost:stale-entry at test\/u4\.test\.ts \(#500\): not judged tonight \(not measured/);
+});
+
 test('a batch that reaches its end passes a file that ran no case, and fails every file when its process fails with no failing case', async () => {
   const empty = unitRun({ runBatch: async files => ({ results: files.slice(1).map(file => reported(file, 100)), completed: true, ok: true, output: '' }) });
   const passed = await runTier({ tier: 'ci', filters: [] }, empty.steps);

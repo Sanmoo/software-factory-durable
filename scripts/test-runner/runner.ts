@@ -490,7 +490,8 @@ export async function runTier(options: RunOptions, steps: Steps): Promise<Outcom
           }
         if (!summary.filtered && !controller.signal.aborted) await steps.saveTimings(timings);
         // Only tonight's first pass: never the times of a validation by change, measured under the day's load.
-        const measured = Object.fromEntries(first.flatMap(item => item.files.map(file => [file.file, file.ms])));
+        // A file without a result (its batch ended first) has no time: unmeasured, not 0 s.
+        const measured = Object.fromEntries(first.flatMap(item => item.files.flatMap(file => (file.noResult ? [] : [[file.file, file.ms]]))));
         if (selects('e2e-release')) {
           progress.stage = 'e2e-release';
           record(await steps.e2e('e2e-release', run, controller.signal));
