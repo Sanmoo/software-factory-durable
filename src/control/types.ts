@@ -198,15 +198,16 @@ export type FactoryDefinitionInForce = {
 };
 /**
  * The Factory definition in force, as the controller follows it: asked at the end of every polling cycle, `apply` turns a valid
- * newer tip of the branch into the definition in force - written at once as the applied copy - and the controller goes on with it, with no
- * pause, no wait for Slots and no restart. No Execution in progress is touched: each Execution fixes the definition in force when it is
- * dispatched (`commit`) and keeps its composition until it ends (`hold`/`release`), so a Reviewer launched after an application still runs the
- * models, the Harness, the timeouts, the budgets and the MCP Profiles its Execution fixed.
+ * newer tip of the branch whose factory.yaml text is new into the definition in force - written at once as the applied copy - and the
+ * controller goes on with it, with no pause, no wait for Slots and no restart. A tip whose text is the one in force changes nothing. No
+ * Execution in progress is touched: each Execution fixes the definition in force when it is dispatched (`commit`) and keeps its composition
+ * until it ends (`hold`/`release`), so a Reviewer launched after an application still runs the models, the Harness, the timeouts, the budgets
+ * and the MCP Profiles its Execution fixed.
  */
 export type FactoryDefinitionPort = {
   /** The commit of the Factory definition in force. */
   commit(): string;
-  /** The end of a polling cycle: the new definition applied (with the composition this Host has of it), or null. */
+  /** The end of a polling cycle: the new factory.yaml text applied (with the composition this Host has of it), or null. */
   apply(): Promise<{ commit: string; composed: FactoryDefinitionInForce } | null>;
   /** Keeps the composition of `commit` in memory while the Execution that fixed it runs (it never reaches the storage). */
   hold(commit: string): void;

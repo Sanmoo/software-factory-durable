@@ -196,7 +196,9 @@ ticketSources: []
 /** What a developer merges on the branch of the Factory definition: a definition the release applies, one the schema refuses, or one the
  * composition refuses. */
 export type DefinitionMerge = 'valid' | 'invalid' | 'uncomposable';
-const definitionOf = (merge: DefinitionMerge) => (merge === 'valid' ? validDefinition : merge === 'invalid' ? invalidDefinition : uncomposableDefinition);
+/** Each valid merge is a new factory.yaml text (a comment names the sequence): only a new text is a new definition. */
+const definitionOf = (merge: DefinitionMerge, sequence: number) =>
+  merge === 'valid' ? `# definition ${sequence}\n${validDefinition}` : merge === 'invalid' ? invalidDefinition : uncomposableDefinition;
 /** The installation configuration the world's definition is composed over: its own Sandbox adapter, and what a definition never reads. */
 const installation = {
   schemaVersion: 5,
@@ -423,11 +425,12 @@ export class FactoryWorld {
   /** The developer merges a factory.yaml, valid or not, on the branch of the Factory definition: its tip moves to a new commit. */
   async mergesDefinition(merge: DefinitionMerge) {
     const { world } = await this.factory();
-    const commit = definitionCommit(this.definitionCommits.length);
+    const sequence = this.definitionCommits.length;
+    const commit = definitionCommit(sequence);
     this.definitionCommits.push(commit);
     await world.update(state => {
       (state.refs ??= {})[definitionSource.branch] = commit;
-      (state.definitionFiles ??= {})[commit] = definitionOf(merge);
+      (state.definitionFiles ??= {})[commit] = definitionOf(merge, sequence);
     });
   }
 

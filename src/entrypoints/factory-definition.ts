@@ -147,10 +147,40 @@ function withoutCopy(source: FactoryDefinitionSource, tip: FactoryDefinitionTip 
   return [{ code: 'FACTORY_DEFINITION_NOT_APPLIED', path: 'definition', message: `No copy of ${branch} is applied yet; factory run reads the branch.` }];
 }
 
+/** The same definition report or applied copy without the tip it recorded. */
+function withoutTip<T extends { tip?: unknown }>(value: T): Omit<T, 'tip'> {
+  const { tip: _refused, ...kept } = value;
+  return kept;
+}
+
 /**
- * The tip at the start: applied and copied with its commit when valid; otherwise refused, and recorded beside the copy, which is kept.
- * `notApplied`: what the report says of a tip that was not applied (without a read, the tip the copy recorded). `readOnly`: the same
- * decision, and the copy is left as it is.
+ * The start with a tip whose factory.yaml text is the applied copy's: not a new definition. The definition in force is composed as at
+ * any start, the report and the copy keep the copy's commit, and the copy is only rewritten to drop a refused tip it recorded.
+ */
+async function applyCopyText<Composed>(
+  root: string,
+  source: FactoryDefinitionSource,
+  tip: Extract<FactoryDefinitionTip, { kind: 'read' }>,
+  copy: AppliedCopy,
+  compose?: FactoryDefinitionComposer<Composed>,
+) {
+  const validated = await validateComposedDefinition(root, tip.text, compose);
+  if (copy.tip) await writeAppliedCopy(root, withoutTip(copy));
+  return validated.valid
+    ? {
+        applied: { definition: validated, report: { ...source, commit: copy.commit }, composed: validated.composed },
+        refused: undefined,
+        notApplied: undefined,
+        copyRefused: undefined,
+      }
+    : { applied: undefined, refused: undefined, notApplied: undefined, copyRefused: validated };
+}
+
+/**
+ * The tip at the start: applied and copied with its commit when valid and its factory.yaml text is new; a tip with the applied copy's
+ * text keeps the copy's commit and composes the definition in force; otherwise an invalid tip is refused and recorded beside the copy,
+ * which is kept. `notApplied`: what the report says of a tip that was not applied (without a read, the tip the copy recorded).
+ * `readOnly`: the reading of the upgrade, which leaves the copy as it is.
  */
 async function applyTip<Composed>(
   root: string,
@@ -160,7 +190,8 @@ async function applyTip<Composed>(
   readOnly: boolean,
   compose?: FactoryDefinitionComposer<Composed>,
 ) {
-  if (tip?.kind !== 'read') return { applied: undefined, refused: undefined, notApplied: tip ? { unread: tip.code } : copy?.tip };
+  if (tip?.kind !== 'read') return { applied: undefined, refused: undefined, notApplied: tip ? { unread: tip.code } : copy?.tip, copyRefused: undefined };
+  if (!readOnly && copy && tip.text === copy.text) return applyCopyText(root, source, tip, copy, compose);
   const validated = await validateComposedDefinition(root, tip.text, compose);
   if (validated.valid) {
     if (!readOnly) await writeAppliedCopy(root, appliedCopy(source, tip.commit, tip.text!));
@@ -168,10 +199,11 @@ async function applyTip<Composed>(
       applied: { definition: validated, report: { ...source, commit: tip.commit }, composed: validated.composed },
       refused: undefined,
       notApplied: undefined,
+      copyRefused: undefined,
     };
   }
   const refused = await refuseTip(root, copy, tip.commit, validated.errors, readOnly);
-  return { applied: undefined, refused, notApplied: refused };
+  return { applied: undefined, refused, notApplied: refused, copyRefused: undefined };
 }
 /** A tip that is not valid: its errors name the branch's factory.yaml, and it is recorded beside the copy, which is kept. */
 async function refuseTip(root: string, copy: AppliedCopy | undefined, commit: string, errors: ConfigurationError[], readOnly: boolean) {
@@ -180,8 +212,9 @@ async function refuseTip(root: string, copy: AppliedCopy | undefined, commit: st
   return refused;
 }
 /**
- * The Factory definition of a repository: at the start (`readTip`), a valid tip is applied and copied with its commit; an invalid tip is
- * recorded beside the copy, which is kept. The copy is what runs when the tip is invalid or unread, and all that is read without `readTip`.
+ * The Factory definition of a repository: at the start (`readTip`), a valid tip whose factory.yaml text is new is applied and copied with
+ * its commit; a tip with the copy's text keeps the copy's commit; an invalid tip is recorded beside the copy, which is kept. The copy is
+ * what runs when the tip is invalid or unread, and all that is read without `readTip`.
  */
 export async function repositoryFactoryDefinition<Composed = undefined>(
   root: string,
@@ -192,12 +225,12 @@ export async function repositoryFactoryDefinition<Composed = undefined>(
 ): Promise<{ definition: ComposedDefinition<Composed>; report: FactoryDefinitionReport }> {
   const copy = await readAppliedCopy(root, source);
   const tip = readTip ? await readTip() : undefined;
-  const { applied: tipApplied, refused, notApplied } = await applyTip(root, source, tip, copy, readOnly, compose);
+  const { applied: tipApplied, refused, notApplied, copyRefused } = await applyTip(root, source, tip, copy, readOnly, compose);
   if (tipApplied) return tipApplied;
   const reported = notApplied ? { tip: notApplied } : {};
   if (!copy) return { definition: { valid: false as const, errors: withoutCopy(source, tip, refused) }, report: { ...source, commit: null, ...reported } };
   // The copy the start runs goes through the same validation and the same composition: a copy the composition refuses is an invalid copy.
-  const applied = await validateComposedDefinition(root, copy.text, compose);
+  const applied = copyRefused ?? (await validateComposedDefinition(root, copy.text, compose));
   return {
     definition: applied.valid ? applied : { valid: false as const, errors: applied.errors.map(error => ({ file: appliedCopyFile, ...error })) },
     report: { ...source, commit: copy.commit, ...reported },
@@ -205,12 +238,15 @@ export async function repositoryFactoryDefinition<Composed = undefined>(
 }
 
 /**
- * The Factory definition of a repository while the controller runs from `started`, the report of its start. Each polling cycle, `apply` reads
- * the tip: a valid tip whose commit is not the one in force becomes the definition in force and is written AT ONCE as the applied copy, so the
- * run goes on with it — no pause, no wait for Slots, no restart, and no Execution in progress touched. A tip the schema, the credentials or the
- * composition refuse is refused as at the start, and the definition in force continues; an unread tip changes nothing. The compositions of the
- * definitions Executions fixed are kept in memory only, until the last of those Executions ends: nothing of an old definition reaches the
- * storage, and a restart during an Execution follows the rule of the day (it is interrupted, and its recovery runs the definition in force).
+ * The Factory definition of a repository while the controller runs from `started`, the report of its start. The factory.yaml text, byte a
+ * byte, identifies the definition: each polling cycle, `apply` reads the tip, and a valid tip whose text differs from the one in force
+ * becomes the definition in force and is written AT ONCE as the applied copy, so the run goes on with it — no pause, no wait for Slots, no
+ * restart, and no Execution in progress touched. A tip whose commit differs and whose text equals the one in force is not a new definition: it
+ * is not validated nor composed, nothing becomes applied, and a refused tip the report carries is cleared, with the copy's. A tip the schema,
+ * the credentials or the composition refuse is refused as at the start, and the definition in force continues; an unread tip changes
+ * nothing. The compositions of the definitions Executions fixed are kept in memory only, until the last of those Executions ends: nothing of
+ * an old definition reaches the storage, and a restart during an Execution follows the rule of the day (it is interrupted, and its recovery
+ * runs the definition in force).
  */
 export function liveFactoryDefinition<Composed>(
   root: string,
@@ -222,13 +258,22 @@ export function liveFactoryDefinition<Composed>(
   let inForce: { commit: string; composed: Composed } = { commit: started.report.commit, composed: started.composed };
   // The definitions Executions fixed, with how many of them still run: memory only, dropped with the last one.
   const held = new Map<string, { composed: Composed; executions: number }>();
+  /** A tip with the factory.yaml text in force is not a new definition: a refused tip the report carries is cleared, with the copy's. */
+  const keepTextInForce = async (copy: AppliedCopy) => {
+    if (report.tip) report = withoutTip(report);
+    if (copy.tip) await writeAppliedCopy(root, withoutTip(copy));
+    return null;
+  };
   return {
     report: () => report,
     commit: () => inForce.commit,
     async apply() {
       const tip = await readTip();
       if (tip.kind !== 'read' || tip.commit === inForce.commit) return null;
-      // One commit is one definition: a tip already refused is not composed again at every cycle.
+      // The factory.yaml text, byte a byte, identifies the definition; the copy holds the commit and the text in force.
+      const copy = await readAppliedCopy(root, report);
+      if (copy && copy.text === tip.text) return keepTextInForce(copy);
+      // A tip already refused is not composed again at every cycle.
       if (report.tip && 'commit' in report.tip && report.tip.commit === tip.commit) return null;
       const validated = await validateComposedDefinition(root, tip.text, compose);
       if (!validated.valid) {
@@ -238,8 +283,7 @@ export function liveFactoryDefinition<Composed>(
       await writeAppliedCopy(root, appliedCopy(report, tip.commit, tip.text!));
       inForce = { commit: tip.commit, composed: validated.composed as Composed };
       // The tip is applied: the report of the definition names the copy it now runs, with no refused tip beside it.
-      const { tip: _refused, ...applied } = report;
-      report = { ...applied, commit: tip.commit };
+      report = { ...withoutTip(report), commit: tip.commit };
       return { commit: inForce.commit, composed: inForce.composed as FactoryDefinitionInForce };
     },
     hold(commit: string) {

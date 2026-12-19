@@ -1,13 +1,13 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFile, stat, writeFile } from 'node:fs/promises';
+import { readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { readConfiguration } from '../../src/entrypoints/configuration.js';
 import { liveFactoryDefinition, type FactoryDefinitionComposition } from '../../src/entrypoints/factory-definition.js';
 import { doctor } from '../../src/entrypoints/doctor.js';
 import { readFactoryDefinitionTip } from '../../src/entrypoints/controller/factory-definition-tip.js';
 import { createGitHubAccess } from '../../src/platform/github/index.js';
-import { lambdaEntry, migrated } from './configuration.fixture.js';
+import { lambdaEntry, migrated, writeCredentialFiles } from './configuration.fixture.js';
 import { githubWorld, type World } from './github-world-fixture.js';
 import { lambdaAccountFake } from '../sandbox/lambda-service-fake.js';
 import type { InvestigationHostProbe } from '../../src/sandbox/index.js';
@@ -258,4 +258,166 @@ test('the Triage a definition asks of the Host is decided once, and this reading
   assert.equal(started.configuration.valid, true, JSON.stringify(started.configuration));
   assert.deepEqual(started.configuration.valid && started.configuration.effective.triage, { status: 'on' });
   assert.equal(probes, 1, 'the Host is probed once for the definition in force');
+});
+
+test('a tip at a new commit with the factory.yaml text in force is not a new definition in the polling cycle', async t => {
+  const { gh, root, start, readTip } = await installationOf(t, {
+    definitionFiles: { [first]: definition('same-model'), [second]: definition('same-model') },
+  });
+  const started = (await start()).definition!;
+  const copy = await readFile(join(root, 'factory.applied.json'), 'utf8');
+  const composed: string[] = [];
+  const compose = async (definition: { models: { builder: { model: string } } }): Promise<FactoryDefinitionComposition<unknown>> => {
+    composed.push(definition.models.builder.model);
+    return { status: 'composed', composed: undefined };
+  };
+  const watch = liveFactoryDefinition(root, { report: { ...started, commit: started.commit! }, composed: undefined }, readTip, compose);
+  await gh.update(world => {
+    world.refs = { main: second };
+  });
+  assert.equal(await watch.apply(), null, 'a tip with the text in force applies nothing');
+  assert.deepEqual(composed, [], 'the composer is not asked to compose the text in force again');
+  assert.equal(await readFile(join(root, 'factory.applied.json'), 'utf8'), copy, 'the applied copy is unchanged');
+  assert.equal(watch.commit(), first);
+  assert.equal(watch.report().commit, first);
+  assert.equal(watch.report().tip, undefined);
+});
+
+test('a tip that returns to the factory.yaml text in force clears the refused tip without composing again', async t => {
+  const { gh, root, start, readTip } = await installationOf(t, {
+    definitionFiles: { [first]: definition('in-force-model'), [second]: definition('uncomposable-model'), [third]: definition('in-force-model') },
+  });
+  const started = (await start()).definition!;
+  const composed: string[] = [];
+  const compose = async (definition: { models: { builder: { model: string } } }): Promise<FactoryDefinitionComposition<unknown>> => {
+    composed.push(definition.models.builder.model);
+    return definition.models.builder.model === 'uncomposable-model' ? { status: 'refused', errors: [refusal] } : { status: 'composed', composed: undefined };
+  };
+  const watch = liveFactoryDefinition(root, { report: { ...started, commit: started.commit! }, composed: undefined }, readTip, compose);
+  await gh.update(world => {
+    world.refs = { main: second };
+  });
+  assert.equal(await watch.apply(), null, 'a tip the composition refuses is not applied');
+  assert.deepEqual(composed, ['uncomposable-model']);
+  assert.deepEqual(watch.report().tip, { commit: second, errors: [{ file: 'factory.yaml', ...refusal }] });
+  const refusedCopy = JSON.parse(await readFile(join(root, 'factory.applied.json'), 'utf8')) as { commit: string; tip?: { commit: string } };
+  assert.deepEqual([refusedCopy.commit, refusedCopy.tip?.commit], [first, second], 'the refusal is recorded beside the copy');
+  assert.equal(await watch.apply(), null, 'a tip already refused at the same commit is not composed again');
+  assert.deepEqual(composed, ['uncomposable-model']);
+
+  await gh.update(world => {
+    world.refs = { main: third };
+  });
+  assert.equal(await watch.apply(), null, 'a tip with the text in force applies nothing');
+  assert.deepEqual(composed, ['uncomposable-model'], 'the text in force is not composed again');
+  assert.equal(watch.commit(), first);
+  assert.equal(watch.report().commit, first);
+  assert.equal(watch.report().tip, undefined, 'the refusal leaves the report');
+  const cleared = JSON.parse(await readFile(join(root, 'factory.applied.json'), 'utf8')) as { commit: string; text: string; tip?: unknown };
+  assert.deepEqual(
+    [cleared.commit, cleared.text, 'tip' in cleared],
+    [first, definition('in-force-model'), false],
+    'the copy keeps its commit and text without the tip',
+  );
+});
+
+test('a tip whose factory.yaml text differs from the copy is still composed and applied at the end of the cycle', async t => {
+  const { gh, root, start, readTip } = await installationOf(t, {
+    definitionFiles: { [first]: definition('first-model'), [second]: `# a comment is a new text\n${definition('first-model')}` },
+  });
+  const started = (await start()).definition!;
+  const composed: string[] = [];
+  const compose = async (definition: { models: { builder: { model: string } } }): Promise<FactoryDefinitionComposition<unknown>> => {
+    composed.push(definition.models.builder.model);
+    return { status: 'composed', composed: undefined };
+  };
+  const watch = liveFactoryDefinition(root, { report: { ...started, commit: started.commit! }, composed: undefined }, readTip, compose);
+  await gh.update(world => {
+    world.refs = { main: second };
+  });
+  assert.deepEqual(await watch.apply(), { commit: second, composed: undefined }, 'the new text becomes the definition in force');
+  assert.deepEqual(composed, ['first-model'], 'the new text is composed');
+  assert.equal(watch.commit(), second);
+  assert.equal(watch.report().commit, second);
+  const copy = JSON.parse(await readFile(join(root, 'factory.applied.json'), 'utf8')) as { commit: string };
+  assert.equal(copy.commit, second, 'the applied copy is rewritten with the new commit');
+});
+
+test('at the start, a tip with the factory.yaml text of the applied copy keeps the copy commit and is composed', async t => {
+  const fifth = '5'.repeat(40);
+  const { gh, root, start } = await installationOf(t, {
+    definitionFiles: { [first]: definition('same-model'), [fifth]: definition('same-model') },
+  });
+  const applied = await start();
+  assert.equal(applied.definition?.commit, first);
+  const copy = await readFile(join(root, 'factory.applied.json'), 'utf8');
+  await gh.update(world => {
+    world.refs = { main: fifth };
+  });
+  const composed: string[] = [];
+  const started = await start(async definition => {
+    composed.push(definition.models.builder.model);
+    return { status: 'composed', composed: undefined };
+  });
+  assert.equal(builderOf(started), 'same-model');
+  assert.deepEqual(started.definition, { repository: 'acme/factory-definition', branch: 'main', installationId: 7, commit: first });
+  assert.deepEqual(composed, ['same-model'], 'the start composes the definition in force');
+  assert.equal(await readFile(join(root, 'factory.applied.json'), 'utf8'), copy, 'the applied copy keeps the first commit and is not rewritten');
+});
+
+test('at the start, a tip that returns to the factory.yaml text of the applied copy drops the recorded refused tip', async t => {
+  const { gh, root, start, offline } = await installationOf(t, {
+    definitionFiles: { [first]: definition('in-force-model'), [second]: invalidDefinition, [third]: definition('in-force-model') },
+  });
+  await start();
+  await gh.update(world => {
+    world.refs = { main: second };
+  });
+  const refused = await start();
+  assert.equal(refused.definition?.commit, first);
+  assert.equal(refused.definition?.tip && 'commit' in refused.definition.tip ? refused.definition.tip.commit : undefined, second);
+  await gh.update(world => {
+    world.refs = { main: third };
+  });
+  const back = await start();
+  assert.equal(builderOf(back), 'in-force-model');
+  assert.deepEqual(back.definition, { repository: 'acme/factory-definition', branch: 'main', installationId: 7, commit: first });
+  const copy = JSON.parse(await readFile(join(root, 'factory.applied.json'), 'utf8')) as { commit: string; text: string; tip?: unknown };
+  assert.deepEqual(
+    [copy.commit, copy.text, 'tip' in copy],
+    [first, definition('in-force-model'), false],
+    'the applied copy keeps the first commit and its text, without the recorded tip',
+  );
+  assert.deepEqual((await offline()).definition, back.definition, 'doctor reads the copy without the refusal');
+});
+
+test('a tip with the factory.yaml text in force does not re-check the credential files the definition cites', async t => {
+  const withCredential = (model: string) =>
+    definition(model).replace(`    model: ${model}\n`, `    model: ${model}\n    credentialFile: credentials/builder-key\n`);
+  const { gh, root, start, readTip } = await installationOf(t, {
+    definitionFiles: { [first]: withCredential('same-model'), [second]: withCredential('same-model'), [third]: withCredential('other-model') },
+  });
+  await writeCredentialFiles(root, 'builder-key');
+  const started = (await start()).definition!;
+  assert.equal(started.commit, first);
+  await rm(join(root, 'credentials/builder-key'));
+  const composed: string[] = [];
+  const compose = async (candidate: { models: { builder: { model: string } } }): Promise<FactoryDefinitionComposition<unknown>> => {
+    composed.push(candidate.models.builder.model);
+    return { status: 'composed', composed: undefined };
+  };
+  const watch = liveFactoryDefinition(root, { report: { ...started, commit: started.commit! }, composed: undefined }, readTip, compose);
+  await gh.update(world => {
+    world.refs = { main: second };
+  });
+  assert.equal(await watch.apply(), null, 'the text in force is not validated again, so the missing credential is not reported');
+  assert.equal(watch.report().tip, undefined);
+  assert.deepEqual(composed, []);
+  await gh.update(world => {
+    world.refs = { main: third };
+  });
+  assert.equal(await watch.apply(), null, 'a new text is validated, and its missing credential refuses the tip');
+  const refused = watch.report().tip;
+  assert.equal(refused && 'commit' in refused ? refused.commit : undefined, third);
+  assert.deepEqual(composed, [], 'the schema and the cited credentials refuse the tip before the composition');
 });
