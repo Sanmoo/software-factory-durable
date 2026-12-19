@@ -10,7 +10,7 @@ import { githubWorld, issue, worldScope, type World } from './github-world-fixtu
 
 async function compose(t: Parameters<typeof githubWorld>[0], world: World, scenario?: string) {
   const fixture = await githubWorld(t, world, scenario);
-  const github = createGitHubAccess({ root: fixture.root, executable: fixture.executable, appId: 1, privateKeyFile: 'credentials/app.pem' });
+  const github = createGitHubAccess({ root: fixture.root, gh: fixture.gh, appId: 1, privateKeyFile: 'credentials/app.pem' });
   return { ...fixture, tracker: createIssueTracker({ github, scopes: [worldScope] }) };
 }
 
