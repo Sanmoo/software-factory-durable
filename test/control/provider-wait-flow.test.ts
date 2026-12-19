@@ -109,7 +109,10 @@ test('a wait whose boot cessation is not confirmed keeps the Slot and never star
     state.stuck = [];
   });
   await h.start([{ kind: 'complete' }, { kind: 'complete' }]);
-  await h.until(async () => (await h.work(3)).execution?.end?.outcome === 'completed' && (await h.work(4)).execution?.end?.outcome === 'completed', 'both done');
+  await h.until(
+    async () => (await h.work(3)).execution?.end?.outcome === 'completed' && (await h.work(4)).execution?.end?.outcome === 'completed',
+    'both done',
+  );
   work = await h.work(3);
   assert.deepEqual([work.budget!.recoveries.consumed, work.execution!.interruption?.code], [0, quotaCode]);
   assert.equal(work.previousExecutions.filter(item => item.end?.code === quotaCode).length, 1, 'one failed Execution, one resumption');

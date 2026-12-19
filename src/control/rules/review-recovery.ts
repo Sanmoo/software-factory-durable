@@ -190,7 +190,10 @@ export function roundStopOf(rounds: readonly ReviewRoundView[], retryLimited: bo
     ];
   // A model the Harness does not know: only the Operator fixes it, so it is neither retried nor waited for.
   if (modelNotFoundRoles(rounds).length)
-    return [reviewerModelCode, `The Harness does not know the model of a reviewer; nothing is retried. The own boot is stopped now. ${reviewerModelFix}; ${decide}`];
+    return [
+      reviewerModelCode,
+      `The Harness does not know the model of a reviewer; nothing is retried. The own boot is stopped now. ${reviewerModelFix}; ${decide}`,
+    ];
   const quota = harnessLimitedReview(rounds);
   if (quota) return harnessWaitStop(quota.code, limitedWait(quota, credentialOf(quota.role)));
   // Operator decision 2026-11-15: two failed retries of the same role in this round hold the Execution, whatever budget remains.
@@ -374,7 +377,10 @@ const waitedForProvider = (execution: Pick<ExecutionView, 'end' | 'review'>) =>
  * reviewer ran (its Builder met a limit of its own credential), the one it was itself a recovery of, and so on. The waits of the provider
  * thus never cost a valid opinion; any other end of an Execution stops the walk at it.
  */
-export function carryOrigin<T extends Pick<ExecutionView, 'executionId' | 'end' | 'review' | 'interruption'>>(executions: readonly T[], basisId: string | null): T | null {
+export function carryOrigin<T extends Pick<ExecutionView, 'executionId' | 'end' | 'review' | 'interruption'>>(
+  executions: readonly T[],
+  basisId: string | null,
+): T | null {
   const visited = new Set<string>();
   let execution = executions.find(item => item.executionId === basisId) ?? null;
   while (execution && waitedForProvider(execution)) {

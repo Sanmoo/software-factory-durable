@@ -46,8 +46,7 @@ export async function harness(
       let boots = 0;
       doubles.sandbox.start = async request => {
         const result = await started(request);
-        if (result.status === 'success' && (stuckBoots === true || stuckBoots.includes(++boots)))
-          updateHost(dir, state => state.stuck.push(result.boot));
+        if (result.status === 'success' && (stuckBoots === true || stuckBoots.includes(++boots))) updateHost(dir, state => state.stuck.push(result.boot));
         return result;
       };
     }

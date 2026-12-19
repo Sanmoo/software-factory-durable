@@ -323,11 +323,21 @@ test('a reviewer whose model the Harness does not know stops the round for the O
   ]);
   assert.deepEqual(classifyInterruption('REVIEWER_MODEL_NOT_FOUND'), { kind: 'blocking', code: 'REVIEWER_MODEL_NOT_FOUND' });
   const end = { outcome: 'failure', code: 'REVIEWER_MODEL_NOT_FOUND' };
-  assert.equal(blocksReturnedFailure({ result: 'open', cancelling: false, pendingRecovery: false, impediments: [], end, decided: false }), null, 'its own block, not a recovery');
+  assert.equal(
+    blocksReturnedFailure({ result: 'open', cancelling: false, pendingRecovery: false, impediments: [], end, decided: false }),
+    null,
+    'its own block, not a recovery',
+  );
   const { code, nextStep } = reviewerModelImpediment('w-1', ['spec'], '2026-12-10T10:00:00.000Z');
   assert.equal(code, 'RECOVERY_BLOCKED');
-  assert.match(nextStep, /does not know the model of the spec reviewer \(`models\.spec`\) \(REVIEWER_MODEL_NOT_FOUND\); its own boot was stopped, nothing is retried and no other model is tried/);
-  assert.match(reviewerModelImpediment('w-1', ['standards', 'spec'], '2026-12-10T10:00:00.000Z').nextStep, /of the standards reviewer \(`models\.standards`\) and of the spec reviewer/);
+  assert.match(
+    nextStep,
+    /does not know the model of the spec reviewer \(`models\.spec`\) \(REVIEWER_MODEL_NOT_FOUND\); its own boot was stopped, nothing is retried and no other model is tried/,
+  );
+  assert.match(
+    reviewerModelImpediment('w-1', ['standards', 'spec'], '2026-12-10T10:00:00.000Z').nextStep,
+    /of the standards reviewer \(`models\.standards`\) and of the spec reviewer/,
+  );
   assert.match(reviewerModelImpediment('w-1', [], '2026-12-10T10:00:00.000Z').nextStep, /does not know the model of a reviewer \(REVIEWER_MODEL_NOT_FOUND\)/);
   assert.ok(nextStep.includes('factory resume w-1 --new-review-round --request-id <id>') && nextStep.includes('factory cancel w-1'), nextStep);
   const stopped = { held: { code: 'REVIEWER_MODEL_NOT_FOUND' }, end: { outcome: 'failure', code: 'REVIEWER_MODEL_NOT_FOUND', cessation: 'confirmed' } };

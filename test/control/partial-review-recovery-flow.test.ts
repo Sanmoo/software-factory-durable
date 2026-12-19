@@ -400,7 +400,11 @@ function doubles(
               opinion: opinionOf(invocation, [], 'failure', 'WORKER_HARNESS_CREDITS_EXHAUSTED'),
             };
           if (behaviour === 'model')
-            return { status: 'success' as const, receipt: receipt(invocation).receipt, opinion: opinionOf(invocation, [], 'failure', 'WORKER_MODEL_NOT_FOUND') };
+            return {
+              status: 'success' as const,
+              receipt: receipt(invocation).receipt,
+              opinion: opinionOf(invocation, [], 'failure', 'WORKER_MODEL_NOT_FOUND'),
+            };
           if (behaviour === 'rate')
             return {
               status: 'success' as const,
@@ -1504,7 +1508,10 @@ test('a credential the Harness refused to Standards blocks the Work but erases n
 });
 
 const creditsCode = 'WORKER_HARNESS_CREDITS_EXHAUSTED';
-const reviewers = { builderCredential: 'credentials/builder.json', reviewerCredentials: { standards: 'credentials/a.json', spec: 'credentials/b.json' } } as const;
+const reviewers = {
+  builderCredential: 'credentials/builder.json',
+  reviewerCredentials: { standards: 'credentials/a.json', spec: 'credentials/b.json' },
+} as const;
 
 test('a reviewer without credits waits the fixed hour of its credential, charges no retry nor recovery, and the redone round reviews only the missing role', async t => {
   const h = await harness(t, {
@@ -1519,9 +1526,15 @@ test('a reviewer without credits waits the fixed hour of its credential, charges
   const deferral = work.bootDeferral!;
   assert.deepEqual([deferral.code, deferral.waitSeconds, deferral.credential], [creditsCode, 3600, 'credentials/b.json']);
   assert.match(work.execution!.held!.nextStep, /redone by itself after the fixed wait, charging nothing/);
-  assert.deepEqual((await credentialWaitsOf(h.control)).map(item => [item[0], item[1]]), [['credentials/b.json', 'exhausted']]);
+  assert.deepEqual(
+    (await credentialWaitsOf(h.control)).map(item => [item[0], item[1]]),
+    [['credentials/b.json', 'exhausted']],
+  );
   h.execution.jumpCalendar(3600_000 + 1000);
-  const after = await h.settle('reviewed again', value => value.execution?.executionId !== work.execution!.executionId && value.execution?.end?.outcome === 'completed');
+  const after = await h.settle(
+    'reviewed again',
+    value => value.execution?.executionId !== work.execution!.executionId && value.execution?.end?.outcome === 'completed',
+  );
   assert.deepEqual(activations(h.execution.kinds).slice(3), ['activate-builder', 'activate-spec-r2a1']);
   const round = after.execution!.review!.rounds[0]!;
   assert.deepEqual([after.budget!.recoveries.consumed, round.reviewers.standards.source, round.reviewers.spec.attempt ?? 1], [0, 'carried', 1]);
@@ -1555,7 +1568,11 @@ test('a reviewer limited by the provider again and again waits longer each time,
   assert.equal(work.execution!.end?.outcome, 'completed');
   assert.deepEqual([work.budget!.recoveries.consumed, work.impediments.filter(item => item.code !== 'PUBLICATION_NOT_PUBLISHABLE')], [0, []]);
   const attempts = activations(h.execution.kinds).filter(kind => kind.startsWith('activate-spec'));
-  assert.deepEqual(attempts, [1, 2, 3, 4, 5, 6, 7, 8].map(round => `activate-spec-r${round}a1`), 'a first attempt every time: the provider never spent a retry');
+  assert.deepEqual(
+    attempts,
+    [1, 2, 3, 4, 5, 6, 7, 8].map(round => `activate-spec-r${round}a1`),
+    'a first attempt every time: the provider never spent a retry',
+  );
   assert.equal(work.execution!.review!.rounds[0]!.reviewers.standards.source, 'carried');
 });
 
@@ -1577,7 +1594,10 @@ test('a model the Harness does not know stops the round for the Operator: no ret
   assert.deepEqual(await credentialWaitsOf(h.control), [], 'no wait is recorded for a model that does not exist');
   const [blocked] = work.impediments;
   assert.deepEqual([work.impediments.length, blocked!.code, blocked!.owner], [1, 'RECOVERY_BLOCKED', 'developer']);
-  assert.match(blocked!.nextStep, /does not know the model of the spec reviewer \(`models.spec`\) \(REVIEWER_MODEL_NOT_FOUND\).*nothing is retried and no other model is tried/);
+  assert.match(
+    blocked!.nextStep,
+    /does not know the model of the spec reviewer \(`models.spec`\) \(REVIEWER_MODEL_NOT_FOUND\).*nothing is retried and no other model is tried/,
+  );
   assert.ok(blocked!.nextStep.includes(`factory resume ${work.work_id} --new-review-round --request-id <id>`), blocked!.nextStep);
 });
 
@@ -1592,8 +1612,15 @@ test('after the wait of Spec, a changed proposal is reviewed again by both roles
   });
   const work = await h.settle('quota wait settled', value => value.execution?.state === 'ended' && value.execution.slot.held === false);
   h.execution.jumpCalendar(2 * 3600_000 + 1000);
-  const after = await h.settle('reviewed again', value => value.execution?.executionId !== work.execution!.executionId && value.execution?.end?.outcome === 'completed');
-  assert.deepEqual(activations(h.execution.kinds).slice(3), ['activate-builder', 'activate-standards-r2a1', 'activate-spec-r2a1'], 'both roles review the new proposal');
+  const after = await h.settle(
+    'reviewed again',
+    value => value.execution?.executionId !== work.execution!.executionId && value.execution?.end?.outcome === 'completed',
+  );
+  assert.deepEqual(
+    activations(h.execution.kinds).slice(3),
+    ['activate-builder', 'activate-standards-r2a1', 'activate-spec-r2a1'],
+    'both roles review the new proposal',
+  );
   assert.deepEqual([after.budget!.recoveries.consumed, after.execution!.review!.rounds[0]!.reviewers.standards.source], [0, 'notification']);
 });
 
@@ -1607,11 +1634,17 @@ test('the Builder wait between two rounds does not lose the valid Standards opin
   });
   const first = await h.settle('Spec limited', value => value.execution?.state === 'ended' && value.execution.slot.held === false);
   h.execution.jumpCalendar(61_000);
-  const second = await h.settle('the Builder limited', value => value.execution?.executionId !== first.execution!.executionId && value.execution?.state === 'ended' && value.execution.slot.held === false);
+  const second = await h.settle(
+    'the Builder limited',
+    value => value.execution?.executionId !== first.execution!.executionId && value.execution?.state === 'ended' && value.execution.slot.held === false,
+  );
   assert.equal(second.execution!.end?.code, 'WORKER_HARNESS_RATE_LIMIT');
   assert.deepEqual(second.execution!.review?.rounds ?? [], [], 'it reviewed nothing');
   h.execution.jumpCalendar(3 * 3600_000);
-  const third = await h.settle('reviewed again', value => value.execution?.executionId !== second.execution!.executionId && value.execution?.end?.outcome === 'completed');
+  const third = await h.settle(
+    'reviewed again',
+    value => value.execution?.executionId !== second.execution!.executionId && value.execution?.end?.outcome === 'completed',
+  );
   assert.deepEqual(activations(h.execution.kinds).slice(-2), ['activate-builder', 'activate-spec-r2a1'], 'only Spec reviews again');
   assert.deepEqual([third.budget!.recoveries.consumed, third.execution!.review!.rounds[0]!.reviewers.standards.source], [0, 'carried']);
 });

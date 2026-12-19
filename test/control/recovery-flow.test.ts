@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import type { ControlStatus, ListView, RuntimeInventory, ShowView, WorkView } from '../../src/control/types.js';
+import type { ControlStatus, RuntimeInventory, ShowView, WorkView } from '../../src/control/types.js';
 import { requestRecovery } from '../../src/control/durable/control.js';
 import { comment, remoteIssue } from './doubles.js';
 import { readHost, updateHost } from './recovery-doubles.js';

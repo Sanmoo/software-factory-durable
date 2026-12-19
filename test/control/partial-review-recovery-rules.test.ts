@@ -541,9 +541,21 @@ test('opinions are carried across the Executions that only waited for the provid
   assert.equal(id(carryOrigin([reviewed, waited, waitedAgain], 'e1')), 'e1', 'the Execution it recovers, when it reviewed');
   assert.equal(id(carryOrigin([reviewed, waited, waitedAgain], 'e2')), 'e1', 'through one wait of the provider');
   assert.equal(id(carryOrigin([reviewed, waited, waitedAgain], 'e3')), 'e1', 'through waits of the provider in a row');
-  assert.equal(id(carryOrigin([reviewed, ended('e2', 'e1', { code: 'WORKER_EXECUTION_UNCERTAIN' })], 'e2')), 'e2', 'a failure of any other kind ends the walk where it is');
-  assert.equal(id(carryOrigin([reviewed, ended('e2', 'e1', { cessation: 'unconfirmed' })], 'e2')), 'e2', 'a wait whose cessation was never confirmed ends the walk (carrySource then refuses it)');
-  assert.equal(id(carryOrigin([reviewed, { ...waited, interruption: { previousExecutionId: 'e1', reason: 'ADMINISTRATIVE_STOP', code: 'ADMINISTRATIVE_STOP' } }], 'e2')), null, 'never through an administrative stop');
+  assert.equal(
+    id(carryOrigin([reviewed, ended('e2', 'e1', { code: 'WORKER_EXECUTION_UNCERTAIN' })], 'e2')),
+    'e2',
+    'a failure of any other kind ends the walk where it is',
+  );
+  assert.equal(
+    id(carryOrigin([reviewed, ended('e2', 'e1', { cessation: 'unconfirmed' })], 'e2')),
+    'e2',
+    'a wait whose cessation was never confirmed ends the walk (carrySource then refuses it)',
+  );
+  assert.equal(
+    id(carryOrigin([reviewed, { ...waited, interruption: { previousExecutionId: 'e1', reason: 'ADMINISTRATIVE_STOP', code: 'ADMINISTRATIVE_STOP' } }], 'e2')),
+    null,
+    'never through an administrative stop',
+  );
   assert.equal(id(carryOrigin([waited], 'e2')), null, 'the Execution it was a recovery of is not there');
   assert.equal(id(carryOrigin([reviewed], null)), null);
   const loop = [ended('e1', 'e2', {}), ended('e2', 'e1', {})];
