@@ -63,7 +63,7 @@ async function retroIssuesOf(input: {
   return issues;
 }
 
-/** The leftovers of the last report: its Candidates that the ceiling left unpublished or the tracker refused. */
+/** The leftovers of the last report: its Candidates left with a `not-published` state, with the code and reason the report gives. */
 const leftoversOf = (last: Awaited<ReturnType<typeof readRetros>>[number] | undefined): RetroMemoryLeftover[] =>
   (last?.candidates ?? []).flatMap(candidate =>
     candidate.publication?.state === 'not-published'
