@@ -189,7 +189,7 @@ test('batches: only the files of the parallel lane are batched, so the marks of 
   });
 });
 
-test('batch groups: the unit files and the files of test/control share processes, never together; a module mock or an isolated mark runs alone', () => {
+test('batch groups: the unit files and the files of test/control share processes, never together; a module mock, also in an imported module, or an isolated mark runs alone', () => {
   const levelOf = (file: string) => (file.endsWith('-rules.test.ts') ? 'unit' : 'integration');
   const manifest = parseManifest(
     { schemaVersion: 1, files: { 'test/control/global-flow.test.ts': { isolated: true, reason: 'replaces a global the other files read' } } },
@@ -201,7 +201,12 @@ test('batch groups: the unit files and the files of test/control share processes
       // Written apart, so that the runner does not find a module swap in this file and keep it alone.
       "import { mock, test } from 'node:test';\nmock." + "module('../../src/control/durable/execution.js', { namedExports: {} });\n",
     ],
-    ['test/control/plain-flow.test.ts', "import { test } from 'node:test';\n"],
+    ['test/control/plain-flow.test.ts', "import { test } from 'node:test';\nimport { world } from './plain-fixture.js';\n"],
+    ['test/control/plain-fixture.ts', 'export const world = 1;\n'],
+    // A module swap two imports away, in a fixture of another folder: the importing file runs alone too.
+    ['test/control/fixture-flow.test.ts', "import { test } from 'node:test';\nimport { session } from '../workers/session.fixture.js';\n"],
+    ['test/workers/session.fixture.ts', "export { session } from './harness.fixture.ts';\n"],
+    ['test/workers/harness.fixture.ts', "import { mock } from 'node:test';\nmock." + "module('@anthropic-ai/claude-agent-sdk', { exports: {} });\n"],
   ]);
   const groupOf = batchGroupOf(levelOf, manifest, sources);
   assert.deepEqual(
@@ -212,8 +217,9 @@ test('batch groups: the unit files and the files of test/control share processes
       'test/control/swap-flow.test.ts',
       'test/control/global-flow.test.ts',
       'test/workers/session.test.ts',
+      'test/control/fixture-flow.test.ts',
     ].map(groupOf),
-    ['unit', 'unit', 'control', undefined, undefined, undefined],
+    ['unit', 'unit', 'control', undefined, undefined, undefined, undefined],
   );
   const parallel = ['test/control/a-flow.test.ts', 'test/control/b-flow.test.ts', 'test/control/c-rules.test.ts', 'test/control/d-rules.test.ts'];
   assert.deepEqual(planBatches(parallel, groupOf, 1, {}).batches, [

@@ -1,5 +1,6 @@
 // Pure test-runner rules: tiers, the exceptions manifest, lane planning, budgets and the report.
 // Runs directly under Node type stripping (no compilation step), so only erasable TypeScript syntax.
+import { posix } from 'node:path';
 import type { CompositionDeferral, CompositionTrigger, Graph, Level, ValidationPlan } from './selection.ts';
 
 export type Tier = 'fast' | 'ci' | 'full';
@@ -193,14 +194,37 @@ export function planLanes(
   return plan;
 }
 
+// A relative import of a test module (`from './x.js'`, `import('../y.ts')`): the module it loads, among the sources of test/.
+const relativeImport = /\b(?:from|import)\s*\(?\s*(['"])(\.{1,2}\/[^'"]+)\1/g;
+
+/** Whether `file` or a module of test/ it imports, transitively (by its relative imports), swaps a module with `mock.module`. */
+function swapsModule(file: string, sources: ReadonlyMap<string, string>): boolean {
+  const seen = new Set([file]),
+    queue = [file];
+  for (let next = queue.shift(); next !== undefined; next = queue.shift()) {
+    const text = sources.get(next) ?? '';
+    if (/\bmock\.module\(/.test(text)) return true;
+    for (const [, , specifier] of text.matchAll(relativeImport)) {
+      const path = posix.join(posix.dirname(next), specifier!);
+      const module = sources.has(path) ? path : path.replace(/\.js$/, '.ts');
+      if (sources.has(module) && !seen.has(module)) {
+        seen.add(module);
+        queue.push(module);
+      }
+    }
+  }
+  return false;
+}
+
 /**
  * The groups of files that share processes: the unit level, and the other files of test/control. A file that swaps a module with
- * `mock.module` (the swap reaches the whole process), found in its source, or that test/tiers.json declares isolated, runs alone.
+ * `mock.module` (the swap reaches the whole process), found in its source or in a module of test/ it imports, or that test/tiers.json
+ * declares isolated, runs alone.
  */
 export const batchGroupOf =
-  (levelOf: (file: string) => Level, manifest: Manifest = new Map(), sources: ReadonlyMap<string, string> = new Map()) =>
+  (levelOf: (file: string) => Level, manifest: Manifest, sources: ReadonlyMap<string, string>) =>
   (file: string): string | undefined => {
-    if (manifest.get(file)?.isolated || /\bmock\.module\(/.test(sources.get(file) ?? '')) return undefined;
+    if (manifest.get(file)?.isolated || swapsModule(file, sources)) return undefined;
     if (levelOf(file) === 'unit') return 'unit';
     return file.startsWith('test/control/') ? 'control' : undefined;
   };

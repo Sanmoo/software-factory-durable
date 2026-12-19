@@ -491,7 +491,7 @@ test('a failed periodic check blocks a change that verifies files in its scope, 
 });
 
 // The estimate as the canonical change sentinel computes it: the static stage that already ran, then the selected tests over the lanes.
-const lanes = (timings: Record<string, number>, cpus = 1) => ({ manifest: new Map(), cpus, timings, staticMs: 11_000, features: [] });
+const lanes = (timings: Record<string, number>, cpus = 1) => ({ manifest: new Map(), sources: new Map(), cpus, timings, staticMs: 11_000, features: [] });
 
 test('estimated cost: the static stage plus the selected tests spread over the lanes by their last times, not their serial sum', () => {
   const wide = planValidation('change', policy, change(['package.json']), g, tests, undefined);

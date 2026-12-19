@@ -115,7 +115,7 @@ export interface EstimateInput {
   levelOf?: (file: string) => Level;
   manifest: Manifest;
   /** The test sources, read for the files that swap a module and so run alone. */
-  sources?: ReadonlyMap<string, string>;
+  sources: ReadonlyMap<string, string>;
   cpus: number;
   /** Milliseconds of the last measurement per test file and per scenario feature. */
   timings: Readonly<Record<string, number>>;
