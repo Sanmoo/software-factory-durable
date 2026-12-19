@@ -1,5 +1,6 @@
 import {
   batchGroupOf,
+  batchOverheadKey,
   budgetExceeded,
   budgetsMs,
   emptyCounts,
@@ -10,6 +11,7 @@ import {
   seconds,
   shuffle,
   type Batch,
+  type BatchGroup,
   type Capability,
   type FileResult,
   type LaneResult,
@@ -138,12 +140,14 @@ interface Progress {
   running: Set<string>;
 }
 
-/** What the units of a pass share: the run's effects, the run, the tier's signal and the last times. */
+/** What the units of a pass share: the run's effects, the run, the tier's signal, the last times and the overheads it measures. */
 interface Pass {
   steps: Steps;
   run: FileRun;
   signal: AbortSignal;
   timings: Readonly<Record<string, number>>;
+  /** What each batch of the pass took beyond its files' own times, by group, measured when it passed. */
+  overheads: Map<BatchGroup, number[]>;
 }
 
 /**
@@ -192,10 +196,10 @@ function fileUnit(file: string, pass: Pass): LaneUnit {
   };
 }
 
-/** A batch costs its files' weights, as planBatches weighs them. */
+/** A batch costs its files' weights (planBatches) plus its group's last measured overhead. */
 const batchUnit = (batch: Batch, pass: Pass): LaneUnit => ({
   names: batch.files,
-  cost: batch.ms,
+  cost: batch.ms + (pass.timings[batchOverheadKey(batch.group)] ?? 0),
   run: () => runBatchUnit(batch, pass),
 });
 
@@ -203,10 +207,12 @@ const batchUnit = (batch: Batch, pass: Pass): LaneUnit => ({
  * A batch runs in one process under the sum of its files' deadlines, never past the tier budget's end. Each file reported keeps its result;
  * a file without one fails, named in the report; a process that fails with no failing file fails every file of the batch.
  */
-async function runBatchUnit({ files }: Batch, pass: Pass): Promise<FileResult[]> {
+async function runBatchUnit({ group, files }: Batch, pass: Pass): Promise<FileResult[]> {
   const { steps, signal } = pass;
   const ownMs = files.reduce((sum, file) => sum + fileDeadlineMs(pass.timings[file], undefined), 0);
+  const started = steps.now();
   const { value: outcome, deadlineMs, stopped } = await underDeadline(ownMs, pass, own => steps.runBatch(files, pass.run, own));
+  const wallMs = steps.now() - started;
   const byFile = new Map(outcome.results.map(result => [result.file, result]));
   const missing = (file: string): FileResult => {
     if (outcome.completed) return { file, ms: 0, ok: true, counts: emptyCounts() };
@@ -222,6 +228,9 @@ async function runBatchUnit({ files }: Batch, pass: Pass): Promise<FileResult[]>
   // A case node:test reports under a module that is no file of the batch (a helper that declares it) belongs to no file: its output is logged.
   for (const result of outcome.results) if (!files.includes(result.file) && !result.ok && result.output) steps.log(result.output.trimEnd());
   const results = files.map(file => byFile.get(file) ?? missing(file));
+  // The start of the process and the loading of its modules are in no file's time: the batch's own, measured when it passed.
+  if (outcome.completed && outcome.ok)
+    pass.overheads.set(group, [...(pass.overheads.get(group) ?? []), Math.max(0, wallMs - results.reduce((sum, result) => sum + result.ms, 0))]);
   // A batch held past its deadline after reporting every file (a handle left open) fails them all: no file says which one held it.
   const failure =
     stopped && results.every(result => !result.noResult)
@@ -427,21 +436,24 @@ export async function runTier(options: RunOptions, steps: Steps): Promise<Outcom
         const batchPlan = planBatches(lanePlan.parallel, batchGroupOf(levelOf, manifest, sources), lanePlan.concurrency, timings);
         const testUnits = (pass: Pass) =>
           [...batchPlan.batches.map(batch => batchUnit(batch, pass)), ...batchPlan.alone.map(file => fileUnit(file, pass))].sort((a, b) => b.cost - a.cost);
-        const firstPass: Pass = { steps, run, signal: controller.signal, timings };
+        const firstPass: Pass = { steps, run, signal: controller.signal, timings, overheads: new Map() };
         // The features of in-process scenarios run in batches, by the same rule as the test files', one Cucumber run each: one more unit of
-        // the parallel lane, placed by the sum of its features' last times as the costliest files (first when one has none). Each feature's
-        // time is saved under its path, beside the test files'.
+        // the parallel lane, placed by the sum of its features' last times and the last overhead of a run as the costliest files (first when
+        // one has none). Each feature's time is saved under its path, beside the test files'.
         const parallel = testUnits(firstPass);
         const featureBatches = planBatches(features, () => 'features', lanePlan.concurrency, timings);
         for (const batch of [...featureBatches.batches.map(item => item.files), ...featureBatches.alone.map(feature => [feature])]) {
           const unit: LaneUnit = {
             names: batch,
-            cost: batch.reduce((sum, feature) => sum + (timings[feature] ?? Infinity), 0),
+            cost: batch.reduce((sum, feature) => sum + (timings[feature] ?? Infinity), timings[batchOverheadKey('features')] ?? 0),
             run: async () => {
               const step = await steps.e2e('e2e-tests', run, controller.signal, batch);
               steps.log(resultLine(step.ok, step.ms, `${batch.join(' ')} (e2e-tests, ${step.name})`));
               record({ ...step, name: `${step.name} ${batch.join(' ')}` });
               Object.assign(timings, step.features);
+              // The setup and loading of the run are in no feature's time: the run's own, measured when it passed.
+              const featuresMs = Object.values(step.features ?? {}).reduce((sum, ms) => sum + ms, 0);
+              if (step.ok) firstPass.overheads.set('features', [...(firstPass.overheads.get('features') ?? []), Math.max(0, step.ms - featuresMs)]);
               return [];
             },
           };
@@ -460,6 +472,10 @@ export async function runTier(options: RunOptions, steps: Steps): Promise<Outcom
           ),
         ];
         summary.lanes.push(...first);
+        // Each group's overhead is the mean of its batches tonight: the estimates add it to each batch of the group.
+        const batchOverheadMs = Object.fromEntries(
+          [...firstPass.overheads].map(([group, values]) => [group, values.reduce((sum, ms) => sum + ms, 0) / values.length]),
+        ) as Partial<Record<BatchGroup, number>>;
         const firstOk = first.every(item => item.files.every(file => file.ok));
         const failedFirst = new Set(first.flatMap(item => item.files.filter(file => !file.ok).map(file => file.file)));
         if (mode === 'change')
@@ -474,7 +490,7 @@ export async function runTier(options: RunOptions, steps: Steps): Promise<Outcom
         if (tier === 'full') {
           const seed = options.seed ?? Math.floor(Math.random() * 2 ** 31);
           summary.seed = seed;
-          const random: Pass = { ...firstPass, run: { ...run, randomSeed: seed } };
+          const random: Pass = { ...firstPass, run: { ...run, randomSeed: seed }, overheads: new Map() };
           const second = [
             await lane('random-parallel', shuffle(testUnits(random), seed), lanePlan.concurrency, steps, controller.signal, progress),
             await lane(
@@ -499,6 +515,7 @@ export async function runTier(options: RunOptions, steps: Steps): Promise<Outcom
             const failure = (result.pastDeadline && result.output) || result.failure || `${result.file} failed`;
             summary.failures.push(check ? `quality gate ${check.gate} (${check.id}): ${failure}` : failure);
           }
+        for (const [group, ms] of Object.entries(batchOverheadMs)) timings[batchOverheadKey(group as BatchGroup)] = ms;
         if (!summary.filtered && !controller.signal.aborted) await steps.saveTimings(timings);
         // Only tonight's first pass: never the times of a validation by change, measured under the day's load.
         // A file without a result (its batch ended first) has no time: unmeasured, not 0 s.
@@ -528,6 +545,7 @@ export async function runTier(options: RunOptions, steps: Steps): Promise<Outcom
             staticSteps: summary.static,
             staticMs,
             scenariosMs: summary.static.filter(step => step.check === 'e2e-tests').map(step => step.ms),
+            batchOverheadMs,
           });
           record({
             name: 'canonical-change-cost',

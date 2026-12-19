@@ -517,6 +517,8 @@ test('estimated cost: the unit files run as batches, one per lane, each one unit
   const levelOf = (file: string) => (units.includes(file) ? ('unit' as const) : ('integration' as const));
   assert.equal(estimatedSeconds(wide, all, lanes(timings)), 11 + 9, 'one CPU, two lanes, a file each: 6 s + 3 s and 3 s + 3 s + 3 s');
   assert.equal(estimatedSeconds(wide, all, { ...lanes(timings), levelOf }), 11 + 12, 'two batches of 6 s beside the 6 s file: 6 s + 6 s on one lane');
+  const overhead = { ...timings, 'batch overhead: unit': 2_000 };
+  assert.equal(estimatedSeconds(wide, all, { ...lanes(overhead), levelOf }), 11 + 14, "each batch costs its group's last overhead: 8 s + 6 s");
 });
 
 test('estimated cost: the files of test/control run as batches too, and one that swaps a module costs its own unit of the lanes', () => {
@@ -566,6 +568,8 @@ test('estimated cost: the scenario features run in batches, one per lane, each o
   const features = ['features/a.feature', 'features/b.feature', 'features/c.feature', 'features/d.feature'];
   const measured = { 'test/control/b.test.ts': 10_000, ...Object.fromEntries(features.map(feature => [feature, 4_000])) };
   assert.equal(estimatedSeconds(plan, tests, { ...lanes(measured), features }), 11 + 16, 'one CPU, two lanes: the 10 s file, then two batches of 8 s');
+  const overhead = { ...measured, 'batch overhead: features': 3_000 };
+  assert.equal(estimatedSeconds(plan, tests, { ...lanes(overhead), features }), 11 + 21, 'each Cucumber run costs the last overhead of a run: 11 s + 10 s');
 });
 
 test('estimated cost: the Go tests run alone after the lanes, at their declared cost', () => {
