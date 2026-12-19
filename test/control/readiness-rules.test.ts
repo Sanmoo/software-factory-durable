@@ -18,6 +18,7 @@ import {
   type ReadinessFacts,
 } from '../../src/control/rules/readiness.js';
 import { gateNotPassedLabel } from '../../src/contracts/index.js';
+import { unconfirmedStartNextStep } from '../../src/control/rules/recovery.js';
 import type { ChecksEvaluation, ExecutionView, ReadinessEvaluation, ReadinessReason, ReadinessView } from '../../src/control/types.js';
 import { basisExecution, head, observedPull, readinessFacts, readyPublication } from './readiness-fixtures.js';
 
@@ -736,9 +737,9 @@ test('a Hold occupying the Slot replaces RECOVERY_PENDING with EXECUTION_HELD an
     slot: { held: true, capacity: 1, reservedAt: at, releasedAt: null },
     held: {
       code: 'START_SANDBOX_START_UNCONFIRMED',
-      phase: 'booted',
+      phase: 'prepared',
       at,
-      nextStep: 'Restart the controller to confirm that the Sandbox did not start.',
+      nextStep: unconfirmedStartNextStep,
     },
   } as ExecutionView;
   const hold = { executionId: 'e-held', code: 'START_SANDBOX_START_UNCONFIRMED' };

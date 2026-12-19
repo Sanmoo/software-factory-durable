@@ -122,7 +122,7 @@ import {
 import { purposeOf } from './execution.js';
 import { onAdapter, recordedSandbox, type RecordedSandbox } from './adapters.js';
 import type { SessionRef } from '../types.js';
-import { environmentEndedCode, harnessRateCode, harnessRateStreak, refusedWithoutActivity } from '../rules/recovery.js';
+import { environmentEndedCode, harnessRateCode, harnessRateStreak, refusedWithoutActivity, sandboxRefusalNextStep } from '../rules/recovery.js';
 import { readEnvironmentAt } from './environment-read.js';
 import { environmentCommit, startedBase } from '../rules/environment.js';
 import { channelLossReason, channelUnrecoverableCode, failureCodeAfter } from '../rules/channel-report.js';
@@ -1909,14 +1909,7 @@ function conductorOf(deps: ConductorDependencies) {
      */
     const refused = async (phaseOf: 'prepare' | 'start', result: SandboxRefusal) => {
       const code = phaseCode(phaseOf, result.code);
-      await hold(
-        code,
-        phaseOf === 'prepare'
-          ? 'Preparation did not complete; it is never retried automatically. Inspect the environment (ticket 26 recovery).'
-          : 'The boot did not become operational; no automatic retry. Observe/stop the environment explicitly.',
-        true,
-        result.detail,
-      );
+      await hold(code, sandboxRefusalNextStep(phaseOf, code), true, result.detail);
       if (!refusedWithoutActivity({ phase: phaseOf, status: result.status, code: result.code })) return;
       await settleConfirmedHold({ session, work, execution, reconcile }, 'start-refused', {
         result: 'confirmed',
