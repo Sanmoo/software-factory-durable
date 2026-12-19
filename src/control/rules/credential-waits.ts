@@ -66,15 +66,15 @@ const freshRecord = (): CredentialRecord => ({ waits: {}, streak: 0 });
 
 /**
  * The registry after a failure of a credential. It never shortens or erases a wait: the wait of this reason keeps the later deadline, and
- * the waits of the other reasons stay as they are, whatever the order the failures arrive in. A failure of the same Execution that a wait
- * of the credential already records (two Reviewers reporting at once, the hold of a round and its end) is the same event: it advances
- * nothing. Only a new failure of pace advances the sequence.
+ * the waits of the other reasons stay as they are, whatever the order the failures arrive in. A failure of pace that a wait of pace of the
+ * same Execution already records (two Reviewers reporting at once, the hold of a round and its end) is the same event: it advances nothing,
+ * and a failure told with the same place in the sequence lands on the same step. Only a new failure of pace advances the sequence.
  */
 export function observeCredentialWait(waits: CredentialWaits | undefined, observation: CredentialWaitObservation): CredentialWaits {
   const key = credentialKey(observation.credential);
   const record = waits?.[key] ?? freshRecord();
   const known = record.waits[observation.reason];
-  const sameEvent = observation.executionId !== null && Object.values(record.waits).some(wait => wait?.executionId === observation.executionId);
+  const sameEvent = observation.executionId !== null && paceReasons.some(reason => record.waits[reason]?.executionId === observation.executionId);
   const wait: CredentialWait =
     known && known.notBefore >= observation.notBefore
       ? known

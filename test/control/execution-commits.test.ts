@@ -28,6 +28,7 @@ import {
   withdrawCredentials,
 } from '../../src/control/durable/execution.js';
 import { settleInterruption } from '../../src/control/durable/recovery.js';
+import { registerHarnessFailures } from '../../src/control/durable/credential-waits.js';
 import { recordPhaseEvent } from '../../src/control/durable/execution-phases.js';
 import { accepts, write } from '../../src/control/durable/execution-record.js';
 import { followRewrittenHistory, settleBranchAbsent } from '../../src/control/durable/origin-divergence.js';
@@ -1010,4 +1011,31 @@ test('the Recovery settles an uncertain start by its own rows, releasing the Slo
     work.execution!.recovery?.map(item => [item.found.state, item.found.phase, item.start.kind, item.decision]),
     [['reserved', 'activation-requested', 'uncertain', 'blocked']],
   );
+});
+
+test('the admission commit refuses a credential that waits, allocates no Slot, and admits at its deadline or on a free credential', async t => {
+  const { session, admit } = await store(t);
+  const a = await admit(1);
+  await recordDependencies(session, a, evaluation('d1'));
+  const resetsAt = '2026-12-04T14:00:00.000Z';
+  await registerHarnessFailures(session, [
+    { executionId: 'e-1', code: 'WORKER_HARNESS_QUOTA_LIMIT', quota: { resetsAt, credential: 'credentials/spec.json' }, at: '2026-12-04T12:00:00.000Z' },
+  ]);
+  const admission = (credentials: (string | null)[], now: string) =>
+    admitExecution(session, {
+      work_id: a,
+      attemptId: 'd1',
+      adapters: [{ adapter: 'test', capacity: 1 }],
+      authorizationObservedAt: 'now',
+      request,
+      credentials,
+      now: Date.parse(now),
+    });
+  // The Builder is free, a Reviewer's credential waits: the start is refused as a reading, and no Slot is reserved.
+  assert.deepEqual(await admission(['credentials/builder.json', 'credentials/spec.json'], '2026-12-04T13:00:00.000Z'), {
+    kind: 'refused',
+    reasons: ['HARNESS_QUOTA_WAIT'],
+  });
+  assert.equal(await heldSlots(session, ['test']), 0);
+  assert.equal((await admission(['credentials/builder.json', 'credentials/free.json'], '2026-12-04T13:00:00.000Z')).kind, 'reserved', 'a free credential stays available');
 });

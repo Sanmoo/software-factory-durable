@@ -143,6 +143,8 @@ export function recoveryDoubles(
     startRefusal?: () => { status: 'failure' | 'indeterminate'; code: string; detail?: string } | undefined;
     /** Ticket 24: the Builder script chosen by the activation itself (e.g. per Work); `undefined` falls back to the ordered `scripts`. */
     script?: (invocation: Invocation) => RecoveryScript | undefined;
+    /** The Harness credentials this definition's Builder and Reviewers use, by identity (absent: the unnamed one). */
+    credentials?: Pick<AdapterExecutionPorts, 'builderCredential' | 'reviewerCredentials'>;
   },
 ) {
   const prompts: { executionId: string; phaseId: string; prompt: string }[] = [];
@@ -256,6 +258,7 @@ export function recoveryDoubles(
   const preserveNote = (invocation: Invocation, script: Extract<RecoveryScript, { kind: 'note-preserved' }>) => tracked(preserveNoteNow(invocation, script));
   const ports: AdapterExecutionPorts = {
     calendar: { now: () => Date.now() + readHost(dir).calendarOffsetMs },
+    ...options.credentials,
     ...(options.reviews ? { reviews: { reviewer: { modelBudget: 'reviewer-v1' as const, imageSourceMaxBytes: 5242880 } } } : {}),
     ...(options.review28
       ? {
