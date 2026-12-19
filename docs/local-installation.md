@@ -1374,8 +1374,16 @@ estado some antes do envio, o Aviso é retirado.
 Próprio o conflito, porque a avaliação da Base no head atual confirma que ela não tem conflito: o `show` e o Painel
 mostram o estado `STACK_OWN_TRUNK_CONFLICT`, com o `nextStep`, e um Aviso sai no PR do Trabalho, uma vez por head do PR,
 sem ato de ninguém. O conflito conta como `MERGE_CONFLICT` na Prontidão: o Trabalho não fica Pronto e o PR não sai de
-rascunho por isso; até a atualização da pilha com o tronco, o `nextStep` e o Aviso dizem que o conflito é do próprio PR e
-que o merge da Base o resolve pelo Reparo `BASE_MERGED`.
+rascunho por isso. O `nextStep` e o Aviso nomeiam a branch do fundo e dizem que a fábrica a atualiza com o tronco e repara
+em cascata; se a Base for mergeada antes, o Reparo `BASE_MERGED` resolve o conflito como hoje.
+Com o conflito próprio, a fábrica abre no fundo da pilha, o Trabalho cujo PR aponta para o tronco, o Reparo
+`STACK_TRUNK_UPDATE_REQUIRED`, isento do orçamento de correções como os outros movimentos da pilha: ele rebaseia o fundo
+sobre a ponta do tronco lida nos checks do fundo, e a cascata `BASE_UPDATE_REQUIRED` leva o tronco nível por nível até o
+Trabalho de cima, cujo rebase resolve o conflito. O Reparo só dispara quando o Trabalho de cima está em
+`STACK_OWN_TRUNK_CONFLICT`, todos os Trabalhos abaixo dele até o fundo estão Prontos e assentados (sem correção, sem
+entrada pendente na fila, sem Execução ativa), o head do fundo não contém a ponta do tronco e esse head do Trabalho de
+cima ainda não disparou uma atualização; o fundo atualizado sobre o tronco dispara o `BASE_UPDATE_REQUIRED` no Trabalho
+logo acima, e assim por diante.
 Desconhecida a mesclabilidade da Base no head atual, a Prontidão do Trabalho de cima fica `MERGEABILITY_UNKNOWN` e
 nenhum Reparo começa.
 Um conflito que não é só com o tronco abre o Reparo `MERGE_CONFLICT` contra a Base: as regras e os checks obrigatórios

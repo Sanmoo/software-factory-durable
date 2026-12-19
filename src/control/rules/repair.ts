@@ -353,9 +353,11 @@ export function updateTarget(
   const targeted = pinned ? [pinned] : reasons.filter(item => onTheBase.includes(item.code));
   if (!targeted.length) return null;
   const tips = targeted.map(item => item.baseTip).filter((tip): tip is string => tip !== null);
-  const tip = (pinned ? null : baseTip) ?? tips[0] ?? null;
-  return { tip, branch: pinned?.code === 'BASE_UPDATE_REQUIRED' ? pinned.subject : null, ancestors: [...new Set(tip ? [...tips, tip] : tips)] };
+  const tip = (pinned ? pinned.baseTip : baseTip) ?? tips[0] ?? null;
+  return { tip, branch: pinned ? namedBranch(pinned) : null, ancestors: [...new Set(tip ? [...tips, tip] : tips)] };
 }
+/** The branch a pinned reason names as its own tip: a Base update names the Base's or the trunk's branch; the move onto the trunk none. */
+const namedBranch = (pinned: RepairReason) => (pinned.code === 'BASE_UPDATE_REQUIRED' || pinned.code === 'STACK_TRUNK_UPDATE_REQUIRED' ? pinned.subject : null);
 /** An Execution as far as the review base of the Work goes: the base it was prepared on, the repair and rounds it recorded and a restart. */
 type ReviewBaseExecution = {
   request: { baseCommit?: string | null; repair?: { reasons: readonly RepairReason[]; baseTip: string | null } | null };
@@ -405,8 +407,9 @@ export function reviewBase(input: {
   const update = input.repair ? updateTarget(input.repair.reasons, input.repair.baseTip) : null;
   return update?.tip ?? lastUpdatedBase(reviewBaseExecutions(input)) ?? input.move?.onto ?? input.prepared;
 }
-/** The reason whose own tip the update goes onto: the Base update, else the Repair onto the trunk. */
-const pinnedReason = (reasons: readonly RepairReason[]) => reasons.find(item => item.code === 'BASE_UPDATE_REQUIRED') ?? mergedBase(reasons);
+/** The reason whose own tip the update goes onto: the Base or trunk update, else the Repair onto the trunk. */
+const pinnedReason = (reasons: readonly RepairReason[]) =>
+  reasons.find(item => item.code === 'BASE_UPDATE_REQUIRED' || item.code === 'STACK_TRUNK_UPDATE_REQUIRED') ?? mergedBase(reasons);
 /** The latest commit someone else pushed to the Work branch, recorded with the repair request so it updates by merge and keeps it. */
 export function repairHumanTip(publication: Parameters<typeof humanTips>[0]): Pick<RepairRequest, 'humanTip'> {
   const tip = humanTips(publication).at(-1);
@@ -448,8 +451,8 @@ export function withPendingReasons<T extends { reasons: readonly RepairReason[];
 }
 /** The identity of a reason across a re-read of the base tip: a conflict or a strict update is the same reason on another base tip. */
 export const resumedIdentity = (reason: RepairReason) => fingerprint(unpinnedOnTheBase.includes(reason.code) ? { ...reason, baseTip: null } : reason);
-/** The reasons that only move a Stacked Work: onto its Base's new head, or onto the trunk once its Base was delivered. */
-const stackMoves: readonly RepairReason['code'][] = ['BASE_UPDATE_REQUIRED', 'BASE_MERGED'];
+/** The reasons that only move a Stacked Work: onto its Base's new head, onto the trunk once its Base was delivered, or the bottom of the stack onto the trunk. */
+const stackMoves: readonly RepairReason['code'][] = ['BASE_UPDATE_REQUIRED', 'BASE_MERGED', 'STACK_TRUNK_UPDATE_REQUIRED'];
 /** A correction that only moves a Stacked Work onto its new base: required for the merge, so never charged to the budget. */
 export const freeCorrection = (reasons: readonly RepairReason[] | undefined) =>
   Boolean(reasons?.length) && reasons!.every(item => stackMoves.includes(item.code));
@@ -530,6 +533,11 @@ export function correctionNextStep(reasons: readonly RepairReason[], counter: Bu
     return (
       'Its Base was delivered: a correction rebases this Work onto the trunk, where its pull request is then opened, or updated when GitHub could not rebase it; ' +
       'it is not charged to the corrections budget and never bypasses, approves or merges.'
+    );
+  if (freeCorrection(reasons) && reasons.some(item => item.code === 'STACK_TRUNK_UPDATE_REQUIRED'))
+    return (
+      'A correction rebases the bottom of the stack onto the current trunk tip, so that the stacked Work above it is rebased onto the trunk in ' +
+      'cascade and its conflict is resolved; it is not charged to the corrections budget and never bypasses, approves or merges.'
     );
   if (freeCorrection(reasons))
     return (
