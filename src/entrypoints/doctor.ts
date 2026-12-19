@@ -2,7 +2,7 @@ import { constants, lstat, readFile, realpath, access } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { claudeCodeCredentialOf, type Diagnostic } from '../contracts/index.js';
 import { readConfiguration } from './configuration.js';
-import { factoryDefinitionBranch, type FactoryDefinitionReport } from './factory-definition.js';
+import { appliedCopyFile, factoryDefinitionBranch, type FactoryDefinitionReport } from './factory-definition.js';
 import { dashboardDiagnostics } from './dashboard-configuration.js';
 import { applicationRoot, inspectRelease, productionModelChecks, productionProfile } from './release.js';
 import type { DaytonaServiceFactory, HostToolProbe, InvestigationHostProbe, LambdaServiceFactory, LizardServiceFactory } from '../sandbox/index.js';
@@ -13,11 +13,22 @@ const login = 'Operator runs `factory login --harness claude-code --root <root>`
 
 /**
  * What `doctor` says, offline, of a Factory definition from a repository: the commit of the applied copy, and the tip the last start refused,
- * with its commit and error codes. Without a copy, the configuration errors say why.
+ * with its commit and error codes. Without a copy, the configuration errors say why. An applied copy this release refuses (`copyRefused`,
+ * for whatever reason) is not the definition the factory runs: the next start reads the tip of the branch and replaces it, and the
+ * configuration errors that name the copy keep the top-level result.
  */
-function factoryDefinitionDiagnostics(report: FactoryDefinitionReport | undefined): Diagnostic[] {
+function factoryDefinitionDiagnostics(report: FactoryDefinitionReport | undefined, copyRefused: boolean): Diagnostic[] {
   if (!report || report.commit === null) return [];
   const branch = factoryDefinitionBranch(report);
+  if (copyRefused)
+    return [
+      {
+        id: 'factory-definition',
+        status: 'unverified',
+        message: `The applied copy ${report.commit} of ${branch} is refused by this release, so it is not the definition the factory runs; the next start reads the tip of ${branch} and applies it when it passes this release's checks.`,
+        nextStep: `Start the factory: a valid tip replaces the copy, and a start whose tip is refused fails with the reason. Check the tip first with \`factory definition validate\`; doctor does not read the branch.`,
+      },
+    ];
   const tip = report.tip && 'commit' in report.tip ? report.tip : undefined;
   return [
     tip
@@ -35,6 +46,10 @@ function factoryDefinitionDiagnostics(report: FactoryDefinitionReport | undefine
         },
   ];
 }
+
+/** Whether the configuration errors name the applied copy: the release refuses the copy the installation keeps. */
+const appliedCopyRefused = (configuration: Awaited<ReturnType<typeof readConfiguration>>['configuration']) =>
+  !configuration.valid && configuration.errors.some(error => 'file' in error && error.file === appliedCopyFile);
 
 /**
  * What `doctor` says of the Claude Code credential file, offline: readable and in the format of its type, and for a subscription token,
@@ -111,7 +126,7 @@ export async function doctor(
   // Release first: only a recognized release contributes its production worker profile.
   const release = await inspectRelease(canonicalRoot, applicationRoot());
   const { configuration, checks: configurationChecks, versions, definition } = await readConfiguration(canonicalRoot, options);
-  const checks: Diagnostic[] = [...release.checks, ...configurationChecks, ...factoryDefinitionDiagnostics(definition)];
+  const checks: Diagnostic[] = [...release.checks, ...configurationChecks, ...factoryDefinitionDiagnostics(definition, appliedCopyRefused(configuration))];
   checks.push(...(await effectiveDiagnostics(canonicalRoot, release.release !== null, configuration)));
   const paths = {
     root: canonicalRoot,

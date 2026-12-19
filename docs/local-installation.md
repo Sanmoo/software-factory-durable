@@ -209,6 +209,14 @@ antes do upgrade:
 5. Fazer o `factory upgrade`. A release nova parte da ponta da branch se ela passar na conferência e, se não, da cópia aplicada
    (que ainda está na versão 1 e é recusada por ela: sem uma ponta válida na versão 2, o upgrade é recusado).
 
+Entre o `apply` e a primeira partida, o `factory doctor` mostra a cópia aplicada antiga como inválida: ele responde
+`INVALID_CONFIGURATION`, com o mesmo código de saída de qualquer configuração inválida, e o erro cita `factory.applied.json`
+(`FACTORY_DEFINITION_SCHEMA_VERSION_NOT_2` em `schemaVersion`, para a cópia na versão 1). A linha `factory-definition` fica
+`unverified` e diz que a cópia aplicada é recusada pela release e que a próxima partida lê a ponta da branch; ela nunca diz que a
+fábrica roda a cópia. É o esperado: o `doctor` não acessa a rede e lê só a cópia, e o `upgrade` nunca a escreve. A partida aplica a
+ponta que o `upgrade check` conferiu (se ela mudou e é inválida, a partida a recusa com o motivo) e grava-a como cópia aplicada;
+depois dela o `doctor` volta a ficar limpo. Isso vale para qualquer cópia que a release nova recuse, não só pela versão do schema.
+
 Uma definição recusada nunca troca a definição em vigor nem a cópia aplicada: uma ponta inválida continua indicada com o commit e
 os códigos em `definition.tip`, e uma Execução já iniciada segue com a definição que fixou. Para se recuperar de uma atualização
 recusada, corrija o `factory.yaml` na branch (ou na raiz da instalação), valide-o de novo e aguarde o próximo ciclo de polling.

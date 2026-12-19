@@ -112,6 +112,43 @@ test('an invalid tip keeps the applied copy, and the start and doctor name the t
   assert.match(check?.message ?? '', new RegExp(`tip ${second} of acme/factory-definition@main .*CONFIGURATION_INVALID modelProfiles.*applied copy ${first}`));
 });
 
+// The copy a release before the definition's version 2 left: the file the installation keeps, as an earlier release wrote it.
+const copyOf = (commit: string, text: string) => JSON.stringify({ repository: 'acme/factory-definition', branch: 'main', commit, text });
+const version1Copy = 'schemaVersion: 1\nmodels:\n  builder: {provider: example, model: old-model}\nrepositories: []\nticketSources: []\n';
+
+for (const [reason, text, code] of [
+  ['its schema version', version1Copy, 'FACTORY_DEFINITION_SCHEMA_VERSION_NOT_2'],
+  ['its content', invalidDefinition, 'CONFIGURATION_INVALID'],
+] as const) {
+  test(`an applied copy the release refuses by ${reason} is INVALID_CONFIGURATION, and doctor does not say the factory runs it`, async t => {
+    const { root, doctor } = await installationOf(t, {});
+    await writeFile(join(root, 'factory.applied.json'), copyOf(first, text), { mode: 0o600 });
+    const report = await doctor();
+    assert.equal(report.code, 'INVALID_CONFIGURATION');
+    assert.ok(
+      !report.configuration.valid && report.configuration.errors.some(error => 'file' in error && error.file === 'factory.applied.json' && error.code === code),
+    );
+    const check = report.checks.find(item => item.id === 'factory-definition');
+    assert.notEqual(check?.status, 'ok');
+    assert.doesNotMatch(check?.message ?? '', /runs the applied copy/);
+    assert.match(check?.message ?? '', new RegExp(`applied copy ${first} of acme/factory-definition@main is refused by this release`));
+    assert.match(check?.message ?? '', /the next start reads the tip of acme\/factory-definition@main/);
+  });
+}
+
+test('an applied copy the release refuses is reported as refused even when the last start also refused a tip', async t => {
+  const { root, doctor } = await installationOf(t, {});
+  await writeFile(
+    join(root, 'factory.applied.json'),
+    JSON.stringify({ ...JSON.parse(copyOf(first, version1Copy)), tip: { commit: second, errors: refused } }),
+    { mode: 0o600 },
+  );
+  const check = (await doctor()).checks.find(item => item.id === 'factory-definition');
+  assert.notEqual(check?.status, 'ok');
+  assert.doesNotMatch(check?.message ?? '', /the factory runs the applied copy/);
+  assert.match(check?.message ?? '', /is refused by this release/);
+});
+
 test('a tip still in version 1 is refused with the migration to Model profiles, and the applied copy stays in force', async t => {
   const version1 = 'schemaVersion: 1\nmodels:\n  builder: {provider: example, model: old-model}\nrepositories: []\nticketSources: []\n';
   const { gh, root, start } = await installationOf(t, { definitionFiles: { [first]: definition('applied-model'), [second]: version1 } });
