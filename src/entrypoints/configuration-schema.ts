@@ -471,7 +471,7 @@ function resolveModels(
     // A Pi model the release does not run is accepted here and refused by the composition.
     const refusal = harnessConfigurationRefusal(model, role);
     if (refusal) {
-      const reason = refusal.code === 'HARNESS_CREDENTIAL_FILE' ? credentialFileMessage(model) : harnessRefusalMessages[refusal.code];
+      const reason = refusalReason(refusal.code, model);
       issues.push(modelIssue(['models', role], refusal.code, `models.${role}, the Profile ${reference.name}, field ${refusal.field}: ${reason}`));
       continue;
     }
@@ -479,14 +479,17 @@ function resolveModels(
   }
   return { models, issues };
 }
+/** The message of a Harness refusal; the credential file one names the file the Profile cites. */
+function refusalReason(code: keyof typeof harnessRefusalMessages | 'HARNESS_CREDENTIAL_FILE', configured: Parameters<typeof credentialFileMessage>[0]): string {
+  return code === 'HARNESS_CREDENTIAL_FILE' ? credentialFileMessage(configured) : harnessRefusalMessages[code];
+}
 /** The Profiles no role names: they take the refusals that do not depend on a role, at the field they name. */
 function unusedProfileIssues(written: z.infer<typeof modelsBlock>, profiles: Record<string, ModelProfileConfiguration>): ModelIssue[] {
   const used = new Set(modelRoles.flatMap(role => [written[role]].flat().filter(isProfileName)));
   return Object.entries(profiles).flatMap(([name, profile]) => {
     const refusal = used.has(name) ? null : harnessConfigurationRefusal(profile);
     if (!refusal) return [];
-    const reason = refusal.code === 'HARNESS_CREDENTIAL_FILE' ? credentialFileMessage(profile) : harnessRefusalMessages[refusal.code];
-    return [modelIssue(['modelProfiles', name, refusal.field], refusal.code, reason)];
+    return [modelIssue(['modelProfiles', name, refusal.field], refusal.code, refusalReason(refusal.code, profile))];
   });
 }
 const definitionSchema = z
