@@ -268,12 +268,6 @@
     },
     {
       "file": "src/control/durable/execution.ts",
-      "function": "applyConfirmedCessation",
-      "complexity": 22,
-      "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 23."
-    },
-    {
-      "file": "src/control/durable/execution.ts",
       "function": "beginRenewal > arrow#1",
       "complexity": 11,
       "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 17. Baixou para 11 quando a guarda da fase da renovação passou a vir da tabela, em vez de ser escrita à mão."
@@ -485,13 +479,13 @@
     {
       "file": "src/control/durable/recovery.ts",
       "function": "settleInterruption > arrow#2",
-      "complexity": 91,
+      "complexity": 81,
       "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 108."
     },
     {
       "file": "src/control/durable/recovery.ts",
       "function": "unconfirmedBoot",
-      "complexity": 15,
+      "complexity": 14,
       "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 20."
     },
     {

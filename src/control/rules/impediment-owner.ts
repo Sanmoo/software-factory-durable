@@ -22,6 +22,7 @@ export const impedimentOwners = {
   CONTINUATION_LIMIT_REACHED: 'developer',
   COST_LIMIT_REACHED: 'developer',
   NO_PROGRESS_BETWEEN_BOOTS: 'developer',
+  SANDBOX_CONTACT_LOST: 'developer',
   EXECUTION_TIMEOUT: 'developer',
   RECOVERY_CONTEXT_INSUFFICIENT: 'developer',
   REPAIR_EVENT_ALREADY_TREATED: 'developer',

@@ -34,7 +34,7 @@ import {
 } from '../rules/cycles.js';
 import { definitionRemovalChange, definitionRemovalImpeded, type ServedByDefinition } from '../rules/definition-removal.js';
 import { decideMerge, mergeExpectation, ownPullRequestOf } from '../rules/delivery.js';
-import { noProgressCode } from '../rules/boot-rotation.js';
+import { contactLostCode, noProgressCode } from '../rules/boot-rotation.js';
 import {
   newReviewRoundDecision,
   overrideBlockedRecoveryDecision,
@@ -261,6 +261,10 @@ function decideReviewRetryLimitByCancel(work: WorkRecord, request_id: string, by
   });
 }
 
+/** The boot-count block a resume answers, when the Work carries one. */
+const bootBlockOf = (work: WorkRecord | null | undefined) =>
+  work ? ([noProgressCode, contactLostCode] as const).find(code => hasImpediment(work, code)) : undefined;
+
 /** `resume <work>`: removes ONLY the suspension code it answers; never touches any other impediment. */
 export async function acceptResume(
   session: Session,
@@ -274,21 +278,22 @@ export async function acceptResume(
     const index = await ticketIndexIn(tx);
     const work = await loadWork(tx, input.work_id);
     const decision = resumeDecision(work, work ? index.tickets[ticketKey(work.ticket)]?.current === work.work_id : false);
-    // Final review, should-fix 10 (V2-14): the operator exit of "no progress between boots". The block is lifted, the sequence of boots is
-    // counted from zero and the Work returns through the queue as ONE operational recovery (kept if one is already pending).
+    // The operator exit of the blocks that count boots: the block is lifted, the sequence of boots is counted from zero and the Work
+    // returns through the queue as ONE operational recovery (kept if one is already pending).
+    const bootBlock = bootBlockOf(work);
     if (
       work &&
       work.result === 'open' &&
       index.tickets[ticketKey(work.ticket)]?.current === work.work_id &&
-      hasImpediment(work, noProgressCode) &&
+      bootBlock &&
       !(work.execution && occupying(work.execution))
     ) {
       const at = new Date().toISOString();
-      removeImpediments(work, [noProgressCode]);
+      removeImpediments(work, [bootBlock]);
       work.bootLedger = [];
-      applyRecoveryRequest(work, { executionId: work.execution?.executionId ?? null, code: noProgressCode, at, reason: `operator-resume:${noProgressCode}` });
-      await withdrawFactoryQuestion(tx, work, { stop: noProgressCode }, 'local-cli', at);
-      history(work, 'resume-accepted', 'local-cli', `${input.request_id}:${noProgressCode}`, at);
+      applyRecoveryRequest(work, { executionId: work.execution?.executionId ?? null, code: bootBlock, at, reason: `operator-resume:${bootBlock}` });
+      await withdrawFactoryQuestion(tx, work, { stop: bootBlock }, 'local-cli', at);
+      history(work, 'resume-accepted', 'local-cli', `${input.request_id}:${bootBlock}`, at);
       return receiptOf(input, work.work_id, 'accepted', null);
     }
     return decision.kind === 'refuse'
@@ -305,7 +310,8 @@ const holdThatReleased = (execution: ExecutionView) =>
 
 /** The Execution was charged to the pending recovery or continuation and released it without consumption, so that request stays pending. */
 const keptOwnRecovery = (execution: ExecutionView) =>
-  execution.charge?.state === 'released' && (execution.charge.kind === 'recovery' || execution.charge.kind === 'continuation');
+  execution.charge?.state === 'released' &&
+  (execution.charge.kind === 'recovery' || execution.charge.kind === 'continuation' || execution.charge.kind === 'contact-loss');
 /** What the override decides on about the Execution behind the block. */
 const blockedExecutionFacts = (execution: ExecutionView | null) =>
   execution && {

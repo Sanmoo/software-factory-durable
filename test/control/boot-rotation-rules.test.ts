@@ -6,8 +6,17 @@ import {
   bootRotation,
   bootSchedule,
   cessationRecheckWait,
+  bootLossCause,
+  contactLostBlock,
+  contactLostCode,
+  contactLostImpediment,
   contactLoss,
+  contactLossEnding,
+  contactLossLimit,
+  contactLossRun,
+  contactLossWait,
   lossCause,
+  noProgressBoots,
   noProgressCode,
   type BootClockEffects,
   type OriginRead,
@@ -122,10 +131,104 @@ test('the ledger keeps the boots of the Work in order, one entry per boot, bound
   assert.deepEqual([again.at(-1)!.end, again.at(-1)!.endTip], ['loss', tip(c)]);
 });
 
-test('two boots that lost contact, with no commit between them, still block the third boot', () => {
-  const first = boot(1, 'loss', tip(a), tip(a), 'start', 'GATE_OBSERVATION_UNAVAILABLE (PRESERVATION_OBSERVATION_FAILED)');
-  const second = boot(2, 'loss', tip(a), tip(a), 'start', 'SANDBOX_CHANNEL_UNRECOVERABLE');
-  assert.deepEqual(bootLoopDecision([first, second]), { outcome: 'blocked', code: noProgressCode, boots: [first, second], tip: a });
+test('V2-14 reads the last two boots that are not Contact losses: a mixed sequence blocks, Contact losses alone do not, and a common end breaks', () => {
+  const contact = (n: number, begin: BootLedgerEntry['begin'] = 'start') =>
+    boot(n, 'loss', tip(a), tip(a), begin, 'GATE_OBSERVATION_UNAVAILABLE (PRESERVATION_OBSERVATION_FAILED)');
+  // Contact losses alone never block with NO_PROGRESS_BETWEEN_BOOTS.
+  assert.deepEqual(bootLoopDecision([contact(1), contact(2, 'planned-swap'), contact(3, 'planned-swap')]), { outcome: 'proceed' });
+  // A long step, a Contact loss and another long step: the two boots without progress are still the pair.
+  const mixed = [
+    boot(1, 'loss', tip(a), tip(a), 'start', 'HEAD_NOT_PUBLISHED'),
+    contact(2, 'planned-swap'),
+    boot(3, 'loss', tip(a), tip(a), 'planned-swap', 'WORKSPACE_MODIFIED'),
+  ];
+  assert.deepEqual(bootLoopDecision(mixed), { outcome: 'blocked', code: noProgressCode, boots: [mixed[0], mixed[2]], tip: a });
+  // One blocked boot and a Contact loss: only one boot without progress remains.
+  assert.deepEqual(bootLoopDecision([boot(1, 'loss', tip(a), tip(a), 'start', 'HEAD_NOT_PUBLISHED'), contact(2, 'planned-swap')]), { outcome: 'proceed' });
+  // Contact losses around a common end do not hide it: `end` still breaks the sequence.
+  assert.deepEqual(
+    bootLoopDecision([
+      boot(1, 'loss', tip(a), tip(a), 'start', 'HEAD_NOT_PUBLISHED'),
+      contact(2, 'planned-swap'),
+      boot(3, 'end', tip(a), tip(a), 'planned-swap'),
+    ]),
+    { outcome: 'proceed' },
+  );
+  // The last two boots that are not Contact losses are the ones the block names.
+  assert.deepEqual(
+    noProgressBoots(mixed).map(item => item.boot),
+    ['boot-1', 'boot-3'],
+  );
+});
+
+test('the Contact loss run counts the trailing boots, gives waits of 5, 15 and 45 min, and blocks at the 4th', () => {
+  const contact = (n: number, cause = 'GATE_OBSERVATION_UNAVAILABLE (PRESERVATION_OBSERVATION_FAILED)') =>
+    boot(n, 'loss', tip(a), tip(a), n === 1 ? 'start' : 'planned-swap', cause);
+  assert.deepEqual([0, 1, 2, 3, 4, 5].map(contactLossWait), [null, 300, 900, 2700, null, null]);
+  const three = [boot(1, 'loss', tip(a), tip(a), 'start', 'HEAD_NOT_PUBLISHED'), contact(2), contact(3), contact(4)];
+  assert.equal(contactLossRun(three), 3);
+  assert.deepEqual(contactLostBlock(three), null);
+  const four = [contact(1), contact(2, 'SANDBOX_CHANNEL_UNRECOVERABLE'), contact(3), contact(4)];
+  assert.equal(contactLossRun(four), 4);
+  assert.deepEqual(
+    contactLostBlock(four)?.map(item => item.boot),
+    ['boot-1', 'boot-2', 'boot-3', 'boot-4'],
+  );
+  // Any other end resets the run.
+  assert.equal(contactLossRun([contact(1), contact(2), boot(3, 'end', tip(a), tip(a), 'planned-swap')]), 0);
+  assert.equal(contactLossRun([contact(1), boot(2, 'loss', tip(a), tip(a), 'planned-swap', 'HEAD_NOT_PUBLISHED'), contact(3)]), 1);
+});
+
+test('the Contact loss of an ended boot counts the same whether the ledger already has the boot or it enters after the end', () => {
+  const contactCause = 'GATE_OBSERVATION_UNAVAILABLE (PRESERVATION_OBSERVATION_FAILED)';
+  const before = [boot(1, 'loss', tip(a), tip(a), 'start', 'SANDBOX_CHANNEL_UNRECOVERABLE')];
+  assert.deepEqual(contactLossEnding(before, { boot: 'boot-2', endCode: 'WORKER_INTERRUPTED', checkCause: contactCause }), {
+    run: 2,
+    cause: contactCause,
+  });
+  assert.deepEqual(
+    contactLossEnding([...before, boot(2, 'loss', tip(a), tip(a), 'planned-swap', contactCause)], {
+      boot: 'boot-2',
+      endCode: 'WORKER_INTERRUPTED',
+      checkCause: contactCause,
+    }),
+    { run: 2, cause: contactCause },
+  );
+  // The unrecoverable channel is a Contact loss by itself, and a non-contact end of the ended boot is not one.
+  assert.deepEqual(contactLossEnding([], { boot: 'boot-1', endCode: 'SANDBOX_CHANNEL_UNRECOVERABLE' }), {
+    run: 1,
+    cause: 'SANDBOX_CHANNEL_UNRECOVERABLE',
+  });
+  assert.equal(contactLossEnding(before, { boot: 'boot-2', endCode: 'WORKER_INTERRUPTED', checkCause: 'HEAD_NOT_PUBLISHED' }), null);
+  // A boot the ledger recorded as an ordinary end is not a Contact loss, whatever the end code says.
+  assert.equal(
+    contactLossEnding([boot(1, 'end', tip(a), tip(a), 'start', 'SANDBOX_CHANNEL_UNRECOVERABLE')], { boot: 'boot-1', endCode: 'SANDBOX_CHANNEL_UNRECOVERABLE' }),
+    null,
+  );
+});
+
+test('the block of four Contact losses names the four boots, their causes and the resume command', () => {
+  const boots = [
+    boot(1, 'loss', tip(a), tip(a), 'start', 'GATE_OBSERVATION_UNAVAILABLE (PRESERVATION_OBSERVATION_FAILED)'),
+    boot(2, 'loss', tip(a), tip(a), 'planned-swap', 'SANDBOX_CHANNEL_UNRECOVERABLE'),
+    boot(3, 'loss', tip(a), tip(a), 'planned-swap', 'GATE_OBSERVATION_UNAVAILABLE (PRESERVATION_OBSERVATION_FAILED)'),
+    boot(4, 'loss', tip(a), tip(a), 'planned-swap', 'SANDBOX_CHANNEL_UNRECOVERABLE'),
+  ];
+  const impediment = contactLostImpediment({ boots, workId: 'w-1' }, '2026-11-21T10:00:00.000Z');
+  assert.deepEqual(
+    [impediment.code, impediment.scope, impediment.since, impediment.owner, contactLostCode, contactLossLimit],
+    ['SANDBOX_CONTACT_LOST', 'work', '2026-11-21T10:00:00.000Z', 'developer', 'SANDBOX_CONTACT_LOST', 4],
+  );
+  assert.match(impediment.nextStep, /^Contact lost \(perda de contato\)/);
+  assert.ok(impediment.nextStep.includes('boot-1') && impediment.nextStep.includes('boot-4'), impediment.nextStep);
+  assert.ok(impediment.nextStep.includes('boot-1 ended by a loss: GATE_OBSERVATION_UNAVAILABLE (PRESERVATION_OBSERVATION_FAILED)'), impediment.nextStep);
+  assert.ok(impediment.nextStep.includes('boot-2 ended by a loss: SANDBOX_CHANNEL_UNRECOVERABLE'), impediment.nextStep);
+  assert.ok(impediment.nextStep.includes('provider of the adapter') && impediment.nextStep.includes('logs'), impediment.nextStep);
+  assert.ok(impediment.nextStep.includes('`factory resume w-1 --request-id <id>`'), impediment.nextStep);
+  assert.ok(contactLostImpediment({ boots }, 't').nextStep.includes('factory resume <work> --request-id <id>'));
+  assert.equal(bootLossCause({ endCode: 'SANDBOX_CHANNEL_UNRECOVERABLE', checkCause: 'GATE_OBSERVATION_UNAVAILABLE (X)' }), 'SANDBOX_CHANNEL_UNRECOVERABLE');
+  assert.equal(bootLossCause({ endCode: 'WORKER_INTERRUPTED', checkCause: 'GATE_OBSERVATION_UNAVAILABLE (X)' }), 'GATE_OBSERVATION_UNAVAILABLE (X)');
+  assert.equal(bootLossCause({ endCode: 'WORKER_INTERRUPTED' }), 'WORKER_INTERRUPTED');
 });
 
 test('the block names the diagnostic, the two boots and the commit that did not move', () => {

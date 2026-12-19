@@ -14,7 +14,7 @@ import { recordLossFrom } from './loss.js';
 import { recordNotesOf } from './builder-notes.js';
 import { readOriginTip } from './origin-read.js';
 import { recordBootEnd } from './boot-swap.js';
-import { lossCause } from '../rules/boot-rotation.js';
+import { bootLossCause, contactLostCode } from '../rules/boot-rotation.js';
 import { channelUnrecoverableCode } from '../rules/channel-report.js';
 import type { BuilderNotesObservation, QuestionObservation } from '../../workers/index.js';
 import { blockedRequestReference, harnessOf } from '../../contracts/index.js';
@@ -120,10 +120,13 @@ export function unconfirmedBoot(
   const check = execution.bootEndCheck?.boot === boot ? execution.bootEndCheck : null;
   const lossRecorded = lossRecordedOf(work, execution, boot);
   if (lossRecorded && bootInLedger(work, boot)) return null;
-  // The controller that ended (or tried to end) this boot checked it first, while it was alive: its finding stands.
-  if (!lossRecorded && check && check.outcome !== 'unpublished') return null;
+  if (!lossRecorded && checkStands(execution, check)) return null;
   return { boot, environment: execution.dispatch.environment, checked: check?.reason ?? null, cause: checkCause(check), lossRecorded };
 }
+
+/** The live check of the boot stands: a finding other than unpublished, unless an unrecoverable channel is a loss by itself. */
+const checkStands = (execution: ExecutionView, check: ExecutionView['bootEndCheck'] | null) =>
+  check !== null && check !== undefined && check.outcome !== 'unpublished' && execution.end?.code !== channelUnrecoverableCode;
 
 /** An Execution that still needs reconciliation: it may hold a Slot, a reservation or an activity whose cessation was never confirmed. */
 export function unsettled(execution: ExecutionView | null | undefined): execution is ExecutionView {
@@ -517,25 +520,33 @@ export async function settleInterruption(
       // Shared with the live release (ticket 11 scope consumption/requeue, question/timeout/stop positions, ONE operational recovery).
       const answered = applyConfirmedCessation(work, execution, occupancy, now, { returned });
       if (execution.end.outcome === 'failure') {
-        const classified = classifyInterruption(execution.end.code);
-        // The returned failure was answered by ONE automatic operational recovery (pending), or waits for the Harness quota's reset: nothing blocks.
-        if (classified.kind === 'blocking' && answered === 'recovery') return record(startRecord, 'operational-recovery', classified.code);
-        // Ticket 41 (idempotence): a block the operator already overrode is never re-blocked by a later settlement; its recovery stays pending.
-        if (classified.kind === 'blocking' && execution.blockedRequest?.override && execution.blockedRequest.code === classified.code) {
-          return record(startRecord, 'operational-recovery', classified.code);
-        }
-        if (classified.kind === 'blocking') {
-          const lost =
-            execution.blockedRequest && !execution.blockedRequest.override && execution.blockedRequest.code === classified.code
-              ? execution.blockedRequest
-              : null;
-          addImpediment(work, lost ? blockedRequestImpediment(work.work_id, lost.reference, lost.code, now) : blockOf(work, execution, classified.code, now));
-          return record(startRecord, 'blocked', classified.code);
-        }
+        const failed = failureSettlement(work, execution, answered, now);
+        if (failed) return record(startRecord, failed.decision, failed.code);
       }
       return record(startRecord, decision, code);
     },
   );
+}
+
+/**
+ * How a settled failure is recorded: a Contact loss block, the operational recovery of a transient failure or of an overridden block, or
+ * the visible block of one that does not retry by itself. Null for a failure that recovered and has nothing else to record.
+ */
+function failureSettlement(
+  work: WorkRecord,
+  execution: ExecutionView,
+  answered: 'recovery' | 'blocked' | 'contact-lost-blocked' | null,
+  now: string,
+): { decision: 'operational-recovery' | 'blocked'; code: string } | null {
+  if (answered === 'contact-lost-blocked') return { decision: 'blocked', code: contactLostCode };
+  const classified = classifyInterruption(execution.end!.code);
+  if (classified.kind !== 'blocking') return null;
+  if (answered === 'recovery') return { decision: 'operational-recovery', code: classified.code };
+  const request = execution.blockedRequest;
+  if (request?.override && request.code === classified.code) return { decision: 'operational-recovery', code: classified.code };
+  const lost = request && request.code === classified.code ? request : null;
+  addImpediment(work, lost ? blockedRequestImpediment(work.work_id, lost.reference, lost.code, now) : blockOf(work, execution, classified.code, now));
+  return { decision: 'blocked', code: classified.code };
 }
 
 /** A loss publishes the Notas do Builder the Execution preserved, in the commit that records its end, as the live loss does. */
@@ -653,10 +664,7 @@ function settledEndCode(work: WorkRecord | null | undefined, execution: Executio
  * boot ended with once its Execution settled.
  */
 function reconciledLossCause(work: WorkRecord | null | undefined, execution: ExecutionView, recorded: string | null): string {
-  const code = settledEndCode(work, execution);
-  if (code === channelUnrecoverableCode) return channelUnrecoverableCode;
-  if (recorded) return recorded;
-  return lossCause({ code: code ?? 'CONTROLLER_CRASH' });
+  return bootLossCause({ endCode: settledEndCode(work, execution), checkCause: recorded });
 }
 
 /** The swap that started the boot being reconciled, if one did (`begin = planned-swap`). */

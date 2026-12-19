@@ -70,6 +70,9 @@ Checagem que a fábrica faz da descrição do PR do Work logo depois de o Builde
 **Loss** (Perda):
 Fim de um Sandbox sem que a fábrica tenha confirmado no repositório todo o trabalho do Builder; o que não estava confirmado é dado como perdido e fica registrado no Work. Não é um Impediment.
 
+**Contact loss** (Perda de contato):
+Perda em que a fábrica não conseguiu observar o workspace do Sandbox nem manter o canal de ferramentas com ele, seja por queda do provedor, seja porque o próprio guest caiu. Não conta como boot sem progresso; o Work espera antes do próximo boot.
+
 **Lost commit** (Commit perdido):
 Commit que a sessão perdida de uma Perda fez e que não chegou ao `origin`; a Sessão substituta o recebe como dado, para refazer ou declarar por que não refaz.
 

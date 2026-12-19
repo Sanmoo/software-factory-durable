@@ -164,6 +164,37 @@ test('the Question says what stopped and why, with the probable cause or what to
   }
 });
 
+test('the Question of SANDBOX_CONTACT_LOST lists the four boots and their causes, and continue clears the sequence', () => {
+  const question = stopQuestion({
+    questionId,
+    workId: 'w1',
+    code: 'SANDBOX_CONTACT_LOST',
+    detail: null,
+    publication: false,
+    reasons: [],
+    repository,
+    boots: [
+      { boot: 'boot-1', end: 'loss', cause: 'GATE_OBSERVATION_UNAVAILABLE (PRESERVATION_OBSERVATION_FAILED)' },
+      { boot: 'boot-2', end: 'loss', cause: 'SANDBOX_CHANNEL_UNRECOVERABLE' },
+      { boot: 'boot-3', end: 'loss', cause: 'GATE_OBSERVATION_UNAVAILABLE (PRESERVATION_OBSERVATION_FAILED)' },
+      { boot: 'boot-4', end: 'loss', cause: 'SANDBOX_CHANNEL_UNRECOVERABLE' },
+    ],
+  });
+  assert.match(question.question, /^Work w1 stopped: its last four boots lost contact with the Sandbox/);
+  assert.ok(question.question.includes('boot-1 ended by a loss: GATE_OBSERVATION_UNAVAILABLE (PRESERVATION_OBSERVATION_FAILED)'), question.question);
+  assert.ok(question.question.includes('boot-4 ended by a loss: SANDBOX_CHANNEL_UNRECOVERABLE'), question.question);
+  assert.match(question.question, /provider of the adapter and the logs/);
+  assert.match(question.question, /tries again in a new Execution \(one operational recovery\)/);
+  assert.ok(validateQuestionRequest({ questionId, ...question }).valid);
+  assert.deepEqual(stopsOf(facts(['SANDBOX_CONTACT_LOST'])), ['SANDBOX_CONTACT_LOST']);
+  assert.deepEqual(continueStop('SANDBOX_CONTACT_LOST', { limit: 3, granted: 0, consumed: 3, reserved: null }), {
+    lift: 'SANDBOX_CONTACT_LOST',
+    bootsFromZero: true,
+    grantRecoveries: 3,
+    then: 'recover',
+  });
+});
+
 test('the Question of NO_PROGRESS_BETWEEN_BOOTS lists how each boot ended and its cause, and the usual long step only when neither is a Contact loss', () => {
   const question = (boots: NonNullable<Parameters<typeof stopQuestion>[0]['boots']>) =>
     stopQuestion({

@@ -56,7 +56,7 @@ async function factsOf(tx: Tx, work: WorkRecord, running: boolean): Promise<Self
       state: execution.state,
       slotHeld: execution.slot.held,
       end: execution.end ?? null,
-      reservedRecovery: execution.charge?.state === 'reserved' && ['recovery', 'continuation'].includes(execution.charge.kind),
+      reservedRecovery: execution.charge?.state === 'reserved' && ['recovery', 'continuation', 'contact-loss'].includes(execution.charge.kind),
       blockedRequest: execution.blockedRequest,
       reviewRetryLimit: execution.reviewRetryLimit,
     },

@@ -813,7 +813,7 @@ export type WorkBudget = {
  * is proven; an uncertain start keeps `reserved`. `preserved`: a continuation of a correction already charged (question/answer).
  */
 export type ExecutionCharge = {
-  kind: 'none' | 'correction' | 'recovery' | 'continuation';
+  kind: 'none' | 'correction' | 'recovery' | 'continuation' | 'contact-loss';
   correctionId: string | null;
   counter: 'corrections' | 'recoveries' | 'continuations' | null;
   state: 'none' | 'reserved' | 'consumed' | 'released' | 'preserved';
@@ -1677,6 +1677,7 @@ export type QuestionView = {
     code:
       | 'RECOVERY_BLOCKED'
       | 'NO_PROGRESS_BETWEEN_BOOTS'
+      | 'SANDBOX_CONTACT_LOST'
       | 'EXECUTION_TIMEOUT'
       | 'RECOVERY_CONTEXT_INSUFFICIENT'
       | 'PUBLICATION_NOT_PUBLISHABLE'
@@ -2574,7 +2575,8 @@ export type WorkView = {
     attempt?: number;
     executionId?: string | null;
     /** Ticket 48: a continuation after a budget end with progress (charged to `continuations`, no wait); absent = operational recovery. */
-    kind?: 'budget-continuation';
+    /** `contact-loss`: the wait before the next boot after a Contact loss (5, 15 or 45 min, nothing charged). */
+    kind?: 'budget-continuation' | 'contact-loss';
   } | null;
   /** Ticket 50: persisted capacity wait after a boot/preparation refused for lack of host memory/storage (nothing started, nothing charged). */
   bootDeferral?: {
@@ -2672,6 +2674,7 @@ export type WorkView = {
           | 'boot-swap-ended'
           | 'boot-ended'
           | 'boot-loop-blocked'
+          | 'boot-contact-lost-blocked'
           | /* v2 ticket 12 */ 'loss-recorded'
           | /* finding A9 */ 'recovery-blocked'
           | /* final review */ 'channel-report-unread'

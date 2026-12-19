@@ -231,10 +231,11 @@ test('Operator decision 6: a channel that cannot be recovered with the environme
     'the unreachable boot is ended',
   );
   assert.deepEqual(work.impediments, [], 'nothing waits for the Operator');
-  // It comes back through the queue as ONE operational recovery, on a new boot, with a substitute session.
+  // It comes back through the queue on a new boot, with a substitute session; the channel lost for good is a Contact loss, so the Work
+  // waits before the boot and the return spends no operational recovery.
   await h.settle('retried', value => value?.execution?.executionId !== loss!.executionId && value?.execution?.state === 'started');
   work = (await h.work())!;
-  assert.deepEqual([work.budget!.recoveries.consumed, work.impediments, work.losses!.length], [1, [], 1]);
+  assert.deepEqual([work.budget!.recoveries.consumed, work.impediments, work.losses!.length], [0, [], 1]);
   assert.notEqual(work.execution!.dispatch.boot, loss!.boot);
   assert.deepEqual(
     h.activations().map(item => item.continuation),

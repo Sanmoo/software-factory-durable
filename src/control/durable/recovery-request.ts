@@ -127,6 +127,42 @@ export function applyContinuationRequest(work: WorkRecord, input: { executionId:
 }
 
 /**
+ * Inside a commit: after a Contact loss in a row (1st, 2nd, 3rd), the Work returns through the queue like an operational recovery, with a
+ * persisted wait of 5, 15 or 45 min and NO unit of `recoveries` charged. The history says the cause, until when and that nothing was charged.
+ */
+export function applyContactLossWait(
+  work: WorkRecord,
+  input: { executionId: string; cause: string; run: number; waitSeconds: number; at: string },
+): 'requested' | 'already-open' {
+  const pending = work.pendingRecovery;
+  if (pending?.kind === 'contact-loss' && pending.executionId === input.executionId) return 'already-open';
+  const notBefore = new Date(Date.parse(input.at) + input.waitSeconds * 1000).toISOString();
+  work.pendingRecovery = {
+    ...(pending ?? {}),
+    reason: `contact-loss:${input.cause}`,
+    requestedAt: pending?.requestedAt ?? input.at,
+    executionId: input.executionId,
+    notBefore,
+    waitSeconds: input.waitSeconds,
+    attempt: input.run,
+    kind: 'contact-loss',
+  };
+  work.history.push({
+    at: input.at,
+    event: 'boot-deferred',
+    origin: 'controller-recovery',
+    executionId: input.executionId,
+    detail:
+      `${input.cause}; contact loss wait ${input.waitSeconds}s (${input.waitSeconds / 60} min, ${input.run} in a row); until ${notBefore}; nothing charged`.slice(
+        0,
+        512,
+      ),
+  });
+  work.queue = { ...work.queue, pending: true };
+  return 'requested';
+}
+
+/**
  * Inside a commit (ticket 50): a boot/preparation refused for lack of host memory/storage, with nothing started, keeps the Work's queue position
  * behind a persisted capacity wait that grows while the refusals repeat (reset by the next operational boot). No budget unit is touched.
  */
