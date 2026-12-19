@@ -104,26 +104,37 @@ GitHub, com o token de instalação (`contents: read`), sem clone. O repositóri
 
 - Com o bloco, o `factory.yaml` local é ignorado. Na partida (`factory run`), o controlador lê o `factory.yaml` da raiz do
   repositório na ponta da branch e o valida com o mesmo validador do arquivo local.
-- Uma ponta válida é aplicada, e a instalação guarda a **cópia aplicada** em `factory.applied.json` (0600, na raiz da
-  instalação): o texto do `factory.yaml` e o commit dele. O `factory status` e o Painel mostram o commit em `definition`.
+- Uma ponta cujo texto do `factory.yaml` é novo é aplicada, e a instalação guarda a **cópia aplicada** em
+  `factory.applied.json` (0600, na raiz da instalação): o texto do `factory.yaml` e o commit da última aplicação que o pôs em
+  vigor. Na partida, uma ponta com o mesmo texto da cópia mantém o commit da cópia e só compõe a definição de novo (a cópia
+  só é regravada para tirar um `tip` recusado que ela guarde). O `factory status` e o Painel mostram esse commit em `definition`.
 - Uma ponta inválida não impede a partida: a fábrica parte da cópia e escreve `FACTORY_DEFINITION_TIP_REFUSED` com o commit
   da ponta e os erros. O `doctor` (check `factory-definition`) e o Painel mostram o commit e os códigos de erro.
-- Na partida e a cada ciclo de polling, a validação da ponta inclui a composição: uma ponta que passa no schema e nas
-  credenciais mas que a composição recusa (por exemplo, um modelo que nenhuma Harness aceita para um papel) é recusada como
-  uma inválida, com o commit e o motivo. A composição de tudo o que a Definição da fábrica decide é uma função só da
-  definição validada (os perfis de cada papel, as fontes MCP, os escopos de repositório, as Ticket sources e o Triager).
-  O `doctor`, o `factory definition validate` e o `factory upgrade` leem a definição só pelo schema e pelas credenciais
-  citadas: a composição decide na partida e no ciclo de polling.
+- Na partida e, no ciclo de polling, para uma ponta com um texto do `factory.yaml` novo, a validação inclui a composição: uma
+  ponta que passa no schema e nas credenciais mas que a composição recusa (por exemplo, um modelo que nenhuma Harness aceita
+  para um papel) é recusada como uma inválida, com o commit e o motivo. A composição de tudo o que a Definição da fábrica decide
+  é uma função só da definição validada (os perfis de cada papel, as fontes MCP, os escopos de repositório, as Ticket sources e
+  o Triager). O `doctor`, o `factory definition validate` e o `factory upgrade` leem a definição só pelo schema e pelas
+  credenciais citadas: a composição decide na partida e no ciclo de polling de um texto novo.
 - Com o GitHub fora, a fábrica parte da cópia e escreve `FACTORY_DEFINITION_BRANCH_UNREAD` com o motivo.
 - Sem cópia, uma ponta inválida ou ilegível recusa a partida com `CONFIGURATION_INVALID`: os erros da ponta, com o commit,
   ou `FACTORY_DEFINITION_BRANCH_UNREAD`. Antes da primeira partida, o `doctor` mostra `FACTORY_DEFINITION_NOT_APPLIED`.
 - O `doctor` não acessa a rede: ele lê só a cópia.
 
-O merge na branch aplica a Factory definition sem comando do Operator, sem pausa e sem reiniciar o controlador. A cada ciclo de
-polling, o controlador lê a ponta da branch e, no fim do ciclo, um commit novo, válido e componível passa a ser a definição em
-vigor e é escrito logo como cópia aplicada: a admissão, o polling das Ticket sources, a Discovery, a leitura de Dependencies e as
+O merge na branch aplica a Factory definition sem comando do Operator, sem pausa e sem reiniciar o controlador. O texto do
+`factory.yaml`, byte a byte, identifica a Factory definition. A cada ciclo de polling, o controlador lê a ponta da branch e, no
+fim do ciclo, uma ponta com um texto do `factory.yaml` diferente do texto em vigor, válido e componível passa a ser a definição em
+vigor e é escrita logo como cópia aplicada: a admissão, o polling das Ticket sources, a Discovery, a leitura de Dependencies e as
 decisões entre Execuções que vêm depois usam essa definição, e um repositório ou uma Ticket source nova é atendida a partir do
-ciclo seguinte. Uma ponta mais nova substitui a anterior do mesmo jeito.
+ciclo seguinte. Um texto novo substitui o anterior do mesmo jeito; um comentário ou espaço em branco mudado no `factory.yaml` já
+é um texto novo.
+
+Uma ponta com um commit novo e o mesmo texto do `factory.yaml` da definição em vigor não é uma Factory definition nova: ela não
+é validada nem composta, não troca a definição em vigor, não regrava a cópia aplicada e não abre transição. A cópia aplicada e
+`definition.commit` continuam com o commit da última aplicação efetiva, e as Execuções despachadas depois fixam esse mesmo
+commit. Se a ponta volta ao texto em vigor depois de uma ponta recusada, a recusa sai de `definition.tip` e da cópia aplicada,
+sem compor de novo. Uma ponta com texto diferente segue o fluxo acima, inclusive a regra de que uma ponta já recusada no mesmo
+commit não é composta de novo a cada ciclo.
 
 Nenhuma Execução em andamento é tocada. No despacho, cada Execução fixa a definição em vigor — os modelos e a Harness do Builder
 e dos Revisores, o Execution timeout, o `builderBudget` e o `reviewerBudget`, os MCP Profiles ativos com os seus servidores e o
@@ -135,10 +146,11 @@ nada de definição antiga vai para o armazenamento. Um reinício do controlador
 Execução é interrompida e a Recuperação é uma Execução nova, na definição em vigor.
 
 O `factory status` e o Painel mostram o commit em vigor e, para cada Execução em andamento cujo commit fixado é outro, esse commit
-(`definitionTransitions`), e não mostram mais uma aplicação esperando Slots. Uma ponta nova e inválida, ou que a composição
-recusa, não muda nada: ela é recusada como na partida, a definição em vigor e a cópia aplicada continuam, e o `factory status` e o
-Painel mostram o commit e os erros em `definition.tip`. A pausa do Operator continua valendo como antes, e uma troca de definição
-nunca a desfaz nem a cria; um registro de pausa automática deixado por uma Release anterior é descartado na partida.
+(`definitionTransitions`), comparados por esse commit: uma ponta que mantém o texto do `factory.yaml` em vigor não abre transição.
+Eles não mostram mais uma aplicação esperando Slots. Uma ponta nova e inválida, ou que a composição recusa, não muda nada: ela é
+recusada como na partida, a definição em vigor e a cópia aplicada continuam, e o `factory status` e o Painel mostram o commit e os
+erros em `definition.tip`. A pausa do Operator continua valendo como antes, e uma troca de definição nunca a desfaz nem a cria; um
+registro de pausa automática deixado por uma Release anterior é descartado na partida.
 
 O `factory upgrade` confere a Factory definition contra a release nova (check `upgrade:definition`): a cópia aplicada e
 a ponta da branch, cada uma com o seu commit, pelo schema da release nova e pelas credenciais que ela cita — a composição
