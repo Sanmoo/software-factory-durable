@@ -18,6 +18,8 @@ import { githubDoubles, scope, ticket, type Remote } from './doubles.js';
 // GitHub world; only GitHub is doubled. The Work is the Stacked Work of the recorded case (`factory show` and `factory history` as the
 // installed Factory printed them, test/entrypoints/fixtures/base-merge-1096), blocked in BASE_TARGET_CHANGED after GitHub rebased its pull
 // request over the merge of its Base, and the comparisons of the adoption are the two answers GitHub gave then.
+// The fixtures are the printed JSON as it is, with one exception that changes no value: show-page-1.json has spaces before the colon of the
+// key of one branch, so that the Secrets quality gate does not take that branch's commit for a key.
 const fixtures = 'test/entrypoints/fixtures/base-merge-1096';
 const read = async <T>(name: string) => JSON.parse(await readFile(`${fixtures}/${name}.json`, 'utf8')) as T;
 
