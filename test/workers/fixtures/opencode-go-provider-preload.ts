@@ -16,7 +16,12 @@ const answers: Record<string, { status: number; body: string; usage?: object }> 
       usage: { rolling: { status: 'rate-limited', resetsAt: '2026-12-10T05:00:00Z' }, weekly: { status: 'rate-limited', resetsAt: '2026-12-14T00:00:00Z' } },
     },
   },
-  credits: { status: 402, body: '{"type":"error","error":{"type":"CreditsError","message":"Insufficient balance."}}' },
+  // The 402 of a plan used up (met by the Builders of #1234 and #1236, 19/12): the plan's own error type under a 402, and its meters rate-limited.
+  plan402: {
+    status: 402,
+    body: '{"type":"error","error":{"type":"GoUsageLimitError","message":"Your OpenCode Go limit is used up. Use balance is on, but the workspace balance is empty."}}',
+    usage: { usage: { weekly: { status: 'rate-limited', resetsAt: '2026-12-14T00:00:00Z' } } },
+  },
   rate: { status: 429, body: '{"error":{"type":"rate_limit_exceeded","message":"Rate limit exceeded."}}', usage: { usage: { rolling: { status: 'ok' } } } },
 };
 let marked: keyof typeof answers | undefined;

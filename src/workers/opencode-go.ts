@@ -55,11 +55,12 @@ export async function opencodeGoUsage(key: string, signal: AbortSignal, fetchUsa
 }
 
 /**
- * A failed request of the opencode-go model, by the provider's answer as the Pi reports it (`<status>: <body>` or `<status> <text>`): the
- * `error.type` of an explicit lack of credits (`CreditsError`, whatever the status: a generic 402 does not say it), a refused key or
- * subscription (401, 403), a 429 (a used-up quota when the body's `error.type` says the plan's limit ran out, else a rate limit until the
- * usage endpoint says otherwise), another permanent refusal (any other 4xx but 408), an unavailability (408, 5xx, a transport failure) or
- * an ambiguous failure. The API message is the body's `message`.
+ * A failed request of the opencode-go model, by the provider's answer as the Pi reports it (`<status>: <body>` or `<status> <text>`, the body
+ * the parsed error: `{ type, message }`): a refused key or subscription (401, 403); the plan's own limit (`GoUsageLimitError`, the 5-hour,
+ * weekly or monthly one, in any other 4xx: the 429 and the 402 of an exhausted plan with no balance to use) a used-up quota; any other 429 a
+ * rate limit until the usage endpoint says otherwise; another permanent refusal (any other 4xx but 408), which that endpoint may still
+ * show to be an exhausted meter; an unavailability (408, 5xx, a transport failure); or an ambiguous failure. No signal of the provider
+ * says a lack of credits, so none is classified as one. The API message is the body's `message`.
  */
 export function providerFailureOf(errorMessage: string | undefined): ProviderFailure {
   const match = /^([1-5][0-9]{2}):?\s+([\s\S]*)$/.exec(errorMessage ?? '');
@@ -71,15 +72,12 @@ export function providerFailureOf(errorMessage: string | undefined): ProviderFai
   return { kind: refusalClass(status, errorType(match[2]!)), status, message };
 }
 
-/** The class of a 4xx answer by its `error.type` and status: credits, a refused key, a used-up quota or a rate limit, or a refusal for good. */
+/** The class of a 4xx answer by its `error.type` and status. */
 function refusalClass(status: number, type: unknown) {
-  if (type === 'CreditsError') return 'credits-exhausted' as const;
   if (status === 401 || status === 403) return 'credential-refused' as const;
-  return status === 429 ? tooManyRequests(type) : ('provider-refused' as const);
+  if (type === 'GoUsageLimitError') return 'quota-limit' as const;
+  return status === 429 ? ('rate-limit' as const) : ('provider-refused' as const);
 }
-
-/** A 429 whose body says a limit of the plan (5-hour, weekly or monthly) ran out is a used-up quota; any other is a rate limit. */
-const tooManyRequests = (type: unknown) => (type === 'GoUsageLimitError' ? ('quota-limit' as const) : ('rate-limit' as const));
 
 /** The `type` of an error body: the enveloped error's (`{ type: 'error', error: { type } }`, `{ error: { type } }`), else its own (`{ type }`, as
  * the Pi reports the parsed error), if any. */
