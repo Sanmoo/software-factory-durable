@@ -21,6 +21,7 @@ import { ownPullRequestOf } from '../rules/delivery.js';
 import { readyForHumanReview } from '../rules/readiness.js';
 import {
   ancestryAnswers,
+  sameConflictHeads,
   stackRebaseQuery,
   stackRebaseReason,
   stackTrunkConflict,
@@ -232,7 +233,7 @@ export async function observeRepair(
       case 'none':
         break;
     }
-    await markTrunkUpdatedIf(tx, trunkUpdate, decision.kind);
+    await markTrunkUpdatedIf(tx, trunkUpdate, decision);
     if (work.correction && work.correction.trigger !== 'internal' && (decision.kind === 'open' || decision.kind === 'consolidate')) {
       work.correction.nextStep = correctionNextStep(work.correction.reasons ?? [], work.budget?.corrections);
     }
@@ -380,7 +381,7 @@ function baseAncestryTarget(work: WorkRecord, listing: readonly WorkRecord[]): A
 }
 /** The bottom of a stack needs the trunk comparison only while a Work above it is in `STACK_OWN_TRUNK_CONFLICT`. */
 function bottomAncestryTarget(work: WorkRecord, listing: readonly WorkRecord[]): AncestryTarget | null {
-  if (!publishedOverTrunk(work) || !ownConflictAbove(work.work_id, listing)) return null;
+  if (!publishedOverTrunk(work) || !ownConflictAboveFrom(work, listing, false)) return null;
   const query = trunkAncestryQuery(work);
   if (!query || ancestryAnswers(work.trunkAncestry, query)) return null;
   return {
@@ -422,17 +423,6 @@ function workAbove(work_id: string, listing: readonly WorkRecord[]): WorkRecord 
   const above = listing.filter(item => item.result === 'open' && item.stack?.base === work_id);
   return above.length === 1 ? above[0]! : null;
 }
-/** Whether some Work above this bottom is in `STACK_OWN_TRUNK_CONFLICT`, the only state that needs the trunk comparison of the bottom. */
-function ownConflictAbove(work_id: string, listing: readonly WorkRecord[]): boolean {
-  const seen = new Set<string>();
-  let current = workAbove(work_id, listing);
-  while (current && !seen.has(current.work_id)) {
-    if (current.stack?.trunkConflict?.code === 'STACK_OWN_TRUNK_CONFLICT') return true;
-    seen.add(current.work_id);
-    current = workAbove(current.work_id, listing);
-  }
-  return false;
-}
 /** The bottom of the Work's recorded stack and the branch its pull request publishes from, or null when the records do not lead to one. */
 function bottomBranchOf(work: WorkRecord, listing: readonly WorkRecord[]): string | null {
   const seen = new Set<string>();
@@ -467,7 +457,7 @@ function trunkUpdateOf(work: WorkRecord, listing: readonly WorkRecord[]): { reas
 }
 /** Whether the Work's own open correction is the stack's trunk update (the trigger stays current while that correction waits to start). */
 const carriesTrunkUpdate = (work: WorkRecord) => Boolean(work.correction?.reasons?.some(item => item.code === 'STACK_TRUNK_UPDATE_REQUIRED'));
-type StackState = { work_id: string; ready: boolean; settled: boolean };
+type StackState = { ready: boolean; settled: boolean };
 /**
  * Walks the recorded stack up from this bottom to the first Work in `STACK_OWN_TRUNK_CONFLICT`, with every Work below it read. While
  * the bottom itself carries the trunk update correction, its own correction and activity do not hold the reason back.
@@ -492,7 +482,7 @@ function ownConflictAboveFrom(
 }
 const stackStateOf = (work: WorkRecord, updating: boolean): StackState => {
   const state = baseHeadOf(work);
-  return { work_id: work.work_id, ready: updating || Boolean(state?.ready), settled: updating || Boolean(state?.settled) };
+  return { ready: updating || Boolean(state?.ready), settled: updating || Boolean(state?.settled) };
 };
 const ownConflictOf = (above: WorkRecord | null, selfUpdating: boolean): StackOwnTrunkConflict | null => {
   const conflict = above?.stack?.trunkConflict;
@@ -500,8 +490,9 @@ const ownConflictOf = (above: WorkRecord | null, selfUpdating: boolean): StackOw
   return selfUpdating ? { ...conflict, bottomUpdatedTo: null } : conflict;
 };
 /** Records on the Work above, for its head in `STACK_OWN_TRUNK_CONFLICT`, the trunk tip its bottom was updated to: one update per head. */
-async function markTrunkUpdatedIf(tx: WorkTx, update: { reason: RepairReason; top: WorkRecord } | null, outcome: RepairDecision['kind']) {
-  if (!update || outcome === 'withdraw') return;
+async function markTrunkUpdatedIf(tx: WorkTx, update: { reason: RepairReason; top: WorkRecord } | null, decision: RepairDecision) {
+  if (decision.kind === 'withdraw') return releaseTrunkUpdates(tx, decision.dropped);
+  if (!update) return;
   const seen = update.top.stack?.trunkConflict;
   if (seen?.code !== 'STACK_OWN_TRUNK_CONFLICT' || !update.reason.baseTip) return;
   const tip = update.reason.baseTip;
@@ -512,8 +503,24 @@ async function markTrunkUpdatedIf(tx: WorkTx, update: { reason: RepairReason; to
     work.stack = { ...stack, trunkConflict: { ...conflict, bottomUpdatedTo: tip } };
   });
 }
+/**
+ * A trunk update withdrawn before it ran never updated the bottom: the Work above gets its update back for that head, so the conflict
+ * does not wait forever for an update that did not happen.
+ */
+async function releaseTrunkUpdates(tx: WorkTx, dropped: readonly RepairReason[]) {
+  for (const reason of dropped) {
+    const top = reason.code === 'STACK_TRUNK_UPDATE_REQUIRED' ? reason.evidence?.find(item => item.startsWith('stack-top-work:')) : undefined;
+    if (!top || !reason.baseTip) continue;
+    await changeWork(tx, top.slice('stack-top-work:'.length), work => {
+      const stack = work.stack;
+      const conflict = stack?.trunkConflict;
+      if (!stack || conflict?.code !== 'STACK_OWN_TRUNK_CONFLICT' || conflict.bottomUpdatedTo !== reason.baseTip) return false;
+      work.stack = { ...stack, trunkConflict: { ...conflict, bottomUpdatedTo: null } };
+    });
+  }
+}
 const sameOwnConflict = (conflict: StackConflict | null | undefined, seen: StackOwnTrunkConflict): conflict is StackOwnTrunkConflict =>
-  conflict?.code === 'STACK_OWN_TRUNK_CONFLICT' && conflict.head === seen.head && conflict.baseHead === seen.baseHead;
+  conflict?.code === 'STACK_OWN_TRUNK_CONFLICT' && sameConflictHeads(conflict, seen);
 type StackComparison = { repository: Pick<CodeRepository, 'compareCommits'>; repo(repository: string): GitHubScope | undefined };
 
 /** History of the fresh revalidation that let the repair proceed to admission (its reasons, as read immediately before). */

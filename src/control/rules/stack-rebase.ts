@@ -111,7 +111,7 @@ export function stackTrunkConflict(
   return kind === 'inherited' ? inheritedConflict(query, base, since) : ownConflict(query, base, since, previous, bottomBranch);
 }
 
-const sameConflictHeads = (previous: StackConflict | null | undefined, query: { baseHead: string; head: string }) =>
+export const sameConflictHeads = (previous: StackConflict | null | undefined, query: { baseHead: string; head: string }) =>
   previous?.baseHead === query.baseHead && previous.head === query.head;
 const conflictSince = (query: { baseHead: string; head: string }, previous: StackConflict | null | undefined, now: string) =>
   sameConflictHeads(previous, query) ? previous!.since : now;
@@ -151,7 +151,7 @@ function ownConflict(
 }
 
 /** A Work below the one in `STACK_OWN_TRUNK_CONFLICT` on its stack: at its published head, ready for human review and settled. */
-export type StackBelow = { work_id: string; ready: boolean; settled: boolean };
+export type StackBelow = { ready: boolean; settled: boolean };
 /** What decides the `STACK_TRUNK_UPDATE_REQUIRED` Repair at the bottom of a stack, from the Works' recorded facts. */
 export type StackTrunkUpdateFacts = {
   /** The Stacked Work in `STACK_OWN_TRUNK_CONFLICT` above the bottom. */
