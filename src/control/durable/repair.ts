@@ -26,6 +26,7 @@ import {
   stackRebaseReason,
   stackTrunkConflict,
   stackTrunkUpdateReason,
+  type StackBelow,
   trunkConflictQuery,
   trunkOnlyConflict,
   type BaseHead,
@@ -457,7 +458,6 @@ function trunkUpdateOf(work: WorkRecord, listing: readonly WorkRecord[]): { reas
 }
 /** Whether the Work's own open correction is the stack's trunk update (the trigger stays current while that correction waits to start). */
 const carriesTrunkUpdate = (work: WorkRecord) => Boolean(work.correction?.reasons?.some(item => item.code === 'STACK_TRUNK_UPDATE_REQUIRED'));
-type StackState = { ready: boolean; settled: boolean };
 /**
  * Walks the recorded stack up from this bottom to the first Work in `STACK_OWN_TRUNK_CONFLICT`, with every Work below it read. While
  * the bottom itself carries the trunk update correction, its own correction and activity do not hold the reason back.
@@ -466,8 +466,8 @@ function ownConflictAboveFrom(
   work: WorkRecord,
   listing: readonly WorkRecord[],
   selfUpdating: boolean,
-): { above: WorkRecord; conflict: StackOwnTrunkConflict; below: StackState[] } | null {
-  const below: StackState[] = [];
+): { above: WorkRecord; conflict: StackOwnTrunkConflict; below: StackBelow[] } | null {
+  const below: StackBelow[] = [];
   const seen = new Set<string>();
   let current: WorkRecord | null = work;
   while (current && !seen.has(current.work_id)) {
@@ -480,7 +480,7 @@ function ownConflictAboveFrom(
   }
   return null;
 }
-const stackStateOf = (work: WorkRecord, updating: boolean): StackState => {
+const stackStateOf = (work: WorkRecord, updating: boolean): StackBelow => {
   const state = baseHeadOf(work);
   return { ready: updating || Boolean(state?.ready), settled: updating || Boolean(state?.settled) };
 };
