@@ -217,9 +217,9 @@ function swapsModule(file: string, sources: ReadonlyMap<string, string>): boolea
 }
 
 /**
- * The groups of files that share processes: the unit level, and the other files of test/control and of test/workers, one group per folder. A file that swaps a module with
- * `mock.module` (the swap reaches the whole process), found in its source or in a module of test/ it imports, or that test/tiers.json
- * declares isolated, runs alone.
+ * The groups of files that share processes: the unit level, and the other files of test/control, of test/workers and of test/entrypoints,
+ * one group per folder. A file that swaps a module with `mock.module` (the swap reaches the whole process), found in its source or in a
+ * module of test/ it imports, or that test/tiers.json declares isolated, runs alone.
  */
 export const batchGroupOf =
   (levelOf: (file: string) => Level, manifest: Manifest, sources: ReadonlyMap<string, string>) =>
@@ -227,11 +227,15 @@ export const batchGroupOf =
     if (manifest.get(file)?.isolated || swapsModule(file, sources)) return undefined;
     if (levelOf(file) === 'unit') return 'unit';
     if (file.startsWith('test/control/')) return 'control';
-    return file.startsWith('test/workers/') ? 'workers' : undefined;
+    if (file.startsWith('test/workers/')) return 'workers';
+    return file.startsWith('test/entrypoints/') ? 'entrypoints' : undefined;
   };
 
-/** The groups whose files share a process per batch: the test files of the unit level, of test/control and of test/workers, and the scenario features. */
-export type BatchGroup = 'unit' | 'control' | 'workers' | 'features';
+/**
+ * The groups whose files share a process per batch: the test files of the unit level, of test/control, of test/workers and of
+ * test/entrypoints, and the scenario features.
+ */
+export type BatchGroup = 'unit' | 'control' | 'workers' | 'entrypoints' | 'features';
 
 /** A batch: the files of one group run in one process, and its cost (the sum of its files' weights, as planBatches weighs them). */
 export interface Batch {
