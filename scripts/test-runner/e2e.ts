@@ -38,7 +38,8 @@ export function e2eResult(run: E2ERun, check: E2ECheck = 'e2e-tests'): StepResul
     .filter(Boolean)
     .map(line => JSON.parse(line) as Message);
   const stepLines = new Map<string, number>();
-  for (const document of messages.flatMap(message => (message.gherkinDocument ? [message.gherkinDocument] : [])))
+  const documents = messages.flatMap(message => (message.gherkinDocument ? [message.gherkinDocument] : []));
+  for (const document of documents)
     for (const child of document.feature?.children ?? [])
       for (const step of [...(child.background?.steps ?? []), ...(child.scenario?.steps ?? [])]) stepLines.set(step.id, step.location.line);
   const pickles = new Map(messages.flatMap(message => (message.pickle ? [[message.pickle.id, message.pickle] as const] : [])));
@@ -79,10 +80,14 @@ export function e2eResult(run: E2ERun, check: E2ECheck = 'e2e-tests'): StepResul
     return { ms, uri: pickle?.uri ?? '?', line: `  scenario ${(ms / 1000).toFixed(2)} s ${pickle?.uri}:${pickle?.location.line} ${pickle?.name}` };
   });
   const setupMs = Math.max(0, run.ms - timed.reduce((sum, item) => sum + item.ms, 0));
-  // A feature's time is the sum of its scenarios: the setup and loading of the run are the run's, reported once.
+  // A feature's time is the sum of its scenarios: the setup and loading of the run are the run's, reported once. A feature the run read
+  // and ran no scenario of (all left out by the tags) costs nothing.
   const byFeature = new Map<string, typeof timed>();
   for (const item of timed) byFeature.set(item.uri, [...(byFeature.get(item.uri) ?? []), item]);
-  const features = Object.fromEntries([...byFeature].map(([uri, items]) => [uri, items.reduce((sum, item) => sum + item.ms, 0)]));
+  const features = Object.fromEntries([
+    ...documents.map(document => [document.uri, 0] as const),
+    ...[...byFeature].map(([uri, items]) => [uri, items.reduce((sum, item) => sum + item.ms, 0)] as const),
+  ]);
   return {
     name: `cucumber (${scenarios.length} scenarios)`,
     ms: run.ms,
