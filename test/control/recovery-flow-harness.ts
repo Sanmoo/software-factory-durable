@@ -4,9 +4,9 @@ import { join } from 'node:path';
 import { openControl } from './flow-storage.js';
 import type { AdapterExecutionPorts, Control, ListView, RuntimeInventory, WorkView } from '../../src/control/types.js';
 import { githubDoubles, manualClock, remoteIssue, scope, type Remote } from './doubles.js';
-import { recoveryDoubles, type RecoveryScript, workerWritesSettled } from './recovery-doubles.js';
+import { recoveryDoubles, type RecoveryScript, updateHost, workerWritesSettled } from './recovery-doubles.js';
 import { untilHolds } from '../runner/budget.js';
-import type { Invocation, WorkerSessionRef } from '../../src/workers/index.js';
+import type { WorkerSessionRef } from '../../src/workers/index.js';
 
 // The flow harness of the recovery tests: real Control + Pi Durable/SQLite + Records + the Workers receipt facet; doubled Sandbox host, Builder,
 // credentials and GitHub. In-process owners (no crash), so a test restarts the controller by halting it and starting it again on the same directory.
@@ -35,10 +35,22 @@ export async function harness(
       observeSession?: boolean;
       leftSession?: WorkerSessionRef | null | 'hang';
       credentials?: Pick<AdapterExecutionPorts, 'builderCredential' | 'reviewerCredentials'>;
-      onActivate?: (invocation: Invocation) => void | Promise<void>;
+      /** The boots whose host stop never confirms cessation: those the nth start (1-based) of this run creates, `true` for every one. */
+      stuckBoots?: true | readonly number[];
     } = {},
   ) {
-    const doubles = recoveryDoubles(dir, scripts, { world: remote, capacity: options.capacity ?? 1, ...extra });
+    const { stuckBoots, ...doublesOptions } = extra;
+    const doubles = recoveryDoubles(dir, scripts, { world: remote, capacity: options.capacity ?? 1, ...doublesOptions });
+    if (stuckBoots) {
+      const started = doubles.sandbox.start;
+      let boots = 0;
+      doubles.sandbox.start = async request => {
+        const result = await started(request);
+        if (result.status === 'success' && (stuckBoots === true || stuckBoots.includes(++boots)))
+          updateHost(dir, state => state.stuck.push(result.boot));
+        return result;
+      };
+    }
     const time = manualClock();
     const control = await openControl({
       storagePath: join(dir, 'control.sqlite'),
