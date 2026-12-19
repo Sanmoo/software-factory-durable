@@ -7,9 +7,9 @@ import { continueStop, stopsOf } from '../../src/control/rules/stop-question.js'
 import { capture, caseRepository, reviewerReadLineBytes } from '../workers/long-line-patch.fixture.js';
 import { historyPages, showRefusal, type HistoryEntry } from './case-cad87cf0.fixture.js';
 
-// The recorded state of the Case that no Reviewer could review (Work cad87cf0, stopped on its Question about PUBLICATION_NOT_PUBLISHABLE),
-// as the Ticket brings it, with every field: the refusal of `factory show` and the whole `factory history`, in its two pages. The facts the
-// rules take are read from that record, not written beside it.
+// The recorded state of a Work that no Reviewer could review, stopped on its Question about PUBLICATION_NOT_PUBLISHABLE, with every field:
+// the refusal of `factory show` and the whole `factory history`, in its two pages. The facts the rules take are read from that record, not
+// written beside it.
 type Entry = HistoryEntry;
 const wholeHistory = () => ({ pages: historyPages, entries: historyPages.flatMap(page => page.entries) });
 const events = (entries: Entry[], event: string, detail?: RegExp) =>

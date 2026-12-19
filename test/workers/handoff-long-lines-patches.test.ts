@@ -3,21 +3,9 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { reviewerReadLineBytes } from '../../src/workers/read-limits.js';
-import { capture, caseRepository, diffOptions, git, oneLine } from './long-line-patch.fixture.js';
+import { capture, caseRepository, diffOptions, git, joined, longest, oneLine } from './long-line-patch.fixture.js';
 
 // Level H, as handoff-long-lines.test.ts: the other patches the capture writes, and a line of multibyte characters.
-const marker = /^<continuation of the line above, part (\d+) of (\d+)> /;
-const bytesOf = (line: string) => Buffer.byteLength(line, 'utf8');
-const longest = (text: string) => Math.max(...text.split('\n').map(bytesOf));
-const joined = (patch: string) => {
-  const lines: string[] = [];
-  for (const line of patch.split('\n')) {
-    const match = marker.exec(line);
-    if (match && lines.length > 0) lines[lines.length - 1] += line.slice(match[0].length);
-    else lines.push(line);
-  }
-  return lines.join('\n');
-};
 const written = (artifacts: string, name: string) => readFile(join(artifacts, 'review', 'r1', `${name}.patch`), 'utf8');
 
 test('the staged and the unstaged patch break their long lines too', async t => {

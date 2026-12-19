@@ -1,5 +1,6 @@
-// The recorded state of the Work cad87cf0 (the Case of the Ticket), as its Operator pasted it: the refusal of `factory show`, whatever its
-// page, and the whole `factory history` in its two pages of 50 and 38 entries, with every field. Nothing is added, left out or renamed.
+// The recorded state of a Work stopped on its Question about PUBLICATION_NOT_PUBLISHABLE: the refusal of `factory show`, whatever its page,
+// and the whole `factory history` in its two pages of 50 and 38 entries, with every field. Nothing is added, left out or renamed, so the
+// rules are exercised on the record as the system keeps it.
 export type HistoryEntry = {
   sequence: number;
   role: string | null;

@@ -62,7 +62,7 @@ stage = "git-merge-base"
 merge_base = text(git("merge-base", base, "HEAD", ok=(0, 1))).strip() or None
 preserved = None
 if preserve is not None:
-    # Ticket 21: 0 = ancestor; 1 = not an ancestor; 128 = the commit is not even present locally (never incorporated).
+    # 0 = ancestor; 1 = not an ancestor; 128 = the commit is not even present locally (never incorporated).
     stage = "git-preserve"
     p = subprocess.run(G + ["merge-base", "--is-ancestor", preserve, "HEAD"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=env)
     if p.returncode not in (0, 1, 128):
@@ -120,7 +120,7 @@ for path, item in entries.items():
     else:
         item["kind"] = "other"
 stage = "git-head-blobs"
-# Ticket 13: the HEAD blob of every indexed path, hashed by content (oids carry no newline, unlike paths), to prove a commit holds the tree.
+# The HEAD blob of every indexed path, hashed by content (oids carry no newline, unlike paths), to prove a commit holds the tree.
 listing = {}
 for record in git("ls-tree", "-r", "-z", "--full-tree", "HEAD").split(b"\0"):
     if not record:
@@ -232,7 +232,7 @@ if p.returncode != 0:
 patch_id = (text(p.stdout).split() or [None])[0]
 own_changed = None
 if preserved is not None and preserved["ancestor"]:
-    # q34-ghadv-v2/v3: the review SUBJECT of a reconciliation is the Builder's own work on top of the authorized remote tip (the human commits
+    # The review SUBJECT of a reconciliation is the Builder's own work on top of the authorized remote tip (the human commits
     # are context): its patch and its present changed files (changed since that tip, or in the working tree).
     stage = "git-diff-own"
     patches["own"] = write_patch("own.patch", git(*diff, preserve, "HEAD"))
