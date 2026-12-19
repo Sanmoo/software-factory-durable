@@ -6,25 +6,12 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { handoffCommand } from '../../src/workers/handoff-program.js';
 import { reviewerReadLineBytes } from '../../src/workers/read-limits.js';
-import { capture, caseDirectory, caseFiles, caseRepository, diffOptions, git } from './long-line-patch.fixture.js';
+import { bytesOf, capture, caseDirectory, caseFiles, caseRepository, diffOptions, git, joined, longest, marker } from './long-line-patch.fixture.js';
 
 // Level H: the constant capture program, over a TEST-OWNED repository shaped like the Case. A line of a patch longer than the byte limit of
 // the Reviewer's read can never be covered by any window, so the program breaks it into consecutive pieces. The oracle is Git itself: the
 // expected patch is what `git diff` prints, and the pieces are joined here by a rule written apart from the program.
 const sha = (data: string | Buffer) => createHash('sha256').update(data).digest('hex');
-const marker = /^<continuation of the line above, part (\d+) of (\d+)> /;
-const bytesOf = (line: string) => Buffer.byteLength(line, 'utf8');
-const longest = (text: string) => Math.max(...text.split('\n').map(bytesOf));
-/** The text a patch had before its long lines were broken: each continuation joins the line above it, without its marker. */
-const joined = (patch: string) => {
-  const lines: string[] = [];
-  for (const line of patch.split('\n')) {
-    const match = marker.exec(line);
-    if (match && lines.length > 0) lines[lines.length - 1] += line.slice(match[0].length);
-    else lines.push(line);
-  }
-  return lines.join('\n');
-};
 const written = (artifacts: string, round: number, name: string) => readFile(join(artifacts, 'review', `r${round}`, `${name}.patch`), 'utf8');
 const patchIdOf = (checkout: string, base: string) =>
   execFileSync('/usr/bin/git', ['patch-id', '--stable'], {

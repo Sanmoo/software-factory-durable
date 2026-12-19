@@ -115,3 +115,19 @@ export function readWindows(text: string) {
   }
   return { offsets, stuckAt: null };
 }
+
+/** The mark that leads each continuation of a broken patch line. */
+export const marker = /^<continuation of the line above, part (\d+) of (\d+)> /;
+export const bytesOf = (line: string) => Buffer.byteLength(line, 'utf8');
+/** The most bytes of any line of the text. */
+export const longest = (text: string) => Math.max(...text.split('\n').map(bytesOf));
+/** The text a patch had before its long lines were broken: each continuation joins the line above it, without its marker. */
+export const joined = (patch: string) => {
+  const lines: string[] = [];
+  for (const line of patch.split('\n')) {
+    const match = marker.exec(line);
+    if (match && lines.length > 0) lines[lines.length - 1] += line.slice(match[0].length);
+    else lines.push(line);
+  }
+  return lines.join('\n');
+};
