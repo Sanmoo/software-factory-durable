@@ -208,7 +208,7 @@ test(
       },
       { what: 'a generic billing_error', turns: [{ fail: 'billing_error' }], code: 'WORKER_CREDENTIAL_REFUSED', conclusion: 'failure' },
       { what: 'an account on hold', turns: [{ fail: 'account_on_hold' }], code: 'WORKER_CREDENTIAL_REFUSED', conclusion: 'failure' },
-      { what: 'a model the provider does not know', turns: [{ retry: 'model_not_found' }], code: 'REVIEWER_INTERRUPTED', conclusion: 'cancelled' },
+      { what: 'a model the provider does not know', turns: [{ retry: 'model_not_found' }], code: 'WORKER_MODEL_NOT_FOUND', conclusion: 'failure' },
       { what: 'a final server_error', turns: [{ fail: 'server_error' }], code: 'WORKER_PROVIDER_UNAVAILABLE', conclusion: 'failure' },
       { what: 'a request the provider refused as invalid', turns: [{ fail: 'invalid_request' }], code: 'REVIEWER_INTERRUPTED', conclusion: 'cancelled' },
       {

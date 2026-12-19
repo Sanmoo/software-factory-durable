@@ -998,6 +998,12 @@ test('the Harness quota of a reviewer is never retried; the round names the role
   const piRate = { state: 'ended', opinion: { conclusion: 'failure', code: 'WORKER_HARNESS_RATE_LIMIT' } };
   assert.deepEqual(harnessLimitedReview([round(piRate, clean)]), { role: 'standards', code: 'WORKER_HARNESS_RATE_LIMIT', resetsAt: null });
   assert.equal(heldRoundStop(held('WORKER_HARNESS_RATE_LIMIT'), 'e')?.waiting, 'the rate wait');
+  // A model the provider does not know is no transient failure: the same model would answer the same, so the failure is never retried.
+  const unknownModel = { state: 'ended', opinion: { conclusion: 'failure', code: 'WORKER_MODEL_NOT_FOUND' }, cessation: 'completion-observed', attempt: 1 };
+  assert.deepEqual(retryDecision({ reviewer: unknownModel as never, before: identity, now: identity }), {
+    kind: 'not-retried',
+    code: 'REVIEWER_FAILURE_NOT_TRANSIENT',
+  });
   // A reviewer whose credit balance is gone stops the round as a wait too: never retried, the fixed wait, no reset to wait for.
   const credits = {
     state: 'ended',

@@ -954,8 +954,9 @@ const completedNormally = (signal: AbortSignal, ended: Awaited<ReturnType<typeof
   !signal.aborted && ended?.interrupted === false && ended.result?.subtype === 'success';
 
 /** The Harness failures that close a Reviewer's session with their own opinion code; any other one is a plain interruption. */
-const reviewerClosures: Partial<Record<HarnessFailure, 'credential' | 'quota' | 'credits' | 'rate'>> = {
+const reviewerClosures: Partial<Record<HarnessFailure, 'credential' | 'model' | 'quota' | 'credits' | 'rate'>> = {
   'credential-refused': 'credential',
+  'model-not-found': 'model',
   'quota-limit': 'quota',
   'credits-exhausted': 'credits',
   'rate-limit': 'rate',

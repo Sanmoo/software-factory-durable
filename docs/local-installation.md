@@ -476,7 +476,9 @@ As esperas não gastam Recuperação: o Trabalho mantém a posição na fila e v
 espera termina, e a espera vale para todos os papéis que usam a mesma credencial, de modo que nenhuma
 Execução nova começa com ela enquanto durar. O `factory show` (`quotaWait`) e o Painel mostram o fim da
 espera e a credencial. O mesmo vale para um Revisor: a credencial recusada bloqueia o Trabalho nomeando a
-credencial daquele papel, e a cota ou o limite de ritmo (incluindo a sobrecarga) faz a rodada esperar. Um
+credencial daquele papel, e a cota, a falta de créditos ou o limite de ritmo (incluindo a sobrecarga) faz a rodada esperar. Um modelo que o
+provedor não conhece termina o Revisor com `WORKER_MODEL_NOT_FOUND` (falha, nunca uma interrupção): a fábrica não repete
+a rodada com o mesmo modelo como falha transitória. Um
 `server_error` final continua sendo uma falha transitória do provedor (`WORKER_PROVIDER_UNAVAILABLE`), que
 gasta uma Recuperação. No Triager e no Retrospector, a tentativa não segura a credencial, mas termina com
 a mesma causa que o Builder e os Revisores informam: a credencial recusada (`WORKER_CREDENTIAL_REFUSED`), o modelo

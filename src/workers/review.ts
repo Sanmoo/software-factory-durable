@@ -392,6 +392,7 @@ function reviewerNotes(limitations: readonly ReviewLimitation[], notes: readonly
 const closedOpinions = {
   provider: ['failure', 'WORKER_PROVIDER_UNAVAILABLE'],
   credential: ['failure', 'WORKER_CREDENTIAL_REFUSED'],
+  model: ['failure', 'WORKER_MODEL_NOT_FOUND'],
   quota: ['failure', 'WORKER_HARNESS_QUOTA_LIMIT'],
   credits: ['failure', 'WORKER_HARNESS_CREDITS_EXHAUSTED'],
   rate: ['failure', 'WORKER_HARNESS_RATE_LIMIT'],
@@ -434,7 +435,7 @@ export function composeOpinion(input: {
   host: ReturnType<ReturnType<typeof createReadObserver>['summary']>;
   /** Why an interrupted session closed (Host fact): its own request/tool budget count, a model request that failed without a Host abort, a
    * credential the Harness refused, the quota of that credential (with the reset the Harness gave) or a rate limit of its provider. */
-  closedBy?: 'requests' | 'tools' | 'provider' | 'credential' | 'quota' | 'credits' | 'rate' | 'refused';
+  closedBy?: 'requests' | 'tools' | 'provider' | 'credential' | 'model' | 'quota' | 'credits' | 'rate' | 'refused';
   quotaResetsAt?: string | undefined;
   /** The seconds the provider's 429 asked to wait (`Retry-After`), when it asked. */
   retryAfterSeconds?: number | undefined;
