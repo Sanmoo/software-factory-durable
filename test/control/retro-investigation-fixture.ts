@@ -25,13 +25,7 @@ import { createInProcessInvestigationEnvironment } from '../sandbox/investigatio
 import { until } from '../runner/budget.js';
 import { githubDoubles, manualClock, remoteIssue, scope, type Remote } from './doubles.js';
 import { seedRetroWorks, type SeededWork } from './retro-fixture.js';
-import { hang, investigationClock, unavailable, type ModelTurn } from './triage-investigation-fixture.js';
-
-/**
- * The fetch of the platform, taken when this module loads, before any test runs. A world restores it, never the fetch it found: with two
- * worlds in one test, the after hooks run in the order they were added, and restoring the found fetch left the first world's double.
- */
-const platformFetch = globalThis.fetch;
+import { hang, investigationClock, platformFetch, unavailable, type ModelTurn } from './triage-investigation-fixture.js';
 
 const usage = { prompt_tokens: 11, completion_tokens: 7, total_tokens: 18 };
 const sse = (choices: unknown[]) =>
