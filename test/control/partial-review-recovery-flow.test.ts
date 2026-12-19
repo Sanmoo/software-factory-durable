@@ -4,7 +4,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { openControl } from './flow-storage.js';
-import type { Control, AdapterExecutionPorts, ExecutionView, ListView, ReviewerView, WorkView } from '../../src/control/types.js';
+import type { Control, AdapterExecutionPorts, ControlStatus, ExecutionView, ListView, ReviewerView, WorkView } from '../../src/control/types.js';
 import { pendingReviewerReservations, settleReviewerReservations } from '../../src/control/durable/review-recovery.js';
 import type { WorkRecord } from '../../src/control/durable/work-record.js';
 import type {
@@ -110,8 +110,8 @@ function doubles(
     /** The Host identity of round N at its k-th observation (default: the capture's content). */ identity?: (round: number, call: number) => string | null;
     /** A retry wait (ms) that never ends before an interruption, or that fails. Other durations (the Execution timer) sleep briefly for real. */
     clock?: { hang?: number; reject?: number };
-    /** The reset a reviewer's Harness gives with a `quota` behaviour. */
-    quotaResetsAt?: string;
+    /** The reset a reviewer's Harness gives with a `quota` behaviour (one for both roles, or each role's own). */
+    quotaResetsAt?: string | ((role: Role) => string);
     /** The wait a reviewer's provider asks for (`Retry-After`) with a `rate` behaviour. */
     retryAfterSeconds?: number;
     /** The 429's provider refusal a `quota` or `rate` behaviour carries. */
@@ -127,6 +127,7 @@ function doubles(
   },
 ) {
   const directives: BuilderDirective[] = [];
+  const resetOf = (role: Role) => (typeof script.quotaResetsAt === 'function' ? script.quotaResetsAt(role) : script.quotaResetsAt!);
   /** The Factory's checkpoints of this world, in order: the grant each ran with, and what it was given to publish. */
   const checkpoints: { credential: { readonly token: string }; branch: string; lease: string | null; published: string | null }[] = [];
   const invocations: Invocation[] = [];
@@ -369,9 +370,9 @@ function doubles(
               receipt: receipt(invocation).receipt,
               opinion: {
                 ...opinionOf(invocation, [], 'failure', 'WORKER_HARNESS_QUOTA_LIMIT'),
-                quotaResetsAt: script.quotaResetsAt!,
+                quotaResetsAt: resetOf(role as Role),
                 providerRefusal: script.providerRefusal ?? { status: 429, message: 'Usage limit reached' },
-                usageQuery: script.usageQuery ?? { kind: 'exhausted', resetsAt: script.quotaResetsAt! },
+                usageQuery: script.usageQuery ?? { kind: 'exhausted', resetsAt: resetOf(role as Role) },
               },
             };
           if (behaviour === 'rate')
@@ -515,7 +516,7 @@ async function harness(
       },
       5,
     );
-  return { execution, work: current, shown: 'work' in shown ? shown.work : undefined, list: await list(), control, settle, remote };
+  return { execution, work: current, shown: 'work' in shown ? shown.work : undefined, list: await list(), control, settle, remote, time };
 }
 const activations = (kinds: string[]) => kinds.filter(kind => kind.startsWith('activate-'));
 
@@ -1392,4 +1393,86 @@ test('reconciliation settles an outstanding reviewer retry reservation recorded 
     assert.deepEqual(settleReviewerReservations(kept.work, kept.execution, input), [{ invocationId: 'spec-e1-r1a2', outcome: 'kept' }]);
     assert.deepEqual([kept.work.budget!.recoveries.reserved, kept.reviewer.charge?.state], ['spec-e1-r1a2', 'reserved'], 'never settled by guess');
   }
+});
+
+const credentialWaitsOf = async (control: Control) =>
+  ((await control.inspect({ kind: 'status' })) as ControlStatus).credentialWaits?.map(item => [item.credential, item.state, item.until]) ?? [];
+
+test('two reviewers that exhaust A and B in the same round leave two waits, each with its own deadline, and the round redoes only after both', async t => {
+  const aUntil = new Date(Date.now() + 2 * 3600_000).toISOString();
+  const bUntil = new Date(Date.now() + 3 * 3600_000).toISOString();
+  const h = await harness(t, {
+    captures: [capture(1, '1', true)],
+    capturesOf: activation => [capture(activation, '1', true)],
+    behaviour: (_role, round) => (round === 1 ? 'quota' : 'clean'),
+    quotaResetsAt: role => (role === 'standards' ? aUntil : bUntil),
+    credentials: { builderCredential: 'credentials/builder.json', reviewerCredentials: { standards: 'credentials/a.json', spec: 'credentials/b.json' } },
+  });
+  const work = await h.settle('both waits settled', value => value.execution?.state === 'ended' && value.execution.slot.held === false);
+  assert.deepEqual(activations(h.execution.kinds), ['activate-builder', 'activate-standards-r1a1', 'activate-spec-r1a1'], 'neither is retried');
+  assert.deepEqual([work.impediments, work.pendingRecovery, work.budget!.recoveries.consumed], [[], null, 0], 'neither a Blocker nor a recovery');
+  assert.deepEqual(await credentialWaitsOf(h.control), [
+    ['credentials/a.json', 'exhausted', aUntil],
+    ['credentials/b.json', 'exhausted', bUntil],
+  ]);
+  // Only the wait of the reviewer that stopped the round is the Work's own; the other is the credential's, whoever its Work is.
+  assert.equal(work.bootDeferral?.credential, 'credentials/a.json');
+  const status = (await h.control.inspect({ kind: 'status' })) as ControlStatus;
+  assert.deepEqual(
+    status.credentialWaits![1]!.waits.map(item => [item.reason, item.until, item.source]),
+    [['quota', bUntil, 'usage-reset']],
+  );
+  // At the deadline of A the Work still waits for B: the latest end of the credentials of the Builder and both Reviewers holds the dispatch.
+  h.execution.jumpCalendar(2 * 3600_000 + 1000);
+  const shown = await h.control.inspect({ kind: 'show', work_id: work.work_id });
+  assert.deepEqual('work' in shown && shown.work.dispatch.quotaWait, { code: 'WORKER_HARNESS_QUOTA_LIMIT', until: bUntil, credential: 'credentials/b.json' });
+  assert.deepEqual(await credentialWaitsOf(h.control), [['credentials/b.json', 'exhausted', bUntil]]);
+  assert.equal(activations(h.execution.kinds).length, 3, 'nothing starts while B waits');
+  h.execution.jumpCalendar(3600_000);
+  const after = await h.settle(
+    'reviewed again',
+    value => value.execution?.executionId !== work.execution!.executionId && value.execution?.end?.outcome === 'completed',
+  );
+  assert.deepEqual([after.budget!.recoveries.consumed, after.execution!.review!.rounds[0]!.reviewers.standards.opinion?.conclusion], [0, 'clean']);
+  assert.deepEqual(await credentialWaitsOf(h.control), []);
+});
+
+test('a credential the Harness refused to Standards blocks the Work but erases no wait: the quota of Spec stays, and another Work sees it', async t => {
+  const resetsAt = new Date(Date.now() + 2 * 3600_000).toISOString();
+  const remote: Remote = { pulls: {}, issues: [remoteIssue(3)], comments: { 3: [] } };
+  const h = await harness(
+    t,
+    {
+      captures: [capture(1, '1', true)],
+      capturesOf: activation => [capture(activation, '1', true)],
+      behaviour: (role, round) => (round === 1 ? (role === 'standards' ? 'credential' : 'quota') : 'clean'),
+      quotaResetsAt: resetsAt,
+      credentials: { builderCredential: 'credentials/builder.json', reviewerCredentials: { standards: 'credentials/a.json', spec: 'credentials/b.json' } },
+    },
+    {},
+    { remote },
+  );
+  const work = await h.settle(
+    'credential refused',
+    value => value.execution?.end?.code === 'REVIEWER_CREDENTIAL_REFUSED' && value.execution.slot.held === false,
+  );
+  assert.deepEqual(
+    [work.execution!.end?.code, work.impediments.map(item => item.code), work.pendingRecovery, work.budget!.recoveries.consumed],
+    ['REVIEWER_CREDENTIAL_REFUSED', ['RECOVERY_BLOCKED'], null, 0],
+    'the Block of Standards is the reaction of the Work',
+  );
+  assert.deepEqual(await credentialWaitsOf(h.control), [['credentials/b.json', 'exhausted', resetsAt]], 'the wait of Spec stays');
+  // Another request of the Installation uses the same credentials: it sees the wait of Spec and starts nothing.
+  remote.issues.push(remoteIssue(4));
+  const other = await until(
+    'the other request held by the wait of Spec',
+    async () => {
+      if (h.time.isSleeping()) h.time.advance();
+      const value = ((await h.control.inspect({ kind: 'list' })) as ListView).works.find(item => item.ticket.number === 4);
+      return value?.dispatch.reasons.includes('HARNESS_QUOTA_WAIT') ? value : undefined;
+    },
+    5,
+  );
+  assert.deepEqual(other.dispatch.quotaWait, { code: 'WORKER_HARNESS_QUOTA_LIMIT', until: resetsAt, credential: 'credentials/b.json' });
+  assert.equal(activations(h.execution.kinds).length, 3, 'the other request started nothing');
 });

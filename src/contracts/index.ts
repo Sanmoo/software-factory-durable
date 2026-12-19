@@ -681,6 +681,8 @@ export {
   harnessConfigurationRefusal,
   harnesses,
   harnessOf,
+  loginCredential,
+  loginCredentialPrefix,
   opencodeGoCredentialFile,
   opencodeGoModel,
   workerThinkingLevels,

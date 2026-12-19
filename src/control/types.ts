@@ -717,6 +717,8 @@ export type HarnessWait = {
   providerRefusal?: { status: number; message: string };
   usageQuery?: UsageQueryResult;
   sdkError?: SdkError;
+  /** The credential was already waiting when this stop was decided: it reads that wait and records no new failure of the credential. */
+  existing?: true;
 };
 export type CredentialWithdrawal =
   'ended' | 'external-wait' | 'cancelled' | 'held' | 'refused' | 'owner-stopped' | 'controller-restart' | 'timeout' | 'delivered';
@@ -3009,7 +3011,23 @@ export type StorageDurabilityView = 'FULL' | 'NORMAL';
 /** One Execution still running under a Factory definition the installation replaced, in the commit it fixed at its dispatch. */
 export type DefinitionTransitionView = { work_id: string; executionId: string; commit: string };
 
+/**
+ * A credential of the Installation waiting at the instant of the status: its identity (never its value nor a Profile's name), what it is
+ * without (`exhausted`: quota or credits; `pace`: only its provider's rate or availability), until when, each wait with its reason and
+ * deadline, and what the Operator does about it.
+ */
+export type CredentialWaitView = {
+  credential: string;
+  state: 'exhausted' | 'pace';
+  until: string;
+  exhaustedUntil: string | null;
+  waits: { reason: 'quota' | 'credits' | 'rate' | 'unavailable'; observedAt: string; until: string; waitSeconds: number; source: string }[];
+  nextAction: string;
+};
+
 export type ControlStatus = {
+  /** The credentials of the Installation waiting now, whichever Work met the failure (absent: none waits). */
+  credentialWaits?: CredentialWaitView[];
   /** Jira ticket 05 (absent while no Jira Card was evaluated): pre-admission impediments (local diagnosis) and Jira comments not yet published. */
   jiraNotices?: JiraNoticeStatus;
   /** Jira ticket 08 (absent while no Jira link was intended): the Works' links on their Cards not yet confirmed, with their diagnostic. */

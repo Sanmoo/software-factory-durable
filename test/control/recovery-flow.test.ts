@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { openControl } from './flow-storage.js';
-import type { Control, ControlStatus, ListView, RuntimeInventory, ShowView, WorkView } from '../../src/control/types.js';
+import type { AdapterExecutionPorts, Control, ControlStatus, ListView, RuntimeInventory, ShowView, WorkView } from '../../src/control/types.js';
 import { requestRecovery } from '../../src/control/durable/control.js';
 import { comment, githubDoubles, manualClock, remoteIssue, scope, type Remote } from './doubles.js';
 import { readHost, recoveryDoubles, updateHost, type RecoveryScript, workerWritesSettled } from './recovery-doubles.js';
@@ -34,7 +34,12 @@ async function harness(
   async function start(
     scripts: RecoveryScript[],
     inventory: 'empty' | RuntimeInventory = 'empty',
-    extra: { observeStart?: boolean; observeSession?: boolean; leftSession?: WorkerSessionRef | null | 'hang' } = {},
+    extra: {
+      observeStart?: boolean;
+      observeSession?: boolean;
+      leftSession?: WorkerSessionRef | null | 'hang';
+      credentials?: Pick<AdapterExecutionPorts, 'builderCredential' | 'reviewerCredentials'>;
+    } = {},
   ) {
     const doubles = recoveryDoubles(dir, scripts, { world: remote, capacity: options.capacity ?? 1, ...extra });
     const time = manualClock();
@@ -940,4 +945,66 @@ test('ticket 53: the continuation after an administrative stop carries the state
       `Question ${questionId}:\\n\`\`\`\\nMay the tests use the seams the Ticket names\\?\\n\`\`\`\\n    Answer:\\n\`\`\`\\nYes, those seams are approved\\.`,
     ),
   );
+});
+
+const quotaCode = 'WORKER_HARNESS_QUOTA_LIMIT';
+const credentialWaitsOf = async (h: Awaited<ReturnType<typeof harness>>) =>
+  ((await h.current().control.inspect({ kind: 'status' })) as ControlStatus).credentialWaits?.map(item => [item.credential, item.state, item.until]) ?? [];
+
+test('the waits of two credentials outlive the Work that met them, a restart and its cancellation; at the first deadline only that credential returns', async t => {
+  const h = await harness(t, { issues: [3] });
+  const [a, b] = [{ builderCredential: 'credentials/a.json' }, { builderCredential: 'credentials/b.json' }];
+  const aUntil = new Date(Date.now() + 2 * 3600_000).toISOString();
+  const bUntil = new Date(Date.now() + 3 * 3600_000).toISOString();
+  const activations = () => h.current().doubles.calls('activate').length;
+  const fails = (resetsAt: string) => ({ kind: 'fail' as const, code: quotaCode, quotaResetsAt: resetsAt });
+  // The Work of ticket 3 exhausts A until the second hour.
+  await h.start([fails(aUntil)], 'empty', { credentials: a });
+  await h.until(async () => activations() === 1 && (await h.work(3)).execution?.slot.held === false, 'A exhausted by the Work of ticket 3');
+  assert.deepEqual(await credentialWaitsOf(h), [['credentials/a.json', 'exhausted', aUntil]]);
+  // The Work that met the failure is cancelled: the wait of its credential is not its own.
+  const origin = (await h.work(3)).work_id;
+  const cancelled = await h.current().control.accept({ request_id: 'cancel-origin', operation: 'cancel', work_id: origin, origin: 'local-cli' });
+  assert.equal('outcome' in cancelled && cancelled.outcome, 'accepted');
+  await h.until(async () => (await h.work(3)).result === 'cancelled', 'the origin Work cancelled');
+  await h.halt();
+  // Another controller run, whose Builder uses B, exhausts B until the third hour; A is still waiting.
+  h.remote.issues.push(remoteIssue(4));
+  await h.start([fails(bUntil)], 'empty', { credentials: b });
+  await h.until(async () => activations() === 2 && (await h.work(4)).execution?.slot.held === false, 'B exhausted by the Work of ticket 4');
+  assert.deepEqual(await credentialWaitsOf(h), [
+    ['credentials/a.json', 'exhausted', aUntil],
+    ['credentials/b.json', 'exhausted', bUntil],
+  ]);
+  await h.halt();
+  // The controller restarts at 1h30 with the Builder on A: both waits are still there, and the other request does not try A twice.
+  h.current().doubles.jumpCalendar(90 * 60_000);
+  h.remote.issues.push(remoteIssue(5));
+  await h.start([{ kind: 'complete' }, { kind: 'complete' }], 'empty', { credentials: a });
+  await h.until(async () => (await h.work(5)).dispatch.reasons.includes('HARNESS_QUOTA_WAIT'), 'the request of ticket 5 held by A');
+  assert.deepEqual(await credentialWaitsOf(h), [
+    ['credentials/a.json', 'exhausted', aUntil],
+    ['credentials/b.json', 'exhausted', bUntil],
+  ]);
+  assert.deepEqual((await h.work(5)).dispatch.quotaWait, { code: quotaCode, until: aUntil, credential: 'credentials/a.json' });
+  await h.rounds(3);
+  assert.equal(activations(), 2, 'A is not tried before its deadline');
+  // At the deadline of A, only A returns: the Work that B stopped resumes on A before the request of ticket 5, and B still waits.
+  h.current().doubles.jumpCalendar(31 * 60_000);
+  await h.until(
+    async () => (await h.work(4)).execution?.end?.outcome === 'completed' && (await h.work(5)).execution?.end?.outcome === 'completed',
+    'the Works of tickets 4 and 5 on A',
+  );
+  assert.equal(activations(), 4);
+  assert.deepEqual(await credentialWaitsOf(h), [['credentials/b.json', 'exhausted', bUntil]]);
+  await h.halt();
+  // A Builder on B waits for its own deadline, and starts when it ends.
+  h.remote.issues.push(remoteIssue(6));
+  await h.start([{ kind: 'complete' }], 'empty', { credentials: b });
+  await h.until(async () => (await h.work(6)).dispatch.reasons.includes('HARNESS_QUOTA_WAIT'), 'the request of ticket 6 held by B');
+  await h.rounds(3);
+  assert.equal(activations(), 4, 'B is not tried before its deadline');
+  h.current().doubles.jumpCalendar(3600_000);
+  await h.until(async () => (await h.work(6)).execution?.end?.outcome === 'completed', 'the request of ticket 6 on B');
+  assert.deepEqual(await credentialWaitsOf(h), []);
 });

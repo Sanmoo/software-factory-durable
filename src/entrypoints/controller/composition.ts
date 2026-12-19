@@ -88,7 +88,15 @@ import {
   type SkillPackId,
 } from '../../workers/index.js';
 import { createBuilderCredentials, createRepositoryFetchCredentials, type GitHubAccess } from '../../platform/github/index.js';
-import { chooseHarness, opencodeGoModel, runtimeProfileOf, type ConfiguredModel, type GitHubScope, type WorkerThinkingLevel } from '../../contracts/index.js';
+import {
+  chooseHarness,
+  loginCredential,
+  opencodeGoModel,
+  runtimeProfileOf,
+  type ConfiguredModel,
+  type GitHubScope,
+  type WorkerThinkingLevel,
+} from '../../contracts/index.js';
 import { factorySkillPackIds } from '../../contracts/skill-pack.js';
 import { latestContinuationPack, piModelsAccepted, productionBuilderPrompt, productionProfile } from '../release.js';
 
@@ -417,12 +425,14 @@ function launched(chosen: ChosenProfile) {
   return chosen.profile;
 }
 /**
- * A quota wait holds every role of this credential (its entry's `credentialFile`): a Claude Code one, or the API key of opencode-go on the
- * Pi. The Pi's OAuth login names none.
+ * A Harness wait holds every role of this credential, by its identity: the credential file of a role on Claude Code or on the API key of
+ * opencode-go, and the OAuth login of the Installation for a role on the Pi, named by its provider. Never a value of a credential and never
+ * the name of a Profile.
  */
 const quotaCredentialOf = (input: ProductionInput, role: Role) => {
   const model = input.effective.models[role];
-  return model.harness === 'claude-code' || model.provider === opencodeGoModel.providerId ? model.credentialFile : undefined;
+  if (model.harness === 'claude-code' || model.provider === opencodeGoModel.providerId) return model.credentialFile;
+  return loginCredential(model.provider);
 };
 function quotaCredentials(input: ProductionInput) {
   const builder = quotaCredentialOf(input, 'builder');

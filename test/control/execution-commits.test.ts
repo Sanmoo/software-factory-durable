@@ -28,6 +28,8 @@ import {
   withdrawCredentials,
 } from '../../src/control/durable/execution.js';
 import { settleInterruption } from '../../src/control/durable/recovery.js';
+import { registerHarnessFailures } from '../../src/control/durable/credential-waits.js';
+import { installationIn, readInstallation } from '../../src/control/durable/documents.js';
 import { recordPhaseEvent } from '../../src/control/durable/execution-phases.js';
 import { accepts, write } from '../../src/control/durable/execution-record.js';
 import { followRewrittenHistory, settleBranchAbsent } from '../../src/control/durable/origin-divergence.js';
@@ -1010,4 +1012,56 @@ test('the Recovery settles an uncertain start by its own rows, releasing the Slo
     work.execution!.recovery?.map(item => [item.found.state, item.found.phase, item.start.kind, item.decision]),
     [['reserved', 'activation-requested', 'uncertain', 'blocked']],
   );
+});
+
+test('the admission commit refuses a credential that waits, allocates no Slot, and admits at its deadline or on a free credential', async t => {
+  const { session, admit } = await store(t);
+  const a = await admit(1);
+  await recordDependencies(session, a, evaluation('d1'));
+  const resetsAt = '2026-12-04T14:00:00.000Z';
+  await registerHarnessFailures(session, [
+    { executionId: 'e-1', code: 'WORKER_HARNESS_QUOTA_LIMIT', quota: { resetsAt, credential: 'credentials/spec.json' }, at: '2026-12-04T12:00:00.000Z' },
+  ]);
+  const admission = (credentials: (string | null)[], now: string) =>
+    admitExecution(session, {
+      work_id: a,
+      attemptId: 'd1',
+      adapters: [{ adapter: 'test', capacity: 1 }],
+      authorizationObservedAt: 'now',
+      request,
+      credentials,
+      now: Date.parse(now),
+    });
+  // The Builder is free, a Reviewer's credential waits: the start is refused as a reading, and no Slot is reserved.
+  assert.deepEqual(await admission(['credentials/builder.json', 'credentials/spec.json'], '2026-12-04T13:00:00.000Z'), {
+    kind: 'refused',
+    reasons: ['HARNESS_QUOTA_WAIT'],
+  });
+  assert.equal(await heldSlots(session, ['test']), 0);
+  assert.equal(
+    (await admission(['credentials/builder.json', 'credentials/free.json'], '2026-12-04T13:00:00.000Z')).kind,
+    'reserved',
+    'a free credential stays available',
+  );
+});
+
+test('the confirmed cessation of a Work already cancelled still registers the wait of the credential its Execution exhausted', async t => {
+  const { session, admit } = await store(t);
+  const work_id = await admit(1);
+  const execution = await activated(session, work_id);
+  assert.equal((await startThrough(session, work_id, execution)).kind, 'recorded');
+  const resetsAt = '2026-12-04T14:00:00.000Z';
+  await recordEnd(session, work_id, execution.executionId, 'failure', 'WORKER_HARNESS_QUOTA_LIMIT', null, null, null, {
+    quotaResetsAt: resetsAt,
+    credential: 'credentials/a.json',
+  });
+  await session.commit(async tx => {
+    const record = (await tx.doc(works, work_id, null)).work!;
+    record.cancellation = { request_id: 'cancel-1', requestedAt: 'at-1', state: 'stopping', ceasedAt: null, executionId: execution.executionId, nextStep: '' };
+    const installation = await installationIn(tx);
+    applyConfirmedCessation(record, record.execution!, await slotsOf(tx, record.execution!), '2026-12-04T12:00:00.000Z', { returned: true, installation });
+  }, BACKGROUND_CONTEXT);
+  const waits = (await readInstallation(session)).credentialWaits;
+  assert.equal(waits?.['credentials/a.json']?.waits.quota?.notBefore, resetsAt, 'the Installation keeps the wait; the cancelled Work gets none of its own');
+  assert.equal((await readWork(session, work_id))!.queue.pending, false);
 });

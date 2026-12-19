@@ -7,7 +7,7 @@ import {
   type ReviewOpinion,
   type StartRetryRemedy,
 } from '../../contracts/index.js';
-import type { BlockedRequestView, ExecutionView, Impediment, PublicationView, WorkView } from '../types.js';
+import type { BlockedRequestView, ExecutionView, HarnessWait, Impediment, PublicationView, WorkView } from '../types.js';
 import { executionsOf } from './executions.js';
 import { harnessQuotaWaitSeconds } from './budget.js';
 import { reviewerRoles, reviewNotStarted, type ReviewNotStarted } from './review.js';
@@ -154,6 +154,23 @@ export function harnessRateWait(streak: number, atMs: number): { notBeforeMs: nu
   const waitSeconds = harnessRateWaitsSeconds[Math.max(0, Math.floor(streak))] ?? harnessQuotaWaitSeconds;
   return { notBeforeMs: atMs + waitSeconds * 1000, waitSeconds };
 }
+/** Where the wait's deadline came from, as the wait's history event names it. */
+export type HarnessWaitSource = 'retry-after' | 'usage-reset' | 'rate-backoff' | 'fixed-interval';
+/**
+ * The wait of a Harness limit at `atMs` and where its deadline came from: the provider's `Retry-After` (bounded), else the reset the
+ * usage endpoint gave, else the fixed interval (quota) or the rate wait of its run (fixed interval once its run outgrows the schedule).
+ */
+export function harnessWaitOf(code: string, quota: HarnessWait | undefined, atMs: number, resetsAtMs: number) {
+  if (quota?.retryAfterSeconds !== undefined) return { ...harnessRetryAfterWait(quota.retryAfterSeconds, atMs), source: 'retry-after' as const };
+  const reset = resetAhead(resetsAtMs, atMs);
+  if (reset !== null) return { ...harnessQuotaWait(reset, atMs), source: 'usage-reset' as const };
+  const streak = quota?.streak ?? 0;
+  if (code !== harnessRateCode) return { ...harnessQuotaWait(null, atMs), source: 'fixed-interval' as const };
+  const source = streak < harnessRateWaitsSeconds.length ? ('rate-backoff' as const) : ('fixed-interval' as const);
+  return { ...harnessRateWait(streak, atMs), source };
+}
+/** The reset the Harness gave (`resetsAtMs`, read from its ISO instant), when it is still ahead of `atMs`; else null. */
+const resetAhead = (resetsAtMs: number, atMs: number) => (Number.isFinite(resetsAtMs) && resetsAtMs > atMs ? resetsAtMs : null);
 type RecordedExecution = Pick<ExecutionView, 'end' | 'held'>;
 /** The limit an Execution recorded: at its end (the review round's hold keeps the facts), else at its hold. */
 const recordedLimit = ({ end, held }: RecordedExecution) =>
@@ -178,18 +195,6 @@ export function harnessRateStreak(works: readonly Pick<WorkView, 'execution' | '
   if (!latest) return 0;
   return executions.some(execution => (endedWithout429(execution, credential) ?? '') > latest.at) ? 0 : latest.streak + 1;
 }
-/**
- * The Harness wait (a used-up quota or a rate limit) that holds every role using one of `credentials` at `now` (ISO, as the waits'
- * `notBefore`): the latest one still running, whatever became of the Work that met it (the wait is the credential's, not only its Work's).
- * Null: none.
- */
-export function harnessWaitHold(works: readonly Pick<WorkView, 'bootDeferral'>[], credentials: readonly (string | null)[], now: string) {
-  const running = works.flatMap(({ bootDeferral: wait }) =>
-    wait && isHarnessWait(wait.code) && credentials.includes(wait.credential ?? null) && wait.notBefore > now ? [wait] : [],
-  );
-  return running.reduce<(typeof running)[number] | null>((latest, wait) => (!latest || wait.notBefore > latest.notBefore ? wait : latest), null);
-}
-
 /** Persisted capacity waits (ticket 50): 15 s, 60 s, then 300 s repeated while the host stays short (a refusal costs no budget). */
 export const bootCapacityWaitsSeconds = [15, 60, 300] as const;
 export function bootCapacityWait(attempt: number): number {

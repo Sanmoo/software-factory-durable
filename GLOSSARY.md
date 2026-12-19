@@ -204,6 +204,10 @@ Avaliação de um Ticket pelo Triager, anterior a qualquer Work e distinta de um
 **Harness**:
 Runtime de agente substituível em que Builder, Revisores, Triager e Retrospector rodam, escolhido por papel: Pi ou Claude Code. As ferramentas executam no Sandbox, não no Harness.
 
+**Credential wait** (Espera de credencial):
+Prazo que a Instalação guarda para uma credencial do Harness depois de um limite do provedor, pela identidade da credencial (o arquivo de credencial, ou o login OAuth da instalação, `login:<provedor>`), nunca pelo valor dela nem pelo nome de um Perfil. A credencial guarda um prazo por motivo: cota esgotada, créditos esgotados, limite de ritmo ou indisponibilidade do provedor; um motivo não apaga nem encurta o outro. Cota e créditos são os motivos que deixam a credencial sem cota ou créditos; ritmo e indisponibilidade só fazem esperar quem depende dela. A espera vale para todo Builder e Revisor que usa a credencial e sobrevive ao reinício e ao fim do Work que a encontrou; as sessões saudáveis de outras credenciais seguem.
+_Avoid_: espera do Work, bloqueio da credencial
+
 **MCP Profile** (Perfil MCP):
 Seleção nomeada de ferramentas de um servidor MCP que um agente usa depois de ativada: o Triager numa Triage, o Builder numa Execution.
 

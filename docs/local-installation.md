@@ -474,8 +474,8 @@ evidência que o binário já entrega:
 
 As esperas não gastam Recuperação: o Trabalho mantém a posição na fila e volta sozinho quando a
 espera termina, e a espera vale para todos os papéis que usam a mesma credencial, de modo que nenhuma
-Execução nova começa com ela enquanto durar. O `factory show` (`quotaWait`) e o Painel mostram o fim da
-espera e a credencial. O mesmo vale para um Revisor: a credencial recusada bloqueia o Trabalho nomeando a
+Execução nova começa com ela enquanto durar. O `factory show` (`quotaWait`), o `factory status` (`credentialWaits`) e o Painel mostram o fim da
+espera e a credencial; a [espera por credencial](#esperas-por-credencial) é da Instalação e sobrevive ao Work. O mesmo vale para um Revisor: a credencial recusada bloqueia o Trabalho nomeando a
 credencial daquele papel, e a cota, a falta de créditos ou o limite de ritmo (incluindo a sobrecarga) faz a rodada esperar. Um modelo que o
 provedor não conhece termina o Revisor com `WORKER_MODEL_NOT_FOUND` (falha, nunca uma interrupção): a fábrica não repete
 a rodada com o mesmo modelo como falha transitória. Um
@@ -576,6 +576,53 @@ O que a API responde decide o que acontece com o Trabalho:
   `WORKER_PROVIDER_REFUSED` (no Revisor, `REVIEWER_PROVIDER_REFUSED`), com a mensagem da API e o próximo passo:
   conferir o modelo e a configuração de privacidade da workspace.
 - **Falha transitória** (rede, tempo esgotado, 5xx): segue a regra de toda falha transitória do modelo.
+
+## Esperas por credencial
+
+Quando o provedor limita uma credencial, a fábrica guarda a espera **da credencial**, na Instalação, e não só no Work que
+encontrou a falha. O Operador vê a espera real de cada credencial mesmo depois que esse Work terminou, foi cancelado ou foi
+esquecido, e depois de um reinício do controlador.
+
+- **Identidade.** A credencial é identificada pela referência dela: o arquivo de credencial do papel
+  (`credentials/claude-code.json`, `credentials/opencode-go.json`) ou, num papel no Pi com o login OAuth da instalação,
+  `login:<provedor>` (por exemplo `login:openai`). A identidade nunca é o valor da credencial nem o nome de um Perfil, e nenhuma
+  tela, comando ou histórico mostra material secreto.
+- **Um prazo por motivo.** Na mesma credencial, a cota esgotada, os créditos esgotados, o limite de ritmo e a indisponibilidade do
+  provedor têm cada um o seu prazo, e um motivo não apaga nem encurta o outro, em qualquer ordem de chegada. Com a cota até 14h e a
+  indisponibilidade até 15h na credencial A, as duas ficam registradas e visíveis, e A segue em espera até as 15h; com a
+  indisponibilidade até 14h e a cota até 15h, A segue em espera até as 15h. Uma nova observação do mesmo motivo nunca encurta o
+  prazo vigente, e dois relatos simultâneos da mesma falha contam uma vez.
+- **Sem cota ou créditos, ou só em espera.** A cada instante o registro diz se a credencial está **sem cota ou créditos**
+  (`exhausted`: enquanto vigora o prazo de cota ou de créditos, o motivo que os Tickets da fila de modelos usam para trocar) ou
+  **só em espera de ritmo ou de disponibilidade** (`pace`: segura quem depende da credencial e não autoriza troca). No exemplo
+  acima, A está sem cota até as 14h e só em espera de disponibilidade das 14h às 15h.
+- **Prazos.** Um prazo de cota é o reset informado, quando ainda é futuro; sem reset, ou com um reset ausente ou já passado, é 1 h.
+  Créditos esgotados esperam 1 h, e o Operador repõe o saldo. O limite de ritmo e a indisponibilidade esperam 1, 2, 4, 8 e 16
+  minutos e, depois, 1 h a cada vez, sem teto de repetições; os dois dividem a **mesma sequência** da credencial. O `Retry-After`
+  que o provedor informar prevalece, como antes. Consultar uma espera (o despacho, `factory status`, o Painel) nunca avança a
+  sequência: só uma falha nova avança. Um sucesso posterior da credencial reinicia a sequência e não antecipa uma espera
+  vigente de outra falha.
+- **Quem espera.** A espera vale para todo Builder e todo Revisor que usa a credencial, nesta ou em outra Execução, e não pára
+  sessões saudáveis. O despacho considera as credenciais do Builder **e** dos dois Revisores: uma condição que ainda impede o
+  início mantém o Work na fila, sem alocar Slot, e reavaliar não o aloca. Ao vencer o prazo, o despacho é o normal: a fábrica
+  **não faz uma chamada de teste exclusiva**, e o prazo vencido não comprova saldo. Uma credencial livre continua disponível.
+- **Revisão.** Os dois Revisores que esgotam credenciais diferentes na mesma rodada deixam **duas** esperas, cada uma com o seu
+  prazo, e a rodada só é refeita quando as credenciais dos Revisores que faltam estão livres. A fábrica registra toda observação
+  da rodada antes de decidir a reação: se Standards teve a credencial recusada (o Work bloqueia com
+  `REVIEWER_CREDENTIAL_REFUSED`) e Spec esgotou a cota, o Bloqueio não apaga a espera de Spec, e outro Work da Instalação vê essa
+  espera.
+- **Onde ver.** `factory status` traz `credentialWaits`: por credencial, o estado (`exhausted` ou `pace`), o fim da espera, cada
+  motivo com o seu prazo e a origem do prazo (`usage-reset`, `retry-after`, `rate-backoff`, `fixed-interval`) e a próxima ação
+  (`nextAction`). O Painel mostra o mesmo na seção "Credenciais em espera" da tela principal. Um Work que espera mostra o
+  motivo de despacho `HARNESS_QUOTA_WAIT` ou `HARNESS_RATE_WAIT` e o `quotaWait` da credencial que o segura. Sem espera vigente, a
+  seção e o campo não aparecem.
+- **Upgrade e armazenamento.** As esperas ficam no documento da instalação (`credentialWaits`), um campo opcional: o formato do
+  armazenamento continua o 10, nenhuma migração é pedida e um armazenamento escrito antes dele lê como "nenhuma credencial em
+  espera". Uma espera vigente que um Work gravou antes desta mudança (`bootDeferral` de cota, créditos ou ritmo) continua valendo
+  depois da atualização: a leitura a trata como espera da credencial, e uma espera registrada sem credencial pertence ao login
+  OAuth. Antes de voltar para uma Release anterior, espere as esperas vencerem: ela ignora o campo e não as respeita.
+
+A troca de Perfil quando a cota acaba não faz parte desta entrega: a fábrica só espera e informa.
 
 ## Fontes de Tickets
 

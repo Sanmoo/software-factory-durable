@@ -8,13 +8,12 @@ import {
   type SdkError,
   type UsageQueryResult,
 } from '../../contracts/index.js';
-import type { CarriedOpinionView, ExecutionView, HarnessWait, ReviewerFailure, ReviewerView, ReviewRoundView, WorkView } from '../types.js';
+import type { AdapterExecutionPorts, CarriedOpinionView, ExecutionView, HarnessWait, ReviewerFailure, ReviewerView, ReviewRoundView } from '../types.js';
 import { isGitHubWait } from './github-wait.js';
 import {
   credentialRenewal,
   harnessCreditsCode,
   harnessQuotaCode,
-  harnessWaitHold,
   harnessRateCode,
   isReviewerStop,
   opencodeGoRefusalFix,
@@ -25,6 +24,7 @@ import {
   type ReviewerRefusal,
 } from './recovery.js';
 import { reviewerRoles, sameProposal } from './review.js';
+import { credentialHold, type CredentialWaits } from './credential-waits.js';
 
 /**
  * The persisted wait before retry attempt `attempt` (2 or 3) of ONE reviewer in ONE round: spec §4.4's 5/15/45 s schedule (ticket 26's
@@ -85,13 +85,8 @@ const opinionRefusal = (opinion: ReviewOpinion | null | undefined) => ({
 });
 /** The wait facts an opinion of a 429 carries: its reset and the 429's facts. */
 const opinionQuota = (opinion: ReviewOpinion | null | undefined) => ({ resetsAt: opinion?.quotaResetsAt ?? null, ...opinionRefusal(opinion) });
-/**
- * The first reviewer of the last round the Harness quota stopped, else the first one its provider's rate limit stopped: its code and the wait
- * facts its opinion recorded (its reset, the wait its provider asked for, the 429's answer, the usage endpoint's result and, for a rate limit
- * that ended it, the SDK error class); null when none.
- * shortcut: one wait per stop; when both roles ran out on different credentials, the other's waits at its next round (its round barrier).
- */
-export function harnessLimitedReview(rounds: readonly ReviewRoundView[]): {
+/** What a reviewer the Harness limited recorded: its role, the code that ended it and the wait facts its opinion carried. */
+export type LimitedReview = {
   role: ReviewerRole;
   code: string;
   resetsAt: string | null;
@@ -99,16 +94,48 @@ export function harnessLimitedReview(rounds: readonly ReviewRoundView[]): {
   providerRefusal?: { status: number; message: string };
   usageQuery?: UsageQueryResult;
   sdkError?: SdkError;
-} | null {
-  const code = [harnessQuotaCode, harnessCreditsCode, harnessRateCode].find(item => failedRoles(rounds, item).length);
-  const role = code ? failedRoles(rounds, code)[0]! : null;
-  if (!role) return null;
-  const opinion = rounds.at(-1)!.reviewers[role].opinion;
-  return { role, code: code!, ...opinionQuota(opinion), ...(code === harnessRateCode && opinion?.sdkError ? { sdkError: opinion.sdkError } : {}) };
+};
+const harnessCodes = [harnessQuotaCode, harnessCreditsCode, harnessRateCode];
+/** Every reviewer of the last round the Harness limited (its quota, its credits or its provider's rate), with the facts its opinion recorded. */
+export function harnessLimitedReviews(rounds: readonly ReviewRoundView[]): LimitedReview[] {
+  const last = rounds.at(-1);
+  if (!last) return [];
+  return reviewerRoles.flatMap(role => {
+    const code = harnessCodes.find(item => reviewerFailure(last.reviewers[role])?.code === item);
+    if (!code) return [];
+    const opinion = last.reviewers[role].opinion;
+    return [{ role, code, ...opinionQuota(opinion), ...(code === harnessRateCode && opinion?.sdkError ? { sdkError: opinion.sdkError } : {}) }];
+  });
+}
+/**
+ * The first reviewer of the last round the Harness quota stopped, else the first one its credits or its provider's rate limit stopped: its
+ * code and the wait facts its opinion recorded (its reset, the wait its provider asked for, the 429's answer, the usage endpoint's result
+ * and, for a rate limit that ended it, the SDK error class); null when none. The stop is one; the wait of EVERY limited reviewer is the
+ * registry's, registered before the stop is decided (`harnessLimitedReviews`).
+ */
+export function harnessLimitedReview(rounds: readonly ReviewRoundView[]): LimitedReview | null {
+  const limited = harnessLimitedReviews(rounds);
+  return harnessCodes.flatMap(code => limited.filter(item => item.code === code)).at(0) ?? null;
 }
 
+/** The wait facts of a limited reviewer on `credential`: its reset, the wait its provider asked for, the 429's answer, the usage query and the SDK error class. */
+export const limitedWait = (limited: LimitedReview, credential: string | null): HarnessWait => ({
+  resetsAt: limited.resetsAt,
+  credential,
+  ...(limited.retryAfterSeconds === undefined ? {} : { retryAfterSeconds: limited.retryAfterSeconds }),
+  ...(limited.providerRefusal ? { providerRefusal: limited.providerRefusal } : {}),
+  ...(limited.usageQuery ? { usageQuery: limited.usageQuery } : {}),
+  ...(limited.sdkError ? { sdkError: limited.sdkError } : {}),
+});
 /** The Harness credential of a reviewer role (null: the unnamed one). */
 export const reviewerCredential = (credentials: Partial<Record<ReviewerRole, string>> | undefined, role: ReviewerRole) => credentials?.[role] ?? null;
+/** The Harness credentials an Execution uses: its Builder's and, with reviews, each Reviewer's (null: the unnamed one). */
+export const executionCredentials = (
+  execution: Pick<AdapterExecutionPorts, 'builderCredential' | 'reviewerCredentials' | 'reviews'> | undefined,
+): (string | null)[] => [
+  execution?.builderCredential ?? null,
+  ...(execution?.reviews ? reviewerRoles.map(role => reviewerCredential(execution.reviewerCredentials, role)) : []),
+];
 /**
  * A review round stopped for a wait: its hold code, next step, and for a Harness wait (quota or rate) the reset, credential and run its wait
  * takes. A rate limit without `streak` is a new one: its run is counted when the hold is recorded.
@@ -131,17 +158,13 @@ const harnessWaitStop = (code: string, quota: HarnessWait): RoundStop => [
     `by itself ${redoneAfter(code, quota)}, charging nothing.`,
   quota,
 ];
-/** The stop of a round whose reviewers' credentials are in a Harness wait at `now`: none of them starts, and the Work waits for it too. */
-export function quotaWaitOf(works: readonly Pick<WorkView, 'bootDeferral'>[], credentials: readonly (string | null)[], now: string): RoundStop | null {
-  const waiting = harnessWaitHold(works, credentials, now);
-  // A rate wait that holds the round is not a new rate limit: it keeps the run of the one that started it.
-  return waiting
-    ? harnessWaitStop(waiting.code, {
-        resetsAt: waiting.notBefore,
-        credential: waiting.credential ?? null,
-        ...(waiting.code === harnessRateCode ? { streak: waiting.attempt } : {}),
-      })
-    : null;
+/**
+ * The stop of a round whose reviewers' credentials are in a Harness wait at `now` (the registry's, with the waits the Works recorded
+ * before it): none of them starts, and the Work waits for it too. It is a reading of a wait that exists, never a new failure.
+ */
+export function quotaWaitOf(waits: CredentialWaits | undefined, credentials: readonly (string | null)[], now: string): RoundStop | null {
+  const waiting = credentialHold(waits, credentials, now);
+  return waiting ? harnessWaitStop(waiting.code, { resetsAt: waiting.notBefore, credential: waiting.credential, existing: true }) : null;
 }
 /** Why the round stops once both reviewers ended: a refused credential, the Harness quota or rate limit (waits), or the retry limit; else null. */
 export function roundStopOf(rounds: readonly ReviewRoundView[], retryLimited: boolean, credentialOf: (role: ReviewerRole) => string | null): RoundStop | null {
@@ -161,15 +184,7 @@ export function roundStopOf(rounds: readonly ReviewRoundView[], retryLimited: bo
         `${providerSaid(providerRefusals(rounds, 'WORKER_PROVIDER_REFUSED'))} ${opencodeGoRefusalFix}; ${decide}`,
     ];
   const quota = harnessLimitedReview(rounds);
-  if (quota)
-    return harnessWaitStop(quota.code, {
-      resetsAt: quota.resetsAt,
-      credential: credentialOf(quota.role),
-      ...(quota.retryAfterSeconds === undefined ? {} : { retryAfterSeconds: quota.retryAfterSeconds }),
-      ...(quota.providerRefusal ? { providerRefusal: quota.providerRefusal } : {}),
-      ...(quota.usageQuery ? { usageQuery: quota.usageQuery } : {}),
-      ...(quota.sdkError ? { sdkError: quota.sdkError } : {}),
-    });
+  if (quota) return harnessWaitStop(quota.code, limitedWait(quota, credentialOf(quota.role)));
   // Operator decision 2026-11-15: two failed retries of the same role in this round hold the Execution, whatever budget remains.
   if (!retryLimited) return null;
   return [

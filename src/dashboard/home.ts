@@ -1,4 +1,5 @@
 import type { ControlStatus, ListView, ListWorkSummary } from '../control/index.js';
+import { credentialWaits } from './credential-waits.js';
 import { dimensions } from './dimensions.js';
 import { fullData } from './full-data.js';
 import { githubUsage } from './github.js';
@@ -77,6 +78,7 @@ const placed = new Set([
     'dispatchReason',
     'slots',
     'queues',
+    'credentialWaits',
     'questions.open',
     'delivery.cleanup.pending',
     'github',
@@ -118,6 +120,6 @@ export const home: Screen = {
             ${works.filter(work => turn(work) === group).map(row)} ${group === 'Sua vez' ? refusedTickets(status) : null}
           </ul>`,
     )}
-    ${githubUsage(status.github)} ${fullData({ status, list: first }, placed, 'Instalação')}`;
+    ${credentialWaits(status)} ${githubUsage(status.github)} ${fullData({ status, list: first }, placed, 'Instalação')}`;
   },
 };
