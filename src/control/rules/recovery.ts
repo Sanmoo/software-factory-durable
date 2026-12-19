@@ -184,6 +184,31 @@ export function bootCapacityWait(attempt: number): number {
   return bootCapacityWaitsSeconds[Math.min(Math.max(0, Math.floor(attempt)), bootCapacityWaitsSeconds.length - 1)]!;
 }
 
+/**
+ * The Hold of an Unconfirmed start: `START_<adapter>_START_UNCONFIRMED`. The Factory does not know whether the Sandbox began;
+ * an inventory that proves it did not returns the Work to the queue behind the capacity wait instead of blocking.
+ */
+export const isUnconfirmedStart = (code: string | null | undefined): code is string =>
+  typeof code === 'string' && /^START_[A-Z][A-Z0-9_]*_START_UNCONFIRMED$/.test(code);
+/** Whether a proven non-start with this Hold code returns to the queue behind the capacity wait instead of blocking. */
+export const waitsAfterProvenAbsence = (code: string | null | undefined) => isBootCapacityRefusal(code) || isUnconfirmedStart(code);
+/** The unconfirmed starts in a row of one Work that still wait and try again; the next one blocks like any refused start. */
+export const unconfirmedStartLimit = 3;
+/**
+ * What the settlement of an Unconfirmed start proved absent does, from the Work's previous capacity wait: `wait` (with how many
+ * waits of Unconfirmed start in a row it is, this one included) until the third, `block` on the third; null for any other code. A wait with
+ * another code (a capacity refusal, a Harness limit) or no wait at all starts the count over.
+ */
+export function unconfirmedStartSettlement(input: {
+  code: string | null | undefined;
+  previous: { code: string; unconfirmedStarts?: number | undefined } | null | undefined;
+}): { kind: 'wait'; unconfirmedStarts: number } | { kind: 'block' } | null {
+  if (!isUnconfirmedStart(input.code)) return null;
+  const previous = input.previous && isUnconfirmedStart(input.previous.code) ? (input.previous.unconfirmedStarts ?? 1) : 0;
+  const unconfirmedStarts = previous + 1;
+  return unconfirmedStarts >= unconfirmedStartLimit ? { kind: 'block' } : { kind: 'wait', unconfirmedStarts };
+}
+
 // Ticket 50: Sandbox.prepare refusals that complete before any native effect still runs (checks, or a refusal returned after the awaited
 // work ended): the controller itself observed the end of the call, so its cessation is confirmed without a restart. Anything else (e.g. an
 // incomplete or indeterminate preparation) keeps the Slot until the host evidence of the boot reconciliation.
@@ -318,6 +343,8 @@ export function interruptionSettlement(input: {
   preActivation: boolean;
   start: StartEvidence;
   heldCode: string | null;
+  /** The capacity wait the Work carries from before (the run of unconfirmed starts, if any). */
+  previousWait?: { code: string; unconfirmedStarts?: number | undefined } | null | undefined;
 }): InterruptionSettlement {
   if (input.cessation !== 'confirmed')
     return {
@@ -329,10 +356,17 @@ export function interruptionSettlement(input: {
   const start = input.start;
   if (start.kind === 'uncertain') return { decision: 'blocked', code: start.code, start: { kind: 'uncertain', detail: start.code } };
   if (start.kind === 'confirmed') return { decision: 'started', start: { kind: 'confirmed', detail: `${start.source}:${start.receiptId}` } };
+  const absent = { kind: 'not-started' as const, detail: start.basis };
+  if (isUnconfirmedStart(input.heldCode)) {
+    const settled = unconfirmedStartSettlement({ code: input.heldCode, previous: input.previousWait });
+    return settled?.kind === 'wait'
+      ? { decision: 'requeued', code: input.heldCode, start: absent }
+      : { decision: 'blocked', code: input.heldCode, start: absent };
+  }
   const classified = classifyInterruption(input.heldCode);
   return classified.kind === 'blocking'
-    ? { decision: 'blocked', code: classified.code, start: { kind: 'not-started', detail: start.basis } }
-    : { decision: 'requeued', code: input.heldCode, start: { kind: 'not-started', detail: start.basis } };
+    ? { decision: 'blocked', code: classified.code, start: absent }
+    : { decision: 'requeued', code: input.heldCode, start: absent };
 }
 
 /** The settlement of a started interrupted Execution by its end: a failure is ONE operational recovery, a stop continues administratively. */
