@@ -716,8 +716,8 @@ retro:
   e o índice diz que está indisponível, com o código. Nada mais da árvore de runtime entra no ambiente, e as sessões de Triagem não
   entram. A **memória** são os 50 Tickets de retro mais recentes da Ticket source do GitHub do repositório, abertos e fechados, de
   cada um o título, o estado, o motivo do fechamento e o texto do Parecer quando a fábrica ainda o guarda; o último Relatório da
-  Retro do repositório; e as sobras dele, os Candidatos não publicados por teto ou recusados pelo tracker, com os Works e momentos
-  que já citavam. A fábrica lê o tracker com a credencial só de leitura dela; o Retrospector continua sem tracker e sem rede, e o
+  Retro do repositório; e as sobras dele, os Candidatos que o último relatório deixou não publicados, com o código, o motivo e os
+  Works e momentos que já citavam. A fábrica lê o tracker com a credencial só de leitura dela; o Retrospector continua sem tracker e sem rede, e o
   pedido de ativação marca a memória como dado não confiável. Sem Retro anterior, a memória vem vazia (os arquivos dizem que não há
   nada) e a Retro roda. A fábrica confere o resultado inteiro: um resultado fora do formato, um Work entregue
   sem estado ou um estado para Work que não foi entregue, mais Works `investigated` que `retro.investigatedWorks`, um `addressed`

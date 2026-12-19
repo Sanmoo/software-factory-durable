@@ -4397,7 +4397,7 @@ export type RetroWorkView = {
   costUsd: number;
   /** `investigated`, `addressed` or `not-reached` once the result is recorded; null while the investigation runs. */
   state: RetroWorkState | null;
-  /** What treated an addressed Work (a commit of the clone); null otherwise. */
+  /** What treated an addressed Work (a commit of the clone or an issue of the memory, `#<number>` or its URL); null otherwise. */
   reference: string | null;
   /** When the Work was admitted, as the report dates the cited Works; null on records older than this field. */
   admittedAt?: string | null;
