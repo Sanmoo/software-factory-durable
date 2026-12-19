@@ -11,6 +11,13 @@ Use this skill only as a self-check before finishing:
 - Diff: `git -C /workspace/checkout diff <base-commit>...HEAD` and `git log <base-commit>..HEAD --oneline`.
 - **Spec** axis: compare the diff with the preserved request in `/artifacts/spec/vN/` (Ticket + explicitly referenced documents only).
   Note requirements missing or partial, behaviour not asked for, and requirements that look wrong.
+  When the request cites an observable value (a text, a value, a state or a provider signal), check that the test that claims to cover
+  it starts from the data the real path produces: it calls the production code that generates the data, or starts from the recorded
+  state the request carries. A test that proves the value only with data written by hand that production never produces is not
+  coverage of it: note a partial requirement that points at the section of the request where the value appears. When, reading the
+  code, you cannot confirm that production produces that data, note the same finding: it is a finding, not a limitation. A provider
+  signal you declare unverified (written from memory, not confirmed) and that has no source (documentation, the pinned SDK or a real
+  response observed) is a finding too, and the fixture that reproduces it must cite its source.
 - **Standards** axis: compare with the preserved instructions in `/artifacts/instructions/vN/`. A documented standard can be a hard
   violation; the smell baseline (Mysterious Name, Duplicated Code, Feature Envy, Data Clumps, Primitive Obsession, Repeated Switches,
   Shotgun Surgery, Divergent Change, Speculative Generality, Message Chains, Middle Man, Refused Bequest) is always a judgement call,

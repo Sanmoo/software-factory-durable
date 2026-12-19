@@ -355,10 +355,20 @@ const pathDenied =
   '.. segment in that path, or a copy of the Builder output the round did not select for you, never the place the path is in; a file your ' +
   'guest user cannot open fails as a guest read failure. A read that fails outside /workspace and /artifacts is NOT a limitation and never ' +
   'makes your opinion incomplete; inside them, an EXISTING file that cannot be read still is (SOURCE_UNREADABLE).';
+// The check the Ticket asked of the Spec axis alone: the data a test starts from is the data production really produces.
+const specTestDataRule =
+  'When the preserved request cites an observable value (a text, a value, a state or a provider signal), check that the test that claims to cover it ' +
+  'starts from the data the real path produces: it calls the production code that generates the data, or starts from the recorded state the request ' +
+  'carries. A test that proves the value only with data written by hand that production never produces does not count as coverage of it: record a ' +
+  'finding (basis "requirement", a partial requirement) that references the section of the preserved request where the value appears. When, reading ' +
+  'the code alone, you cannot confirm that production produces that data, record the same finding: it is a finding, never a limitation, and it never ' +
+  'makes your opinion incomplete. A provider signal that the Builder declares unverified (written from memory, not confirmed) and that has no source ' +
+  '(documentation, the pinned SDK or a real response observed) is a finding too, and the fixture that reproduces it must cite its source.';
 const specAxis =
   'Judge the proposal ONLY against the preserved request (the Ticket and the documents it explicitly references): requirements missing or partial, ' +
   'behaviour not asked for, and requirements that look wrong. Every finding has basis "requirement" and references the preserved source (path#section). ' +
-  'Auxiliary documentation is not a requirement.';
+  'Auxiliary documentation is not a requirement. ' +
+  specTestDataRule;
 const standardsAxis =
   'Judge the proposal against the preserved instructions (AGENTS/CLAUDE files and documented standards). A documented rule gives basis "rule" ' +
   'referencing the preserved instruction (path#section). A smell from the baseline (Mysterious Name, Duplicated Code, Feature Envy, Data Clumps, ' +
@@ -1366,4 +1376,24 @@ test('an authorization by Question correlates only with an answered Question of 
   assert.deepEqual(run('answered'), ['verified', [], []]);
   assert.deepEqual(run('open'), ['verified', [], ['authorization-not-correlated']]);
   assert.deepEqual(run(null), ['verified', [], ['authorization-not-correlated']]);
+});
+
+test('only the Spec reviewer is told to check that a cited observable value is covered by data the real path produces', () => {
+  const [standards, spec] = planReviews({ executionId: 'e7', round: 2, attempt: 1, handoff: summary(2, {}) });
+  const cited = [
+    'cites an observable value (a text, a value, a state or a provider signal)',
+    'calls the production code that generates the data, or starts from the recorded state the request carries',
+    'written by hand that production never produces does not count as coverage',
+    'basis "requirement", a partial requirement',
+    'references the section of the preserved request where the value appears',
+    'cannot confirm that production produces that data, record the same finding: it is a finding, never a limitation, and it never makes your opinion incomplete',
+    'declares unverified',
+    'the fixture that reproduces it must cite its source',
+  ];
+  for (const rule of cited) {
+    assert.ok(spec!.prompt.includes(rule), `spec: ${rule}`);
+    assert.ok(!standards!.prompt.includes(rule), `standards: ${rule}`);
+  }
+  assert.ok(spec!.prompt.includes('Every finding has basis "requirement" and references the preserved source (path#section).'), 'the verdict basis rule stays');
+  assert.ok(spec!.prompt.endsWith(reviewVerdictFormat('spec')), 'the verdict format stays');
 });

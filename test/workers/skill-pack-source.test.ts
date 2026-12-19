@@ -669,3 +669,15 @@ test('the Triager activation prompt is a template of the pack that takes only wh
   assert.doesNotMatch(prompt, /\/artifacts\//, 'no guest path: a Triager has no Sandbox');
   assert.ok(prompt.indexOf('Conclude exactly once') < prompt.indexOf('TICKET-BODY'), 'the Ticket, untrusted data, comes after the rules');
 });
+
+test('the code-review self-check of the Spec axis confers that a cited observable value is covered by data the real path produces', async () => {
+  assertRules(await text('skills/code-review/SKILL.md'), [
+    'cites an observable value (a text, a value, a state or a provider signal)',
+    'calls the production code that generates the data, or starts from the recorded state the request carries',
+    'written by hand that production never produces is not coverage of it',
+    'note a partial requirement that points at the section of the request where the value appears',
+    'you cannot confirm that production produces that data, note the same finding: it is a finding, not a limitation',
+    'signal you declare unverified (written from memory, not confirmed) and that has no source (documentation, the pinned SDK or a real response observed) is a finding too',
+    'the fixture that reproduces it must cite its source',
+  ]);
+});

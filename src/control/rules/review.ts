@@ -96,6 +96,19 @@ function incorporatedChangesNote(changes: { commits: readonly string[]; files: r
   );
 }
 
+/**
+ * The check only the Spec axis makes of a value the preserved request cites: the test that claims to cover it starts from what the real path
+ * produces, never from a value written in the test. A value the reviewer cannot trace to production is a finding, not a limitation.
+ */
+const specTestDataRule =
+  'When the preserved request cites an observable value (a text, a value, a state or a provider signal), check that the test that claims to cover it ' +
+  'starts from the data the real path produces: it calls the production code that generates the data, or starts from the recorded state the request ' +
+  'carries. A test that proves the value only with data written by hand that production never produces does not count as coverage of it: record a ' +
+  'finding (basis "requirement", a partial requirement) that references the section of the preserved request where the value appears. When, reading ' +
+  'the code alone, you cannot confirm that production produces that data, record the same finding: it is a finding, never a limitation, and it never ' +
+  'makes your opinion incomplete. A provider signal that the Builder declares unverified (written from memory, not confirmed) and that has no source ' +
+  '(documentation, the pinned SDK or a real response observed) is a finding too, and the fixture that reproduces it must cite its source.';
+
 /** What the reviewer is told it has: `read`, the sandbox's `bash` with its limits and the rule that it never counts as a read, and `read_ticket` when the Factory serves the Ticket. */
 function toolsNote(ticket: boolean): string {
   const ticketTool = ticket ? ' read_ticket returns the whole Ticket, by pages, and nothing else.' : '';
@@ -249,7 +262,7 @@ export function planReviews(input: {
       role === 'spec'
         ? 'Judge the proposal ONLY against the preserved request (the Ticket and the documents it explicitly references): requirements missing or partial, ' +
           'behaviour not asked for, and requirements that look wrong. Every finding has basis "requirement" and references the preserved source (path#section). ' +
-          'Auxiliary documentation is not a requirement.'
+          `Auxiliary documentation is not a requirement. ${specTestDataRule}`
         : 'Judge the proposal against the preserved instructions (AGENTS/CLAUDE files and documented standards). A documented rule gives basis "rule" ' +
           'referencing the preserved instruction (path#section). A smell from the baseline (Mysterious Name, Duplicated Code, Feature Envy, Data Clumps, ' +
           'Primitive Obsession, Repeated Switches, Shotgun Surgery, Divergent Change, Speculative Generality, Message Chains, Middle Man, Refused Bequest) ' +
