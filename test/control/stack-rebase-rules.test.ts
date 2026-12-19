@@ -161,8 +161,8 @@ test('the own trunk conflict over a clean Base opens STACK_TRUNK_UPDATE_REQUIRED
   const facts = {
     top: { work_id: 'w-top', conflict: conflict as Extract<typeof conflict, { code: 'STACK_OWN_TRUNK_CONFLICT' }> },
     below: [
-      { work_id: 'w-bottom', ready: true, settled: true },
-      { work_id: 'w-middle', ready: true, settled: true },
+      { ready: true, settled: true },
+      { ready: true, settled: true },
     ],
     bottom: { head: bottomHead, trunkTip, ancestry: { baseHead: trunkTip, head: bottomHead, contained: false, at } },
     trunk: 'main',
@@ -178,8 +178,8 @@ test('the own trunk conflict over a clean Base opens STACK_TRUNK_UPDATE_REQUIRED
   const cases: [string, Parameters<typeof stackTrunkUpdateReason>[0]][] = [
     ['the top head already triggered an update', { ...facts, top: { ...facts.top, conflict: { ...facts.top.conflict, bottomUpdatedTo: trunkTip } } }],
     ['no Work below', { ...facts, below: [] }],
-    ['a Work below not ready', { ...facts, below: [{ work_id: 'w-bottom', ready: false, settled: true }] }],
-    ['a Work below not settled', { ...facts, below: [{ work_id: 'w-bottom', ready: true, settled: false }] }],
+    ['a Work below not ready', { ...facts, below: [{ ready: false, settled: true }] }],
+    ['a Work below not settled', { ...facts, below: [{ ready: true, settled: false }] }],
     ['the bottom containing the trunk tip', { ...facts, bottom: { ...facts.bottom, head: trunkTip } }],
     ['a recorded contained comparison', { ...facts, bottom: { ...facts.bottom, ancestry: { ...facts.bottom.ancestry!, contained: true } } }],
     ['no comparison recorded', { ...facts, bottom: { ...facts.bottom, ancestry: null } }],

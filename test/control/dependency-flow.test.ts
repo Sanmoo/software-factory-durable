@@ -1789,6 +1789,28 @@ test('the same head of the Work above does not trigger a second trunk update of 
   assert.equal(top.stack?.trunkConflict?.code === 'STACK_OWN_TRUNK_CONFLICT' && top.stack.trunkConflict.bottomUpdatedTo, 'b'.repeat(40));
 });
 
+test('a trunk update withdrawn before it ran gives the head of the Work above its update back', async t => {
+  const { h, ids } = await trunkConflictPair(t, { base: 'clean', configured: { correctionLimit: 0 } });
+  for (let round = 0; round < 6 && !(await correctionOf(h, ids[1]!)); round++) await h.cycle();
+  const before = await showOf(h, ids[2]!);
+  assert.equal(before.stack?.trunkConflict?.code === 'STACK_OWN_TRUNK_CONFLICT' && before.stack.trunkConflict.bottomUpdatedTo, 'b'.repeat(40));
+  await h.stop();
+  const opened = await openStore(h.storagePath);
+  await seedReady(opened.session, ids[1]!, work => {
+    Object.assign(work.publication!, { branch: 'factory/1-a' });
+    Object.assign(work.publication!.pullRequest!, { pullRequestId: 9007, nodeId: 'PR_node7', number: 7, headRef: 'factory/1-a', base: 'main' });
+    work.branch = 'factory/1-a';
+    work.trunkAncestry = { baseHead: 'b'.repeat(40), head: 'd'.repeat(40), contained: true, at: new Date().toISOString() };
+  });
+  await opened.close();
+  await (await h.start()).time.sleeping();
+  for (let round = 0; round < 6 && (await correctionOf(h, ids[1]!)); round++) await h.cycle();
+  assert.equal(await correctionOf(h, ids[1]!), null, 'the update no longer owed is withdrawn without charge');
+  const top = await showOf(h, ids[2]!);
+  assert.equal(top.stack?.trunkConflict?.code, 'STACK_OWN_TRUNK_CONFLICT');
+  assert.equal(top.stack?.trunkConflict?.code === 'STACK_OWN_TRUNK_CONFLICT' && (top.stack.trunkConflict.bottomUpdatedTo ?? null), null);
+});
+
 test('STACK_OWN_TRUNK_CONFLICT ends when the pull request stops conflicting', async t => {
   const { h, ids, remote } = await trunkConflictPair(t, { base: 'clean' });
   assert.equal((await showOf(h, ids[2]!)).stack?.trunkConflict?.code, 'STACK_OWN_TRUNK_CONFLICT');

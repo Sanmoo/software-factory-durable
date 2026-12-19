@@ -2068,7 +2068,7 @@ export type StackTrunkConflict = { code: 'STACK_TRUNK_CONFLICT'; baseHead: strin
  * `STACK_OWN_TRUNK_CONFLICT`: the Stacked Work's pull request conflicts on GitHub while its head (`head`) already contains its open Base's
  * head (`baseHead`), and the Base is clean at its current head (the conflict is the pull request's own). It counts as a merge conflict in
  * readiness and is no Repair against the Base. Not an Impediment. `since`: when first seen at these two heads. `bottomBranch`: the branch
- * of the bottom Work of the stack (absent on records written before #1234). `bottomUpdatedTo`: the trunk tip the bottom was already
+ * of the bottom Work of the stack (absent on older records). `bottomUpdatedTo`: the trunk tip the bottom was already
  * updated to for this head (`null` or absent: none yet), which keeps at most one update per head of the Work above.
  */
 export type StackOwnTrunkConflict = {
