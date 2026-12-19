@@ -21,6 +21,7 @@ import { loadSkillPack, skillPack, skillPackForRole } from './skill-pack.js';
 import type { ToolProjection } from '../sandbox/index.js';
 import type { createRecords, OutputReference } from '../records/index.js';
 import { reviewerRead } from './read.js';
+import { reviewerReadLineBytes } from './read-limits.js';
 import { builderWrite } from './write.js';
 import { builderBash } from './bash.js';
 import { builderEdit } from './edit.js';
@@ -640,6 +641,7 @@ export async function executeSession(options: Options, invocation: Invocation, r
             context: invocation.context,
             sandbox: options.sandbox,
             handoff: invocation.handoff!,
+            readLineBytes: reviewerReadLineBytes,
             signal,
             onHandoff: options.onHandoff!,
           });

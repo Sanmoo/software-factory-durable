@@ -4,7 +4,9 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { handoffCaptureProgram, handoffCommand, parseHandoffSummary } from '../../src/workers/handoff.js';
+import { parseHandoffSummary } from '../../src/workers/handoff.js';
+import { handoffCommand } from '../../src/workers/handoff-program.js';
+import { handoffCaptureProgram, reviewerReadLineBytes } from './long-line-patch.fixture.js';
 
 // Level H: the constant GUEST capture program run against a TEST-OWNED local repository (never a guest tree). Ticket 13: the capture
 // carries a content identity independent of Git metadata (`content.sha256`), whether the tree is clean, and whether the HEAD commit
@@ -120,18 +122,21 @@ test('the capture program reads no mode but capture, and the fixed command carri
   // The probe mode existed only for the content snapshot around a Builder command: it is gone with that proof.
   assert.throws(() => run('probe'), 'a mode this version does not read is invalid');
   assert.throws(() => run('other'), 'an unknown mode is invalid');
-  assert.match(handoffCommand(2, f.base), / \/workspace\/checkout \/artifacts 2 [0-9a-f]{40} \/workspace\/checkout \/artifacts <<'FACTORY_HANDOFF_EOF'\n/);
   assert.match(
-    handoffCommand(2, f.base, 'c'.repeat(40)),
+    handoffCommand(2, f.base, reviewerReadLineBytes),
+    / \/workspace\/checkout \/artifacts 2 [0-9a-f]{40} \/workspace\/checkout \/artifacts <<'FACTORY_HANDOFF_EOF'\n/,
+  );
+  assert.match(
+    handoffCommand(2, f.base, reviewerReadLineBytes, 'c'.repeat(40)),
     / \/workspace\/checkout \/artifacts 2 [0-9a-f]{40} \/workspace\/checkout \/artifacts capture c{40} <<'FACTORY_HANDOFF_EOF'\n/,
   );
   assert.match(
-    handoffCommand(2, f.base, undefined, 'factory/3-abcdef12'),
+    handoffCommand(2, f.base, reviewerReadLineBytes, undefined, 'factory/3-abcdef12'),
     / \/workspace\/checkout \/artifacts 2 [0-9a-f]{40} \/workspace\/checkout \/artifacts capture - factory\/3-abcdef12 <<'FACTORY_HANDOFF_EOF'\n/,
   );
   assert.match(
-    handoffCommand(2, f.base, 'c'.repeat(40), 'factory/3-abcdef12'),
+    handoffCommand(2, f.base, reviewerReadLineBytes, 'c'.repeat(40), 'factory/3-abcdef12'),
     / \/workspace\/checkout \/artifacts 2 [0-9a-f]{40} \/workspace\/checkout \/artifacts capture c{40} factory\/3-abcdef12 <<'FACTORY_HANDOFF_EOF'\n/,
   );
-  assert.throws(() => handoffCommand(1, f.base, undefined, 'bad branch'), /HANDOFF_INPUT_INVALID/);
+  assert.throws(() => handoffCommand(1, f.base, reviewerReadLineBytes, undefined, 'bad branch'), /HANDOFF_INPUT_INVALID/);
 });

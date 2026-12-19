@@ -43,6 +43,7 @@ import { builderMcp, mcpCallsOf, type BuilderMcp } from './builder-mcp.js';
 import { builderEdit } from './edit.js';
 import { invocationBudget, size, type QualificationLimit, type QualificationLimits } from './oauth-qualification.js';
 import { reviewerRead } from './read.js';
+import { reviewerReadLineBytes } from './read-limits.js';
 import {
   composeOpinion,
   createReadObserver,
@@ -653,6 +654,7 @@ async function builderTurns(
       context: invocation.context,
       sandbox: options.sandbox,
       handoff: invocation.handoff!,
+      readLineBytes: reviewerReadLineBytes,
       signal,
       onHandoff: options.onHandoff!,
     });
