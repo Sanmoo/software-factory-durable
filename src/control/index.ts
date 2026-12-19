@@ -90,7 +90,7 @@ export type { TriageSettlement } from './rules/triage-settlement.js';
 // The operator views of the Triage requests (metadata only), the explicit transcript read and the
 // receipt of the interventions.
 export type { TriageInterventionReceipt, TriageDetailView, TriageStatusView, TriagesView, TriageTranscriptView, TriageUsageView } from './types.js';
-export type { InvestigationRow, InvestigationView, InvestigationWait } from './types.js';
+export type { InvestigationRow, InvestigationView, InvestigationWait, RetroResumeReceipt } from './types.js';
 // Pre-admission impediment notices of Jira Cards (entry point for the poller); the conversation seam tells them.
 export { noticeJiraImpediments, recordJiraImpediment, readJiraNotices } from './durable/jira-impediments.js';
 export type { JiraNoticeRound, JiraNoticesView } from './durable/jira-impediments.js';

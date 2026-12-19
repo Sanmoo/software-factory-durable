@@ -67,6 +67,7 @@ import { installationPaused, ticketKey } from '../rules/admission.js';
 import { forgottenNextStep, forgottenNotRecoverable } from '../rules/forget.js';
 import { createPoller, systemClock } from './polling.js';
 import { triageCapacity, triageRequestImpediments } from '../rules/triage-operator.js';
+import { startsTriage } from '../rules/triage.js';
 import { createTriageOperator } from './triage-operator.js';
 import { createTriageDiscovery } from './triage-discovery.js';
 import { createTriageInvestigations, type TriageInvestigations } from './triage-investigation.js';
@@ -316,7 +317,7 @@ async function triageRequestsView(session: Session, capacity: number | null): Pr
     capacity: triageCapacity(requests, capacity),
     impediments: requests.flatMap(triageRequestImpediments),
     requests,
-    queue: requests.filter(request => request.state === 'queued').map(request => request.triage_request_id),
+    queue: requests.filter(startsTriage).map(request => request.triage_request_id),
   };
 }
 /** The investigation desk when the Triage ports, the access and the polling are all composed; a desk that does nothing otherwise. */
@@ -349,7 +350,12 @@ function triageInvestigations(
  * Triage ports' when this Control investigates; the details follow the retention term of the Work details, on the same calendar.
  */
 function triageOperator(
-  options: { triage?: TriagePorts | undefined; triageDetails?: TriageDetailPorts | undefined; execution?: AdapterExecutionPorts | undefined },
+  options: {
+    triage?: TriagePorts | undefined;
+    triageDetails?: TriageDetailPorts | undefined;
+    execution?: AdapterExecutionPorts | undefined;
+    access?: AccessDependencies | undefined;
+  },
   session: Session,
   polled: () => TriageSourcePollView[],
   stopped: () => boolean,
@@ -371,7 +377,14 @@ function triageOperator(
     polled,
     stopped,
     // The operator's interventions, over the desks this Control composed (a command says so when its desk is not there).
-    interventions: createTriageInterventions({ session, now, interrupt: desks.investigations.interrupt, publications: desks.publications, ports: triage }),
+    interventions: createTriageInterventions({
+      session,
+      now,
+      interrupt: desks.investigations.interrupt,
+      publications: desks.publications,
+      ports: triage,
+      revalidate: options.access ? createTriageDiscovery({ session, access: options.access }).revalidate : undefined,
+    }),
   });
 }
 /** The publication desk with the publisher of each tracker; a desk that does nothing without polling or without a source with Triage. */

@@ -2,10 +2,13 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
   attemptDiagnosis,
+  blockAfter,
+  blocksInvestigation,
   chargeOfEnd,
   exemptsAttempt,
   interruptedEndCode,
   investigationBalance,
+  investigationBlockStep,
   investigationView,
   limitsInForce,
   type InvestigationAttemptFacts,
@@ -117,4 +120,83 @@ test('the investigation as the Operator reads it: made and charged, the time, th
   assert.match(investigationView({ limits: budget, attempts: [ended(15, 'X')], phase: 'queued', hold: null }).nextAction, /No investigation time is left/);
   assert.match(investigationView({ limits: budget, attempts: [ended(1, 'X'), ended(1, 'X')], phase: 'queued', hold: null }).nextAction, /No attempt is left/);
   assert.equal(investigationView({ limits: budget, attempts: [], phase: 'over', hold }).waiting, null, 'an ended investigation waits for nothing');
+});
+
+// A credential the provider refused and a model it does not know ask for the Operator, not for a wait or another attempt.
+const refused = 'WORKER_CREDENTIAL_REFUSED';
+const unknownModel = 'WORKER_MODEL_NOT_FOUND';
+const diagnosed = (code: string, minutes: number, credential: string | null = 'credentials/claude-code.json'): InvestigationAttemptFacts => ({
+  attempt: 't1-1-aa',
+  diagnosis: { code, at: '2026-03-01T09:00:00.000Z', credential },
+  end: { at: '2026-03-01T10:00:00.000Z', code, spentMs: minutes * minute, charge: 'exempt', cessation: confirmed },
+});
+
+test('only the refusal of the credential and the unknown model block, each with its own diagnosis, and neither is a wait of the credential', () => {
+  for (const code of [refused, unknownModel]) {
+    assert.equal(blocksInvestigation(code), true, code);
+    assert.equal(exemptsAttempt(code), false, 'no wait of the credential ends it');
+    const diagnosis = attemptDiagnosis(code, 'at', 'credentials/claude-code.json')!;
+    assert.deepEqual(diagnosis, { code, at: 'at', credential: 'credentials/claude-code.json' });
+    assert.equal(chargeOfEnd(code, diagnosis), 'exempt');
+    assert.equal(chargeOfEnd(code, undefined), 'charged', 'no diagnosis, no evidence');
+    assert.equal(interruptedEndCode({ diagnosis }, 'INVESTIGATION_INTERRUPTED'), code, 'a Control killed before the stop ends the attempt with the cause');
+  }
+  for (const code of ['WORKER_PROVIDER_REFUSED', 'TRIAGER_PROVIDER_UNAVAILABLE', quota, 'TRIAGER_ENDED_WITHOUT_VERDICT'])
+    assert.equal(blocksInvestigation(code), false, code);
+});
+
+test('the block is what the latest attempt leaves when it ended with a blocking cause its own diagnosis recorded, and nothing else', () => {
+  assert.deepEqual(blockAfter([ended(1, 'X'), diagnosed(refused, 2)]), {
+    code: refused,
+    since: '2026-03-01T10:00:00.000Z',
+    attempt: 't1-1-aa',
+    credential: 'credentials/claude-code.json',
+  });
+  assert.equal(blockAfter([diagnosed(unknownModel, 2, null)])?.credential, null);
+  assert.equal(blockAfter([diagnosed(refused, 2), ended(1, 'X')]), null, 'a later attempt that ended otherwise leaves none');
+  assert.equal(blockAfter([ended(1, refused)]), null, 'the same code without its diagnosis is no evidence');
+  assert.equal(blockAfter([ended(1, quota, 'exempt')]), null, 'a wait is no block');
+  assert.equal(blockAfter([{ end: null }]), null);
+});
+
+test('after a blocking attempt the request and the Retro keep their place with the block, and only the time can end them', () => {
+  const blocked = [diagnosed(refused, 3)];
+  const block = blockAfter(blocked)!;
+  assert.deepEqual(afterAttemptWithoutVerdict(budget, blocked), { to: 'queued', block });
+  assert.deepEqual(afterRetroAttempt(budget, blocked), { retry: true, block });
+  assert.deepEqual(afterAttemptWithoutVerdict(budget, [...blocked, ...blocked, ...blocked]), { to: 'queued', block }, 'blocks never exhaust the attempts');
+  const noTime = [diagnosed(unknownModel, 15)];
+  assert.deepEqual(afterAttemptWithoutVerdict(budget, noTime), { to: 'failed', code: 'TRIAGE_INVESTIGATION_TIME_EXHAUSTED' });
+  assert.deepEqual(afterRetroAttempt(budget, noTime), { retry: false, code: 'RETRO_INVESTIGATION_TIME_EXHAUSTED' });
+  const balance = investigationBalance(budget, blocked);
+  assert.deepEqual([balance.attemptsMade, balance.attemptsCharged, balance.attemptsLeft, balance.remainingMs], [1, 0, 2, 12 * minute]);
+});
+
+test('a blocked investigation tells the cause, that nothing is charged or held, and the command that resumes it', () => {
+  const block = blockAfter([diagnosed(refused, 3)])!;
+  const view = investigationView({
+    limits: budget,
+    attempts: [diagnosed(refused, 3)],
+    phase: 'blocked',
+    hold: null,
+    block: { block, resume: 'factory triage resume r-1' },
+  });
+  assert.deepEqual([view.blocked, view.waiting, view.attempts], [block, null, { made: 1, charged: 0, left: 2 }]);
+  assert.match(
+    view.nextAction,
+    /Blocked since 2026-03-01T10:00:00.000Z: the provider refused the credential credentials\/claude-code.json \(WORKER_CREDENTIAL_REFUSED, attempt t1-1-aa\)/,
+  );
+  assert.match(
+    view.nextAction,
+    /not charged.*balance of time is kept.*no capacity is held once its stop is confirmed.*`factory triage resume r-1`.*does not release it/,
+  );
+  assert.match(
+    investigationBlockStep({ ...block, code: unknownModel, credential: null }, 'factory retro resume r-2'),
+    /does not know the model of the role.*`factory retro resume r-2`/,
+  );
+  assert.equal(
+    investigationView({ limits: budget, attempts: [], phase: 'queued', hold: null, block: { block, resume: 'x' } }).blocked,
+    null,
+    'only the phase blocked shows it',
+  );
 });

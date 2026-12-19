@@ -400,6 +400,37 @@ test('the investigations show the attempts made and charged, the time, the wait 
   assert.ok(!none.text.includes('Investigações'), 'no open investigation: no section');
 });
 
+test('a blocked investigation shows its cause, its balance and the command that resumes it, in the Panel', async () => {
+  const block = { code: 'WORKER_MODEL_NOT_FOUND', since: '2026-12-06T20:00:00.000Z', attempt: 'r1-1-aa', credential: 'credentials/<b>retro</b>.json' };
+  const retro = {
+    ...investigation,
+    id: 'r-1',
+    subject: 'acme/app',
+    state: 'investigating',
+    attempts: { made: 1, charged: 0, left: 2 },
+    waiting: null,
+    blocked: block,
+    nextAction: 'Blocked since 2026-12-06T20:00:00.000Z: run `factory retro resume r-1`.',
+  };
+  const { text } = await rendered(() => list([blocked]), {
+    ...status,
+    triage: { investigations: [{ ...retro, id: 'tr-1', blocked: { ...block, code: 'WORKER_CREDENTIAL_REFUSED' } }] },
+    retro: { repositories: [], investigations: [retro] },
+  } as unknown as ControlStatus);
+  const section = text.split('<h2>Investigações</h2>')[1]!.split('<h2>')[0]!.replace(/\s+/g, ' ');
+  for (const shown of [
+    'tentativas feitas <b>1</b>, cobradas <b>0</b> de',
+    'bloqueada',
+    'credencial recusada pelo provedor desde <b>2026-12-06 20:00:00 UTC</b>',
+    'modelo inexistente no provedor desde <b>2026-12-06 20:00:00 UTC</b>',
+    'factory retro resume r-1',
+    '<code>factory triage resume &lt;id&gt;</code>',
+    'atualizar a definição sozinha não libera o bloqueio',
+  ])
+    assert.ok(section.includes(shown), shown);
+  assert.ok(!text.includes('<b>retro</b>'), 'the credential name is escaped');
+});
+
 test('a credential name is escaped, never run as markup', async () => {
   const { text } = await rendered(() => list([blocked]), waiting([{ ...quotaWait, credential: hostile }]));
   assert.ok(!text.includes(hostile) && !/<script/i.test(text));

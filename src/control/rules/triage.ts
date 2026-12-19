@@ -1,10 +1,12 @@
 // Pure rules of the Triage request from `needs-triage` up to `queued`. No I/O, clock, storage or tracker
 // types: callers pass the observed facts. A decision here never writes to the tracker and never creates a Work.
 import {
+  blockAfter,
   holdsInvestigationCapacity,
   investigationBalance,
   permanentAttemptCodes,
   type InvestigationAttemptFacts,
+  type InvestigationBlock,
   type InvestigationBudget,
 } from './investigation.js';
 
@@ -196,12 +198,19 @@ export const triageBalance = investigationBalance;
 /**
  * What becomes of a request still `investigating` when its latest attempt (the last of `attempts`) ended without a Verdict: back to the
  * queue for a new session when the end was transient and both attempts and time are left, `failed` otherwise, with the code of the axis
- * that ran out (the attempt keeps its own end code). Nothing of this is ever written to the Ticket.
+ * that ran out (the attempt keeps its own end code). An attempt the provider refused for its credential or its model, diagnosed before its stop,
+ * goes back with a `block`: the request keeps its place and its balance, and no session starts until the Operator resumes it. Nothing of this
+ * is ever written to the Ticket.
  */
-export function afterAttemptWithoutVerdict(budget: TriageBudget, attempts: readonly TriageAttemptFacts[]): { to: 'queued' } | { to: 'failed'; code: string } {
+export function afterAttemptWithoutVerdict(
+  budget: TriageBudget,
+  attempts: readonly TriageAttemptFacts[],
+): { to: 'queued'; block?: InvestigationBlock } | { to: 'failed'; code: string } {
   const code = attempts.at(-1)?.end?.code ?? 'TRIAGE_ATTEMPT_FAILED';
   const balance = triageBalance(budget, attempts);
   if (code === triageTimeExhausted || balance.remainingMs <= 0) return { to: 'failed', code: triageTimeExhausted };
+  const block = blockAfter(attempts);
+  if (block) return { to: 'queued', block };
   if (permanentAttemptCodes.includes(code)) return { to: 'failed', code };
   if (balance.attemptsLeft <= 0) return { to: 'failed', code: triageAttemptsExhausted };
   return { to: 'queued' };
@@ -223,6 +232,13 @@ export function triageStarts(input: {
     .slice(0, free)
     .map(request => request.triage_request_id);
 }
+
+/** A `queued` request the Operator must resume before it starts anything: its last attempt ended with a refused credential or an unknown model. */
+export const isBlockedTriage = (request: { state: TriageRequestState; block?: InvestigationBlock | null | undefined }) =>
+  request.state === 'queued' && Boolean(request.block);
+/** A `queued` request that starts its next session when capacity is free: not blocked. */
+export const startsTriage = (request: { state: TriageRequestState; block?: InvestigationBlock | null | undefined }) =>
+  request.state === 'queued' && !request.block;
 
 /** An open obstacle of a Triage request the operator must know of. `ref` is what the intervention commands name. */
 export type TriageImpediment = {

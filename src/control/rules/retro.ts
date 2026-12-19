@@ -2,11 +2,13 @@
 // fixed ceiling of what one Retro hands to the Retrospector, what a Retro settles when nothing is investigated, and how many attempts and how
 // much investigation time it has left. Every fact arrives by parameter; the clock, the storage and the agent are the callers'.
 import {
+  blockAfter,
   cancelledByOperator,
   holdsInvestigationCapacity,
   investigationBalance,
   permanentAttemptCodes,
   type InvestigationAttemptFacts,
+  type InvestigationBlock,
   type InvestigationBudget,
 } from './investigation.js';
 import { retroResultRefusal, type RetroWorkState } from './retro-result.js';
@@ -167,12 +169,19 @@ export const retroBalance = investigationBalance;
 /**
  * What becomes of a Retro still `investigating` when its latest attempt (the last of `attempts`) ended without a result: a new session when
  * the end was transient and both attempts and time are left, `failed` with the code of the axis that ran out otherwise. A result refused by
- * the validation and a refusal of the release profile itself are not transient: they fail with their own code.
+ * the validation and a refusal of the release profile itself are not transient: they fail with their own code. An attempt the provider refused
+ * for its credential or its model, diagnosed before its stop, keeps the Retro `investigating` with a `block`: no session starts until the Operator
+ * resumes it.
  */
-export function afterRetroAttempt(budget: RetroBudget, attempts: readonly InvestigationAttemptFacts[]): { retry: true } | { retry: false; code: string } {
+export function afterRetroAttempt(
+  budget: RetroBudget,
+  attempts: readonly InvestigationAttemptFacts[],
+): { retry: true; block?: InvestigationBlock } | { retry: false; code: string } {
   const code = attempts.at(-1)?.end?.code ?? 'RETRO_ATTEMPT_FAILED';
   const balance = investigationBalance(budget, attempts);
   if (code === retroTimeExhausted || balance.remainingMs <= 0) return { retry: false, code: retroTimeExhausted };
+  const block = blockAfter(attempts);
+  if (block) return { retry: true, block };
   if (retroResultRefusal(code) || permanentAttemptCodes.includes(code)) return { retry: false, code };
   if (balance.attemptsLeft <= 0) return { retry: false, code: retroAttemptsExhausted };
   return { retry: true };

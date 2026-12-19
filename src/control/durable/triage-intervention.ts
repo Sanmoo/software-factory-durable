@@ -2,7 +2,8 @@ import { z } from 'zod';
 import { triageAttemptPattern, triageReferencePattern } from '../../contracts/index.js';
 import type { InvestigationRecord, InvestigationStop } from '../../sandbox/index.js';
 import type { ControlInput, TriageAttempt, TriageInterventionReceipt, TriageRequest } from '../types.js';
-import { holdsTriageCapacity, isTerminalTriageState } from '../rules/triage.js';
+import { holdsTriageCapacity, isBlockedTriage, isTerminalTriageState, triageAttemptsExhausted, triageBalance, triageTimeExhausted } from '../rules/triage.js';
+import { exhaustedAxis } from '../rules/investigation.js';
 import { cancelledByOperator, receiptEffects, releaseObservation } from '../rules/triage-intervention.js';
 import { resolveTriageRequest } from '../rules/triage-operator.js';
 import { acceptOnce, readInstallation, readRequestRecord, recordedReceipt } from './documents.js';
@@ -10,13 +11,13 @@ import type { Session } from './store.js';
 import { readTriageRequest, readTriageRequests, ticketTriageRequests, transitionTriageRequestIn, triageRequests } from './triage-requests.js';
 
 // The operator's interventions on one Triage request, only from the local CLI: `triage cancel`, `triage
-// release` and `triage complete`. Each one is accepted once per request identity (the same identity and content returns the recorded
+// release`, `triage complete` and `triage resume`. Each one is accepted once per request identity (the same identity and content returns the recorded
 // receipt, other content is a conflict), decides on the request as it is read inside the commit, and answers `not-applied` with the
 // reason when the request had already moved on by itself. None of them writes to a Ticket except `complete`, through the publication.
 
 type Tx = Parameters<Parameters<Session['commit']>[0]>[0];
 type Refused = { kind: 'refused'; code: 'REQUEST_ID_CONFLICT' | 'INVALID_COMMAND' };
-type Input = Extract<ControlInput, { operation: 'triage-cancel' | 'triage-release' | 'triage-complete' }>;
+type Input = Extract<ControlInput, { operation: 'triage-cancel' | 'triage-release' | 'triage-complete' | 'triage-resume' }>;
 type Receipt = TriageInterventionReceipt;
 
 const requestId = z.string().regex(/^[a-zA-Z0-9_-]{1,128}$/);
@@ -33,9 +34,11 @@ const schema = z.discriminatedUnion('operation', [
     origin,
   }),
   z.strictObject({ request_id: requestId, operation: z.literal('triage-complete'), request: reference, impediment: z.uuid(), origin }),
+  z.strictObject({ request_id: requestId, operation: z.literal('triage-resume'), request: reference, origin }),
 ]);
-/** Whether an operation is one of the three interventions. */
-export const isTriageIntervention = (operation: unknown) => operation === 'triage-cancel' || operation === 'triage-release' || operation === 'triage-complete';
+/** Whether an operation is one of the interventions. */
+export const isTriageIntervention = (operation: unknown) =>
+  operation === 'triage-cancel' || operation === 'triage-release' || operation === 'triage-complete' || operation === 'triage-resume';
 
 const steps = {
   shown: (id: string) => `factory triage ${id} shows the request as it is now.`,
@@ -46,6 +49,10 @@ const steps = {
     `The request is over and its Triager is being stopped; its unit of Triage capacity is free only once the stop is confirmed (factory triage ${id}).`,
   released: 'The unit of Triage capacity is free; the attempt counts as spent.',
   alive: 'The Factory observes the Triager of this attempt alive and never frees a unit against that; it keeps asking it to stop.',
+  resumed: (request: TriageRequest) =>
+    `The request is back in the queue with its balance (${request.attempts?.length ?? 0} attempt(s) made, ${request.attempts?.filter(attempt => attempt.end?.charge !== 'exempt').length ?? 0} charged) and its place. ` +
+    'Its next session applies the model and credential in force when it starts, and starts when Triage capacity is free and the stop of the blocked attempt is confirmed; ' +
+    'a new refusal blocks it again, with no repetition by itself.',
   paused: 'A paused installation publishes nothing: unpause it (factory unpause) and repeat the command with a new request identity.',
 };
 /** Why a command did not apply, with what the operator does next. */
@@ -53,6 +60,16 @@ const notApplied: Record<string, (id: string) => string> = {
   TRIAGE_REQUEST_NOT_FOUND: () => steps.notFound,
   TRIAGE_ATTEMPT_ALIVE: () => steps.alive,
   TRIAGE_COMPLETE_INSTALLATION_PAUSED: () => steps.paused,
+  TRIAGE_REQUEST_ALREADY_ENDED: id => `The request is over and cannot resume or change; \`factory triage ${id}\` shows how it ended.`,
+  TRIAGE_NOT_BLOCKED: id =>
+    `Only a request blocked by a refused credential or an unknown model resumes; this one is not blocked, so nothing changed: factory triage ${id}.`,
+  TRIAGE_PUBLISHING_IN_PROGRESS: id => `The request already has its Verdict and is being published, so there is nothing to resume: factory triage ${id}.`,
+  TRIAGE_AUTHORIZATION_LOST: id =>
+    `The Ticket no longer authorizes this Triage, so the request followed it (see \`factory triage ${id}\`) and nothing was resumed. Reapply needs-triage for a new request.`,
+  TRIAGE_TICKET_UNREADABLE: id =>
+    `The Ticket could not be read to confirm its authorization, so nothing changed and the request stays blocked: repeat the command later (factory triage ${id}).`,
+  TRIAGE_ATTEMPTS_EXHAUSTED: id => `The request had no attempt left, so it ended instead of resuming: factory triage ${id}.`,
+  TRIAGE_INVESTIGATION_TIME_EXHAUSTED: id => `The request had no investigation time left, so it ended instead of resuming: factory triage ${id}.`,
   TRIAGE_IMPEDIMENT_REFERENCE_MISMATCH: id => `This is not the open Impediment of the request; read its reference again: factory triage ${id}.`,
   TRIAGE_IMPEDIMENT_CHANGED: id =>
     `The Ticket changed since this Impediment was shown; nothing was taken as the Factory's and nothing was written. The next poll acts on the Ticket as it is now; then read the request again: factory triage ${id}.`,
@@ -110,6 +127,8 @@ export function createTriageInterventions(deps: {
   publications: { complete?(triage_request_id: string, ref: string): Promise<Completion>; exclusive?<T>(work: () => Promise<T>): Promise<T> };
   /** The Triage ports, when composed: `triage release` observes the attempt again through their Investigation Environment. */
   ports: { environment: Environment } | undefined;
+  /** The Ticket of a blocked request read again before it resumes, as the investigation reads it before every session; absent: no source to read. */
+  revalidate?: ((request: TriageRequest) => Promise<{ kind: 'authorized' } | { kind: 'moved' } | { kind: 'unread'; code: string }>) | undefined;
 }) {
   const { session } = deps;
   const environment = deps.ports?.environment;
@@ -218,6 +237,58 @@ export function createTriageInterventions(deps: {
     return result;
   }
 
+  /** Why a request does not resume, from its state (null: it is blocked and may). */
+  function resumeRefusal(request: TriageRequest | null | undefined): string | null {
+    if (!request) return 'TRIAGE_REQUEST_NOT_FOUND';
+    if (isTerminalTriageState(request.state)) return 'TRIAGE_REQUEST_ALREADY_ENDED';
+    if (request.state === 'publishing') return 'TRIAGE_PUBLISHING_IN_PROGRESS';
+    return isBlockedTriage(request) ? null : 'TRIAGE_NOT_BLOCKED';
+  }
+  /** Why the authorization of the Ticket does not let a blocked request resume (null: it does); a Ticket that moved took the request with it. */
+  async function authorizationRefusal(request: TriageRequest | undefined): Promise<string | null> {
+    if (!request || resumeRefusal(request) !== null || !deps.revalidate) return null;
+    const authorized = await deps.revalidate(request);
+    if (authorized.kind === 'moved') return 'TRIAGE_AUTHORIZATION_LOST';
+    return authorized.kind === 'unread' ? 'TRIAGE_TICKET_UNREADABLE' : null;
+  }
+  /** The code of the limit a blocked request has run out of (null: it has balance, or no limits recorded yet: the queue checks them at its start). */
+  function exhaustionOf(request: TriageRequest): string | null {
+    const spent = request.limits ? triageBalance(request.limits, request.attempts ?? []) : null;
+    const axis = spent ? exhaustedAxis(spent) : null;
+    if (!axis) return null;
+    return axis === 'time' ? triageTimeExhausted : triageAttemptsExhausted;
+  }
+  /**
+   * `triage resume`: the same request, blocked by a refused credential or an unknown model, goes back to the queue with its balance, its
+   * identity and its place; the block is the only thing cleared. Decided on the request as the commit reads it, so a duplicate or a concurrent
+   * command finds it already released and starts nothing: the one attempt that follows is the queue's. The authorization of the Ticket is read
+   * before the commit and the balance inside it: without attempts or time left the request ends with the code of the axis instead of resuming.
+   */
+  async function resume(input: Input & { operation: 'triage-resume' }) {
+    const id = await named(input.request);
+    const lost = await authorizationRefusal(id ? await readTriageRequest(session, id) : undefined);
+    return acceptOnce(session, input, async tx => {
+      const request = await inCommit(tx, id);
+      const refusal = lost ?? resumeRefusal(request);
+      if (refusal || !request) return receipt(input, request, 'not-applied', refusal ?? 'TRIAGE_REQUEST_NOT_FOUND');
+      const exhausted = exhaustionOf(request);
+      if (exhausted) {
+        const ended = await transitionTriageRequestIn(tx, request.triage_request_id, {
+          from: ['queued'],
+          to: 'failed',
+          event: 'failed',
+          code: exhausted,
+          at: stamp(),
+        });
+        return receipt(input, ended.kind === 'applied' ? ended.request : request, 'not-applied', exhausted);
+      }
+      const block = request.block;
+      request.block = null;
+      request.timeline.push({ at: stamp(), event: 'resumed', ...(block ? { code: block.code } : {}) });
+      return receipt(input, request, 'accepted', null, { nextStep: steps.resumed(request) });
+    });
+  }
+
   /** What `complete` did, read from the request after it: `concluded`, `abandoned` with its discarded effects, or still `publishing`. */
   async function completed(input: Input, id: string): Promise<Receipt> {
     const request = await readTriageRequest(session, id);
@@ -254,6 +325,7 @@ export function createTriageInterventions(deps: {
       if (!parsed.success) return { kind: 'refused', code: 'INVALID_COMMAND' };
       const command = parsed.data;
       if (command.operation === 'triage-cancel') return cancel(command);
+      if (command.operation === 'triage-resume') return resume(command);
       return command.operation === 'triage-release' ? release(command) : acceptComplete(command);
     },
   };

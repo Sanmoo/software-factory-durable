@@ -1,7 +1,7 @@
 import type { TriageImpediment, TriageRequestState } from './rules/triage.js';
 import type { RetroSignal } from './rules/retro.js';
-import type { InvestigationRow, InvestigationView, InvestigationWait } from './rules/investigation.js';
-export type { InvestigationRow, InvestigationView, InvestigationWait };
+import type { InvestigationBlock, InvestigationRow, InvestigationView, InvestigationWait } from './rules/investigation.js';
+export type { InvestigationBlock, InvestigationRow, InvestigationView, InvestigationWait };
 import type { RetroCandidateRejection, RetroCandidateView as RetroResultCandidate, RetroWorkState } from './rules/retro-result.js';
 import type { DependencyAccess, DependencySummary, GitHubConsumption, GitHubUsage } from '../contracts/index.js';
 import type {
@@ -265,6 +265,8 @@ export type ControlInput =
   | { request_id: string; operation: 'triage-cancel'; request: string; origin: 'local-cli' }
   | { request_id: string; operation: 'triage-release'; request: string; attempt: string; reason: string; origin: 'local-cli' }
   | { request_id: string; operation: 'triage-complete'; request: string; impediment: string; origin: 'local-cli' }
+  /** `triage resume`: the same request, blocked because the provider refused its credential or did not know its model, goes back to the queue. */
+  | { request_id: string; operation: 'triage-resume'; request: string; origin: 'local-cli' }
   /** Ticket 31 (spec §12.4 `forget`): explicit deletion of the history of ONE ended Work. `forget-plan` records the plan of losses (no effect);
    * `forget-confirm` confirms it; it is revalidated now and again just before the deletion, which keeps only the minimal cycle memory. */
   | { request_id: string; operation: 'forget-plan'; work_id: string; origin: 'local-cli' }
@@ -278,7 +280,9 @@ export type ControlInput =
   /** The Retro of one repository, entered now in the installation's queue by the operator's command (`factory retro run <owner/repo>`), which ignores the period. */
   | { request_id: string; operation: 'retro-run'; repository: string; origin: 'local-cli' }
   /** `factory retro cancel <id>`: a Retro not yet finished ends as failed with `CANCELLED_BY_OPERATOR`; one already ended is refused. */
-  | { request_id: string; operation: 'retro-cancel'; retro_id: string; origin: 'local-cli' };
+  | { request_id: string; operation: 'retro-cancel'; retro_id: string; origin: 'local-cli' }
+  /** `factory retro resume <id>`: the same Retro, blocked because the provider refused its credential or did not know its model, runs again. */
+  | { request_id: string; operation: 'retro-resume'; retro_id: string; origin: 'local-cli' };
 /** `answer`: `accepted` removed only that Question's impediment; `not-applied` (already answered, unknown, closed Work...) changed nothing. */
 export type ControlReceipt =
   | { kind: 'durable'; request_id: string; operation: 'pause' | 'unpause'; paused: boolean; historySequence: number }
@@ -335,6 +339,8 @@ export type ControlReceipt =
     }
   /** The receipt of `retro cancel`: the Retro as the command left it, or why nothing changed. */
   | RetroCancelReceipt
+  /** The receipt of `retro resume`: the Retro as the command left it, or why nothing changed. */
+  | RetroResumeReceipt
   /** `accepted`: recorded for the next conversion of that purpose (consumed once); `not-applied`: nothing to authorize, nothing changed. */
   | {
       kind: 'durable';
@@ -3947,6 +3953,12 @@ export type TriageRequest = {
    */
   limits?: { attempts: number; investigationMs: number };
   /**
+   * Why the request is `queued` and starts nothing: its last attempt ended with a cause only the Operator fixes (the credential the provider
+   * refused, the model it does not know). Set with that attempt's end, cleared only by `triage resume`; a definition applied meanwhile never
+   * clears it. Null or absent: not blocked.
+   */
+  block?: InvestigationBlock | null;
+  /**
    * Why the latest pass could not start an attempt of this `queued` request: its Ticket could not be read (`code`: the read's own code).
    * It spends nothing and keeps the request's place; the queue goes on with the next request. Null or absent: no such obstacle.
    */
@@ -4036,7 +4048,7 @@ export type TriageReceiptEffect = {
 export type TriageInterventionReceipt = {
   kind: 'durable';
   request_id: string;
-  operation: 'triage-cancel' | 'triage-release' | 'triage-complete';
+  operation: 'triage-cancel' | 'triage-release' | 'triage-complete' | 'triage-resume';
   request: string;
   triage_request_id: string | null;
   outcome: 'accepted' | 'not-applied';
@@ -4307,6 +4319,8 @@ export type TriageSummaryView = {
   investigation: { spentMs: number; remainingMs: number | null };
   /** Why the request does not start now: the wait of the credential of its Triager, shared with every role of it (null: none). */
   waiting: InvestigationWait | null;
+  /** Why the request starts nothing until the Operator resumes it (null: it is not blocked). */
+  blocked: InvestigationBlock | null;
   capacity: 'none' | 'investigating' | 'retained';
   /** `published`: the comment is on the Ticket (`link`); `recorded`: accepted and not (or never) published. */
   verdict: { state: 'none' | 'recorded' | 'published'; link: string | null };
@@ -4385,6 +4399,8 @@ export type TriagesView = {
 export type TriageStatusView = {
   capacity: TriageCapacityView;
   queued: number;
+  /** The `queued` requests the provider's refusal blocks until the Operator resumes them; they start nothing. */
+  blocked: number;
   states: Record<TriageRequestState, number>;
   intervention: { requests: number; impediments: { ref: string; code: string; triage_request_id: string }[] };
   held: number;
@@ -4499,6 +4515,11 @@ export type RetroSummaryView = {
    * changes only the next Retro. Absent in a record written before them: the limits in force at its first reading are fixed then.
    */
   limits?: { attempts: number; investigationMs: number };
+  /**
+   * Why the Retro, still `investigating`, starts no session: its last attempt ended with a cause only the Operator fixes (the credential the
+   * provider refused, the model it does not know). Set with that attempt's end, cleared only by `retro resume`. Null or absent: not blocked.
+   */
+  block?: InvestigationBlock | null;
   /** The investigation as the Operator reads it (attempts made and charged, time, wait and next action); absent until its first attempt. */
   investigation?: InvestigationView;
 };
@@ -4537,6 +4558,22 @@ export type RetroCancelReceipt = {
   state: RetroSummaryView['state'] | null;
   code: string | null;
   attempt: string | null;
+  nextStep: string;
+};
+/**
+ * The receipt of `factory retro resume <id>`: `accepted` when the blocked Retro goes on (its next session starts once the stop of the blocking
+ * attempt is confirmed); `not-applied` when it does not exist, is not blocked, ended or publishes, or when the definition no longer asks for it
+ * (then it is cancelled with `code`, as when a definition withdraws a waiting Retro).
+ */
+export type RetroResumeReceipt = {
+  kind: 'durable';
+  request_id: string;
+  operation: 'retro-resume';
+  retro_id: string;
+  outcome: 'accepted' | 'not-applied';
+  reason: string | null;
+  state: RetroSummaryView['state'] | null;
+  code: string | null;
   nextStep: string;
 };
 /** The `retro` block of the Factory definition, as Control reads it (`factory.yaml` validated by the entry points). */

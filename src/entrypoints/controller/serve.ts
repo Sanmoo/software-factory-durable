@@ -124,6 +124,13 @@ const command = z.union([
     impediment: z.uuid(),
     origin: z.literal('local-cli'),
   }),
+  // `factory triage resume <id>`: the same request, blocked by a refused credential or an unknown model, goes back to the queue.
+  z.strictObject({
+    request_id: requestId,
+    operation: z.literal('triage-resume'),
+    request: z.string().regex(triageReferencePattern),
+    origin: z.literal('local-cli'),
+  }),
   // The Retro of one repository, registered now by the operator's command (`factory retro run <owner/repo>`).
   z.strictObject({
     request_id: requestId,
@@ -133,6 +140,8 @@ const command = z.union([
   }),
   // `factory retro cancel <id>`: a Retro not yet finished ends as failed; one already ended is refused.
   z.strictObject({ request_id: requestId, operation: z.literal('retro-cancel'), retro_id: z.uuid(), origin: z.literal('local-cli') }),
+  // `factory retro resume <id>`: the same Retro, blocked by a refused credential or an unknown model, runs again.
+  z.strictObject({ request_id: requestId, operation: z.literal('retro-resume'), retro_id: z.uuid(), origin: z.literal('local-cli') }),
   // Early removal of the details of one Triage request.
   z.strictObject({ request_id: requestId, operation: z.literal('triage-cleanup-plan'), triage_request_id: z.uuid(), origin: z.literal('local-cli') }),
   z.strictObject({
