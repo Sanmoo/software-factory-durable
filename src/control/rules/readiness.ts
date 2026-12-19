@@ -14,7 +14,7 @@ import type {
   StackAncestry,
 } from '../types.js';
 import { mergeStep } from './checks.js';
-import { containsBaseHead, trunkConflictClass, type BaseHead } from './stack-rebase.js';
+import { trunkConflictClass, trunkOnlyConflict, type BaseHead } from './stack-rebase.js';
 import { gateNotPassedLabelWanted, publicationStep, publishableContent, reviewedHeadOf } from './publication.js';
 import { startable } from './dependencies.js';
 import { gateNotPassedLabel } from '../../contracts/index.js';
@@ -101,31 +101,24 @@ const unsettled = (execution: ExecutionView | null) =>
 
 /** The Dependencies as readiness sees them: a Stacked Work may be ready while its Base is open (GitHub keeps its merge behind the Base's). */
 const dependencyStanding = (latest: Parameters<typeof startable>[0] | null) => (latest && startable(latest) ? 'satisfied' : (latest?.conclusion ?? null));
-/** The checks read a linked head of the Work's published pull request, opened over the branch of the Base below it. */
-function overLinkedBase(checks: ChecksEvaluation, facts: ReadinessFacts): boolean {
-  const { publication, base, result } = facts;
-  const head = checks.pullRequest.headSha;
-  if (result !== 'open' || !publication || !base || !head) return false;
-  const pull = publication.pullRequest;
-  if (!pull) return false;
-  const linked = publication.linkedHeads ?? [];
-  return [
-    publication.state === 'published',
-    pull.headSha === head,
-    linked.includes(head),
-    publication.base === base.branch,
-    facts.stack?.base === base.work_id,
-  ].every(Boolean);
-}
-/**
- * The heads of a conflict only with the trunk, as readiness sees it: the checks read a linked head of a Stacked Work over its open Base,
- * and that head already contains the Base's current head (the same head or the recorded comparison); null otherwise.
- */
-function conflictOnlyWithTrunk(checks: ChecksEvaluation, facts: ReadinessFacts): { head: string; base: NonNullable<ReadinessFacts['base']> } | null {
-  const base = facts.base;
-  const head = checks.pullRequest.headSha;
-  if (!base || !head || !overLinkedBase(checks, facts)) return null;
-  return containsBaseHead(facts.stack?.ancestry, { baseHead: base.head, head }) ? { head, base } : null;
+/** The Work-side facts of a trunk conflict in the shape the stack rebase rule reads: readiness facts and the checks of the head. */
+function trunkConflictWork(checks: ChecksEvaluation, facts: ReadinessFacts) {
+  const stack = facts.stack ? { base: facts.stack.base ?? '', ancestry: facts.stack.ancestry ?? null } : null;
+  const pulled = facts.publication ? facts.publication : null;
+  const publication = pulled
+    ? {
+        state: pulled.state,
+        base: pulled.base,
+        linkedHeads: pulled.linkedHeads ?? [],
+        pullRequest: pulled.pullRequest ? { headSha: pulled.pullRequest.headSha } : null,
+      }
+    : null;
+  return {
+    result: facts.result,
+    stack,
+    publication,
+    checks: { latest: { conflict: checks.conflict, pullRequest: { headSha: checks.pullRequest.headSha } } },
+  };
 }
 /**
  * Absence of conflict must be CONFIRMED (tri-state): unknown mergeability is uncertain, never a pass and never a repair trigger. A conflict
@@ -135,9 +128,9 @@ function conflictOnlyWithTrunk(checks: ChecksEvaluation, facts: ReadinessFacts):
 function conflictReason(checks: ChecksEvaluation, read: boolean, facts: ReadinessFacts): 'MERGE_CONFLICT' | 'MERGEABILITY_UNKNOWN' | null {
   if (!read || checks.conflict === 'unknown') return 'MERGEABILITY_UNKNOWN';
   if (checks.conflict === 'none') return null;
-  const trunk = conflictOnlyWithTrunk(checks, facts);
-  if (!trunk) return 'MERGE_CONFLICT';
-  const kind = trunkConflictClass(trunk.base.conflict);
+  const base = facts.base;
+  if (!base || !trunkOnlyConflict(trunkConflictWork(checks, facts), base)) return 'MERGE_CONFLICT';
+  const kind = trunkConflictClass(base.conflict);
   return kind === 'inherited' ? null : kind === 'own' ? 'MERGE_CONFLICT' : 'MERGEABILITY_UNKNOWN';
 }
 /** The decision a set of reasons gives: any confirmed reason blocks, an uncertain one leaves it unknown, none at all is ready. */
