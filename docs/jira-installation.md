@@ -13,10 +13,12 @@ credencial Jira é aberto.
 
 - Use uma conta Atlassian que consiga, **no projeto configurado**: _Browse projects_ (ler projeto,
   Tickets, vínculos, categoria de status e comentários), _Add comments_ (comentários comuns, sem
-  restrição de visibilidade), _Link issues_ (manter os _remote links_ da Factory) e, quando a fonte
-  tem o bloco `retro:` com `issueTypeId`, _Create issues_ (criar o Card de cada Candidato da Retro no
-  projeto). A Factory nunca preenche campo customizado: um campo obrigatório que ela não conhece é uma
-  recusa do Jira, não um convite para ampliar a conta. Nada além disso.
+  restrição de visibilidade), _Link issues_ (manter os _remote links_ da Factory) e, quando a
+  instalação tem o bloco `retro:` (a fonte Jira com Retro que cria Cards), _Create issues_ (criar o
+  Card de cada Candidato da Retro no projeto; o `doctor --authenticated` cobra essa permissão e nomeia
+  _"Create issues"_ no próximo passo quando falta). A Factory nunca preenche campo customizado: um
+  campo obrigatório que ela não conhece é uma recusa do Jira, não um convite para ampliar a conta. Nada
+  além disso.
 - **Não** é preciso uma conta exclusiva nem informar `accountId`: a Factory reconhece os próprios
   comentários pelo cabeçalho reservado `[Software Factory · …]` e descobre a conta pela própria leitura.
   Comentários seus, feitos pela mesma conta, continuam valendo como conversa ou comando.
@@ -91,7 +93,9 @@ ticketSources:
   repositório da Retro fica disponível quando a fonte tem Triagem ligada, `retro.issueTypeId` e uma rota
   que contém o repositório; com mais de uma fonte disponível para o mesmo repositório, vale a primeira na
   ordem de `ticketSources`. Sem `issueTypeId` ou sem Triagem, a saída de repositório fica indisponível e
-  nenhum Card é criado. Ligada, cada Candidato de destino `repository` vira um Card no projeto da fonte
+  nenhum Card é criado; o `doctor` diz, por repositório, se a saída está disponível e, quando não está,
+  qual desses motivos a deixou indisponível (e, com as duas saídas desligadas ou indisponíveis, que o
+  repositório não tem Retro). Ligada, cada Candidato de destino `repository` vira um Card no projeto da fonte
   com: o tipo de `issueTypeId`; o componente da rota do repositório, para a Triagem roteá-lo sem ajuste à
   mão; o resumo igual ao título do Candidato; a descrição com o cabeçalho fixo da fábrica, o texto do
   Candidato e a evidência como links para os Cards e os PRs dos Works, sem caminho do host; e as labels
@@ -122,6 +126,19 @@ Com o controlador no ar:
 faltando dá `JIRA_PERMISSION_MISSING` com a permissão a pedir ao administrador do Jira; token ilegível
 dá `JIRA_CREDENTIAL_UNAVAILABLE`. Qualquer resultado diferente de `ok` sai com exit 3. A Factory nunca
 pede nem amplia acesso por conta própria.
+
+Com o bloco `retro:` na Definição da fábrica, cada fonte Jira é diagnosticada também para a Retro:
+`facts.issueCreate` traz a permissão _Create issues_ (`CREATE_ISSUES`), exigida para o Card de cada
+Candidato; faltando, o resultado sai bloqueado com `JIRA_PERMISSION_MISSING` e o próximo passo nomeia
+_"Create issues"_ para pedir ao administrador do Jira, sem ler os tipos de Card. Com a permissão, o
+`doctor` lista os tipos de Card que a conta pode criar no projeto
+(`/rest/api/3/issue/createmeta/{projectId}/issuetypes`, todas as páginas) em `issueTypes`, cada um com
+`id` e `name`, para o Operador preencher o `retro.issueTypeId`; `retro.issueTypeId` (o configurado na
+fonte, `null` quando ela ainda não tem o bloco) e `retro.known` dizem se o tipo existe no projeto. Um
+`issueTypeId` que não existe no projeto sai bloqueado com `JIRA_ISSUE_TYPE_UNKNOWN`, com os IDs
+disponíveis no próximo passo; sem `issueTypeId` configurado, a lista sai com o próximo passo de
+preencher o bloco. Uma listagem incompleta ou inválida conclui nada e bloqueia o diagnóstico. O valor do
+token continua só no cabeçalho de autenticação: nada dele aparece no `doctor --authenticated --json`.
 
 ## 4. Usar pelo Card
 

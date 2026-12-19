@@ -146,6 +146,8 @@ export async function retroWorld(
     jira?: JiraOriginTracker;
     /** Writes more of the storage under `root` before the Control starts (a Triage request with a Verdict text, for the memory). */
     seed?: (root: string) => Promise<void>;
+    /** Whether the Host can run the Retro's Investigation Environment (absent: true). */
+    hostAvailable?: boolean;
   },
 ) {
   const dir = await mkdtemp(join(tmpdir(), 'factory-retro-inv-'));
@@ -275,6 +277,7 @@ export async function retroWorld(
           options.issueSources === null
             ? []
             : (options.issueSources ?? repositories.map(repository => ({ tracker: 'github' as const, repository, retroLabel: 'factory:retro' }))),
+        ...(options.hostAvailable === undefined ? {} : { hostAvailable: options.hostAvailable }),
       },
       retroInvestigation: ports,
     });

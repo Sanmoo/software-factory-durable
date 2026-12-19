@@ -822,6 +822,21 @@ retro:
   Declarar o bloco não liga nada: os campos valem quando a publicação dos Candidatos acontece.
 - Um repositório que não está entre os `repositories` é recusado com `RETRO_REPOSITORY_NOT_SERVED`; sem o bloco, com
   `RETRO_NOT_ENABLED`. Com as duas saídas desligadas, nenhum repositório tem Retro.
+- **O `doctor` e a Retro.** Sem o bloco `retro:`, o `doctor` não traz nenhum check de Retro. Com o bloco, ele traz:
+  - `retro:prerequisites`, com os mesmos pré-requisitos do Ambiente de Investigação da Triagem (Linux, `bwrap`, namespaces sem
+    privilégio, systemd de usuário, `git` e `rg`). Faltando algum, a configuração continua válida, nenhuma Retro é lançada (a agenda
+    não registra e `factory retro run` é recusado com `RETRO_NOT_ENABLED`) e os Works e as Triagens seguem como antes; o check sai
+    `blocked` com o nome do que falta. Com todos presentes, sai `ok`.
+  - `retro:repository:<repositório>`, para cada repositório atendido: `ok` quando a saída de repositório está disponível (e diz se
+    publica issue no GitHub ou Card no Jira, com o projeto, o tipo e o componente); `unverified` quando está indisponível, com o motivo:
+    nenhuma Ticket source do repositório com Triagem ligada, ou fonte Jira sem `retro.issueTypeId`. Quando as duas saídas estão
+    desligadas ou indisponíveis, o check diz que o repositório não tem Retro (`No Retro: ...`). Faltando um pré-requisito do host,
+    os checks de repositório com ao menos uma saída ligada também ficam bloqueados e dizem que nenhuma Retro é lançada (com as duas
+    saídas desligadas, continuam dizendo que o repositório não tem Retro). Saída de repositório indisponível com o host pronto é
+    aviso (`unverified`) e não bloqueia a partida; só o pré-requisito do host bloqueia.
+  - Numa instalação com fonte Jira e o bloco `retro:`, `factory doctor --authenticated` confere a permissão de criar issue no projeto e
+    lista os tipos de Card do projeto com os IDs, para preencher o `issueTypeId`; veja o
+    [guia do Jira](jira-installation.md#3-conferir-o-acesso).
 - Um Work é **elegível** quando está Entregue ou Cancelado, os detalhes dele ainda existem e nenhuma Retro concluída já o
   passou. Ele é **difícil** quando tem ao menos um sinal: Correção, Perda, Recovery, Pergunta, orçamento esgotado, recusa do
   Gate de preservação ou do Gate de descrição, commit humano incorporado, ou Cancelado. A fábrica escolhe sem agente: ordena
@@ -880,7 +895,8 @@ repositories:
 
 Read-only, sem banco operacional: informa a versão do Node, a release, paths canônicos,
 permissões/ownership/tipos de diretórios e arquivos referenciados, limite de socket Linux
-(107 bytes UTF-8, excluindo NUL), os pré-requisitos da Triagem e os checks do adapter `lambda`
+(107 bytes UTF-8, excluindo NUL), os pré-requisitos da Triagem e da Retro, os checks de saída de
+repositório da Retro e os checks do adapter `lambda`
 ([instalação Lambda](lambda-installation.md#4-factory-doctor)). Não usa `gh auth`, perfis pessoais
 nem Docker do host.
 

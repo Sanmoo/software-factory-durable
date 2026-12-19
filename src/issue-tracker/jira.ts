@@ -4,6 +4,7 @@ import { jiraInputOrder, retroCandidateMarker } from '../contracts/index.js';
 import type { DependencyReads, DependencySummary, IssueTracker, TriageWriteResult } from './tracker-types.js';
 import { readJiraDependencies } from './jira-dependencies.js';
 import type {
+  JiraAccessDiagnostic,
   JiraBlockerReads,
   JiraCapabilityFact,
   JiraComment,
@@ -260,13 +261,93 @@ const siteNotWritten = () => ({
   nextStep: 'Only explicitly configured Jira sites are written; nothing was sent.',
 });
 
-/** Jira ticket 10: project permissions the Factory's account needs (reads; ordinary comments; remote links). */
+/** Project permissions the Factory's account needs (reads; ordinary comments; remote links); the Retro also needs Create issues. */
 const jiraPermissions = [
   { key: 'BROWSE_PROJECTS', name: 'Browse projects' },
   { key: 'ADD_COMMENTS', name: 'Add comments' },
   { key: 'LINK_ISSUES', name: 'Link issues' },
 ] as const;
+const jiraCreateIssuePermission = { key: 'CREATE_ISSUES', name: 'Create issues' } as const;
 const jiraPermissionsSchema = z.object({ permissions: z.record(z.string(), z.object({ havePermission: z.boolean().optional() })) });
+/** One page of the project's create metadata (the Card types the account may create), as Jira Cloud answers `/issue/createmeta/.../issuetypes`. */
+const jiraCardTypesSchema = z.object({
+  issueTypes: z.array(z.object({ id: jiraId, name: z.string().min(1).max(255) })).max(200),
+  startAt: z.number().int().nonnegative().optional(),
+  maxResults: z.number().int().positive().optional(),
+  total: z.number().int().nonnegative(),
+});
+// The listing's bound: pages of up to 200 (Jira's maximum), at most five (far above a project's Card types).
+const cardTypePageSize = 200;
+const cardTypePages = 5;
+type JiraCardType = { id: string; name: string };
+/** The Card types as one line for the operator: `10101 (Task), 10102 (Bug)`, or `none`. */
+const cardTypesText = (types: readonly JiraCardType[]) => (types.length ? types.map(item => `${item.id} (${item.name})`).join(', ') : 'none');
+/** What to ask the Jira administrator for, or what Jira did not answer: never a request to widen the Factory's own access. */
+const permissionsNextStep = (missing: readonly { name: string }[], open: readonly { name: string }[], projectId: string): string =>
+  missing.length
+    ? `Ask a Jira administrator to grant the configured account ${missing.map(item => `"${item.name}"`).join(', ')} on project ${projectId} ` +
+      '(the Factory never requests or widens access itself).'
+    : `Jira did not answer for ${open.map(item => `"${item.name}"`).join(', ')}; nothing is concluded.`;
+type JiraAccessFacts = NonNullable<JiraAccessDiagnostic['facts']>;
+const unverifiedAccessFacts = (retro: boolean): JiraAccessFacts => ({
+  projectRead: 'unverified',
+  commentCreate: 'unverified',
+  remoteLinks: 'unverified',
+  ...(retro ? { issueCreate: 'unverified' as const } : {}),
+  commentAudience: 'unverified',
+  blockerVisibility: 'unverified',
+});
+type JiraAccessBase = { source: 'jira-rest'; purpose: 'tracker'; siteId: string; projectId: string; limitations: string[] };
+/** A blocked account diagnosis on a read that concluded nothing: its code and next step, every fact unverified. */
+const blockedAccess = (
+  base: JiraAccessBase,
+  facts: JiraAccessFacts,
+  failure: { observedAt: string; code: string; nextStep: string },
+): JiraAccessDiagnostic => ({
+  ...base,
+  observedAt: failure.observedAt,
+  status: 'blocked',
+  code: failure.code,
+  completeness: 'incomplete',
+  nextStep: failure.nextStep,
+  facts,
+});
+/** One verified page of the create metadata, or null when unreadable or starting somewhere else than the requested offset. */
+function cardTypesPageOf(body: unknown, startAt: number): { types: JiraCardType[]; total: number } | null {
+  const parsed = jiraCardTypesSchema.safeParse(body);
+  if (!parsed.success || (parsed.data.startAt !== undefined && parsed.data.startAt !== startAt)) return null;
+  return { types: parsed.data.issueTypes, total: parsed.data.total };
+}
+const appendCardTypes = (seen: Set<string>, into: JiraCardType[], types: readonly JiraCardType[]) => {
+  for (const item of types)
+    if (!seen.has(item.id)) {
+      seen.add(item.id);
+      into.push(item);
+    }
+};
+/** The account's own permissions read and the keys it asked for: the Factory's reads, comments, links and, with the Retro on, Create issues. */
+function permissionDiagnostic(
+  base: JiraAccessBase,
+  scope: JiraTrackerScope,
+  facts: JiraAccessFacts,
+  observedAt: string,
+  missing: readonly { name: string }[],
+  open: readonly { name: string }[],
+  ok: boolean,
+): JiraAccessDiagnostic {
+  return {
+    ...base,
+    observedAt,
+    status: ok ? 'ok' : 'blocked',
+    code: ok ? 'JIRA_ACCESS_OK' : missing.length ? 'JIRA_PERMISSION_MISSING' : 'JIRA_PERMISSION_UNVERIFIED',
+    completeness: open.length ? 'incomplete' : 'complete',
+    facts,
+    ...(scope.retro ? { retro: { issueTypeId: scope.retro.issueTypeId, known: null as boolean | null } } : {}),
+    nextStep: ok
+      ? 'The configured account holds the project permissions the Factory uses; comment audience and blocker visibility are not provable by it.'
+      : permissionsNextStep(missing, open, scope.projectId),
+  };
+}
 const accessLimitation =
   "Permissions of the configured account only: who can see the Factory's comments, and blockers in projects it cannot read, are not verified.";
 
@@ -459,71 +540,137 @@ export function createJiraTracker(options: {
     if (!response.ok) return notApplied(response, 'The edit may have been applied; the Card is read before anything else is written.');
     return { kind: 'accepted', observedAt: response.observedAt };
   }
+  /** One page of the project's Card types the account may create, or the failure that concluded nothing. */
+  async function cardTypesPage(scope: JiraTrackerScope, startAt: number) {
+    const answer = await read(scope.siteId, {
+      method: 'GET',
+      path: `/rest/api/3/issue/createmeta/${encodeURIComponent(scope.projectId)}/issuetypes`,
+      query: { startAt: String(startAt), maxResults: String(cardTypePageSize) },
+    });
+    if (!answer.ok) return { ok: false as const, observedAt: answer.fact.observedAt, code: answer.fact.code, nextStep: answer.fact.nextStep };
+    const page = cardTypesPageOf(answer.body, startAt);
+    if (!page)
+      return {
+        ok: false as const,
+        observedAt: answer.observedAt,
+        code: 'JIRA_OBSERVATION_INVALID',
+        nextStep: 'Jira returned a Card types answer that could not be verified; nothing is concluded.',
+      };
+    return { ok: true as const, observedAt: answer.observedAt, page };
+  }
+  /**
+   * One bounded listing of the project's Card types the account may create (`/issue/createmeta/{project}/issuetypes`), walking its pages;
+   * an incomplete or unreadable listing concludes nothing, so no Card type absence is ever proved from it.
+   */
+  async function listCardTypes(scope: JiraTrackerScope) {
+    const issueTypes: JiraCardType[] = [];
+    const seen = new Set<string>();
+    let startAt = 0;
+    let observedAt = '';
+    for (let pages = 0; pages < cardTypePages; pages += 1) {
+      const answer = await cardTypesPage(scope, startAt);
+      if (!answer.ok) return answer;
+      observedAt ||= answer.observedAt;
+      appendCardTypes(seen, issueTypes, answer.page.types);
+      startAt += answer.page.types.length;
+      if (startAt >= answer.page.total) return { ok: true as const, observedAt, issueTypes };
+      if (answer.page.types.length === 0) break;
+    }
+    return {
+      ok: false as const,
+      observedAt,
+      code: 'JIRA_ISSUE_TYPES_INCOMPLETE',
+      nextStep: 'The Card type pages did not reach their end; nothing is concluded. Check the project and the account permissions.',
+    };
+  }
+  /** The Retro part of the account diagnosis, once the permissions are granted: the project's Card types and the configured `issueTypeId`. */
+  async function retroAccess(
+    base: JiraAccessBase,
+    scope: JiraTrackerScope,
+    retro: { issueTypeId: string | null },
+    facts: JiraAccessFacts,
+    observedAt: string,
+  ): Promise<JiraAccessDiagnostic> {
+    const listed = await listCardTypes(scope);
+    if (!listed.ok)
+      return {
+        ...base,
+        observedAt: listed.observedAt || observedAt,
+        status: 'blocked',
+        code: listed.code,
+        completeness: 'incomplete',
+        nextStep: listed.nextStep,
+        facts,
+        retro: { issueTypeId: retro.issueTypeId, known: null },
+      };
+    const known = retro.issueTypeId === null ? null : listed.issueTypes.some(item => item.id === retro.issueTypeId);
+    const retroFact = { issueTypeId: retro.issueTypeId, known };
+    const nextStep =
+      known === true
+        ? 'The configured account holds the project permissions the Factory uses, and retro.issueTypeId is a Card type of the project; comment audience and blocker visibility are not provable by it.'
+        : known === null
+          ? 'The configured account holds the project permissions the Factory uses; set retro.issueTypeId to one of the Card types in issueTypes, in the Jira source. Comment audience and blocker visibility are not provable by it.'
+          : listed.issueTypes.length
+            ? `The configured retro.issueTypeId "${retro.issueTypeId}" is not a Card type of project ${scope.projectId}; set it to one of: ${cardTypesText(listed.issueTypes)} (the Factory does not guess or fill custom fields).`
+            : `The configured retro.issueTypeId "${retro.issueTypeId}" is not a Card type of project ${scope.projectId}, which returned no Card type for this account; check the project and the Create issues permission.`;
+    return {
+      ...base,
+      observedAt: listed.observedAt,
+      status: known === false ? 'blocked' : 'ok',
+      code: known === false ? 'JIRA_ISSUE_TYPE_UNKNOWN' : 'JIRA_ACCESS_OK',
+      completeness: 'complete',
+      facts,
+      issueTypes: listed.issueTypes,
+      retro: retroFact,
+      nextStep,
+    };
+  }
+  /** The account's own permissions read on the project: the keys the Factory needs, and Create issues with the Retro on. */
+  async function permissionsAnswer(scope: JiraTrackerScope) {
+    const required = scope.retro ? [...jiraPermissions, jiraCreateIssuePermission] : [...jiraPermissions];
+    const answer = await read(scope.siteId, {
+      method: 'GET',
+      path: '/rest/api/3/mypermissions',
+      query: { projectId: scope.projectId, permissions: required.map(item => item.key).join(',') },
+    });
+    return { required, answer };
+  }
   const tracker: ReturnType<typeof createJiraTracker> = {
-    // Jira ticket 10: one read of the account's own permissions on the configured project (diagnosis only, never a request for more access).
+    // One read of the account's own permissions on the configured project (diagnosis only, never a request for more access).
     async checkAccess(scope) {
-      const unverified = {
-        projectRead: 'unverified',
-        commentCreate: 'unverified',
-        remoteLinks: 'unverified',
-        commentAudience: 'unverified',
-        blockerVisibility: 'unverified',
-      } as const;
-      const base = {
-        source: 'jira-rest' as const,
-        purpose: 'tracker' as const,
+      const unverified = unverifiedAccessFacts(Boolean(scope.retro));
+      const base: JiraAccessBase = {
+        source: 'jira-rest',
+        purpose: 'tracker',
         siteId: scope.siteId,
         projectId: scope.projectId,
         limitations: [accessLimitation],
       };
-      const answer = await read(scope.siteId, {
-        method: 'GET',
-        path: '/rest/api/3/mypermissions',
-        query: { projectId: scope.projectId, permissions: jiraPermissions.map(item => item.key).join(',') },
-      });
-      if (!answer.ok)
-        return {
-          ...base,
-          observedAt: answer.fact.observedAt,
-          status: 'blocked',
-          code: answer.fact.code,
-          completeness: 'incomplete',
-          nextStep: answer.fact.nextStep,
-          facts: unverified,
-        };
+      const { required, answer } = await permissionsAnswer(scope);
+      if (!answer.ok) return blockedAccess(base, unverified, { observedAt: answer.fact.observedAt, code: answer.fact.code, nextStep: answer.fact.nextStep });
       const parsed = jiraPermissionsSchema.safeParse(answer.body);
       if (!parsed.success)
-        return {
-          ...base,
+        return blockedAccess(base, unverified, {
           observedAt: answer.observedAt,
-          status: 'blocked',
           code: 'JIRA_OBSERVATION_INVALID',
-          completeness: 'incomplete',
           nextStep: 'Jira returned a permissions answer that could not be verified; nothing is concluded.',
-          facts: unverified,
-        };
+        });
       const fact = (key: string): JiraCapabilityFact => {
         const have = parsed.data.permissions[key]?.havePermission;
         return have === true ? 'granted' : have === false ? 'missing' : 'unverified';
       };
-      const facts = { ...unverified, projectRead: fact('BROWSE_PROJECTS'), commentCreate: fact('ADD_COMMENTS'), remoteLinks: fact('LINK_ISSUES') };
-      const missing = jiraPermissions.filter(item => fact(item.key) === 'missing');
-      const open = jiraPermissions.filter(item => fact(item.key) === 'unverified');
-      const ok = !missing.length && !open.length;
-      return {
-        ...base,
-        observedAt: answer.observedAt,
-        status: ok ? 'ok' : 'blocked',
-        code: ok ? 'JIRA_ACCESS_OK' : missing.length ? 'JIRA_PERMISSION_MISSING' : 'JIRA_PERMISSION_UNVERIFIED',
-        completeness: open.length ? 'incomplete' : 'complete',
-        facts,
-        nextStep: ok
-          ? 'The configured account holds the project permissions the Factory uses; comment audience and blocker visibility are not provable by it.'
-          : missing.length
-            ? `Ask a Jira administrator to grant the configured account ${missing.map(item => `"${item.name}"`).join(', ')} on project ${scope.projectId} ` +
-              '(the Factory never requests or widens access itself).'
-            : `Jira did not answer for ${open.map(item => `"${item.name}"`).join(', ')}; nothing is concluded.`,
+      const facts: JiraAccessFacts = {
+        ...unverified,
+        projectRead: fact('BROWSE_PROJECTS'),
+        commentCreate: fact('ADD_COMMENTS'),
+        remoteLinks: fact('LINK_ISSUES'),
+        ...(scope.retro ? { issueCreate: fact('CREATE_ISSUES') } : {}),
       };
+      const missing = required.filter(item => fact(item.key) === 'missing');
+      const open = required.filter(item => fact(item.key) === 'unverified');
+      const ok = !missing.length && !open.length;
+      if (scope.retro && ok) return retroAccess(base, scope, scope.retro, facts, answer.observedAt);
+      return permissionDiagnostic(base, scope, facts, answer.observedAt, missing, open, ok);
     },
     async listCandidates(scope) {
       // A site may carry several configured listings (other projects; the needs-triage label of a source with Triage).

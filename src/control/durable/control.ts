@@ -443,7 +443,16 @@ async function jiraAccessResults(access: AccessDependencies) {
   const jira = access.trackers?.jira;
   for (const source of access.sources)
     if (source.tracker === 'jira' && jira)
-      jiraResults.push(await jira.checkAccess({ tracker: 'jira', siteId: source.siteId, url: source.url, projectId: source.projectId, label: source.label }));
+      jiraResults.push(
+        await jira.checkAccess({
+          tracker: 'jira',
+          siteId: source.siteId,
+          url: source.url,
+          projectId: source.projectId,
+          label: source.label,
+          ...(source.retro ? { retro: source.retro } : {}),
+        }),
+      );
   return jiraResults;
 }
 /** The Control calendar: the injected one, else the execution calendar, else the system's. */

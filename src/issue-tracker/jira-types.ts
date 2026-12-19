@@ -7,8 +7,20 @@ import type { DependencySummary } from '../contracts/index.js';
  * neighbour that comes as `inwardIssue` blocks the root, `outward` = the `outwardIssue` neighbour blocks it, `none` = never blocking.
  */
 export type JiraLinkTypeIndication = { id: string; blocks: 'inward' | 'outward' | 'none' };
-/** `linkTypes`: the operator's indications of the scope's site (identical on every source of a site); none = custom types need the operator. */
-export type JiraTrackerScope = { tracker: 'jira'; siteId: string; url: string; projectId: string; label: string; linkTypes?: JiraLinkTypeIndication[] };
+/**
+ * `linkTypes`: the operator's indications of the scope's site (identical on every source of a site); none = custom types need the operator.
+ * `retro`: present when the installation's Factory definition has the `retro` block; `issueTypeId` is the source's configured
+ * `retro.issueTypeId` (null: none yet). The authenticated doctor then also checks creating issues in the project and lists its Card types.
+ */
+export type JiraTrackerScope = {
+  tracker: 'jira';
+  siteId: string;
+  url: string;
+  projectId: string;
+  label: string;
+  linkTypes?: JiraLinkTypeIndication[];
+  retro?: { issueTypeId: string | null };
+};
 /** Stable Jira identity of a Ticket: (siteId, issueId). `key` (e.g. PAG-42) and `url` are presentation only: a key change never makes another Ticket. */
 export type JiraTicketRef = {
   tracker: 'jira';
@@ -193,15 +205,23 @@ export type JiraAccessDiagnostic = {
   completeness: 'complete' | 'incomplete';
   nextStep: string;
   limitations?: string[];
-  /** Read project/issues/links/comments (Browse projects), create comments (Add comments), keep remote links (Link issues); audience and
-   * visibility of what Jira hides from this account can never be proved by it. */
+  /** Read project/issues/links/comments (Browse projects), create comments (Add comments), keep remote links (Link issues) and, with the
+   * Retro on, create issues (Create issues); audience and visibility of what Jira hides from this account can never be proved by it. */
   facts?: {
     projectRead: JiraCapabilityFact;
     commentCreate: JiraCapabilityFact;
     remoteLinks: JiraCapabilityFact;
+    /** Present when the installation has the Retro on: creating the Card of a Retro Candidate in the project. */
+    issueCreate?: JiraCapabilityFact;
     commentAudience: 'unverified';
     blockerVisibility: 'unverified';
   };
+  /** Present when the installation has the Retro on: the source's configured `retro.issueTypeId` (null: none) and whether the project
+   * has that Card type (null: not verified). */
+  retro?: { issueTypeId: string | null; known: boolean | null };
+  /** Present when the installation has the Retro on and the account can create issues: the project's Card types, with the IDs the
+   * operator sets in `retro.issueTypeId`. */
+  issueTypes?: { id: string; name: string }[];
 };
 
 /** Jira-only capability (spec §5): keep the Work's link on the Card, upserted by a stable `globalId` (e.g. `software-factory:work:<uuid>`). */

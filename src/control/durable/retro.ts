@@ -277,9 +277,11 @@ export function retroRepositoryTarget(options: RetroOptions | undefined, reposit
 export function retroAvailableOutputs(options: RetroOptions | undefined, repository: string): { repository: boolean; factory: boolean } {
   return { ...retroOutputs(options?.settings), repository: retroRepositoryTarget(options, repository) !== undefined };
 }
-/** Whether a repository has a Retro: at least one of its outputs is on and available. */
+/** Whether the Host can run the Retro's Investigation Environment (true when the options say nothing). */
+export const retroHostAvailable = (options: RetroOptions | undefined): boolean => options?.hostAvailable !== false;
+/** Whether a repository has a Retro: the Host can run it and at least one of its outputs is on and available. */
 export function retroActiveFor(options: RetroOptions | undefined, repository: string): boolean {
-  return retroEnabled(retroAvailableOutputs(options, repository));
+  return retroHostAvailable(options) && retroEnabled(retroAvailableOutputs(options, repository));
 }
 
 /** Whether the Work exhausted what its Budget gave it: a counter with nothing left, or the spend that refused the next Execution. */

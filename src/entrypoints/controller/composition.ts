@@ -266,6 +266,8 @@ export function composeProductionAccess(input: {
     ticketSources: readonly TicketSourceConfiguration[];
     /** Whether Triage is on in this installation. */
     triage: TriageAvailability;
+    /** The Factory definition's `retro` block, present when the Retro is on: the authenticated doctor adds its Jira diagnosis. */
+    retro?: RetroConfiguration | undefined;
   };
   /**
    * Production: the host HTTPS REST v3 transport of each Jira site (ticket 03). Tests substitute the whole transport, or only its raw
@@ -304,6 +306,7 @@ export function composeProductionAccess(input: {
           discover: source.discover,
           routes: source.routes.map(route => ({ componentId: route.componentId, repository: route.repository })),
           linkTypes: source.linkTypes.map(item => ({ id: item.id, blocks: item.blocks })),
+          ...(effective.retro ? { retro: { issueTypeId: source.retro?.issueTypeId ?? null } } : {}),
         },
   );
   const jiraSources = configured.filter(source => source.tracker === 'jira');

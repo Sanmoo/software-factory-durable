@@ -1,11 +1,14 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { definitionComposer, readConfiguration, retroIssueSources, retroRepositoryOutputs } from '../../src/entrypoints/configuration.js';
+import { definitionComposer, readConfiguration, retroControlOptions, retroIssueSources, retroRepositoryOutputs } from '../../src/entrypoints/configuration.js';
 import { configurationDocument, parseFactoryDefinition, parseInstallationConfiguration } from '../../src/entrypoints/configuration-schema.js';
-import { writeMigratedConfiguration } from './configuration.fixture.js';
+import { doctor } from '../../src/entrypoints/doctor.js';
+import type { InvestigationHostProbe } from '../../src/sandbox/index.js';
+import { writeCredentialFiles, writeMigratedConfiguration } from './configuration.fixture.js';
+import { runMain } from './cli-main.fixture.js';
 
 // The `retro` block and `models.retro`: the fields, their defaults and the refusals of the Factory definition over the text alone, and the
 // period against the retention of the Work details, which only config.yaml declares and only the composed read decides.
@@ -189,11 +192,11 @@ test('the block is refused without `models.retro`, and `models.retro` is not req
 });
 
 /** The composed read of one schema 4 document, migrated into config.yaml and factory.yaml under a private root. */
-async function read(v4: string) {
+async function read(v4: string, triageHost: InvestigationHostProbe = async () => []) {
   const root = await mkdtemp(join(tmpdir(), 'factory-config-retro-'));
   try {
     await writeMigratedConfiguration(root, v4);
-    return await readConfiguration(root, { triageHost: async () => [] });
+    return await readConfiguration(root, { triageHost });
   } finally {
     await rm(root, { recursive: true, force: true });
   }
@@ -368,4 +371,213 @@ test('without the block nothing changes and no period is checked against the ret
   assert.equal(result.configuration.valid, true, JSON.stringify(result.configuration));
   if (!result.configuration.valid) return;
   assert.equal(result.configuration.effective.retro, undefined);
+});
+
+/** A schema 4 installation with the Retro model, one repository per entry and the given Ticket sources and `retro` block. */
+const retroInstallation = ({
+  retro = 'retro: {}',
+  sources = '  - {tracker: github, repository: owner/project, discover: true, triage: {}}\n',
+  repositories = '  - {repository: owner/project, base: main, installationId: 456, workflows: false}\n',
+}: { retro?: string; sources?: string; repositories?: string } = {}) => `schemaVersion: 4
+models:
+${roles(true)}githubApp: {appId: 123, privateKeyFile: credentials/app.pem}
+sandboxes:
+  - {adapter: lambda, concurrency: 1, schemaVersion: 1, awsProfile: factory-test-no-such-profile, installation: acme}
+retentionDays: 30
+ticketSources:
+${sources}repositories:
+${repositories}${retro}
+`;
+/** The doctor over one installation in a private root, with the Host probe the test injects and its credential files. */
+async function diagnose(yaml: string, triageHost: InvestigationHostProbe = async () => [], credentials: string[] = []) {
+  const root = await mkdtemp(join(tmpdir(), 'factory-retro-doctor-'));
+  try {
+    await writeMigratedConfiguration(root, yaml, { mode: 0o600 });
+    if (credentials.length) await writeCredentialFiles(root, ...credentials);
+    return await doctor(root, { triageHost });
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+}
+const retroChecks = (report: Awaited<ReturnType<typeof doctor>>) => report.checks.filter(check => check.id.startsWith('retro:'));
+const repositoryCheck = (report: Awaited<ReturnType<typeof doctor>>, repository: string) =>
+  report.checks.find(check => check.id === `retro:repository:${repository}`);
+
+test('without the retro block the doctor brings no Retro check and never probes the Host for it', async () => {
+  let probed = false;
+  const report = await diagnose(retroInstallation({ retro: '', sources: '  - {tracker: github, repository: owner/project, discover: true}\n' }), async () => {
+    probed = true;
+    return [];
+  });
+  assert.equal(report.configuration.valid, true, JSON.stringify(report.configuration));
+  assert.deepEqual(retroChecks(report), []);
+  assert.equal(probed, false, 'neither Triage nor the Retro asks the Host without a block');
+  if (report.configuration.valid) assert.deepEqual(report.configuration.effective.retroHost, { status: 'off' });
+});
+
+test('with the Retro on and every Host prerequisite present the Retro check passes and the configuration stays valid', async () => {
+  const report = await diagnose(retroInstallation());
+  assert.equal(report.configuration.valid, true, JSON.stringify(report.configuration));
+  if (report.configuration.valid) assert.deepEqual(report.configuration.effective.retroHost, { status: 'on' });
+  const check = report.checks.find(item => item.id === 'retro:prerequisites');
+  assert.deepEqual([check?.status, check?.nextStep], ['ok', 'None.']);
+  assert.match(check!.message, /Host has what the Retro's Investigation Environment needs/);
+  const output = repositoryCheck(report, 'owner/project');
+  assert.equal(output?.status, 'ok');
+  assert.match(output!.message, /Repository output is available: GitHub issue in owner\/project, with the labels factory:retro and needs-triage\./);
+  assert.deepEqual(output?.nextStep, 'None.');
+});
+
+test('with the Retro on and a Host prerequisite missing the check is blocked naming what is missing, and the configuration stays valid', async () => {
+  const report = await diagnose(retroInstallation(), async () => ['bwrap', 'rg']);
+  assert.equal(report.configuration.valid, true, JSON.stringify(report.configuration));
+  if (report.configuration.valid) {
+    assert.deepEqual(report.configuration.effective.retroHost, { status: 'unavailable', missing: ['bwrap', 'rg'] });
+    assert.deepEqual(report.configuration.effective.triage, { status: 'unavailable', missing: ['bwrap', 'rg'] }, 'Triage stays as before');
+  }
+  const check = report.checks.find(item => item.id === 'retro:prerequisites');
+  assert.equal(check?.status, 'blocked');
+  assert.match(check!.message, /No Retro runs: the Host lacks bwrap, rg\./);
+  assert.equal(report.code, 'PREREQUISITES_MISSING');
+  const repository = repositoryCheck(report, 'owner/project');
+  assert.equal(repository?.status, 'blocked', JSON.stringify(repository));
+  assert.equal(repository?.message, 'No Retro: the Host lacks bwrap, rg; no Retro is launched.');
+  assert.doesNotMatch(repository!.nextStep, /triage/, 'the Operator is not told to add a block that already exists');
+  assert.match(repository!.nextStep, /Host prerequisite/);
+  const bothOff = await diagnose(retroInstallation({ retro: 'retro: {repository: false, factory: false}' }), async () => ['bwrap', 'rg']);
+  const off = repositoryCheck(bothOff, 'owner/project');
+  assert.deepEqual([off?.status, off?.message], ['ok', 'No Retro: retro.repository and retro.factory are both off.']);
+});
+
+test('a repository without a Ticket source with Triage on appears with the repository output unavailable and the reason', async () => {
+  const report = await diagnose(
+    retroInstallation({
+      sources:
+        '  - {tracker: github, repository: owner/with, discover: true, triage: {}}\n' + '  - {tracker: github, repository: owner/without, discover: true}\n',
+      repositories:
+        '  - {repository: owner/with, base: main, installationId: 456, workflows: false}\n' +
+        '  - {repository: owner/without, base: main, installationId: 456, workflows: false}\n' +
+        '  - {repository: owner/unserved, base: main, installationId: 456, workflows: false}\n',
+    }),
+  );
+  assert.equal(report.configuration.valid, true, JSON.stringify(report.configuration));
+  assert.equal(repositoryCheck(report, 'owner/with')?.status, 'ok');
+  for (const repository of ['owner/without', 'owner/unserved']) {
+    const check = repositoryCheck(report, repository);
+    assert.equal(check?.status, 'unverified', JSON.stringify(check));
+    assert.match(check!.message, new RegExp(`Repository output is unavailable: no Ticket source of ${repository} with Triage on\\. The factory output is on`));
+  }
+});
+
+test('a repository whose Jira source has no issueTypeId appears with the repository output unavailable, and one with issueTypeId is available', async () => {
+  const jira = (projectId: string, repository: string, retro: string) => `  - tracker: jira
+    discover: false
+    siteId: site-A
+    url: https://equipe.atlassian.net
+    email: fabrica@example.org
+    tokenFile: credentials/jira-token
+    projectId: '${projectId}'
+    label: factory-ready
+    routes: [{componentId: '10021', repository: ${repository}}]
+    triage: {}
+${retro}`;
+  const report = await diagnose(
+    retroInstallation({
+      sources: jira('10010', 'owner/untyped', '') + jira('10011', 'owner/typed', "    retro: {issueTypeId: '10101'}\n"),
+      repositories:
+        '  - {repository: owner/untyped, base: main, installationId: 456, workflows: false}\n' +
+        '  - {repository: owner/typed, base: main, installationId: 456, workflows: false}\n',
+    }),
+    async () => [],
+    ['jira-token'],
+  );
+  assert.equal(report.configuration.valid, true, JSON.stringify(report.configuration));
+  const untyped = repositoryCheck(report, 'owner/untyped');
+  assert.equal(untyped?.status, 'unverified');
+  assert.match(untyped!.message, /Repository output is unavailable: the Jira source of owner\/untyped has no retro\.issueTypeId\./);
+  assert.match(untyped!.nextStep, /project 10010/);
+  const typed = repositoryCheck(report, 'owner/typed');
+  assert.equal(typed?.status, 'ok');
+  assert.match(
+    typed!.message,
+    /Repository output is available: Jira Card in project 10011 \(site-A\), type 10101, component 10021, labels factory:retro and needs-triage\./,
+  );
+});
+
+test('a repository with both outputs off or unavailable appears as without Retro', async () => {
+  const bothOff = await diagnose(retroInstallation({ retro: 'retro: {repository: false, factory: false}' }));
+  assert.equal(repositoryCheck(bothOff, 'owner/project')?.status, 'ok');
+  assert.match(repositoryCheck(bothOff, 'owner/project')!.message, /^No Retro: retro\.repository and retro\.factory are both off\./);
+
+  const factoryOff = await diagnose(
+    retroInstallation({
+      retro: 'retro: {factory: false}',
+      sources: '  - {tracker: github, repository: owner/project, discover: true}\n',
+    }),
+  );
+  const unavailable = repositoryCheck(factoryOff, 'owner/project');
+  assert.equal(unavailable?.status, 'unverified');
+  assert.match(
+    unavailable!.message,
+    /^No Retro: the repository output is unavailable \(no Ticket source of owner\/project with Triage on\) and retro\.factory is off\./,
+  );
+
+  const repositoryOff = await diagnose(retroInstallation({ retro: 'retro: {repository: false}' }));
+  const off = repositoryCheck(repositoryOff, 'owner/project');
+  assert.deepEqual([off?.status, off?.message], ['ok', 'Repository output is off (retro.repository is false); the factory output is on.']);
+});
+
+test('`factory doctor --json` carries the Retro checks and never the token value', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'factory-retro-doctor-json-'));
+  try {
+    const yaml = retroInstallation({
+      retro: 'retro: {repository: false, factory: false}',
+      sources: `  - tracker: jira
+    discover: false
+    siteId: site-A
+    url: https://equipe.atlassian.net
+    email: fabrica@example.org
+    tokenFile: credentials/jira-token
+    projectId: '10010'
+    label: factory-ready
+    routes: [{componentId: '10021', repository: owner/project}]
+    retro: {issueTypeId: '10101'}
+`,
+    });
+    await writeMigratedConfiguration(root, yaml, { mode: 0o600 });
+    await writeCredentialFiles(root, 'app.pem', 'jira-token');
+    await writeFile(join(root, 'credentials', 'jira-token'), 'synthetic-token-SENTINEL-965\n', { mode: 0o600 });
+    const result = await runMain(['doctor', '--root', root, '--json']);
+    assert.ok(result.stdout, result.stderr);
+    const report = JSON.parse(result.stdout) as { checks: { id: string; status: string; message: string }[] };
+    const checks = report.checks.filter(check => check.id.startsWith('retro:'));
+    assert.ok(
+      checks.some(check => check.id === 'retro:prerequisites'),
+      JSON.stringify(checks),
+    );
+    const repository = checks.find(check => check.id === 'retro:repository:owner/project');
+    assert.deepEqual([repository?.status, repository?.message], ['ok', 'No Retro: retro.repository and retro.factory are both off.']);
+    assert.doesNotMatch(result.stdout + result.stderr, /SENTINEL|synthetic-token/);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('the configuration hands Control the Retro options with the Host availability: a missing prerequisite turns the Host off', async () => {
+  const capable = await read(retroInstallation());
+  assert.equal(capable.configuration.valid, true, JSON.stringify(capable.configuration));
+  if (capable.configuration.valid) {
+    const options = retroControlOptions(capable.configuration.effective);
+    assert.equal(options?.hostAvailable, true);
+    assert.deepEqual(options?.repositories, ['owner/project']);
+    assert.deepEqual(options?.repositoryOutputs, [
+      { tracker: 'github', repository: 'owner/project', retroLabel: 'factory:retro', triageRequestLabel: 'needs-triage' },
+    ]);
+  }
+  const lacking = await read(retroInstallation(), async () => ['bwrap']);
+  assert.equal(lacking.configuration.valid, true, JSON.stringify(lacking.configuration));
+  if (lacking.configuration.valid) assert.equal(retroControlOptions(lacking.configuration.effective)?.hostAvailable, false);
+  const off = await read(retroInstallation({ retro: '' }));
+  assert.equal(off.configuration.valid, true, JSON.stringify(off.configuration));
+  if (off.configuration.valid) assert.equal(retroControlOptions(off.configuration.effective), undefined, 'without the block no Retro is registered');
 });
