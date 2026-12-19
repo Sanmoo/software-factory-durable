@@ -1,7 +1,7 @@
 import { bootDeleteSlackSeconds, pushCommand, type BuilderGrant, type PushPolicy } from '../../contracts/index.js';
 import { impediment } from './impediment-owner.js';
 import { bootNoticeDue, newBootNotice, originContinuity, type OriginComparison } from './boot-notice.js';
-import { gateRefusedCode, publicationPreservationLines, type GateRefusal } from './preservation.js';
+import { gateObservationUnavailableCode, gateRefusedCode, publicationPreservationLines, type GateRefusal } from './preservation.js';
 import { channelUnrecoverableCode } from './channel-report.js';
 import type { BuilderPrompt } from './builder-activation.js';
 import { bootCapacityWait, environmentEndedCode, isBootCapacityRefusal } from './recovery.js';
@@ -118,8 +118,6 @@ export const swapContinuationPrompt = (input: { interrupted: boolean }) =>
 export const noProgressCode = 'NO_PROGRESS_BETWEEN_BOOTS';
 /** How many boots of the Work the ledger keeps (the rule reads the last two). */
 export const bootLedgerLimit = 16;
-/** The refusal of the preservation gate whose check could not observe the guest workspace. */
-const observationRefusalCode = 'GATE_OBSERVATION_UNAVAILABLE';
 
 /** How an ended boot is named by the diagnostics: its boot, how it ended and the cause it recorded, when any. */
 export type BootEnding = Pick<BootLedgerEntry, 'boot' | 'end' | 'cause'>;
@@ -132,7 +130,9 @@ type LossRefusal = Pick<GateRefusal, 'code' | 'observation'>;
  */
 export function contactLoss(entry: Pick<BootLedgerEntry, 'end' | 'cause'>): boolean {
   if (entry.end !== 'loss' || !entry.cause) return false;
-  return entry.cause === channelUnrecoverableCode || entry.cause === observationRefusalCode || entry.cause.startsWith(`${observationRefusalCode} (`);
+  return (
+    entry.cause === channelUnrecoverableCode || entry.cause === gateObservationUnavailableCode || entry.cause.startsWith(`${gateObservationUnavailableCode} (`)
+  );
 }
 
 /**

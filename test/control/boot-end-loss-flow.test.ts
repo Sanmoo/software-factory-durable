@@ -365,6 +365,37 @@ test("V2-17: an Execution whose stop could not be settled is reconciled at the n
   );
 });
 
+test('a loss whose live end was recorded before its stop did not confirm cessation enters the boot ledger with the check refusal when the next controller start reconciles it', async t => {
+  const h = await harness(t, { checkpoint: refusedPush });
+  // The boot's stop does not confirm cessation: the end is recorded, so the live path records the loss but skips the ledger.
+  h.stops.push('unconfirmed');
+  h.queue.push({ kind: 'implement', head: unpublished, failure: 'WORKER_INTERRUPTED' }, { kind: 'hang', head: unpublished });
+  await h.settle(
+    'failed boot with unconfirmed cessation',
+    value => value?.execution?.end?.code === 'WORKER_INTERRUPTED' && value.execution.end.cessation === 'unconfirmed',
+  );
+  let work = (await h.work())!;
+  const failed = work.execution!;
+  assert.deepEqual(
+    work.losses?.map(item => [item.executionId, item.boot, item.cause]),
+    [[failed.executionId, failed.dispatch.boot, 'ended-unpublished']],
+  );
+  assert.deepEqual(work.bootLedger ?? [], []);
+  await h.halt();
+  await h.open();
+  await h.settle('reconciled and released', value => h.executions(value).find(item => item.executionId === failed.executionId)?.slot.held === false);
+  work = (await h.work())!;
+  assert.deepEqual(
+    work.bootLedger?.map(item => [item.boot, item.end, item.cause]),
+    [[failed.dispatch.boot, 'loss', 'HEAD_NOT_PUBLISHED']],
+  );
+  assert.ok(
+    work.history.some(item => item.event === 'boot-ended' && item.detail?.includes('HEAD_NOT_PUBLISHED')),
+    JSON.stringify(work.history.filter(item => item.event === 'boot-ended')),
+  );
+  assert.equal(work.losses?.length, 1, 'the loss the live path recorded is kept, never duplicated');
+});
+
 /** The Builder fails at once with `code`, leaving what the guest of the test holds as the workspace and nothing committed on top of the base. */
 const failsLeaving = (h: Harness, workspace: Partial<GuestWorkspace>, code = 'WORKER_INTERRUPTED'): Script => ({
   kind: 'implement',

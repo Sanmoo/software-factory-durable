@@ -7,6 +7,8 @@ import type { PreservationOccasion, PreservationView } from '../types.js';
 /** V2-07: refusals in a row, in the same return of control, after which the boot is ended as a loss (Operator decision 7 of 2026-11-21). */
 export const gateRefusalLimit = 3;
 export const gateRefusedCode = 'PRESERVATION_GATE_REFUSED';
+/** The refusal of a check whose guest workspace could not be observed: the cause of a loss names it with the observation code. */
+export const gateObservationUnavailableCode = 'GATE_OBSERVATION_UNAVAILABLE';
 /**
  * The refusal of a Work branch whose own range over its base holds a merge commit, in a repository that accepts only rebase: returned to the
  * Builder once per return of control, to redo the update by rebase, and never counted toward the loss.
@@ -44,7 +46,7 @@ export type GateRefusalCode =
   | 'REMOTE_UNCONFIRMED'
   | 'REMOTE_DIVERGED'
   | 'HUMAN_TIP_REPLACED'
-  | 'GATE_OBSERVATION_UNAVAILABLE'
+  | typeof gateObservationUnavailableCode
   | typeof workflowsRefusalCode
   | typeof mergeCommitRefusalCode
   | typeof checkpointCommitRefusalCode;
