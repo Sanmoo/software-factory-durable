@@ -179,10 +179,14 @@ async function batch(
   // A case node:test reports under a module that is no file of the batch (a helper that declares it) belongs to no file: its output is logged.
   for (const result of outcome.results) if (!files.includes(result.file) && !result.ok && result.output) steps.log(result.output.trimEnd());
   const results = files.map(file => byFile.get(file) ?? missing(file));
-  const unattributed = !outcome.ok && outcome.completed && results.every(result => result.ok);
-  return unattributed
-    ? results.map(result => ({ ...result, ok: false, failure: `${result.file}: the process of its batch failed with no failing case (see its output)` }))
-    : results;
+  // A batch held past its deadline after reporting every file (a handle left open) fails them all: no file says which one held it.
+  const failure =
+    own.signal.aborted && !signal.aborted && results.every(result => !result.noResult)
+      ? (file: string) => `${file}: its batch stopped at its deadline of ${seconds(deadlineMs)} s (the sum of its files' deadlines)`
+      : !outcome.ok && outcome.completed && results.every(result => result.ok)
+        ? (file: string) => `${file}: the process of its batch failed with no failing case (see its output)`
+        : undefined;
+  return failure ? results.map(result => (result.ok ? { ...result, ok: false, failure: failure(result.file) } : result)) : results;
 }
 
 const seconds = (ms: number) => (ms / 1000).toFixed(1);
