@@ -38,6 +38,8 @@ test(
         sessionTools: ['bash', 'concluir_triagem', 'read', 'request_clone'],
         toolCalls: { request_clone: 2, bash: 1, read: 1, concluir_triagem: 2 },
         closedBy: null,
+        harnessFailure: null,
+        quotaResetsAt: null,
       },
     );
     assert.ok(completion.transcript && existsSync(join(run.root, completion.transcript)));

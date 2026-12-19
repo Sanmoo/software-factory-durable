@@ -34,7 +34,7 @@ const boot = 'boot-78600000-2222-4333-8444-555555555555';
 const environmentRef = `env-${'c'.repeat(64)}`;
 const workId = 'work-786';
 
-async function launch(t: TestContext, role: 'builder' | 'standards' | 'spec', credentialFile: string) {
+async function launch(t: TestContext, role: 'builder' | 'standards' | 'spec', credentialFile: string, marker = '') {
   const context = { workId, executionId: 'execution-786', invocationId: `${role}-786`, role, environmentRef, bootRef: boot, phaseId: 'phase' };
   const owner = await nativeOwner(context, {
     exec() {
@@ -65,7 +65,7 @@ async function launch(t: TestContext, role: 'builder' | 'standards' | 'spec', cr
   const registered: string[] = [];
   const handle = await launchWorker(
     host,
-    { context, knownSecrets: [], prompt: `Work as the ${role}.`, profile, ...roleInput },
+    { context, knownSecrets: [], prompt: `Work as the ${role}.${marker}`, profile, ...roleInput },
     owner.owner.endpoint,
     recordsRoot,
     new AbortController().signal,
@@ -110,3 +110,27 @@ for (const role of ['builder', 'standards', 'spec'] as const)
       assert.deepEqual([completed.status, 'code' in completed ? completed.code : undefined], ['failure', code], JSON.stringify(completed));
     },
   );
+
+// The class of the provider's failure crosses the real channel of the worker process to the Host's launch result, with the reset of a
+// used-up quota: the result a Builder's worker reports is parsed by a strict schema on each hop.
+test(
+  'a Builder on opencode-go reports the class of its provider failure over the worker channel: a used-up quota with its renewal, a lack of credits, a rate limit',
+  { timeout: remainingMs() },
+  async t => {
+    const { credentialFile } = await opencodeGoInstallation(t);
+    const cases: [string, Record<string, unknown>][] = [
+      ['quota', { code: 'WORKER_HARNESS_QUOTA_LIMIT', quotaResetsAt: '2026-12-14T00:00:00.000Z' }],
+      ['credits', { code: 'WORKER_HARNESS_CREDITS_EXHAUSTED' }],
+      ['rate', { code: 'WORKER_HARNESS_RATE_LIMIT' }],
+    ];
+    for (const [kind, expected] of cases) {
+      const { completed } = await launch(t, 'builder', credentialFile, ` [failure:${kind}]`);
+      assert.equal(completed.status, 'failure', kind);
+      const { status: _status, cause, ...result } = completed as Record<string, unknown>;
+      assert.deepEqual(result, expected, `${kind}: ${JSON.stringify(completed)}`);
+      assert.doesNotMatch(JSON.stringify(completed), new RegExp(syntheticKey), kind);
+      // The provider's own sentence stays as the evidence of its refusal, bounded, never the key.
+      assert.equal((cause as { kind?: string } | undefined)?.kind, 'provider-refusal', kind);
+    }
+  },
+);

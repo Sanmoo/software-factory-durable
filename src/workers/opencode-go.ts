@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { opencodeGoCredentialFile } from '../contracts/index.js';
 import { readCredentialFile, saveCredentialFile } from './credential-file.js';
+import { isTransportFailure, providerMessageLimit, type ProviderFailure } from './provider-failure.js';
 
 /** The shape of an OpenCode API key, checked offline: every key of the OpenCode console starts with `oc_sk_`. */
 export const opencodeGoKeyFormat = /^oc_sk_\S{1,4090}$/;
@@ -28,8 +29,8 @@ const usageSchema = z.looseObject({
 });
 
 /**
- * What the usage endpoint says of the credential's quota: a meter `rate-limited` (with the latest `resetsAt` among them, null when none gives
- * one), no meter `rate-limited`, or a request that failed (not-ok status, invalid body, timeout or exception). Bounded by its own short
+ * What the usage endpoint says of the credential's quota: a meter `rate-limited` (with the latest `resetsAt` among them, null when any of them gives
+ * no reliable one: that meter may renew later), no meter `rate-limited`, or a request that failed (not-ok status, invalid body, timeout or exception). Bounded by its own short
  * timeout.
  */
 export type OpencodeGoUsage = { kind: 'exhausted'; resetsAt: string | null } | { kind: 'not-exhausted' } | { kind: 'failed' };
@@ -45,34 +46,40 @@ export async function opencodeGoUsage(key: string, signal: AbortSignal, fetchUsa
     const { rolling, weekly, monthly } = parsed.data.usage;
     const limited = [rolling, weekly, monthly].filter(item => item?.status === 'rate-limited');
     if (!limited.length) return { kind: 'not-exhausted' };
-    const resets = limited.map(item => Date.parse(item?.resetsAt ?? '')).filter(Number.isFinite);
-    return { kind: 'exhausted', resetsAt: resets.length ? new Date(Math.max(...resets)).toISOString() : null };
+    // The renewal that frees EVERY exhausted meter is the latest of their resets; one meter without a reliable reset leaves it unknown.
+    const resets = limited.map(item => Date.parse(item?.resetsAt ?? ''));
+    return { kind: 'exhausted', resetsAt: resets.every(Number.isFinite) ? new Date(Math.max(...resets)).toISOString() : null };
   } catch {
     return { kind: 'failed' };
   }
 }
 
-/** The longest API message a refusal keeps: enough for the provider's sentence, never a whole response. */
-export const providerMessageLimit = 512;
 /**
- * A failed request of the opencode-go model, by the provider's answer as the Pi reports it (`<status>: <body>` or `<status> <text>`): a
- * refused key or subscription (401, 403), a 429 (a used-up quota when the body's `error.type` says the plan's limit ran out, else a rate
- * limit until the usage endpoint says otherwise), another permanent refusal (any other 4xx but 408), or a transient failure (network,
- * timeout, 5xx), which keeps the rule of every transient failure. The API message is the body's `message`.
+ * A failed request of the opencode-go model, by the provider's answer as the Pi reports it (`<status>: <body>` or `<status> <text>`): the
+ * `error.type` of an explicit lack of credits (`CreditsError`, whatever the status: a generic 402 does not say it), a refused key or
+ * subscription (401, 403), a 429 (a used-up quota when the body's `error.type` says the plan's limit ran out, else a rate limit until the
+ * usage endpoint says otherwise), another permanent refusal (any other 4xx but 408), an unavailability (408, 5xx, a transport failure) or
+ * an ambiguous failure. The API message is the body's `message`.
  */
-export type ProviderFailure =
-  { kind: 'transient' } | { kind: 'credential-refused' | 'quota-limit' | 'rate-limit' | 'provider-refused'; status: number; message: string };
 export function providerFailureOf(errorMessage: string | undefined): ProviderFailure {
   const match = /^([1-5][0-9]{2}):?\s+([\s\S]*)$/.exec(errorMessage ?? '');
-  const status = match ? Number(match[1]) : null;
-  if (status === null || status < 400 || status >= 500 || status === 408) return { kind: 'transient' };
-  const message = apiMessage(match![2]!).slice(0, providerMessageLimit);
-  if (status === 401 || status === 403) return { kind: 'credential-refused', status, message };
-  return { kind: status === 429 ? tooManyRequests(match![2]!) : 'provider-refused', status, message };
+  if (!match) return isTransportFailure(errorMessage ?? '') ? { kind: 'unavailable' } : { kind: 'ambiguous' };
+  const status = Number(match[1]);
+  if (status === 408 || status >= 500) return { kind: 'unavailable' };
+  if (status < 400) return { kind: 'ambiguous' };
+  const message = apiMessage(match[2]!).slice(0, providerMessageLimit);
+  return { kind: refusalClass(status, errorType(match[2]!)), status, message };
+}
+
+/** The class of a 4xx answer by its `error.type` and status: credits, a refused key, a used-up quota or a rate limit, or a refusal for good. */
+function refusalClass(status: number, type: unknown) {
+  if (type === 'CreditsError') return 'credits-exhausted' as const;
+  if (status === 401 || status === 403) return 'credential-refused' as const;
+  return status === 429 ? tooManyRequests(type) : ('provider-refused' as const);
 }
 
 /** A 429 whose body says a limit of the plan (5-hour, weekly or monthly) ran out is a used-up quota; any other is a rate limit. */
-const tooManyRequests = (body: string) => (errorType(body) === 'GoUsageLimitError' ? ('quota-limit' as const) : ('rate-limit' as const));
+const tooManyRequests = (type: unknown) => (type === 'GoUsageLimitError' ? ('quota-limit' as const) : ('rate-limit' as const));
 
 /** The `type` of an error body: the enveloped error's (`{ type: 'error', error: { type } }`, `{ error: { type } }`), else its own (`{ type }`, as
  * the Pi reports the parsed error), if any. */

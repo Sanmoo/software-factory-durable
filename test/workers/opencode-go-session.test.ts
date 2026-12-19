@@ -393,3 +393,63 @@ test("the activation's budget bounds an opencode-go session, and its usage is re
   assert.ok(usage.entries.length >= 2);
   for (const entry of usage.entries) assert.deepEqual([entry.provider, entry.model, entry.outcome], ['opencode-go', 'deepseek-v4.1-flash', 'ok']);
 });
+
+test(
+  "a used-up quota's renewal is the one that frees every exhausted meter: a meter without a reliable reset leaves it unknown, and a failed usage query keeps the plan's own signal",
+  { timeout: remainingMs() },
+  async t => {
+    const { credentialFile } = await opencodeGoInstallation(t);
+    const { worker } = await installation(t);
+    const meter = (resetsAt?: string) => ({ status: 'rate-limited', ...(resetsAt === undefined ? {} : { resetsAt }) });
+    const cases: [string, object | undefined, string | undefined][] = [
+      [
+        'two meters, the later one frees both',
+        { usage: { rolling: meter('2026-12-10T05:00:00Z'), weekly: meter('2026-12-14T00:00:00Z') } },
+        '2026-12-14T00:00:00.000Z',
+      ],
+      ['an exhausted meter gives no reset', { usage: { rolling: meter('2026-12-10T05:00:00Z'), weekly: meter() } }, undefined],
+      ['an exhausted meter gives an invalid reset', { usage: { rolling: meter('2026-12-10T05:00:00Z'), monthly: meter('soon') } }, undefined],
+      ['the usage query failed', undefined, undefined],
+    ];
+    let n = 700;
+    for (const [label, usage, resetsAt] of cases) {
+      opencodeGoApi(t, [{ status: 429, body: goUsageLimit }], usage);
+      const result = (await builderActivation(t, await worker(`boot-m${n}`, `m${n}`), credentialFile, n++)) as Record<string, unknown>;
+      assert.deepEqual([result.harnessFailure, result.quotaResetsAt], ['quota-limit', resetsAt], label);
+      assert.deepEqual(result.cause, { kind: 'provider-refusal', status: 429, message: 'Usage limit reached' }, `${label}: the provider's own evidence stays`);
+      t.mock.restoreAll();
+    }
+  },
+);
+
+test(
+  'only an explicit lack of credits is one: its error type says so whatever the status, a generic 402 is a refusal, and an unavailable provider stays unavailable',
+  { timeout: remainingMs() },
+  async t => {
+    const { credentialFile } = await opencodeGoInstallation(t);
+    const { worker } = await installation(t);
+    const credits = '{"type":"error","error":{"type":"CreditsError","message":"Insufficient balance."}}';
+    const cases: [number, string, string | null, string | null][] = [
+      [401, credits, 'credits-exhausted', 'WORKER_HARNESS_CREDITS_EXHAUSTED'],
+      [402, credits, 'credits-exhausted', 'WORKER_HARNESS_CREDITS_EXHAUSTED'],
+      [402, '{"error":{"message":"Payment required"}}', 'provider-refused', 'WORKER_PROVIDER_REFUSED'],
+      [401, '{"error":{"type":"AuthError","message":"Invalid API key."}}', 'credential-refused', 'WORKER_CREDENTIAL_REFUSED'],
+      [500, 'upstream failed', null, 'WORKER_PROVIDER_UNAVAILABLE'],
+    ];
+    for (const [status, body, builderClass, reviewerCode] of cases) {
+      opencodeGoApi(t, [{ status, body }]);
+      const label = `${status} ${builderClass}`;
+      const built = (await builderActivation(t, await worker(`boot-k${status}`, `k${status}${builderClass?.length}`), credentialFile, status)) as Record<
+        string,
+        unknown
+      >;
+      assert.deepEqual([built.harnessFailure ?? null, built.providerUnavailable ?? null], [builderClass, builderClass ? null : true], label);
+      t.mock.restoreAll();
+      opencodeGoApi(t, [{ status, body }]);
+      const { result } = await reviewerRound(t, await worker(`boot-k${status}`, `q${status}${builderClass?.length}`), credentialFile, 1, []);
+      assert.ok('opinion' in result && result.opinion, label);
+      assert.equal(result.opinion.code, reviewerCode, label);
+      t.mock.restoreAll();
+    }
+  },
+);

@@ -1,3 +1,4 @@
+import { providerFailureClasses, type ProviderFailureClass } from './provider-failure.js';
 import { randomUUID } from 'node:crypto';
 import { chmod, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { triageAttemptPattern } from '../contracts/index.js';
@@ -37,6 +38,9 @@ const sessionResult = z.strictObject({
   sessionTools: z.array(z.string()),
   toolCalls: z.record(z.string().max(128), z.number().int().nonnegative()),
   closedBy: z.enum(['requests', 'tools', 'provider']).nullable(),
+  // `provider`: the class its provider's failure has, when known, and the reset of a used-up quota.
+  harnessFailure: z.enum(providerFailureClasses).nullable().default(null),
+  quotaResetsAt: z.iso.datetime().nullable().default(null),
 });
 const completionSchema = z.union([sessionResult, z.strictObject({ status: z.literal('failure'), code: z.string().regex(/^[A-Z][A-Z0-9_]{2,63}$/) })]);
 
@@ -50,6 +54,9 @@ export type TriagerCompletion =
       /** Calls per session tool, by name (an MCP tool is `mcp__<server>__<tool>`). */
       toolCalls: Record<string, number>;
       closedBy: 'requests' | 'tools' | 'provider' | null;
+      /** `closedBy: 'provider'`: the class of its provider's failure, when the Pi's facts give one, and the reset of a used-up quota. */
+      harnessFailure: ProviderFailureClass | null;
+      quotaResetsAt: string | null;
     }
   /** The agent could not run a session, or its channel ended before it reported one. */
   | { status: 'failure'; code: string };

@@ -52,12 +52,14 @@ function resultOf(
   ended: boolean,
   failure: HarnessFailure | undefined,
   closure: BudgetClosure | undefined,
-): Pick<InvestigationSessionResult, 'status' | 'concluded' | 'closedBy'> | ModelNotFound {
-  if (state.concluded) return { status: 'completed', concluded: true, closedBy: null };
-  if (ended) return { status: 'completed', concluded: false, closedBy: null };
+): Pick<InvestigationSessionResult, 'status' | 'concluded' | 'closedBy' | 'harnessFailure' | 'quotaResetsAt'> | ModelNotFound {
+  // This Harness reports no class of its provider's failure to an investigation (see above): the evidence stays empty.
+  const none = { harnessFailure: null, quotaResetsAt: null } as const;
+  if (state.concluded) return { status: 'completed', concluded: true, closedBy: null, ...none };
+  if (ended) return { status: 'completed', concluded: false, closedBy: null, ...none };
   const closedBy = closedByBudget(closure);
   if (!closedBy && failure === 'model-not-found') return { status: 'failure', code: 'WORKER_MODEL_NOT_FOUND' };
-  return { status: 'interrupted', concluded: false, closedBy: closedBy ?? (failure ? 'provider' : null) };
+  return { status: 'interrupted', concluded: false, closedBy: closedBy ?? (failure ? 'provider' : null), ...none };
 }
 
 /** A count of the attempt budget the session passed closes it by that count; its tool bytes, as on the Pi, by none. */
