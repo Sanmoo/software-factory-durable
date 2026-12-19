@@ -290,6 +290,7 @@ test('a credential the Harness refused blocks the Work at once, consumes no reco
 
 for (const [code, fix] of [
   ['WORKER_CREDENTIAL_INVALID', '`factory login --harness claude-code`'],
+  ['WORKER_MODEL_NOT_FOUND', 'The Harness does not know the model of the Builder'],
   ['WORKER_HANDOFF_UNAVAILABLE', 'Inspect the Execution evidence'],
 ] as const)
   test(`#670: a worker refusal (${code}) blocks the Work at once, consumes no recovery and says what to fix`, async t => {

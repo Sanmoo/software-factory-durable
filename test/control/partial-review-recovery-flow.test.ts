@@ -1559,20 +1559,26 @@ test('a reviewer limited by the provider again and again waits longer each time,
   assert.equal(work.execution!.review!.rounds[0]!.reviewers.standards.source, 'carried');
 });
 
-test('a model the provider does not know stops a reviewer for the Operator: no retry, no wait, no switch, nothing charged', async t => {
+test('a model the Harness does not know stops the round for the Operator: no retry, no wait, no switch, nothing charged', async t => {
   const h = await harness(t, {
     captures: [capture(1, '1', true)],
     capturesOf: activation => [capture(activation, '1', true)],
     behaviour: role => (role === 'spec' ? 'model' : 'clean'),
     credentials: reviewers,
   });
-  const work = await h.settle('stopped for the Operator', value => value.execution?.slot.held === false && value.impediments.length > 0);
+  const work = await h.settle(
+    'stopped for the Operator',
+    value => value.execution?.end?.code === 'REVIEWER_MODEL_NOT_FOUND' && value.execution.slot.held === false,
+  );
   h.execution.jumpCalendar(24 * 3600_000);
   await h.settle('a day later', value => value.impediments.length > 0);
   assert.deepEqual(activations(h.execution.kinds), ['activate-builder', 'activate-standards-r1a1', 'activate-spec-r1a1'], 'never retried nor started again');
   assert.deepEqual([work.pendingRecovery, work.budget!.recoveries.consumed, work.bootDeferral ?? null], [null, 0, null]);
   assert.deepEqual(await credentialWaitsOf(h.control), [], 'no wait is recorded for a model that does not exist');
-  assert.ok(work.impediments.length > 0 && work.impediments.every(item => item.owner === 'developer' || item.owner === 'operator'), JSON.stringify(work.impediments));
+  const [blocked] = work.impediments;
+  assert.deepEqual([work.impediments.length, blocked!.code, blocked!.owner], [1, 'RECOVERY_BLOCKED', 'developer']);
+  assert.match(blocked!.nextStep, /does not know the model of the spec reviewer \(`models.spec`\) \(REVIEWER_MODEL_NOT_FOUND\).*nothing is retried and no other model is tried/);
+  assert.ok(blocked!.nextStep.includes(`factory resume ${work.work_id} --new-review-round --request-id <id>`), blocked!.nextStep);
 });
 
 test('after the wait of Spec, a changed proposal is reviewed again by both roles: the Standards opinion of the old one is not carried', async t => {

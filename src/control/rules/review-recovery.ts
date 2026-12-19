@@ -21,6 +21,8 @@ import {
   providerSaid,
   recoveryWait,
   reviewerCredentialCode,
+  reviewerModelCode,
+  reviewerModelFix,
   reviewerProviderRefusedCode,
   type ReviewerRefusal,
 } from './recovery.js';
@@ -68,6 +70,8 @@ function failedRoles(rounds: readonly ReviewRoundView[], code: string): Reviewer
 }
 /** The reviewers of the last round whose credential the Harness refused. */
 export const credentialRefusedRoles = (rounds: readonly ReviewRoundView[]) => failedRoles(rounds, 'WORKER_CREDENTIAL_REFUSED');
+/** The reviewers of the last round whose model the Harness does not know. */
+export const modelNotFoundRoles = (rounds: readonly ReviewRoundView[]) => failedRoles(rounds, 'WORKER_MODEL_NOT_FOUND');
 /**
  * What the provider answered to the reviewers of the last round that failed with `code` (a refused credential, or a request refused for
  * good), as their opinions recorded it.
@@ -184,6 +188,9 @@ export function roundStopOf(rounds: readonly ReviewRoundView[], retryLimited: bo
       `The model's provider refused the request of a reviewer for good; nothing is retried. The own boot is stopped now.` +
         `${providerSaid(providerRefusals(rounds, 'WORKER_PROVIDER_REFUSED'))} ${opencodeGoRefusalFix}; ${decide}`,
     ];
+  // A model the Harness does not know: only the Operator fixes it, so it is neither retried nor waited for.
+  if (modelNotFoundRoles(rounds).length)
+    return [reviewerModelCode, `The Harness does not know the model of a reviewer; nothing is retried. The own boot is stopped now. ${reviewerModelFix}; ${decide}`];
   const quota = harnessLimitedReview(rounds);
   if (quota) return harnessWaitStop(quota.code, limitedWait(quota, credentialOf(quota.role)));
   // Operator decision 2026-11-15: two failed retries of the same role in this round hold the Execution, whatever budget remains.
