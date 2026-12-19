@@ -65,7 +65,7 @@ import {
   backoffRunning,
   bootDeferralRunning,
 } from './recovery-request.js';
-import { contactLossEnding, contactLossLimit, contactLossWaitsSeconds } from '../rules/boot-rotation.js';
+import { contactLossEnding, contactLossLimit, contactLossWait } from '../rules/boot-rotation.js';
 import { budgetEndProgress, budgetExhaustedCode, originProgress } from '../rules/budget-continuation.js';
 import { impediment, type ImpedimentCode } from '../rules/impediment-owner.js';
 import type { CheckoutFingerprint, InterruptionCause } from '../../contracts/index.js';
@@ -1170,8 +1170,8 @@ function endingContactLoss(work: WorkRecord, execution: ExecutionView) {
   return contactLossEnding(work.bootLedger, { boot, endCode: execution.end?.code, checkCause: check?.cause ?? null });
 }
 
-/** The wait of a Contact loss run of 1..3; the limit keeps the block, so any value here is one of the three waits. */
-const contactLossWaitOf = (run: number) => contactLossWaitsSeconds[Math.min(Math.max(1, run), contactLossWaitsSeconds.length) - 1]!;
+/** The wait of a Contact loss run of 1..3; the limit keeps the block, so a run here always has one of the three waits. */
+const contactLossWaitOf = (run: number) => contactLossWait(run)!;
 
 /** A failed end that comes back by itself after a wait: a transient failure as ONE operational recovery, or the Harness wait at its end. */
 function waitsAfterFailure(work: WorkRecord, execution: ExecutionView, end: NonNullable<ExecutionView['end']>, at: string): boolean {
