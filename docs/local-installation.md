@@ -1262,7 +1262,10 @@ registrada, e mostrada no Painel, passa a ser esse Trabalho logo abaixo. Um reba
 (`git patch-id --stable` da captura), não gera nova rodada dos Revisores.
 Depois do merge da Base, o GitHub troca a base do PR empilhado para o tronco e o rebaseia. A fábrica adota esse
 novo head sem nova rodada dos Revisores quando confirma o evento `automatic_base_change_succeeded` antes do push,
-o novo head sobre o commit de merge da Base e o mesmo patch; faltando um sinal, a mudança segue tratada como de uma pessoa.
+o novo head sobre o commit de merge da Base e o mesmo patch, comparado pelas linhas adicionadas e removidas de cada arquivo,
+na ordem, sem o contexto: uma linha de contexto que o tronco mudou, ou dois trechos que viraram um só, não mudam o patch, e uma
+linha adicionada ou removida diferente, sim (`PATCH_CHANGED`, e o Trabalho segue em `BASE_TARGET_CHANGED`). Faltando um sinal, a
+mudança segue tratada como de uma pessoa.
 **De onde vem o commit de merge.** A versão da API REST que a fábrica usa (`2026-03-10`) não traz mais `merge_commit_sha`
 na resposta do PR mergeado. Quando o PR está mergeado e a resposta não traz o campo, a fábrica lê os eventos da issue do PR
 (`GET /repos/{repo}/issues/{n}/events`, que a permissão de leitura da entrega já cobre) e grava o `commit_id` do último evento
