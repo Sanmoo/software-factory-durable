@@ -220,6 +220,10 @@ export function investigationView(input: {
     time: { spentMs: account.spentMs, remainingMs: account.remainingMs },
     waiting: waiting ? investigationWait(waiting) : null,
     blocked: blocked ? blocked.block : null,
-    nextAction: blocked ? investigationBlockStep(blocked.block, blocked.resume) : waiting ? investigationWaitStep(waiting) : idleNextAction(account, input.phase),
+    nextAction: blocked
+      ? investigationBlockStep(blocked.block, blocked.resume)
+      : waiting
+        ? investigationWaitStep(waiting)
+        : idleNextAction(account, input.phase),
   };
 }

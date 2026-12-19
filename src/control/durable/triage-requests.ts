@@ -216,6 +216,11 @@ export async function holdTriageStart(session: Session, triage_request_id: strin
     request.timeline.push({ at, event: 'start-held', code });
   }, BACKGROUND_CONTEXT);
 }
+/** The change an attempt without a Verdict makes to its request: back to the queue (blocked, when the decision says so) or `failed`. */
+function afterAttempt(next: { to: 'queued'; block?: InvestigationBlock } | { to: 'failed'; code: string }) {
+  if (next.to === 'failed') return { to: 'failed' as const, event: 'failed', code: next.code };
+  return { to: 'queued' as const, ...(next.block ? { event: 'blocked', code: next.block.code } : { event: 'requeued' }) };
+}
 /**
  * The end of one attempt, in ONE commit: its `end`, the timeline (`attempt-ended` with the attempt's code, `capacity-retained`
  * when the stop is not confirmed) and, when the request is still `investigating` (no Verdict moved it on), where it goes: `decide` reads
@@ -240,13 +245,8 @@ export async function endTriageAttempt(
     if (!end.cessation.cessationConfirmed) request.timeline.push({ at: end.at, event: 'capacity-retained', code: end.cessation.code, attempt });
     if (request.state === 'investigating') {
       const next = decide(copy(request));
-      const from = ['investigating'] as const;
       const blocked = next.to === 'queued' ? next.block : undefined;
-      const change =
-        next.to === 'queued'
-          ? { to: 'queued' as const, event: blocked ? 'blocked' : 'requeued', ...(blocked ? { code: blocked.code } : {}) }
-          : { to: 'failed' as const, event: 'failed', code: next.code };
-      await transitionTriageRequestIn(tx, triage_request_id, { from, ...change, at: end.at }, current => {
+      await transitionTriageRequestIn(tx, triage_request_id, { from: ['investigating'], ...afterAttempt(next), at: end.at }, current => {
         if (blocked) current.block = { ...blocked };
       });
     }
@@ -317,7 +317,12 @@ export async function recordTriageDiagnosis(session: Session, triage_request_id:
     const found = request?.attempts?.find(item => item.attempt === attempt);
     if (!request || !found || found.end || found.diagnosis) return;
     found.diagnosis = { ...diagnosis };
-    request.timeline.push({ at: diagnosis.at, event: blocksInvestigation(diagnosis.code) ? 'provider-refused' : 'provider-wait', code: diagnosis.code, attempt });
+    request.timeline.push({
+      at: diagnosis.at,
+      event: blocksInvestigation(diagnosis.code) ? 'provider-refused' : 'provider-wait',
+      code: diagnosis.code,
+      attempt,
+    });
     registerAttemptDiagnosis(await installationIn(tx), { attempt, ...diagnosis });
   }, BACKGROUND_CONTEXT);
 }

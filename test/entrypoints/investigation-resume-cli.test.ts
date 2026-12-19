@@ -1,7 +1,14 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import type { SourceTriage, TicketSource, TriageDetailView, TriageInterventionReceipt, TriageStatusView } from '../../src/control/index.js';
-import type { RetroResumeReceipt, RetroSummaryView } from '../../src/control/types.js';
+import type {
+  RetroResumeReceipt,
+  RetroSummaryView,
+  SourceTriage,
+  TicketSource,
+  TriageDetailView,
+  TriageInterventionReceipt,
+  TriageStatusView,
+} from '../../src/control/index.js';
 import { applyLabel, remoteIssue } from '../control/doubles.js';
 import { retroWorld } from '../control/retro-investigation-fixture.js';
 import type { SeededWork } from '../control/retro-fixture.js';

@@ -46,9 +46,9 @@ export function investigations(status: ControlStatus): Html | null {
   return html`<h2>Investigações</h2>
     <p class="note">
       Uma tentativa sem cota, créditos, ritmo ou disponibilidade não é cobrada. O tempo de espera não conta no tempo da investigação, e os limites valem os que
-      a investigação fixou ao começar. Uma credencial recusada ou um modelo inexistente bloqueia a investigação sem cobrar a tentativa e sem repeti-la: depois de
-      renovar a credencial ou corrigir o modelo, <code>factory triage resume &lt;id&gt;</code> ou <code>factory retro resume &lt;id&gt;</code> recoloca o mesmo pedido
-      na fila; atualizar a definição sozinha não libera o bloqueio.
+      a investigação fixou ao começar. Uma credencial recusada ou um modelo inexistente bloqueia a investigação sem cobrar a tentativa e sem repeti-la: depois
+      de renovar a credencial ou corrigir o modelo, <code>factory triage resume &lt;id&gt;</code> ou <code>factory retro resume &lt;id&gt;</code> recoloca o
+      mesmo pedido na fila; atualizar a definição sozinha não libera o bloqueio.
     </p>
     <ul>
       ${rows.map(row)}

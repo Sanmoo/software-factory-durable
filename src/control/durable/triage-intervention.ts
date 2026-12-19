@@ -65,7 +65,8 @@ const notApplied: Record<string, (id: string) => string> = {
   TRIAGE_PUBLISHING_IN_PROGRESS: id => `The request already has its Verdict and is being published, so there is nothing to resume: factory triage ${id}.`,
   TRIAGE_AUTHORIZATION_LOST: id =>
     `The Ticket no longer authorizes this Triage, so the request followed it (see \`factory triage ${id}\`) and nothing was resumed. Reapply needs-triage for a new request.`,
-  TRIAGE_TICKET_UNREADABLE: id => `The Ticket could not be read to confirm its authorization, so nothing changed and the request stays blocked: repeat the command later (factory triage ${id}).`,
+  TRIAGE_TICKET_UNREADABLE: id =>
+    `The Ticket could not be read to confirm its authorization, so nothing changed and the request stays blocked: repeat the command later (factory triage ${id}).`,
   TRIAGE_ATTEMPTS_EXHAUSTED: id => `The request had no attempt left, so it ended instead of resuming: factory triage ${id}.`,
   TRIAGE_INVESTIGATION_TIME_EXHAUSTED: id => `The request had no investigation time left, so it ended instead of resuming: factory triage ${id}.`,
   TRIAGE_IMPEDIMENT_REFERENCE_MISMATCH: id => `This is not the open Impediment of the request; read its reference again: factory triage ${id}.`,
@@ -252,6 +253,13 @@ export function createTriageInterventions(deps: {
     if (authorized.kind === 'moved') return 'TRIAGE_AUTHORIZATION_LOST';
     return authorized.kind === 'unread' ? 'TRIAGE_TICKET_UNREADABLE' : null;
   }
+  /** The code of the limit a blocked request has run out of (null: it has balance, or no limits recorded yet: the queue checks them at its start). */
+  function exhaustionOf(request: TriageRequest): string | null {
+    const spent = request.limits ? triageBalance(request.limits, request.attempts ?? []) : null;
+    if (!spent) return null;
+    if (spent.remainingMs <= 0) return triageTimeExhausted;
+    return spent.attemptsLeft <= 0 ? triageAttemptsExhausted : null;
+  }
   /**
    * `triage resume`: the same request, blocked by a refused credential or an unknown model, goes back to the queue with its balance, its
    * identity and its place; the block is the only thing cleared. Decided on the request as the commit reads it, so a duplicate or a concurrent
@@ -265,11 +273,16 @@ export function createTriageInterventions(deps: {
       const request = await inCommit(tx, id);
       const refusal = lost ?? resumeRefusal(request);
       if (refusal || !request) return receipt(input, request, 'not-applied', refusal ?? 'TRIAGE_REQUEST_NOT_FOUND');
-      const spent = request.limits ? triageBalance(request.limits, request.attempts ?? []) : null;
-      if (spent && (spent.attemptsLeft <= 0 || spent.remainingMs <= 0)) {
-        const code = spent.remainingMs <= 0 ? triageTimeExhausted : triageAttemptsExhausted;
-        const ended = await transitionTriageRequestIn(tx, request.triage_request_id, { from: ['queued'], to: 'failed', event: 'failed', code, at: stamp() });
-        return receipt(input, ended.kind === 'applied' ? ended.request : request, 'not-applied', code);
+      const exhausted = exhaustionOf(request);
+      if (exhausted) {
+        const ended = await transitionTriageRequestIn(tx, request.triage_request_id, {
+          from: ['queued'],
+          to: 'failed',
+          event: 'failed',
+          code: exhausted,
+          at: stamp(),
+        });
+        return receipt(input, ended.kind === 'applied' ? ended.request : request, 'not-applied', exhausted);
       }
       const block = request.block;
       request.block = null;

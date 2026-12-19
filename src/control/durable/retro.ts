@@ -865,34 +865,43 @@ export async function acceptRetroResume(
   return acceptOnce(session, input, async tx => {
     const document = await tx.doc(retros, input.retro_id, null);
     const retro = document.retro;
-    const receipt = (outcome: RetroResumeReceipt['outcome'], reason: string | null): RetroResumeReceipt => ({
-      kind: 'durable',
-      request_id: input.request_id,
-      operation: 'retro-resume',
-      retro_id: input.retro_id,
-      outcome,
-      reason,
-      state: retro?.state ?? null,
-      code: retro?.code ?? null,
-      nextStep: resumeStep(input.retro_id, reason),
-    });
-    if (!retro) return receipt('not-applied', 'RETRO_NOT_FOUND');
-    if (retro.state === 'publishing') return receipt('not-applied', 'RETRO_PUBLISHING');
-    if (retro.state === 'failed' || retro.state === 'completed') return receipt('not-applied', 'RETRO_ALREADY_ENDED');
-    if (retro.state !== 'investigating' || !retro.block) return receipt('not-applied', 'RETRO_NOT_BLOCKED');
-    const ends = (code: string) => {
-      retro.state = 'failed';
-      retro.code = code;
-      retro.endedAt = deps.now();
-      return receipt('not-applied', code);
-    };
-    const withdrawn = retroWithdrawal(deps.options, retro.repository);
-    if (withdrawn) return ends(withdrawn);
-    const balance = retro.limits ? retroBalance(retro.limits, attemptsOfDocument(document)) : null;
-    if (balance && (balance.attemptsLeft <= 0 || balance.remainingMs <= 0)) return ends(balance.remainingMs <= 0 ? retroTimeExhausted : retroAttemptsExhausted);
-    retro.block = null;
-    return receipt('accepted', null);
+    const refusal = retroResumeRefusal(retro);
+    const ending = !refusal && retro ? retroResumeEnd(retro, attemptsOfDocument(document), deps.options) : null;
+    if (retro && ending) Object.assign(retro, { state: 'failed', code: ending, endedAt: deps.now() });
+    else if (retro && !refusal) retro.block = null;
+    return resumeReceipt(input, retro, refusal ?? ending);
   });
+}
+
+/** Why a Retro does not resume from its state (null: it is `investigating` and blocked, so it may). */
+function retroResumeRefusal(retro: RetroSummaryView | null): string | null {
+  if (!retro) return 'RETRO_NOT_FOUND';
+  if (retro.state === 'publishing') return 'RETRO_PUBLISHING';
+  if (retro.state === 'failed' || retro.state === 'completed') return 'RETRO_ALREADY_ENDED';
+  return retro.state === 'investigating' && retro.block ? null : 'RETRO_NOT_BLOCKED';
+}
+/** Why a blocked Retro ends instead of resuming: the definition in force no longer asks for it, or no time or attempt is left (null: it resumes). */
+function retroResumeEnd(retro: RetroSummaryView, attempts: readonly RetroAttempt[], options: RetroOptions | undefined): string | null {
+  const withdrawn = retroWithdrawal(options, retro.repository);
+  if (withdrawn) return withdrawn;
+  const balance = retro.limits ? retroBalance(retro.limits, attempts) : null;
+  if (!balance) return null;
+  if (balance.remainingMs <= 0) return retroTimeExhausted;
+  return balance.attemptsLeft <= 0 ? retroAttemptsExhausted : null;
+}
+/** The receipt of `retro resume`: the Retro as the command left it; `reason` null means it resumed. */
+function resumeReceipt(input: { request_id: string; retro_id: string }, retro: RetroSummaryView | null, reason: string | null): RetroResumeReceipt {
+  return {
+    kind: 'durable',
+    request_id: input.request_id,
+    operation: 'retro-resume',
+    retro_id: input.retro_id,
+    outcome: reason === null ? 'accepted' : 'not-applied',
+    reason,
+    state: retro?.state ?? null,
+    code: retro?.code ?? null,
+    nextStep: resumeStep(input.retro_id, reason),
+  };
 }
 
 /**
@@ -1051,6 +1060,13 @@ export async function cancelRetroByDefinition(session: Session, retro_id: string
   }, BACKGROUND_CONTEXT);
 }
 
+/** Where an `investigating` Retro stands: running a session, blocked until the Operator resumes it, waiting for its credential, or ready for the next session. */
+function investigatingPhase(retro: Pick<RetroSummaryView, 'block'>, running: boolean, hold: ReturnType<typeof investigationHold>) {
+  if (running) return 'running';
+  if (retro.block) return 'blocked';
+  return hold ? 'waiting' : 'queued';
+}
+
 /** One Retro's investigation as the Operator reads it; absent while it has no attempt and is not investigating. */
 function retroInvestigationOf(
   document: RetroDocument,
@@ -1061,7 +1077,7 @@ function retroInvestigationOf(
   const limits = retro.limits ?? context.limits;
   if (!limits || (!attempts.length && retro.state !== 'investigating')) return undefined;
   const open = attempts.find(attempt => !attempt.end);
-  const phase = retro.state === 'investigating' ? (open ? 'running' : retro.block ? 'blocked' : context.hold ? 'waiting' : 'queued') : 'over';
+  const phase = retro.state === 'investigating' ? investigatingPhase(retro, Boolean(open), context.hold) : 'over';
   return investigationView({
     limits,
     attempts,
