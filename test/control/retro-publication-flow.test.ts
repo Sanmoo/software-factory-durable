@@ -621,6 +621,7 @@ test('a restart in the middle of the Jira publication finds the marker and never
   assert.equal(retroCards(site.remote).length, 1, 'the Card already exists when the Factory restarts');
   assert.equal((await w.retro(registered.retro_id))?.state, 'publishing', 'the lost answer keeps the Retro publishing');
   await w.restart();
+  w.advance(retroPublicationBackoffMs(1, 60_000));
   const retro = await w.settled(registered.retro_id, 'completed');
   assert.equal(retro.candidates[0]!.publication?.state, 'published');
   assert.equal(retroCards(site.remote).length, 1, 'the restart found the marker and did not create another Card');
@@ -649,10 +650,20 @@ test('a transient failure of Jira is tried again on the next pass, and the Retro
   const publishing = await w.settled(registered.retro_id, 'publishing');
   assert.equal(publishing.candidates[0]!.publication?.state, 'pending', 'the transient refusal keeps the Candidate pending');
   assert.equal(retroCards(site.remote).length, 0, 'the rate-limited attempt created nothing');
+  const attempts = () => site.jira.calls.filter(item => item.method === 'createRetroCard').length;
+  await untilHolds(
+    () => 'the rate-limited publication attempt',
+    async () => {
+      if (attempts() >= 1) return true;
+      await w.poll();
+      return attempts() >= 1;
+    },
+  );
+  w.advance(60_000);
   const retro = await w.settled(registered.retro_id, 'completed');
   assert.equal(retro.candidates[0]!.publication?.state, 'published');
   assert.equal(retroCards(site.remote).length, 1, 'the retry created the Card once');
-  assert.equal(site.jira.calls.filter(item => item.method === 'createRetroCard').length, 2, 'the transient failure was tried again');
+  assert.equal(attempts(), 2, 'the transient failure was tried again');
 });
 
 test('a definitive refusal of Jira leaves the Candidate in the report with the code, and the next Retro proposes it again as a leftover', async t => {
