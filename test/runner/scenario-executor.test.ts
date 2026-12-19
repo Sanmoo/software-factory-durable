@@ -36,7 +36,7 @@ test('a scenario whose steps all pass is green, and the report gives its time an
   assert.match(result.section![2]!, /^ {2}scenario \d+\.\d\d s .*executor\.feature:4 Um cenário$/);
 });
 
-test('several features run in one execution: the report gives the time of each feature, of the setup and of each scenario, and a failing scenario fails the check at its feature and line', async t => {
+test('several features run in one execution: the report gives the time of each feature (none for one that runs no scenario), of the setup and of each scenario, and a failing scenario fails the check at its feature and line', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'sf-scenarios-'));
   t.after(() => rm(directory, { recursive: true, force: true }));
   await writeFile(join(directory, 'entrega.feature'), feature(scenario('    Dado um estado\n    Então o resultado é 2\n')));
@@ -44,21 +44,23 @@ test('several features run in one execution: the report gives the time of each f
     join(directory, 'painel.feature'),
     feature(scenario('    Dado um estado\n    Então o resultado é 2\n') + scenario('    Então o resultado é 3\n')),
   );
+  // Its only scenario is left out by the tags: the feature runs none.
+  await writeFile(join(directory, 'release.feature'), feature(`\n  @release${scenario('    Dado um estado\n')}`));
   await writeFile(join(directory, 'steps.mjs'), definitions);
   const result = await runE2E(process.cwd(), childEnvironment(process.env), new AbortController().signal, {
-    features: [join(directory, 'entrega.feature'), join(directory, 'painel.feature')],
+    features: [join(directory, 'entrega.feature'), join(directory, 'painel.feature'), join(directory, 'release.feature')],
     imports: [join(directory, 'steps.mjs')],
+    tags: 'not @release',
   });
   assert.equal(result.ok, false);
   assert.deepEqual(
     result.findings!.map(item => [item.rule, item.location.replace(/^.*\//, '')]),
     [['e2e:failed', 'painel.feature:9 o resultado é 3 — Error: o resultado é 2, não 3']],
   );
-  assert.deepEqual(
-    Object.keys(result.features!).map(file => file.replace(/^.*\//, '')),
-    ['entrega.feature', 'painel.feature'],
-  );
-  assert.ok(Object.values(result.features!).every(ms => ms > 0));
+  const times = Object.fromEntries(Object.entries(result.features!).map(([file, ms]) => [file.replace(/^.*\//, ''), ms]));
+  assert.deepEqual(Object.keys(times).sort(), ['entrega.feature', 'painel.feature', 'release.feature']);
+  assert.ok(times['entrega.feature']! > 0 && times['painel.feature']! > 0);
+  assert.equal(times['release.feature'], 0, 'a feature that runs no scenario has a time: nothing');
   const section = result.section!.map(line => line.replace(/ \S*\//, ' '));
   assert.match(section[0]!, /^e2e: 3 scenarios; suite setup and loading \d+\.\d\d s$/);
   assert.deepEqual(
