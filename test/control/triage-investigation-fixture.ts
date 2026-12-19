@@ -27,6 +27,7 @@ import { createInProcessInvestigationEnvironment } from '../sandbox/investigatio
 import { githubDoubles, manualClock, scope, type Remote } from './doubles.js';
 import { jiraDoubles, type JiraRemote } from './jira-doubles.js';
 
+type Completion = Awaited<Awaited<ReturnType<TriagePorts['triager']['activate']>>['completed']>;
 export const repositoryCanary = 'ghs_' + 'TRIAGErepositoryCANARY';
 type ModelAnswer = { name: string; arguments: unknown }[] | string | typeof hang | typeof unavailable;
 /**
@@ -165,6 +166,11 @@ export async function triageWorld(
     sources: TicketSource[];
     script: ModelTurn[];
     ports?: Partial<TriagePorts>;
+    /**
+     * What the Harness of an attempt reports in place of what the session did (the Triager runs on Pi here, which has no limit of its own to report):
+     * the completion the Control reads, by attempt number. Absent, the session's own.
+     */
+    completion?: (completion: Completion, attempt: number) => Completion;
     /** Execution ports of the Control (Works and Slots beside the Triage). */
     execution?: AdapterExecutionPorts;
     /** The executable repositories, as the configuration resolves them (default: `acme/project`, `acme/other` and `acme/third`). */
@@ -268,7 +274,15 @@ export async function triageWorld(
     capacity: 1,
     attempts: 2,
     clock: time.clock,
-    triager: { activate: request => triager.activate(request) },
+    triager: {
+      async activate(request) {
+        const activated = await triager.activate(request);
+        const reported = options.completion;
+        if (!reported) return activated;
+        const number = Number(/^t\d+-(\d+)-/.exec(request.attempt)?.[1] ?? 0);
+        return { ...activated, completed: activated.completed.then(completion => reported(completion, number)) };
+      },
+    },
     clones,
     ...options.ports,
   };

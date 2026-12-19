@@ -350,7 +350,7 @@ test('single queue: a Ticket that cannot be read does not hold the queue, spends
   );
   const shown = (await w.control().inspect({ kind: 'triage', request: held!.triage_request_id })) as TriageDetailView;
   assert.match(shown.request.nextStep, /GITHUB_RATE_LIMITED/, 'the operator reads the code');
-  assert.deepEqual([shown.request.attempts.used, shown.request.investigation.spentMs], [0, 0]);
+  assert.deepEqual([shown.request.attempts.made, shown.request.investigation.spentMs], [0, 0]);
   // Still unreadable at the next pass: recorded once, not at every pass, and the queue goes on behind it.
   await w.poll();
   await w.settled(2, 'publishing');

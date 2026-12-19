@@ -359,6 +359,47 @@ test('the credentials that wait show their identity, what they are without, each
   assert.ok(!none.text.includes('Credenciais em espera'), 'no credential waits: no section');
 });
 
+const investigation = {
+  id: 'tr-1',
+  subject: 'acme/app#7',
+  state: 'investigating',
+  limits: { attempts: 2, investigationMinutes: 15 },
+  attempts: { made: 3, charged: 1, left: 1 },
+  time: { spentMs: 10 * 60_000, remainingMs: 5 * 60_000 },
+  waiting: {
+    credential: 'credentials/claude-code.json',
+    reason: 'quota',
+    code: 'WORKER_HARNESS_QUOTA_EXHAUSTED',
+    until: '2026-12-06T22:00:00.000Z',
+    exhausted: true,
+  },
+  nextAction: 'The next session starts after 2026-12-06T22:00:00.000Z.',
+};
+
+test('the investigations show the attempts made and charged, the time, the wait and what happens next, in their own section', async () => {
+  const { text } = await rendered(() => list([blocked]), {
+    ...status,
+    triage: { investigations: [investigation] },
+    retro: { repositories: [], investigations: [{ ...investigation, id: 'r-1', subject: 'acme/app', waiting: null }] },
+  } as unknown as ControlStatus);
+  const section = text.split('<h2>Investigações</h2>')[1]!.split('<h2>')[0]!.replace(/\s+/g, ' ');
+  for (const shown of [
+    'acme/app#7',
+    'tentativas feitas <b>3</b>, cobradas <b>1</b> de',
+    '<b>2</b>',
+    'tempo gasto <b>10 min</b>, restante <b>5 min</b> de',
+    '<b>15 min</b>',
+    'cota esgotada até <b>2026-12-06 22:00:00 UTC</b>',
+    'credentials/claude-code.json',
+    'The next session starts after',
+    'r-1',
+  ])
+    assert.ok(section.includes(shown), shown);
+  assert.ok(!text.split('<summary>Instalação</summary>')[1]!.includes('investigations'), 'shown in its place, not again in the Installation block');
+  const none = await rendered(() => list([blocked]));
+  assert.ok(!none.text.includes('Investigações'), 'no open investigation: no section');
+});
+
 test('a credential name is escaped, never run as markup', async () => {
   const { text } = await rendered(() => list([blocked]), waiting([{ ...quotaWait, credential: hostile }]));
   assert.ok(!text.includes(hostile) && !/<script/i.test(text));

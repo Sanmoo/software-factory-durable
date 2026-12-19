@@ -336,7 +336,7 @@ test('`triage release` of a request already terminal with no observation possibl
   assert.deepEqual([how.basis, how.observed, how.author], ['operator-attestation', 'INVESTIGATION_MANAGER_UNAVAILABLE', 'local-operator']);
   const detail = await detailOf(cli, failed.triage_request_id);
   assert.deepEqual(
-    [detail.request.state, detail.request.endCode, detail.request.attempts.used],
+    [detail.request.state, detail.request.endCode, detail.request.attempts.made],
     ['failed', 'TRIAGE_ATTEMPTS_EXHAUSTED', 1],
     'still failed, the attempt still spent',
   );

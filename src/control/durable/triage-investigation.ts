@@ -2,27 +2,35 @@ import { createHash, randomBytes } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import type { InvestigationRecord } from '../../sandbox/index.js';
 import { agentWatchMs, investigationDeadline, unconfirmedStop, watchAgentGone } from './investigation-attempt.js';
+import { readCredentialWaits, registerInvestigationSuccess } from './credential-waits.js';
+import { createTriageDiscovery } from './triage-discovery.js';
+import { readWorks } from './work-record.js';
 import type { AccessDependencies, TriageAttempt, TriageClock, TriagePorts, TriageRequest } from '../types.js';
 import {
   afterAttemptWithoutVerdict,
   attemptEndCode,
   holdsTriageCapacity,
   interruptedAttemptSpentMs,
+  isTerminalTriageState,
   triageBalance,
   triageAttemptsExhausted,
   triageStarts,
   triageTimeExhausted,
 } from '../rules/triage.js';
+import { attemptDiagnosis, chargeOfEnd, interruptedEndCode, limitsInForce, type InvestigationBudget } from '../rules/investigation.js';
+import { investigationHold } from '../rules/investigation-wait.js';
 import { cancelledByOperator } from '../rules/triage-intervention.js';
 import { triageActivation } from '../rules/triage-prompt.js';
 import { intendedChanges, validateVerdict } from '../rules/triage-verdict.js';
 import type { Session } from './store.js';
 import {
   endTriageAttempt,
+  fixTriageLimits,
   holdTriageStart,
   readTriageRequest,
   readTriageRequests,
   recordTriageCessation,
+  recordTriageDiagnosis,
   transitionTriageRequest,
   triageQueue,
   triageVerdicts,
@@ -82,7 +90,11 @@ export function createTriageInvestigations(deps: {
   /** How the operator's cancellation interrupts each of them. */
   const halts = new Map<string, () => Promise<void>>();
   const clock = ports.clock ?? systemClock;
-  const budget = { investigationMs: ports.investigationMinutes * 60_000, attempts: ports.attempts };
+  /** The limits the definition in force gives an investigation that begins now (read when needed: an application replaces the ports in place). */
+  const limitsNow = (): InvestigationBudget => ({ investigationMs: ports.investigationMinutes * 60_000, attempts: ports.attempts });
+  /** The limits of one request: the ones fixed when its investigation began, never the ones in force now. */
+  const budgetOf = (request: Pick<TriageRequest, 'limits'>) => limitsInForce(request.limits, limitsNow());
+  const discovery = createTriageDiscovery({ session, access: deps.access });
   const stamp = () => new Date(clock.now()).toISOString();
 
   /**
@@ -113,8 +125,9 @@ export function createTriageInvestigations(deps: {
         transcript: end.transcript,
         toolCalls: end.toolCalls ?? null,
         spentMs: spent(started, at),
+        charge: chargeOfEnd(end.code, started.diagnosis),
       }),
-      request => afterAttemptWithoutVerdict(budget, request.attempts ?? []),
+      request => afterAttemptWithoutVerdict(budgetOf(request), request.attempts ?? []),
     );
   }
   /**
@@ -122,12 +135,16 @@ export function createTriageInvestigations(deps: {
    * Control was running; a record with no instant after the start bounds nothing and is charged up to this end (`interruptedAttemptSpentMs`).
    */
   const endInterrupted = (triage_request_id: string, attempt: TriageAttempt) =>
-    endAttempt(triage_request_id, attempt.environment, { code: 'INVESTIGATION_INTERRUPTED', transcript: null }, (started, endedAt) =>
-      interruptedAttemptSpentMs({
-        startedAt: Date.parse(started.startedAt),
-        recorded: started.clones.map(clone => Date.parse(clone.at)),
-        endedAt,
-      }),
+    endAttempt(
+      triage_request_id,
+      attempt.environment,
+      { code: interruptedEndCode(attempt, 'INVESTIGATION_INTERRUPTED'), transcript: null },
+      (started, endedAt) =>
+        interruptedAttemptSpentMs({
+          startedAt: Date.parse(started.startedAt),
+          recorded: started.clones.map(clone => Date.parse(clone.at)),
+          endedAt,
+        }),
     );
 
   /** The stop of an ended attempt that was not confirmed is asked again; once confirmed its environment is removed and its unit is free. */
@@ -217,6 +234,23 @@ export function createTriageInvestigations(deps: {
     });
   }
 
+  /** A success that could not be recorded only leaves the sequence of failures of its credential where it was: the next failure counts it. */
+  const unrecordedSuccess = () => {
+    // Nothing else depends on it.
+  };
+  /**
+   * The cause of an attempt that ended with a failure of the provider, recorded with the wait of its credential BEFORE its environment is
+   * asked to stop: a Control that dies in between finds the cause, the deadline and the exemption, and the unit is freed only by the
+   * confirmed stop. An end with no recognized failure has no diagnosis, and a diagnosis that could not be recorded leaves the attempt charged.
+   */
+  async function diagnose(state: Running, code: string, credential: string | null) {
+    const diagnosis = attemptDiagnosis(code, stamp(), credential);
+    if (!diagnosis) return;
+    await recordTriageDiagnosis(session, state.request.triage_request_id, state.attempt, diagnosis).catch(() => {
+      // Without the record the attempt keeps the charge it always had: an unrecorded diagnosis is no evidence.
+    });
+  }
+
   type Deadline = ReturnType<typeof investigationDeadline>;
   /** Why a running attempt is being stopped from outside its session, if it is: the clock ran out, or the operator cancelled the request. */
   type Halt = { due(): boolean; code(): string };
@@ -284,31 +318,56 @@ export function createTriageInvestigations(deps: {
     } catch {
       /* `end` keeps the generic failure: the attempt is ended below whatever threw. */
     }
+    await diagnose(state, end.code, fixed.credential ?? null);
     await deadline.cancel();
     await activation?.close().catch(() => {
       // The environment is stopped next, which ends the activation whatever its close answered.
     });
     await endAttempt(state.request.triage_request_id, record, end);
+    if (end.code === 'VERDICT_RECORDED') await registerInvestigationSuccess(session, fixed.credential ?? null, stamp()).catch(unrecordedSuccess);
+  }
+
+  /** A request that already had a session is authorized again by its Ticket before the next one; one that cannot be read concludes nothing. */
+  async function stillAuthorized(request: TriageRequest): Promise<boolean> {
+    if (!request.attempts?.length) return true;
+    const authorized = await discovery.revalidate(request);
+    if (authorized.kind === 'unread') await holdTriageStart(session, request.triage_request_id, authorized.code, stamp());
+    return authorized.kind === 'authorized';
+  }
+
+  /** A queued request whose limits ran out (they were reached by its attempts, or its time) ends here instead of starting. */
+  async function failWithoutBalance(request: TriageRequest, balance: ReturnType<typeof triageBalance>): Promise<boolean> {
+    if (balance.attemptsLeft > 0 && balance.remainingMs > 0) return false;
+    const code = balance.remainingMs <= 0 ? triageTimeExhausted : triageAttemptsExhausted;
+    await transitionTriageRequest(session, request.triage_request_id, { from: ['queued'], to: 'failed', event: 'failed', code });
+    return true;
+  }
+
+  /**
+   * What the next session of the request reads once nothing holds it: its credential is free (while it waits, no session starts on it and
+   * the request keeps its place, so the ones behind it that are able advance), its Ticket is read and, after an earlier session, still
+   * authorizes it. A Ticket that cannot be read spends nothing and keeps its place with the read's code. Null: it does not start now.
+   */
+  async function readyToStart(request: TriageRequest, waiting: ReturnType<typeof investigationHold>): Promise<TriageSubject | null> {
+    if (waiting) return null;
+    const read = await readTriageSubject(deps.access, request);
+    if (read.kind !== 'observed') {
+      await holdTriageStart(session, request.triage_request_id, read.code, stamp());
+      return null;
+    }
+    return (await stillAuthorized(request)) ? read.subject : null;
   }
 
   /**
    * Reads the Ticket, then starts the attempt: the intent is committed with the move to `investigating` BEFORE the environment exists.
-   * A queued request without balance (the limits were lowered since its last attempt) fails here instead of starting. A Ticket that
-   * cannot be read starts nothing and spends nothing: the request stays `queued` in its place with the read's code. `true`: an attempt
-   * started and holds a unit of Triage capacity.
+   * `true`: an attempt started and holds a unit of Triage capacity.
    */
-  async function start(request: TriageRequest): Promise<boolean> {
-    const balance = triageBalance(budget, request.attempts ?? []);
-    if (balance.attemptsLeft <= 0 || balance.remainingMs <= 0) {
-      const code = balance.remainingMs <= 0 ? triageTimeExhausted : triageAttemptsExhausted;
-      await transitionTriageRequest(session, request.triage_request_id, { from: ['queued'], to: 'failed', event: 'failed', code });
-      return false;
-    }
-    const read = await readTriageSubject(deps.access, request);
-    if (read.kind !== 'observed') {
-      await holdTriageStart(session, request.triage_request_id, read.code, stamp());
-      return false;
-    }
+  async function start(request: TriageRequest, waiting: ReturnType<typeof investigationHold>): Promise<boolean> {
+    const limits = budgetOf(request);
+    const balance = triageBalance(limits, request.attempts ?? []);
+    if (await failWithoutBalance(request, balance)) return false;
+    const subject = await readyToStart(request, waiting);
+    if (!subject) return false;
     const ordinal = (request.attempts?.length ?? 0) + 1;
     const attempt = `t${request.sequence}-${ordinal}-${randomBytes(4).toString('hex')}`;
     const intent = await ports.environment.plan(attempt);
@@ -321,10 +380,11 @@ export function createTriageInvestigations(deps: {
       current => {
         current.attempts = [...(current.attempts ?? []), record];
         current.startHold = null;
+        current.limits ??= { attempts: limits.attempts, investigationMs: limits.investigationMs };
       },
     );
     if (moved.kind !== 'applied') return false;
-    const state: Running = { request: moved.request, attempt, subject: read.subject, clones: null, cloned: new Map() };
+    const state: Running = { request: moved.request, attempt, subject, clones: null, cloned: new Map() };
     running.set(
       attempt,
       investigate(state, intent, balance.remainingMs)
@@ -345,13 +405,31 @@ export function createTriageInvestigations(deps: {
   async function startQueued(held: number) {
     const queue = await triageQueue(session);
     const passedOver = new Set<string>();
+    // One reading of the waits for the whole pass: the registry the Works and the Retro share.
+    const waits = await readCredentialWaits(session, await readWorks(session));
     for (let started = 0; !deps.stopped();) {
       const waiting = queue.filter(request => !passedOver.has(request.triage_request_id));
       const [next] = triageStarts({ capacity: ports.capacity, held: held + started, queue: waiting });
       if (next === undefined) return;
-      if (await start(waiting.find(request => request.triage_request_id === next)!)) started++;
+      if (
+        await start(
+          waiting.find(request => request.triage_request_id === next)!,
+          investigationHold(waits, ports.credential, stamp()),
+        )
+      )
+        started++;
       else passedOver.add(next);
     }
+  }
+
+  /**
+   * A live investigation recorded before the limits were (it has attempts and none): the limits in force at this first reading become its
+   * own, so a definition applied later changes nothing of it. `true`: some record changed.
+   */
+  async function fixLimits(requests: readonly TriageRequest[]) {
+    const unfixed = requests.filter(request => !request.limits && request.attempts?.length && !isTerminalTriageState(request.state));
+    for (const request of unfixed) await fixTriageLimits(session, request.triage_request_id, limitsNow());
+    return unfixed.length > 0;
   }
 
   /**
@@ -380,6 +458,7 @@ export function createTriageInvestigations(deps: {
     async pass() {
       if (deps.stopped()) return;
       let requests = await readTriageRequests(session);
+      if (await fixLimits(requests)) requests = await readTriageRequests(session);
       if (await reconcile(requests)) requests = await readTriageRequests(session);
       if (deps.stopped() || (await deps.paused())) return;
       const held = requests.reduce((sum, request) => sum + (request.attempts?.filter(holdsTriageCapacity).length ?? 0), 0);

@@ -52,6 +52,29 @@ export function registerHarnessSuccess(installation: Installation, credentials: 
   }
 }
 
+/**
+ * Inside a commit: the wait a failed investigation attempt diagnosed, registered for its credential under the identity of the attempt, so a
+ * diagnosis told again (a reconciliation after a crash) lands on the same deadline and advances nothing twice.
+ */
+export function registerAttemptDiagnosis(
+  installation: Installation,
+  diagnosis: { attempt: string; code: string; credential: string | null; at: string },
+): void {
+  registerHarnessFailure(installation, {
+    executionId: diagnosis.attempt,
+    code: diagnosis.code,
+    quota: { resetsAt: null, credential: diagnosis.credential },
+    at: diagnosis.at,
+  });
+}
+
+/** A session of an investigation went through without a limit of the provider: the sequence of failures in a row of its credential starts over. */
+export async function registerInvestigationSuccess(session: Session, credential: string | null, at: string): Promise<void> {
+  await session.commit(async tx => {
+    registerHarnessSuccess(await installationIn(tx), [credential], at);
+  }, BACKGROUND_CONTEXT);
+}
+
 /** The failures of a review round that the Harness limited, registered in ONE commit before the round decides its reaction. */
 export async function registerHarnessFailures(session: Session, failures: readonly HarnessFailure[]): Promise<void> {
   if (!failures.length) return;

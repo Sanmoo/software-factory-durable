@@ -58,8 +58,8 @@ test('`triages`, `triage` and `status` show each request by metadata only; the c
   assert.deepEqual(
     list.requests.map(item => [item.ticket, item.state, item.outcome, item.verdict.state, item.capacity, item.attempts]),
     [
-      ['acme/project#7', 'publishing', 'needs-info', 'published', 'none', { used: 1, total: 2 }],
-      ['acme/project#9', 'investigating', null, 'none', 'investigating', { used: 1, total: 2 }],
+      ['acme/project#7', 'publishing', 'needs-info', 'published', 'none', { made: 1, charged: 1, total: 2 }],
+      ['acme/project#9', 'investigating', null, 'none', 'investigating', { made: 1, charged: 1, total: 2 }],
     ],
   );
   assert.deepEqual(

@@ -78,11 +78,11 @@ test('each of the seven states has its own summary and next step; none is a retr
     assert.ok(summary.nextStep.length > 20, state);
   }
   const queued = triageSummary(request('queued', { attempts: [attempt(1)] }), { ...facts, queue: ['other', '0b9c6a52-3d3e-4c8f-9a51-000000000001'] });
-  assert.match(queued.nextStep, /position 2.*new session \(1 attempt\(s\) spent/, 'between attempts the request is queued again, with its counter');
+  assert.match(queued.nextStep, /position 2.*new session \(1 attempt\(s\) made, 1 charged/, 'between attempts the request is queued again, with its counter');
   assert.deepEqual(
     [queued.attempts, queued.investigation],
     [
-      { used: 1, total: 2 },
+      { made: 1, charged: 1, total: 2 },
       { spentMs: 120_000, remainingMs: 13 * 60_000 },
     ],
   );
@@ -93,7 +93,7 @@ test('`failed` tells the operator to remove and reapply the label and is never a
   const failed = request('failed', { attempts: [attempt(1), attempt(2)] });
   assert.deepEqual(triageRequestImpediments(failed), []);
   assert.match(triageSummary(failed, facts).nextStep, /TRIAGE_ATTEMPTS_EXHAUSTED.*not an Impediment.*remove and reapply needs-triage/);
-  const status = triageStatus([failed], 1, 0);
+  const status = triageStatus([failed], 1, 0, facts);
   assert.deepEqual([status.states.failed, status.intervention], [1, { requests: 0, impediments: [] }]);
 });
 
@@ -111,7 +111,7 @@ test('the only Impediments are retained capacity and ambiguous authorship, each 
   );
   // The same record on a request that already left `publishing` is no longer open.
   assert.deepEqual(triageRequestImpediments({ ...publishing, state: 'abandoned' }), []);
-  const status = triageStatus([retained, publishing], 2, 3);
+  const status = triageStatus([retained, publishing], 2, 3, facts);
   assert.deepEqual([status.capacity, status.intervention.requests, status.held], [{ configured: 2, investigating: 0, retained: 1 }, 1, 3]);
 });
 
@@ -233,7 +233,8 @@ test('a summary is exactly what the lists show of one request', () => {
     endedAt: null,
     requestedAt: at,
     lastEventAt: '2026-03-01T10:06:00.000Z',
-    attempts: { used: 2, total: 2 },
+    attempts: { made: 2, charged: 2, total: 2 },
+    waiting: null,
     investigation: { spentMs: 180_000, remainingMs: 720_000 },
     capacity: 'investigating',
     verdict: { state: 'recorded', link: null },
@@ -243,7 +244,7 @@ test('a summary is exactly what the lists show of one request', () => {
   const ended = triageSummary(request('concluded', { timeline: [], attempts: [attempt(1)] }), { ...facts, budget: null });
   assert.deepEqual(
     [ended.outcome, ended.endCode, ended.endedAt, ended.lastEventAt, ended.attempts, ended.investigation, ended.capacity, ended.verdict],
-    [null, 'VERDICT_PUBLISHED', at, at, { used: 1, total: null }, { spentMs: 120_000, remainingMs: null }, 'none', { state: 'none', link: null }],
+    [null, 'VERDICT_PUBLISHED', at, at, { made: 1, charged: 1, total: null }, { spentMs: 120_000, remainingMs: null }, 'none', { state: 'none', link: null }],
   );
 });
 
@@ -276,7 +277,7 @@ test('the next step of each state is exactly what the operator reads', () => {
     nextStep(request('queued', { attempts: [attempt(1)], startHold: { code: 'GITHUB_RATE_LIMITED', since: later } }), { ...facts, queue: [id] }),
     'In the single queue (position 1), not started: its Ticket could not be read (GITHUB_RATE_LIMITED, since 2026-03-01T10:05:00.000Z). Nothing is ' +
       'spent, it keeps its place and the read is tried again at every poll, while later requests go on. Its next attempt is a new session ' +
-      "(1 attempt(s) spent, the balance is kept). If the code persists, check the Ticket and the source's access.",
+      "(1 attempt(s) made, 1 charged; the balance is kept). If the code persists, check the Ticket and the source's access.",
   );
   const publishing = (hold: { code: string; at: string } | null) =>
     request('publishing', { publication: { mode: 'verdict', startedAt: at, impediment: null, hold } });
@@ -314,6 +315,8 @@ test('an attempt view is exactly the names, counts and stop of the attempt', () 
     startedAt: at,
     endedAt: null,
     code: null,
+    charge: null,
+    diagnosis: null,
     spentMs: null,
     capacity: 'investigating',
     stop: null,
@@ -440,7 +443,7 @@ test('the held Tickets are exactly the held candidates of every source, with the
 
 test('the Triage status names each open Impediment and tells the operator where to look', () => {
   const retained = request('failed', { attempts: [attempt(1, { cessation: retainedStop }), attempt(2, { cessation: retainedStop })] });
-  const status = triageStatus([retained, request('queued', { triage_request_id: 'other' })], 1, 0);
+  const status = triageStatus([retained, request('queued', { triage_request_id: 'other' })], 1, 0, facts);
   assert.deepEqual(status.intervention, {
     requests: 1,
     impediments: [
@@ -450,8 +453,8 @@ test('the Triage status names each open Impediment and tells the operator where 
   });
   assert.equal(status.nextStep, '`factory triages` lists each Impediment with its next step; `factory triage <id>` shows one request.');
   const another = request('failed', { triage_request_id: 'another', attempts: [attempt(3, { cessation: retainedStop })] });
-  assert.equal(triageStatus([retained, another], 1, 0).intervention.requests, 2, 'each request with an open Impediment counts once');
-  assert.equal(triageStatus([], null, 0).nextStep, '`factory triages` lists the requests; nothing needs the operator.');
+  assert.equal(triageStatus([retained, another], 1, 0, facts).intervention.requests, 2, 'each request with an open Impediment counts once');
+  assert.equal(triageStatus([], null, 0, facts).nextStep, '`factory triages` lists the requests; nothing needs the operator.');
 });
 
 const usageEntry = (tokens: [number, number, number, number], cost: number | null) => ({

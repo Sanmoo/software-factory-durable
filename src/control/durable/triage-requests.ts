@@ -5,6 +5,9 @@ import type { TicketRef } from '../../issue-tracker/index.js';
 import type { TriageAttempt, TriageRequest, TriageSourceRef, TriageTimelineEntry } from '../types.js';
 import { ticketKey } from '../rules/admission.js';
 import { isTerminalTriageState, startHold, triageTransitionAllowed, type TriageLabelApplication, type TriageRequestState } from '../rules/triage.js';
+import type { AttemptDiagnosis } from '../rules/investigation.js';
+import { registerAttemptDiagnosis } from './credential-waits.js';
+import { installationIn } from './documents.js';
 import { ticketIndexIn } from './work-record.js';
 import type { Session } from './store.js';
 
@@ -282,5 +285,32 @@ export async function updatePublishingRequest(session: Session, triage_request_i
     if (request?.state !== 'publishing') return false;
     change(request);
     return true;
+  }, BACKGROUND_CONTEXT);
+}
+
+/**
+ * The limits of an investigation, fixed on its record the first time they are read with the request in hand: at the start of its first
+ * attempt, or the first pass that reads a request recorded before them. A request that has its limits keeps them, whatever the definition
+ * in force now says.
+ */
+export async function fixTriageLimits(session: Session, triage_request_id: string, limits: NonNullable<TriageRequest['limits']>): Promise<void> {
+  await session.commit(async tx => {
+    const request = (await tx.doc(triageRequests, triage_request_id, null)).request;
+    if (request && !request.limits) request.limits = { attempts: limits.attempts, investigationMs: limits.investigationMs };
+  }, BACKGROUND_CONTEXT);
+}
+/**
+ * The cause of a failed attempt, in ONE commit and BEFORE its environment is asked to stop: the diagnosis on the attempt (it is exempt from
+ * the attempts limit when it ends with that cause) and the wait of its credential in the Installation's registry. Recorded once: an attempt
+ * that already has its diagnosis or its end is left as it is, so a reconciliation after a crash neither moves the deadline nor exempts twice.
+ */
+export async function recordTriageDiagnosis(session: Session, triage_request_id: string, attempt: string, diagnosis: AttemptDiagnosis): Promise<void> {
+  await session.commit(async tx => {
+    const request = (await tx.doc(triageRequests, triage_request_id, null)).request;
+    const found = request?.attempts?.find(item => item.attempt === attempt);
+    if (!request || !found || found.end || found.diagnosis) return;
+    found.diagnosis = { ...diagnosis };
+    request.timeline.push({ at: diagnosis.at, event: 'provider-wait', code: diagnosis.code, attempt });
+    registerAttemptDiagnosis(await installationIn(tx), { attempt, ...diagnosis });
   }, BACKGROUND_CONTEXT);
 }

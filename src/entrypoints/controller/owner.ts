@@ -3,14 +3,7 @@ import { inspectStorage, openControl } from '../../control/index.js';
 import { upgradeBlocksStart } from './upgrade.js';
 import { serveControl } from './serve.js';
 import { controllerPaths, createServiceHeartbeat, onParentLost, startFailureCause, verifyControllerLock } from '../../platform/host/index.js';
-import {
-  definitionComposer,
-  readConfiguration,
-  retroRepositoryOutputs,
-  type FactoryDefinitionEffective,
-  type TicketSourceConfiguration,
-  type TriageAvailability,
-} from '../configuration.js';
+import { definitionComposer, readConfiguration, type FactoryDefinitionEffective, type TriageAvailability } from '../configuration.js';
 import {
   factoryDefinitionBranch,
   liveFactoryDefinition,
@@ -22,25 +15,7 @@ import { createInvestigationHostProbe } from '../../sandbox/index.js';
 import { applicationRoot, inspectRelease } from '../release.js';
 import type { ComposedFactoryDefinition, composeFactoryDefinition, composeRuntimeInventory, FactoryDefinitionCompositionEffective } from './composition.js';
 import type { createGitHubAccess } from '../../platform/github/index.js';
-import type { Control, RetroOptions } from '../../control/index.js';
-
-/**
- * The Retro Control registers by the operator's command: the `retro` block of the Factory definition, the executable repositories it serves,
- * in the configured order, and the repository outputs available to it. Absent without the block, and then no command registers a Retro.
- */
-const retroOptions = (effective: {
-  retro?: RetroOptions['settings'] | undefined;
-  repositories: readonly { repository: string }[];
-  triage: TriageAvailability;
-  ticketSources: readonly TicketSourceConfiguration[];
-}): RetroOptions | undefined =>
-  effective.retro
-    ? {
-        settings: effective.retro,
-        repositories: effective.repositories.map(item => item.repository),
-        repositoryOutputs: retroRepositoryOutputs(effective),
-      }
-    : undefined;
+import type { Control } from '../../control/index.js';
 
 /**
  * What the per-adapter runtime inventory tells the Operator. False when the start is refused: a retired adapter whose boot may
@@ -110,6 +85,7 @@ const portsOf = (composed: ComposedFactoryDefinition) => ({
   access: composed.access,
   ...(composed.execution ? { execution: composed.execution } : {}),
   ...(composed.triage ? { triage: composed.triage } : {}),
+  ...(composed.retro ? { retro: composed.retro } : {}),
   ...(composed.retroInvestigation ? { retroInvestigation: composed.retroInvestigation } : {}),
 });
 /** What the Operator reads of a tip that was not applied while the applied copy runs (without a copy, the refusal of the start says it). */
@@ -270,7 +246,6 @@ async function own(root: string): Promise<number> {
     polling: { intervalSeconds: effective.pollingSeconds, heartbeat: () => heartbeat.watchdog() },
     triageDetails: composeTriageDetails(paths.root),
     // The Retro exists only with its block: the served repositories are the executable ones, in the configured order.
-    retro: retroOptions(effective),
     definition,
   });
   const status = await control.inspect({ kind: 'status' });

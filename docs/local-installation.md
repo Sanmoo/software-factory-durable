@@ -622,6 +622,31 @@ esquecido, e depois de um reinício do controlador.
   depois da atualização: a leitura a trata como espera da credencial, e uma espera registrada sem credencial pertence ao login
   OAuth. Antes de voltar para uma Release anterior, espere as esperas vencerem: ela ignora o campo e não as respeita.
 
+- **Investigações (Triagem e Retro).** O Triager e o Retrospector usam a mesma espera da credencial: uma cota, uma falta de créditos
+  ou um limite de ritmo vistos numa Triagem seguram também os Works e a Retro da mesma credencial, e o contrário. A espera é durável,
+  não gasta tempo de fila nem de investigação, e o pedido segue na posição dele enquanto os que podem avançar avançam. A fábrica
+  grava a causa e o instante do diagnóstico **antes** de pedir a parada do ambiente; depois de uma queda entre os dois, a
+  reconciliação mantém a causa, o prazo original e a isenção, uma vez, e a capacidade só é liberada quando o ambiente confirma a
+  parada. Antes da próxima sessão, a Triagem confere de novo a autorização do Ticket e a Retro confere se ela continua ligada no
+  repositório. A Retro que a definição desliga, ou cujo repositório sai da definição, durante a espera é cancelada na aplicação da
+  definição, sem resultado parcial e com o motivo (`RETRO_DISABLED_BY_DEFINITION` ou `RETRO_REPOSITORY_REMOVED_BY_DEFINITION`):
+  desligada às 13h e ligada às 13h30, com a espera até as 14h, ela continua cancelada, os Works dela continuam elegíveis e ligar
+  de novo não a reativa.
+- **Tentativas feitas e cobradas.** A investigação separa as tentativas **feitas** das **cobradas**. Cota, créditos ou limite de
+  ritmo que a fábrica diagnosticou na própria tentativa (`WORKER_HARNESS_QUOTA_LIMIT`, `WORKER_HARNESS_CREDITS_EXHAUSTED` e
+  `WORKER_HARNESS_RATE_LIMIT`) não cobram a tentativa: ela fica feita, não gasta o limite de tentativas e pede uma espera, nunca outra
+  tentativa. Uma falha do agente, o fim da sessão sem resultado, a exaustão do orçamento da própria sessão, uma tentativa interrompida
+  sem diagnóstico e qualquer registro que nunca disse o contrário mantêm a cobrança de sempre. O tempo da tentativa é gasto de
+  qualquer modo; a espera externa não. Com 2 tentativas e 15 minutos, 10 minutos ativos mais 1 hora de espera externa deixam 2
+  tentativas e 5 minutos; uma tentativa normal sem resultado deixa 1; sem tempo, nenhuma sessão começa.
+- **Limites fixados.** Cada investigação grava, ao começar, os limites dela (tentativas e minutos). Uma definição aplicada durante a
+  espera (de 2 para 4 tentativas e de 15 para 30 minutos, ou o contrário) não os altera, nem depois de um reinício; a investigação
+  seguinte usa os novos. Uma investigação anterior a esta mudança, sem limites gravados, fixa os que estão em vigor na primeira
+  leitura.
+- **Onde ver.** `factory status --json` (`triage.investigations` e `retro.investigations`), `factory triage <id>`, `factory retro <id>` e o Painel (seção "Investigações") mostram, por investigação, as
+  tentativas feitas e cobradas, o tempo gasto e o que resta, os limites fixados, o motivo e o prazo da espera e a previsão da próxima
+  ação. A publicação e os limites de pedidos e de ferramentas por sessão não mudam.
+
 A troca de Perfil quando a cota acaba não faz parte desta entrega: a fábrica só espera e informa.
 
 ## Fontes de Tickets

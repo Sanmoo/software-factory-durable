@@ -4,6 +4,7 @@ import { dimensions } from './dimensions.js';
 import { fullData } from './full-data.js';
 import { githubUsage } from './github.js';
 import { html, type Html } from './html.js';
+import { investigations } from './investigations.js';
 import { otherAnswer, unpublishedClaim, workPath } from './inspection.js';
 import { refusedTickets } from './refusals.js';
 import type { Screen } from './screen.js';
@@ -79,6 +80,8 @@ const placed = new Set([
     'slots',
     'queues',
     'credentialWaits',
+    'triage.investigations',
+    'retro.investigations',
     'questions.open',
     'delivery.cleanup.pending',
     'github',
@@ -120,6 +123,6 @@ export const home: Screen = {
             ${works.filter(work => turn(work) === group).map(row)} ${group === 'Sua vez' ? refusedTickets(status) : null}
           </ul>`,
     )}
-    ${credentialWaits(status)} ${githubUsage(status.github)} ${fullData({ status, list: first }, placed, 'Instalação')}`;
+    ${credentialWaits(status)} ${investigations(status)} ${githubUsage(status.github)} ${fullData({ status, list: first }, placed, 'Instalação')}`;
   },
 };

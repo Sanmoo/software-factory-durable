@@ -42,6 +42,9 @@ import {
 import { viewBudgetBytes } from './inspection.js';
 import type { Session } from './store.js';
 import { acceptOnce } from './documents.js';
+import { readCredentialWaits } from './credential-waits.js';
+import { investigationHold } from '../rules/investigation-wait.js';
+import { readWorks } from './work-record.js';
 import { isTriageIntervention } from './triage-intervention.js';
 import { readTriageRequest, readTriageRequests, readTriageVerdictText, ticketTriageRequests, triageRequests, triageVerdicts } from './triage-requests.js';
 
@@ -94,7 +97,9 @@ function attemptOf(attempts: string[], query: TranscriptQuery): string | null {
 export function createTriageOperator(deps: {
   session: Session;
   /** `triager.capacity`, `triager.attempts` and `triager.investigationMinutes` when this Control investigates; null otherwise. */
-  limits: { capacity: number; attempts: number; investigationMinutes: number } | null;
+  readonly limits: { capacity: number; attempts: number; investigationMinutes: number } | null;
+  /** The identity of the credential of the Triager (null: none), whose wait holds the requests that have not started. */
+  credential(): string | null;
   details: TriageDetailPorts | undefined;
   retentionDays: number;
   now(): number;
@@ -106,8 +111,14 @@ export function createTriageOperator(deps: {
 }) {
   const { session, details } = deps;
   const stamp = () => new Date(deps.now()).toISOString();
-  const facts = (requests: readonly TriageRequest[]): TriageViewFacts => ({
+  /** The wait that holds the Triager's credential now, from the registry every role of it shares; read only when a request is queued. */
+  const holdOf = async (requests: readonly TriageRequest[]) =>
+    deps.limits && requests.some(request => request.state === 'queued')
+      ? investigationHold(await readCredentialWaits(session, await readWorks(session)), deps.credential(), stamp())
+      : null;
+  const facts = async (requests: readonly TriageRequest[]): Promise<TriageViewFacts> => ({
     budget: deps.limits ? { investigationMs: deps.limits.investigationMinutes * 60_000, attempts: deps.limits.attempts } : null,
+    hold: await holdOf(requests),
     now: deps.now(),
     retentionDays: deps.retentionDays,
     calendar,
@@ -120,7 +131,7 @@ export function createTriageOperator(deps: {
 
   async function list(query: { cursor?: number | undefined; limit?: number | undefined }): Promise<TriagesView> {
     const requests = await readTriageRequests(session);
-    const current = facts(requests);
+    const current = await facts(requests);
     const base = {
       kind: 'triages' as const,
       capacity: triageCapacity(requests, deps.limits?.capacity ?? null),
@@ -157,7 +168,7 @@ export function createTriageOperator(deps: {
     const request = resolveTriageRequest(requests, reference);
     if (!request)
       return { kind: 'triage-not-found' as const, request: reference, nextStep: 'No Triage request with this id or Ticket reference; use `factory triages`.' };
-    return fitDetail(triageDetail(request, await ticketTriageRequests(session, request.ticket), facts(requests)));
+    return fitDetail(triageDetail(request, await ticketTriageRequests(session, request.ticket), await facts(requests)));
   }
 
   /** The Verdict text, or one page of an attempt's session: content, read only because the operator asked for it by name. */
@@ -198,7 +209,7 @@ export function createTriageOperator(deps: {
   async function status(): Promise<{ triage: TriageStatusView } | Record<string, never>> {
     const requests = await readTriageRequests(session);
     if (!composed(requests)) return {};
-    return { triage: triageStatus(requests, deps.limits?.capacity ?? null, triageHeld(deps.polled()).length) };
+    return { triage: triageStatus(requests, deps.limits?.capacity ?? null, triageHeld(deps.polled()).length, await facts(requests)) };
   }
 
   /** Tokens of an attempt: as measured with the removal intent once the details are gone, else read from its session now. */

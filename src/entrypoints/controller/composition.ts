@@ -25,12 +25,13 @@ import {
   type McpServerConfiguration,
   type TicketSourceConfiguration,
   type RetroConfiguration,
+  retroRepositoryOutputs,
   type TriageAvailability,
   type TriagerConfiguration,
 } from '../configuration.js';
 import { readJiraToken } from './jira-credential.js';
 import { createCodeRepository } from '../../code-repository/index.js';
-import type { RetroPorts } from '../../control/index.js';
+import type { RetroOptions, RetroPorts } from '../../control/index.js';
 import {
   createInvestigationClones,
   createInvestigationEnvironment,
@@ -429,11 +430,11 @@ function launched(chosen: ChosenProfile) {
  * opencode-go, and the OAuth login of the Installation for a role on the Pi, named by its provider. Never a value of a credential and never
  * the name of a Profile.
  */
-const quotaCredentialOf = (input: ProductionInput, role: Role) => {
-  const model = input.effective.models[role];
+const credentialIdentityOf = (model: ConfiguredModel) => {
   if (model.harness === 'claude-code' || model.provider === opencodeGoModel.providerId) return model.credentialFile;
   return loginCredential(model.provider);
 };
+const quotaCredentialOf = (input: ProductionInput, role: Role) => credentialIdentityOf(input.effective.models[role]);
 function quotaCredentials(input: ProductionInput) {
   const builder = quotaCredentialOf(input, 'builder');
   const reviewers = Object.fromEntries(
@@ -498,7 +499,9 @@ export type ComposedFactoryDefinition = {
   execution?: AdapterExecutionPorts;
   /** The Triage of the installation; absent where Triage is off or the Host cannot serve it. */
   triage?: TriagePorts;
-  /** The Retro of the installation; absent where the definition has no `retro` block. */
+  /** The Retro the definition asks for, with the repositories it serves; absent where the definition has no `retro` block. */
+  retro?: RetroOptions;
+  /** The Retro's ports; absent where the definition has no `retro` block, or in a development checkout. */
   retroInvestigation?: RetroPorts;
   access: AccessDependencies;
 };
@@ -784,8 +787,18 @@ export async function composeFactoryDefinition(
 ): Promise<{ status: 'composed'; composed: ComposedFactoryDefinition } | FactoryDefinitionRefusal> {
   const effective = { ...input.effective, triage: input.triage };
   const access = composeProductionAccess({ root: input.root, github: input.github, effective });
+  // What the definition asks of the Retro: its block and the repositories it serves, whatever this Host can run of it.
+  const retroOptions: Pick<ComposedFactoryDefinition, 'retro'> = effective.retro
+    ? {
+        retro: {
+          settings: effective.retro,
+          repositories: effective.repositories.map(item => item.repository),
+          repositoryOutputs: retroRepositoryOutputs(effective),
+        },
+      }
+    : {};
   // A development checkout carries no release: there is no Execution, Triage or Retro to compose, and nothing of the definition runs.
-  if (!input.release) return { status: 'composed', composed: { access } };
+  if (!input.release) return { status: 'composed', composed: { access, ...retroOptions } };
   const execution = await composeProductionExecution({ root: input.root, effective, github: input.github, ...adaptersUnder(input) });
   if (execution.status === 'refused') return refuseComposition(execution);
   const triagePorts = await composeProductionTriage({ root: input.root, effective, github: input.github, release: input.release });
@@ -797,6 +810,7 @@ export async function composeFactoryDefinition(
     composed: {
       execution: execution.ports,
       ...(triagePorts.status === 'composed' ? { triage: triagePorts.ports } : {}),
+      ...retroOptions,
       ...(retro.status === 'composed' ? { retroInvestigation: retro.ports } : {}),
       access,
     },
@@ -855,6 +869,7 @@ export async function composeProductionRetro(input: {
         factoryRoot: root,
       }),
       limits: { ...effective.retro.environment },
+      credential: credentialIdentityOf(effective.models.retro) ?? null,
       repositories: effective.repositories.map(item => ({ repository: item.repository, base: item.base, installationId: item.installationId })),
       retrospector: {
         start: (request: Parameters<RetroPorts['retrospector']['start']>[0]) => retrospector.start(request),
@@ -932,6 +947,7 @@ export async function composeProductionTriage(input: {
       investigationMinutes: effective.triager.investigationMinutes,
       capacity: effective.triager.capacity,
       attempts: effective.triager.attempts,
+      credential: credentialIdentityOf(model) ?? null,
       triager: { activate: request => triager.activate(request) },
       clones: createInvestigationClones({ root, fetch: createRepositoryFetchCredentials({ github: input.github, repositories: effective.repositories }) }),
     },
