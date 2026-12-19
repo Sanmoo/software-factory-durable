@@ -33,7 +33,7 @@ export type StackMove =
 export type StackMoveInput = { stack: number; pullRequests: number[]; base: string };
 /**
  * One `from...to` comparison as the base merge adoption needs it: where the compared commits sit (`mergeBase`, `behindBy`) and the
- * identity of their patch (sha256 of every file's name, status and diff, without the hunks' line numbers). A file without a diff (binary or too large) or a capped file
+ * identity of their patch (sha256 of every file's name, status, previous name and added and removed lines, without the context). A file without a diff (binary or too large) or a capped file
  * list leaves the patch unknown.
  */
 export type PatchRead =

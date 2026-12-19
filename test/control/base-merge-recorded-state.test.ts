@@ -28,7 +28,7 @@ const mergeCommit = 'b41b676f945184f609c85354fb82122f864c279f';
 const ownHead = 'b4325cf295457e9b0ac66da621d106f3cd82ed07';
 const rebasedHead = '641fbd6f837881a35a30073904f2dac15d7adbed';
 const baseBranch = 'factory/1095-f01e0402';
-/** The Base Work as Control holds it once Delivered, from the facts GitHub gave of its pull request #1115 and its merge. */
+/** The Base Work as Control holds it once Delivered, from the facts GitHub gave of its pull request and its merge. */
 const deliveredBase = {
   work_id: 'f01e0402-9bc6-40a0-b8b3-5a5f6ecd465e',
   result: 'delivered',
@@ -84,7 +84,7 @@ test("a Work blocked in BASE_TARGET_CHANGED by GitHub's clean rebase over its Ba
     (await tx.doc(works, recorded.work_id, null)).work = recorded;
   }, BACKGROUND_CONTEXT);
   const own = recorded.publication!.pullRequest!;
-  // GitHub after the merge of #1115: the Base's branch deleted, the trunk at the merge commit, and #1128 on the trunk at the rebased head.
+  // GitHub after the merge of the Base: its branch deleted, the trunk at the merge commit, and the Stacked Work's pull request on the trunk at the rebased head.
   const refsBefore = Object.fromEntries(
     Object.entries(recorded.publication!.refsBefore ?? {})
       .filter(([ref]) => ref !== `refs/heads/${baseBranch}` && ref !== 'refs/heads/main')
