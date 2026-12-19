@@ -520,9 +520,6 @@ const harnessFixes: Partial<Record<string, string>> = {
     'The Harness does not know the model of the Builder: fix the `modelId` of `models.builder` in the configuration and restart the Factory',
   WORKER_MODEL_OAUTH_UNSUPPORTED:
     'The model of `models.builder` does not run with an OAuth login: change the model or use a profile with `apiKey`, and restart the Factory',
-  WORKER_HARNESS_CREDITS_EXHAUSTED:
-    'The provider says the account of the Builder has no balance or credits (the login of the Factory or the `credentialFile` of `models.builder`): ' +
-    'add credits or renew the plan at the provider, then continue',
   WORKER_PROVIDER_OUTPUT_LIMIT:
     'A response of the model passed 16 MiB, the limit per response of the provider stream: inspect the session of the Execution ' +
     '(`factory show`, `factory logs`) and fix the cause',

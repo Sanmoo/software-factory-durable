@@ -189,8 +189,9 @@ async function providerOutcome(
     ...(cause ? { cause } : {}),
     ...(resetsAt ? { quotaResetsAt: resetsAt } : {}),
   });
-  if (key === undefined || (failure.kind !== 'quota-limit' && failure.kind !== 'rate-limit')) return end(failure.kind, failure.resetsAt);
-  // Only opencode-go has a usage endpoint, asked with the same key: a rate limit its meters call a used-up quota is one.
+  if (key === undefined || !['quota-limit', 'rate-limit', 'provider-refused'].includes(failure.kind)) return end(failure.kind, failure.resetsAt);
+  // Only opencode-go has a usage endpoint, asked with the same key: whatever 4xx but a refused key (the 429, the 402) its meters call a
+  // used-up quota is one, with the renewal that frees them all; a query that failed or finds none keeps what the answer said.
   const usage = await opencodeGoUsage(key, signal);
   if (usage.kind !== 'exhausted') return end(failure.kind);
   return end('quota-limit', usage.resetsAt ?? undefined);

@@ -114,13 +114,13 @@ for (const role of ['builder', 'standards', 'spec'] as const)
 // The class of the provider's failure crosses the real channel of the worker process to the Host's launch result, with the reset of a
 // used-up quota: the result a Builder's worker reports is parsed by a strict schema on each hop.
 test(
-  'a Builder on opencode-go reports the class of its provider failure over the worker channel: a used-up quota with its renewal, a lack of credits, a rate limit',
+  'a Builder on opencode-go reports the class of its provider failure over the worker channel: a used-up quota with its renewal (under a 429 and under a 402), a rate limit',
   { timeout: remainingMs() },
   async t => {
     const { credentialFile } = await opencodeGoInstallation(t);
     const cases: [string, Record<string, unknown>][] = [
       ['quota', { code: 'WORKER_HARNESS_QUOTA_LIMIT', quotaResetsAt: '2026-12-14T00:00:00.000Z' }],
-      ['credits', { code: 'WORKER_HARNESS_CREDITS_EXHAUSTED' }],
+      ['plan402', { code: 'WORKER_HARNESS_QUOTA_LIMIT', quotaResetsAt: '2026-12-14T00:00:00.000Z' }],
       ['rate', { code: 'WORKER_HARNESS_RATE_LIMIT' }],
     ];
     for (const [kind, expected] of cases) {

@@ -316,14 +316,16 @@ test(
     const { credentialFile } = await opencodeGoInstallation(t);
     const { worker } = await installation(t);
     const usage = { usage: { rolling: { status: 'rate-limited', resetsAt: '2026-12-10T05:00:00Z' } } };
+    const left = { usage: { rolling: { status: 'ok', percent: 11 } } };
     const refusal = (status: number, message: string) => ({ kind: 'provider-refusal', status, message });
-    const cases: [number, string, object][] = [
-      [401, '{"error":{"message":"Invalid credential"}}', { harnessFailure: 'credential-refused', cause: refusal(401, 'Invalid credential') }],
-      [404, '{"error":{"message":"Unknown model"}}', { harnessFailure: 'provider-refused', cause: refusal(404, 'Unknown model') }],
-      [429, goUsageLimit, { harnessFailure: 'quota-limit', quotaResetsAt: '2026-12-10T05:00:00.000Z', cause: refusal(429, 'Usage limit reached') }],
+    // The usage endpoint shows a meter rate-limited, except for the unknown model, whose refusal it does not explain.
+    const cases: [number, string, object, object][] = [
+      [401, '{"error":{"message":"Invalid credential"}}', usage, { harnessFailure: 'credential-refused', cause: refusal(401, 'Invalid credential') }],
+      [404, '{"error":{"message":"Unknown model"}}', left, { harnessFailure: 'provider-refused', cause: refusal(404, 'Unknown model') }],
+      [429, goUsageLimit, usage, { harnessFailure: 'quota-limit', quotaResetsAt: '2026-12-10T05:00:00.000Z', cause: refusal(429, 'Usage limit reached') }],
     ];
-    for (const [status, body, expected] of cases) {
-      opencodeGoApi(t, [{ status, body }], usage);
+    for (const [status, body, meters, expected] of cases) {
+      opencodeGoApi(t, [{ status, body }], meters);
       const result = (await builderActivation(t, await worker(`boot-${status}`, `b${status}`), credentialFile, status)) as Record<string, unknown>;
       assert.equal(result.status, 'interrupted', String(status));
       const { harnessFailure, quotaResetsAt, cause, providerUnavailable } = result;
@@ -422,34 +424,75 @@ test(
   },
 );
 
+// The 402 of a plan whose limit is used up, as the Builders of #1234 and #1236 met it (19/12, ~11:51 UTC): the message below under the status
+// 402 instead of 429, with the plan's own error type, in the envelope of the other fixtures. The Pi delivers it as `402: {"type":...}`.
+const planUsedUp402 =
+  '{"type":"error","error":{"type":"GoUsageLimitError","message":"Your OpenCode Go limit is used up. Use balance is on, but the workspace balance is empty. Add balance to continue."}}';
+
 test(
-  'only an explicit lack of credits is one: its error type says so whatever the status, a generic 402 is a refusal, and an unavailable provider stays unavailable',
+  "a 4xx that is not a refused key is a used-up quota when the plan's own error type says it or a meter is rate-limited, whatever the status; no failure is a lack of credits",
   { timeout: remainingMs() },
   async t => {
     const { credentialFile } = await opencodeGoInstallation(t);
     const { worker } = await installation(t);
-    const credits = '{"type":"error","error":{"type":"CreditsError","message":"Insufficient balance."}}';
-    const cases: [number, string, string | null, string | null][] = [
-      [401, credits, 'credits-exhausted', 'WORKER_HARNESS_CREDITS_EXHAUSTED'],
-      [402, credits, 'credits-exhausted', 'WORKER_HARNESS_CREDITS_EXHAUSTED'],
-      [402, '{"error":{"message":"Payment required"}}', 'provider-refused', 'WORKER_PROVIDER_REFUSED'],
-      [401, '{"error":{"type":"AuthError","message":"Invalid API key."}}', 'credential-refused', 'WORKER_CREDENTIAL_REFUSED'],
-      [500, 'upstream failed', null, 'WORKER_PROVIDER_UNAVAILABLE'],
+    const exhausted = {
+      usage: { rolling: { status: 'rate-limited', resetsAt: '2026-12-10T05:00:00Z' }, weekly: { status: 'rate-limited', resetsAt: '2026-12-14T00:00:00Z' } },
+    };
+    const left = { usage: { rolling: { status: 'ok', percent: 11 } } };
+    const generic402 = '{"error":{"message":"Payment required"}}';
+    const cases: [string, number, string, object | undefined, string, string | undefined][] = [
+      ['the plan used up (402), its meters rate-limited', 402, planUsedUp402, exhausted, 'quota-limit', '2026-12-14T00:00:00.000Z'],
+      ['the plan used up (402), the usage query failed', 402, planUsedUp402, undefined, 'quota-limit', undefined],
+      ['a generic 402, a meter rate-limited', 402, generic402, exhausted, 'quota-limit', '2026-12-14T00:00:00.000Z'],
+      ['a generic 402, no meter rate-limited', 402, generic402, left, 'provider-refused', undefined],
+      ['a generic 402, the usage query failed', 402, generic402, undefined, 'provider-refused', undefined],
+      [
+        'a type that says credits, which the provider is not known to send',
+        402,
+        '{"error":{"type":"CreditsError","message":"x"}}',
+        left,
+        'provider-refused',
+        undefined,
+      ],
+      ['an unknown model (404) with a meter rate-limited', 404, '{"error":{"message":"Unknown model"}}', exhausted, 'quota-limit', '2026-12-14T00:00:00.000Z'],
     ];
-    for (const [status, body, builderClass, reviewerCode] of cases) {
-      opencodeGoApi(t, [{ status, body }]);
-      const label = `${status} ${builderClass}`;
-      const built = (await builderActivation(t, await worker(`boot-k${status}`, `k${status}${builderClass?.length}`), credentialFile, status)) as Record<
-        string,
-        unknown
-      >;
-      assert.deepEqual([built.harnessFailure ?? null, built.providerUnavailable ?? null], [builderClass, builderClass ? null : true], label);
+    const codes = { 'quota-limit': 'WORKER_HARNESS_QUOTA_LIMIT', 'provider-refused': 'WORKER_PROVIDER_REFUSED' } as const;
+    let n = 800;
+    for (const [label, status, body, usage, expected, resetsAt] of cases) {
+      const api = opencodeGoApi(t, [{ status, body }], usage);
+      const built = (await builderActivation(t, await worker(`boot-p${n}`, `p${n}`), credentialFile, n)) as Record<string, unknown>;
+      assert.deepEqual([built.harnessFailure, built.quotaResetsAt, built.providerUnavailable], [expected, resetsAt, undefined], label);
+      assert.deepEqual([api.requests.length, api.usageRequests.length], [1, 1], `${label}: the session ends at the failure, the usage endpoint is asked once`);
       t.mock.restoreAll();
-      opencodeGoApi(t, [{ status, body }]);
-      const { result } = await reviewerRound(t, await worker(`boot-k${status}`, `q${status}${builderClass?.length}`), credentialFile, 1, []);
+      opencodeGoApi(t, [{ status, body }], usage);
+      const { result } = await reviewerRound(t, await worker(`boot-p${n}`, `q${n++}`), credentialFile, 1, []);
       assert.ok('opinion' in result && result.opinion, label);
-      assert.equal(result.opinion.code, reviewerCode, label);
+      assert.deepEqual([result.opinion.code, result.opinion.quotaResetsAt], [codes[expected as keyof typeof codes], resetsAt], label);
       t.mock.restoreAll();
     }
   },
 );
+
+test('a refused key stays refused and an unavailable provider stays unavailable: the usage endpoint is not asked', { timeout: remainingMs() }, async t => {
+  const { credentialFile } = await opencodeGoInstallation(t);
+  const { worker } = await installation(t);
+  const exhausted = { usage: { rolling: { status: 'rate-limited', resetsAt: '2026-12-10T05:00:00Z' } } };
+  const cases: [number, string, string | null, string | null][] = [
+    [401, '{"error":{"type":"AuthError","message":"Invalid API key."}}', 'credential-refused', 'WORKER_CREDENTIAL_REFUSED'],
+    [403, planUsedUp402, 'credential-refused', 'WORKER_CREDENTIAL_REFUSED'],
+    [500, 'upstream failed', null, 'WORKER_PROVIDER_UNAVAILABLE'],
+  ];
+  let n = 900;
+  for (const [status, body, builderClass, reviewerCode] of cases) {
+    const api = opencodeGoApi(t, [{ status, body }], exhausted);
+    const built = (await builderActivation(t, await worker(`boot-k${n}`, `k${n}`), credentialFile, n)) as Record<string, unknown>;
+    assert.deepEqual([built.harnessFailure ?? null, built.providerUnavailable ?? null], [builderClass, builderClass ? null : true], String(status));
+    assert.equal(api.usageRequests.length, 0, String(status));
+    t.mock.restoreAll();
+    opencodeGoApi(t, [{ status, body }], exhausted);
+    const { result } = await reviewerRound(t, await worker(`boot-k${n}`, `q${n++}`), credentialFile, 1, []);
+    assert.ok('opinion' in result && result.opinion, String(status));
+    assert.equal(result.opinion.code, reviewerCode, String(status));
+    t.mock.restoreAll();
+  }
+});

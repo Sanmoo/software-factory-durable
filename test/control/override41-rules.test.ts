@@ -173,11 +173,6 @@ test("a Builder whose model's provider refused it blocks with the API's answer a
   assert.equal(permanent.owner, 'operator');
   assert.deepEqual(returnedFailureRecovery({ code: 'WORKER_PROVIDER_REFUSED', previous: null }), { kind: 'block', why: 'deterministic' });
   assert.deepEqual(returnedFailureRecovery({ code: 'WORKER_CREDENTIAL_REFUSED', previous: null }), { kind: 'block', why: 'deterministic' });
-  // An explicit lack of credits is the operator's too: repeating cannot fix it, and no recovery is spent on it.
-  assert.deepEqual(returnedFailureRecovery({ code: 'WORKER_HARNESS_CREDITS_EXHAUSTED', previous: null }), { kind: 'block', why: 'deterministic' });
-  const credits = blockedFailureImpediment('w-1', blocked, 'WORKER_HARNESS_CREDITS_EXHAUSTED', 'x', 'deterministic');
-  assert.equal(credits.owner, 'operator');
-  assert.match(credits.nextStep, /no balance or credits/);
   // Without the provider's answer the Claude Code fix stays as it was.
   assert.match(blockedFailureImpediment('w-1', blocked, 'WORKER_CREDENTIAL_REFUSED', 'x', 'deterministic').nextStep, /--harness claude-code/);
 });
