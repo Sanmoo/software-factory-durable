@@ -404,8 +404,11 @@ const isProfileName = (value: unknown): value is string => profileName.safeParse
 /** The issues of one name a role cites: not a name, or the name of no declared Profile. Never what was written. */
 function referenceIssues(role: ModelRole, path: (string | number)[], name: unknown, profiles: Record<string, unknown>): ModelIssue[] {
   if (!isProfileName(name))
-    return [modelIssue(path, 'MODEL_REFERENCE_INVALID', `models.${role} names a Model profile of modelProfiles: a name of letters, digits, underscores and dashes`)];
-  if (!Object.hasOwn(profiles, name)) return [modelIssue(path, 'MODEL_PROFILE_UNKNOWN', `models.${role} names a Model profile that modelProfiles does not declare`)];
+    return [
+      modelIssue(path, 'MODEL_REFERENCE_INVALID', `models.${role} names a Model profile of modelProfiles: a name of letters, digits, underscores and dashes`),
+    ];
+  if (!Object.hasOwn(profiles, name))
+    return [modelIssue(path, 'MODEL_PROFILE_UNKNOWN', `models.${role} names a Model profile that modelProfiles does not declare`)];
   return [];
 }
 /**
@@ -432,7 +435,9 @@ function roleReference(role: ModelRole, written: unknown, profiles: Record<strin
   if (issues.length > 0) return { issues };
   if (new Set(written).size !== written.length) return { issues: [modelIssue(path, 'MODEL_QUEUE_DUPLICATE', `models.${role} names each Model profile once`)] };
   if (written.length > 1)
-    return { issues: [modelIssue(path, 'MODEL_QUEUE_UNSUPPORTED', `models.${role} runs one Model profile: alternatives are not supported yet, name a single Profile`)] };
+    return {
+      issues: [modelIssue(path, 'MODEL_QUEUE_UNSUPPORTED', `models.${role} runs one Model profile: alternatives are not supported yet, name a single Profile`)],
+    };
   return { name: written[0] as string };
 }
 /** What a role runs: its Profile's fields and name, at the reasoning level the role defaults to when the Profile declares none. */
@@ -508,11 +513,20 @@ const definitionSchema = z
   .superRefine((value, context) => {
     const profileNames = Object.keys(value.modelProfiles);
     if (!unique(profileNames.map(name => name.toLowerCase())))
-      context.addIssue({ code: 'custom', path: ['modelProfiles'], message: 'Each Model profile has its own name, whatever the case', params: { code: 'MODEL_PROFILE_DUPLICATE', explained: true } });
+      context.addIssue({
+        code: 'custom',
+        path: ['modelProfiles'],
+        message: 'Each Model profile has its own name, whatever the case',
+        params: { code: 'MODEL_PROFILE_DUPLICATE', explained: true },
+      });
     const { issues } = resolveModels(value.models, value.modelProfiles);
     // The Retrospector is configured only by an installation that turned the Retro on: without the block, no `models.retro` is required.
     if (value.retro && value.models.retro === undefined)
-      context.addIssue({ code: 'custom', path: ['models', 'retro'], message: 'The `retro` block requires `models.retro`, the Model profile of the Retrospector.' });
+      context.addIssue({
+        code: 'custom',
+        path: ['models', 'retro'],
+        message: 'The `retro` block requires `models.retro`, the Model profile of the Retrospector.',
+      });
     for (const issue of [...issues, ...unusedProfileIssues(value.models, value.modelProfiles)])
       context.addIssue({ code: 'custom', path: issue.path, message: issue.message, params: { code: issue.code, explained: true } });
     value.ticketSources.forEach((source, index) => {
