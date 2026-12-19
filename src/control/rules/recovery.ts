@@ -400,14 +400,17 @@ export function dispatchGate(input: {
  */
 export const unconfirmedStart = (code: string | null | undefined): code is string => typeof code === 'string' && /^START_.+_START_UNCONFIRMED$/.test(code);
 
+/** The common part of the Operator's act over a boot the host did not confirm: inspect the host, then restart the controller. */
+const restartControllerAct =
+  'Inspect the environment (`factory show`) and stop what still runs on the host; then restart the controller (`factory run`, or its service): its boot ';
+
 /**
  * What the Hold of an unconfirmed start tells the Operator: the Slot stays occupied until a controller restart proves, by the adapter
  * inventory, that the Sandbox did not start; the restart is the Operator's act.
  */
 export const unconfirmedStartNextStep =
   'The Sandbox did not answer the boot request, so it is unknown whether it started: the Slot stays occupied until a controller restart ' +
-  'confirms that the Sandbox did not start. Inspect the environment (`factory show`) and stop what still runs on the host; then restart the ' +
-  'controller (`factory run`, or its service): its boot checks the adapter inventory and, when the Sandbox did not start, releases the Slot.';
+  `confirms that the Sandbox did not start. ${restartControllerAct}checks the adapter inventory and, when the Sandbox did not start, releases the Slot.`;
 
 /** What the Hold of a Sandbox refusal of the preparation or the boot tells the Operator. */
 export function sandboxRefusalNextStep(phase: 'prepare' | 'start', code: string): string {
@@ -420,9 +423,7 @@ export function sandboxRefusalNextStep(phase: 'prepare' | 'start', code: string)
  * The operator's act over an unconfirmed cessation, told by the Block's own next step and by its Notice alike: inspect the host and restart
  * the controller, whose boot observes the cessation again and releases the Slot.
  */
-export const cessationUnconfirmedAct =
-  'Inspect the environment (`factory show`) and stop what still runs on the host; then restart the controller (`factory run`, ' +
-  'or its service): its boot observes the cessation again and releases the Slot.';
+export const cessationUnconfirmedAct = `${restartControllerAct}observes the cessation again and releases the Slot.`;
 
 export function recoveryImpediment(
   code: 'RECOVERY_CESSATION_UNCONFIRMED' | 'RECOVERY_START_UNCERTAIN' | 'RECOVERY_BLOCKED',

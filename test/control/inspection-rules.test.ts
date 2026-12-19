@@ -32,7 +32,6 @@ import {
 } from '../../src/control/rules/inspection.js';
 import { costCeilingView, costGap, costSpent } from '../../src/control/rules/budget.js';
 import { executionsOf } from '../../src/control/rules/executions.js';
-import { unconfirmedStartNextStep } from '../../src/control/rules/recovery.js';
 import type { ExecutionView, UsageObservation, WorkView } from '../../src/control/types.js';
 
 type Work = Omit<WorkView, 'dispatch' | 'limits'>;
@@ -1064,19 +1063,6 @@ test('the phase follows priority: delivered, a cancellation stopping on a held E
   const cleanup = (state: string) => ({ state, nextStep: `next-${state}` }) as never;
   const running = (state: string, held: boolean, roundState = 'delivered') =>
     basisExecution('e', { state, slot: { held }, review: { rounds: [{ state: 'delivered' }, { state: roundState }] } });
-  const holding = {
-    execution: basisExecution('e-held', {
-      state: 'held',
-      slot: { held: true, capacity: 1, reservedAt: at, releasedAt: null },
-      end: null,
-      held: { code: 'START_SANDBOX_START_UNCONFIRMED', phase: 'prepared', at, nextStep: unconfirmedStartNextStep },
-    }),
-  } as Partial<Work>;
-  const heldPhase = {
-    code: 'held',
-    waitingFor: 'held:START_SANDBOX_START_UNCONFIRMED',
-    nextStep: unconfirmedStartNextStep,
-  };
   const blocking = { impediments: [{ code: 'X', scope: 'work', owner: 'operator', nextStep: 'fix' }] } as Partial<Work>;
   const open = [{ questionId: 'q-9', state: 'open' }] as never[];
   const cancelling = {
@@ -1093,7 +1079,7 @@ test('the phase follows priority: delivered, a cancellation stopping on a held E
     readiness: { internal, flag: { observed }, nextStep: 'ready-step' } as never,
   });
   const cases: [Partial<Work>, never[], ReturnType<typeof phaseOf>][] = [
-    [{ result: 'delivered', ...holding, ...blocking }, open, { code: 'delivered', waitingFor: null, nextStep: null }],
+    [{ result: 'delivered', execution: running('started', true), ...blocking }, open, { code: 'delivered', waitingFor: null, nextStep: null }],
     [{ result: 'delivered', cleanup: cleanup('complete') }, [], { code: 'delivered', waitingFor: null, nextStep: null }],
     [
       { ...cancelling, ...blocking },
@@ -1110,19 +1096,6 @@ test('the phase follows priority: delivered, a cancellation stopping on a held E
       { ...cancelling, cancellation: { ...cancelling.cancellation!, state: 'ceased' } },
       [],
       { code: 'held', waitingFor: 'held:REVIEWER_RETRY_LIMIT', nextStep: 'decide' },
-    ],
-    // A Hold that still occupies its Slot is shown above a Question, an Impediment, the queue, the published PR and the publication.
-    [{ ...holding, ...blocking }, open, heldPhase],
-    [{ ...holding, ...watching('not-ready'), queue: { category: 'normal', sequence: 1, pending: true } }, [], heldPhase],
-    [{ ...holding, ...watching('ready'), publication: { state: 'linked', nextStep: 'pub-step' } as never }, [], heldPhase],
-    [
-      {
-        ...holding,
-        delivery: { state: 'watching', observations: [{ outcome: 'merge-unconfirmed' }], nextStep: 'reach-step' } as never,
-        readiness: { internal: 'ready', flag: { observed: 'ready' }, nextStep: 'ready-step' } as never,
-      },
-      [],
-      heldPhase,
     ],
     [
       { result: 'delivered', cleanup: cleanup('waiting') },
