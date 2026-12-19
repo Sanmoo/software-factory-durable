@@ -35,8 +35,9 @@ repositories:
   - {repository: owner/project, base: main, installationId: 456, workflows: false}
 ticketSources: []
 `).definition;
-const invalidDefinition = 'schemaVersion: 1\nmodels: {}\n';
+const invalidDefinition = 'schemaVersion: 2\nmodels: {}\n';
 const refused = [
+  { file: 'factory.yaml', code: 'CONFIGURATION_INVALID', path: 'modelProfiles' },
   { file: 'factory.yaml', code: 'CONFIGURATION_INVALID', path: 'models.builder' },
   { file: 'factory.yaml', code: 'CONFIGURATION_INVALID', path: 'models.standards' },
   { file: 'factory.yaml', code: 'CONFIGURATION_INVALID', path: 'models.spec' },
@@ -108,7 +109,7 @@ test('an invalid tip keeps the applied copy, and the start and doctor name the t
   assert.deepEqual((await offline()).definition, started.definition, 'doctor reads the refused tip the start recorded');
   const check = (await doctor()).checks.find(item => item.id === 'factory-definition');
   assert.equal(check?.status, 'unverified');
-  assert.match(check?.message ?? '', new RegExp(`tip ${second} of acme/factory-definition@main .*CONFIGURATION_INVALID models.builder.*applied copy ${first}`));
+  assert.match(check?.message ?? '', new RegExp(`tip ${second} of acme/factory-definition@main .*CONFIGURATION_INVALID modelProfiles.*applied copy ${first}`));
 });
 
 test('with GitHub out, the start runs the applied copy and says the branch was not read', async t => {

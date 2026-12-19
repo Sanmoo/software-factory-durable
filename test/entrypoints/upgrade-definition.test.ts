@@ -20,9 +20,9 @@ const definitionRepository = { name: 'acme/factory-definition', id: 9, installat
 const [applied, tip] = ['1'.repeat(40), '2'.repeat(40)];
 const valid = migrated(configuration).definition;
 /** The schema the current release kept in its copy, which the target no longer reads. */
-const previousSchema = valid.replace('schemaVersion: 1', 'schemaVersion: 0');
+const previousSchema = valid.replace('schemaVersion: 2', 'schemaVersion: 1');
 /** A schema the target does not read yet. */
-const laterSchema = valid.replace('schemaVersion: 1', 'schemaVersion: 2');
+const laterSchema = valid.replace('schemaVersion: 2', 'schemaVersion: 3');
 const blocked = (result: UpgradeReport) => result.checks.filter(item => item.status === 'blocked').map(item => item.id);
 const definitionOf = (result: UpgradeReport) => result.checks.find(item => item.id === 'upgrade:definition')!;
 
@@ -82,7 +82,7 @@ test('a tip in the schema the target reads permits the upgrade, while the copy t
   assert.deepEqual([checked.code, blocked(checked)], ['UPGRADE_COMPATIBLE', []], JSON.stringify(checked.checks));
   const definition = definitionOf(checked);
   assert.equal(definition.status, 'ok');
-  assert.match(definition.message, new RegExp(`applied copy ${applied} is invalid for release mvp-33\\.1: FACTORY_DEFINITION_SCHEMA_VERSION_NOT_1`));
+  assert.match(definition.message, new RegExp(`applied copy ${applied} is invalid for release mvp-33\\.1: FACTORY_DEFINITION_SCHEMA_VERSION_NOT_2`));
   assert.match(definition.message, new RegExp(`release mvp-33\\.1 will run the tip ${tip}`));
   assert.equal((await upgrade(context, 'apply')).code, 'UPGRADE_COMPLETED');
   assert.deepEqual(await untouched(), { ...before, writes: [] }, 'the target applies the tip when it starts, not the upgrade');
@@ -96,7 +96,7 @@ test('a tip invalid for the target is named with its commit and errors; the targ
   assert.equal(definition.status, 'unverified');
   assert.match(
     definition.message,
-    new RegExp(`tip ${tip} of acme/factory-definition@main is invalid for release mvp-33\\.1: FACTORY_DEFINITION_SCHEMA_VERSION_NOT_1`),
+    new RegExp(`tip ${tip} of acme/factory-definition@main is invalid for release mvp-33\\.1: FACTORY_DEFINITION_SCHEMA_VERSION_NOT_2`),
   );
   assert.match(definition.message, new RegExp(`release mvp-33\\.1 will run the applied copy ${applied}`));
 });
@@ -125,9 +125,9 @@ test('when the definition the target would run is invalid for it, the upgrade is
 
 test('upgrade rollback pre-checks the applied copy against the schemas the previous release declares, changing nothing when refused', async t => {
   for (const [previousDefinitionSchema, code] of [
-    [[0], 'ROLLBACK_DEFINITION_INCOMPATIBLE'],
+    [[1], 'ROLLBACK_DEFINITION_INCOMPATIBLE'],
     [null, 'ROLLBACK_DEFINITION_UNVERIFIABLE'],
-    [[0, 1], 'UPGRADE_ROLLED_BACK'],
+    [[1, 2], 'UPGRADE_ROLLED_BACK'],
   ] as const) {
     const { context, root, target, untouched } = await definitionInstallation(t, {
       copy: valid,

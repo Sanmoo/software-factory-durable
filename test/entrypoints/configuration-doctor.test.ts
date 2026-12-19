@@ -32,7 +32,7 @@ test('doctor reads config.yaml: the effective settings with the Sandbox profile,
   assert.equal(report.configuration.valid, true);
   const effective = report.configuration.effective;
   assert.deepEqual(effective.recoveryBackoffSeconds, [5, 15, 45]);
-  assert.deepEqual(effective.models.triager, { provider: 'example', model: 'triager-model', thinkingLevel: 'max' });
+  assert.deepEqual(effective.models.triager, { provider: 'example', model: 'triager-model', thinkingLevel: 'max', modelProfile: 'triager' });
   assert.deepEqual(effective.sandboxes, [
     {
       adapter: 'lambda',

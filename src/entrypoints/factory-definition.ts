@@ -6,8 +6,11 @@ import { configurationDocument, parseFactoryDefinition, type FactoryDefinition, 
 
 /** The credential files a Factory definition cites, each by the dotted path that cites it. */
 const citedCredentialFiles = (definition: FactoryDefinition): [path: string, file: string][] => [
-  ...Object.entries(definition.models).flatMap(([role, model]): [string, string][] =>
-    model?.credentialFile ? [[`models.${role}.credentialFile`, model.credentialFile]] : [],
+  // A Profile is cited once, at its own field, however many roles run it; one no role runs cites nothing that matters.
+  ...new Map(
+    Object.values(definition.models).flatMap((model): [string, string][] =>
+      model.credentialFile ? [[`modelProfiles.${model.modelProfile}.credentialFile`, model.credentialFile]] : [],
+    ),
   ),
   ...definition.ticketSources.flatMap((source, index): [string, string][] =>
     source.tracker === 'jira' ? [[`ticketSources.${index}.tokenFile`, source.tokenFile]] : [],

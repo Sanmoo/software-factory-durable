@@ -251,7 +251,7 @@ test('a credential the Harness refused to a reviewer is never retried; it blocks
   assert.equal(code, 'RECOVERY_BLOCKED');
   assert.match(
     nextStep,
-    /credential of the standards reviewer \(the `credentialFile` of `models\.standards`\) and of the spec reviewer \(the `credentialFile` of `models\.spec`\)/,
+    /credential of the standards reviewer \(the `credentialFile` of the Model profile `models\.standards` names\) and of the spec reviewer \(the `credentialFile` of the Model profile `models\.spec` names\)/,
   );
   assert.match(nextStep, /`factory login --harness claude-code` \(a role on Claude Code\) or `factory login --provider opencode-go --root <root>`/);
   assert.ok(nextStep.includes('factory resume w-1 --new-review-round --request-id <id>') && nextStep.includes('factory cancel w-1'), nextStep);

@@ -14,13 +14,9 @@ import { liveFactoryDefinition, type FactoryDefinitionComposer } from '../../src
 // double of the module. `readTip` answers the text the test last published and the composer derives the composition of the Control from that
 // text, so what becomes the definition in force is the document's own repositories and Ticket sources.
 
-/** The models a Factory definition of these flows declares: the schema validates them, the composition of the flow does not use them. */
-const definitionModels = {
-  builder: { provider: 'synthetic', model: 'definition-model' },
-  standards: { provider: 'synthetic', model: 'definition-model' },
-  spec: { provider: 'synthetic', model: 'definition-model' },
-  triager: { provider: 'synthetic', model: 'definition-model' },
-};
+/** The Model profile a Factory definition of these flows declares for every role: the schema validates it, the composition of the flow does not use it. */
+const definitionProfiles = { synthetic: { provider: 'synthetic', model: 'definition-model' } };
+const definitionModels = { builder: 'synthetic', standards: 'synthetic', spec: 'synthetic', triager: 'synthetic' };
 
 /**
  * A Ticket source as a Factory definition declares it: the GitHub one, or the Jira one with the site, the project, the routes and the
@@ -67,7 +63,8 @@ export function definitionFlow(context: { root: string; ports: AdapterExecutionP
   });
   const textOf = (content: DefinitionContent) =>
     JSON.stringify({
-      schemaVersion: 1,
+      schemaVersion: 2,
+      modelProfiles: definitionProfiles,
       models: definitionModels,
       repositories: content.repositories.map(({ repository, base, installationId, workflows }) => ({ repository, base, installationId, workflows })),
       dependencyRepositories: (content.dependencyRepositories ?? []).map(({ repository, installationId }) => ({ repository, installationId })),
