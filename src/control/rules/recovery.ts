@@ -510,7 +510,7 @@ export const opencodeGoRefusalFix =
 
 // The worker refused the role's Claude Code credential file before opening the session.
 const unreadableCredential =
-  'The worker could not read the Claude Code credential of the role (the `credentialFile` of `models.<role>`): it must be an absolute path to a ' +
+  'The worker could not read the Claude Code credential of the role (the `credentialFile` of the Model profile `models.<role>` names): it must be an absolute path to a ' +
   'regular file of this user, mode 0600, in the format `factory login` writes; fix it or run `factory login --harness claude-code`';
 /** What the operator fixes when the Harness refused the Builder's credential, does not know its model or cannot run it with OAuth, and what
  * to inspect when one response of the model passed the per-response byte limit. */
@@ -518,19 +518,19 @@ const harnessFixes: Partial<Record<string, string>> = {
   WORKER_CREDENTIAL_INVALID: unreadableCredential,
   CLAUDE_CODE_CREDENTIAL_FORMAT: unreadableCredential,
   WORKER_CREDENTIAL_REFUSED:
-    'The Harness refused the Claude Code credential of the Builder (the `credentialFile` of `models.builder`): renew it with ' +
+    'The Harness refused the Claude Code credential of the Builder (the `credentialFile` of the Model profile `models.builder` names): renew it with ' +
     '`factory login --harness claude-code`, or check the account of the subscription or API key',
   WORKER_MODEL_NOT_FOUND:
-    'The Harness does not know the model of the Builder: fix the `modelId` of `models.builder` in the configuration and restart the Factory',
+    'The Harness does not know the model of the Builder: fix the `model` of the Model profile `models.builder` names, in the Factory definition, and restart the Factory',
   WORKER_MODEL_OAUTH_UNSUPPORTED:
-    'The model of `models.builder` does not run with an OAuth login: change the model or use a profile with `apiKey`, and restart the Factory',
+    'The model of the Model profile `models.builder` names does not run with an OAuth login: change the model or use a profile with `apiKey`, and restart the Factory',
   WORKER_PROVIDER_OUTPUT_LIMIT:
     'A response of the model passed 16 MiB, the limit per response of the provider stream: inspect the session of the Execution ' +
     '(`factory show`, `factory logs`) and fix the cause',
 };
 /** What the operator fixes when the model's provider itself refused the Builder's request (an opencode-go key), by the failure. */
 const providerRefusalFixes: Partial<Record<string, string>> = {
-  WORKER_CREDENTIAL_REFUSED: `The provider refused the API key of the Builder (the \`credentialFile\` of \`models.builder\`) or its subscription. ${credentialRenewal}`,
+  WORKER_CREDENTIAL_REFUSED: `The provider refused the API key of the Builder (the \`credentialFile\` of the Model profile \`models.builder\` names) or its subscription. ${credentialRenewal}`,
   WORKER_PROVIDER_REFUSED: `The provider refused the request of the Builder's model for good. ${opencodeGoRefusalFix}, and restart the Factory`,
 };
 /** The fix of a returned failure, with the provider's own answer when its refusal ended the Execution. */
@@ -850,8 +850,8 @@ export function reviewerCredentialImpediment(
   since: string,
   refusals: readonly ReviewerRefusal[] = [],
 ): Impediment {
-  const named = roles.map(role => `the ${role} reviewer (the \`credentialFile\` of \`models.${role}\`)`).join(' and of ');
-  const credentials = named || 'a reviewer (the `credentialFile` of its entry in `models`)';
+  const named = roles.map(role => `the ${role} reviewer (the \`credentialFile\` of the Model profile \`models.${role}\` names)`).join(' and of ');
+  const credentials = named || 'a reviewer (the `credentialFile` of the Model profile its entry in `models` names)';
   return impediment(
     {
       code: 'RECOVERY_BLOCKED',

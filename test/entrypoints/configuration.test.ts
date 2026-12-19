@@ -187,7 +187,7 @@ test('a credential file the Factory definition cites must exist in the installat
     definition.replace('model: builder-model}', 'model: builder-model, credentialFile: credentials/model.json}') +
     'mcpServers:\n  - {id: docs, url: https://mcp.example.test/, tokenFile: credentials/mcp-token}\n';
   assert.deepEqual(await invalidOf({ 'config.yaml': installation, 'factory.yaml': cited }), [
-    { file: 'factory.yaml', code: 'CREDENTIAL_FILE_MISSING', path: 'models.builder.credentialFile' },
+    { file: 'factory.yaml', code: 'CREDENTIAL_FILE_MISSING', path: 'modelProfiles.builder.credentialFile' },
     { file: 'factory.yaml', code: 'CREDENTIAL_FILE_MISSING', path: 'mcpServers.0.tokenFile' },
   ]);
   const present = await readFiles({ 'config.yaml': installation, 'factory.yaml': cited, 'credentials/model.json': '{}', 'credentials/mcp-token': 'x' });

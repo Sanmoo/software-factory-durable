@@ -27,8 +27,10 @@ export const opencodeGoModel = Object.freeze({
   thinkingLevels: Object.freeze(['low', 'high', 'max'] as const),
   roles: Object.freeze(['builder', 'standards', 'spec'] as const),
 });
-/** One role's `models` entry, as configured. */
+/** What one role runs, as configured: the fields of the Model profile its `models` entry names, with that name. */
 export type ConfiguredModel = {
+  /** The name of the Model profile the role was configured from; absent for a model that no definition named. */
+  modelProfile?: string | undefined;
   provider: string;
   model: string;
   harness?: Harness | undefined;
@@ -41,7 +43,10 @@ export type PinnedPi = {
   model: { auth: string; providerId: string; modelId: string; api: string; thinkingLevel: { default: WorkerThinkingLevel } };
 };
 /** The Harness a role runs on and the profile it launches with; the credential file is relative to the installation root. */
-export type HarnessChoice<P extends PinnedPi = PinnedPi> =
+export type HarnessChoice<P extends PinnedPi = PinnedPi> = {
+  /** The name of the Model profile the role runs, for the records and views that show it. */
+  modelProfile?: string;
+} & (
   | {
       harness: 'pi';
       id: P['sdkProfileId'];
@@ -61,7 +66,8 @@ export type HarnessChoice<P extends PinnedPi = PinnedPi> =
       thinkingLevel: WorkerThinkingLevel;
       credentialFile: typeof opencodeGoCredentialFile;
     }
-  | { harness: 'claude-code'; providerId: 'anthropic'; modelId: string; thinkingLevel: WorkerThinkingLevel; credentialFile: string };
+  | { harness: 'claude-code'; providerId: 'anthropic'; modelId: string; thinkingLevel: WorkerThinkingLevel; credentialFile: string }
+);
 /** Why a role cannot run, and the field of its entry that says so. */
 export type HarnessRefusal =
   | { code: 'HARNESS_PROVIDER_MISMATCH'; field: 'provider' }
@@ -103,6 +109,15 @@ export function harnessConfigurationRefusal(configured: ConfiguredModel, role?: 
  * with its OAuth login, and the opencode-go model with the API key of its credential file. A refused role is never put on another Harness.
  */
 export function chooseHarness<P extends PinnedPi>(
+  configured: ConfiguredModel,
+  pi: P,
+  role?: string,
+): { status: 'chosen'; profile: HarnessChoice<P> } | ({ status: 'refused' } & HarnessRefusal) {
+  const chosen = chooseProfile(configured, pi, role);
+  if (chosen.status === 'refused' || configured.modelProfile === undefined) return chosen;
+  return { status: 'chosen', profile: { ...chosen.profile, modelProfile: configured.modelProfile } };
+}
+function chooseProfile<P extends PinnedPi>(
   configured: ConfiguredModel,
   pi: P,
   role?: string,

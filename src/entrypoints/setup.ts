@@ -33,14 +33,16 @@ sandboxes:
     awsProfile: null
     installation: null
 `;
-const initialDefinition = `# The Factory definition: complete explicit models before operation.
+const initialDefinition = `# The Factory definition: declare each Model profile once and name one for every role before operation.
 # No repositories or Ticket sources are authorized by setup. Never put secret values in this file.
-schemaVersion: 1
+schemaVersion: 2
+modelProfiles:
+  default: { provider: null, model: null }
 models:
-  builder: { provider: null, model: null }
-  standards: { provider: null, model: null }
-  spec: { provider: null, model: null }
-  triager: { provider: null, model: null }
+  builder: default
+  standards: default
+  spec: default
+  triager: default
 repositories: []
 ticketSources: []
 `;
