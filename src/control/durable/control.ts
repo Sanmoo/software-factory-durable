@@ -360,7 +360,11 @@ function triageOperator(
   const now = triage?.clock ? () => triage.clock!.now() : calendarNow;
   return createTriageOperator({
     session,
-    limits: triage ? { capacity: triage.capacity, attempts: triage.attempts, investigationMinutes: triage.investigationMinutes } : null,
+    // Read when asked: a definition applied meanwhile replaces the ports in place.
+    get limits() {
+      return triage ? { capacity: triage.capacity, attempts: triage.attempts, investigationMinutes: triage.investigationMinutes } : null;
+    },
+    credential: () => triage?.credential ?? null,
     details: options.triageDetails,
     retentionDays: options.execution?.cleanup?.retentionDays ?? defaultRetentionDays,
     now,
@@ -514,13 +518,20 @@ async function applyDefinitionInForce(
     definition?: FactoryDefinitionPort | undefined;
   },
   portsOf: (execution: AdapterExecutionPorts | undefined) => AdapterExecutionPorts | undefined,
-) {
+  retro: LiveRetro,
+): Promise<boolean> {
   const applied = await options.definition?.apply();
-  if (!applied?.composed) return;
+  if (!applied?.composed) return false;
   replaceComposition(options.access, applied.composed.access);
   replaceComposition(options.execution, portsOf(applied.composed.execution));
   replaceComposition(options.triage, applied.composed.triage);
+  // The Retro the definition asks for, or none: a definition without the block turns it off, and the desks read it from here at each use.
+  retro.options = applied.composed.retro;
+  retro.ports = applied.composed.retroInvestigation;
+  return true;
 }
+/** The Retro of the definition in force: what the desks of the Retro read at each use, replaced whole when a definition is applied. */
+type LiveRetro = { options: RetroOptions | undefined; ports: RetroPorts | undefined };
 
 /** How a run ended. */
 const runEnd = (kind: 'clean' | 'failed' | 'uncertain') => ({ kind });
@@ -825,10 +836,15 @@ export async function openControl(input: {
   // The Retrospector of the Retros registered with a difficult Work, launched when its ports are composed.
   const retroNow = () => new Date(calendar.now()).toISOString();
   const retroCost = async (work: WorkRecord) => (await workSpend(work, options.execution)).usd;
+  const liveRetro: LiveRetro = { options: options.retro, ports: options.retroInvestigation };
   const retroInvestigations = createRetroInvestigations({
     session: state,
-    options: options.retro,
-    ports: options.retroInvestigation,
+    get options() {
+      return liveRetro.options;
+    },
+    get ports() {
+      return liveRetro.ports;
+    },
     paused: async () => installationPaused(await readInstallation(state)),
     stopped: () => stopped,
     now: retroNow,
@@ -837,14 +853,18 @@ export async function openControl(input: {
   // The repository Candidates of a Retro already investigated become issues with a Triage request; a transient failure is retried.
   const retroPublications = createRetroPublications({
     session: state,
-    options: options.retro,
+    get options() {
+      return liveRetro.options;
+    },
     access: options.access,
     now: () => calendar.now(),
     baseMs: retroPublicationBaseMs(options.polling),
     paused: async () => installationPaused(await readInstallation(state)),
     stopped: () => stopped,
   });
-  const applyFactoryDefinition = () => applyDefinitionInForce(options, adapterPorts);
+  const applyFactoryDefinition = async () => {
+    if (await applyDefinitionInForce(options, adapterPorts, liveRetro)) await retroInvestigations.definitionApplied();
+  };
   const afterTick = async () => {
     await cyclePass('triage-investigations', () => attributedTo('triage', () => investigations.pass()));
     await cyclePass('triage-publications', () => attributedTo('triage', () => publications.pass()));
@@ -1610,7 +1630,10 @@ export async function openControl(input: {
   // The Retro's own commands, before the table of the operational ones: `retro run`/`retro cancel` are accepted here, `retros`/`retro <id>` read here.
   const retro = retroDesk({
     session: state,
-    options: options.retro,
+    get options() {
+      return liveRetro.options;
+    },
+    credential: () => liveRetro.ports?.credential ?? null,
     now: retroNow,
     interrupt: retro_id => retroInvestigations.interrupt(retro_id),
   });

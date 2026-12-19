@@ -10,7 +10,16 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { factorySkillPackIds } from '../../src/contracts/skill-pack.js';
 import { openControl, openStore } from './flow-storage.js';
-import type { Control, ControlStatus, RetroOptions, RetroPorts, RetroSettings, RetroSummaryView, RetrosView } from '../../src/control/types.js';
+import type {
+  Control,
+  ControlStatus,
+  FactoryDefinitionPort,
+  RetroOptions,
+  RetroPorts,
+  RetroSettings,
+  RetroSummaryView,
+  RetrosView,
+} from '../../src/control/types.js';
 import { works, type WorkRecord } from '../../src/control/durable/work-record.js';
 import { createInvestigationClones, investigationEnvironmentRoot, retroOccupantKind, type InvestigationAgent } from '../../src/sandbox/index.js';
 import {
@@ -27,6 +36,7 @@ import { githubDoubles, manualClock, remoteIssue, scope, type Remote } from './d
 import { seedRetroWorks, type SeededWork } from './retro-fixture.js';
 import { hang, investigationClock, unavailable, type ModelTurn } from './triage-investigation-fixture.js';
 
+type Completion = Awaited<Awaited<ReturnType<RetroPorts['retrospector']['activate']>>['completed']>;
 const usage = { prompt_tokens: 11, completion_tokens: 7, total_tokens: 18 };
 const sse = (choices: unknown[]) =>
   choices.map(choice => `data: ${JSON.stringify({ id: 'r', object: 'chat.completion.chunk', created: 1, model: 'm', choices: [choice] })}\n\n`).join('') +
@@ -124,6 +134,13 @@ export async function retroWorld(
     paused?: boolean;
     /** The available repository outputs; null: none (the repository output behaves as off). */
     repositoryOutputs?: RetroOptions['repositoryOutputs'] | null;
+    /**
+     * What the Harness of an attempt reports in place of what the session did (the Retrospector runs on Pi here, which has no limit of its
+     * own to report): the completion the Control reads, by attempt number. Absent, the session's own.
+     */
+    completion?: (completion: Completion, attempt: number) => Completion;
+    /** The Factory definition this Control follows, over the Retro it started with and the ports of this world. */
+    definition?: (context: { options: RetroOptions; ports: RetroPorts }) => FactoryDefinitionPort;
   },
 ) {
   const dir = await mkdtemp(join(tmpdir(), 'factory-retro-inv-'));
@@ -204,7 +221,16 @@ export async function retroWorld(
     limits: { memoryGiB: 2, processes: 512, commandSeconds: 120 },
     clock: clock.clock,
     repositories: (options.repositories ?? ['acme/project']).map(repository => ({ repository, base: 'main', installationId: 2 })),
-    retrospector: { start: request => retrospector.start(request), activate: request => retrospector.activate(request) },
+    retrospector: {
+      start: request => retrospector.start(request),
+      async activate(request) {
+        const activated = await retrospector.activate(request);
+        const reported = options.completion;
+        if (!reported) return activated;
+        const number = Number(/^r\d+-(\d+)-/.exec(request.attempt)?.[1] ?? 0);
+        return { ...activated, completed: activated.completed.then(completion => reported(completion, number)) };
+      },
+    },
     clones,
     sessions: createRetroSessions(root),
     usage: attempt => details.usage(attempt),
@@ -221,6 +247,15 @@ export async function retroWorld(
   /** Starts a Control over the storage of this world and waits for its first complete polling iteration. */
   async function start() {
     const polling = manualClock();
+    const retroOptions: RetroOptions = {
+      settings: { ...retroSettings, ...options.settings },
+      repositories,
+      repositoryOutputs:
+        options.repositoryOutputs === null
+          ? []
+          : (options.repositoryOutputs ?? repositories.map(repository => ({ repository, retroLabel: 'factory:retro', triageRequestLabel: 'needs-triage' }))),
+    };
+    const definition = options.definition?.({ options: retroOptions, ports });
     const control = await openControl({
       storagePath,
       runtimeInventory: 'empty',
@@ -233,15 +268,9 @@ export async function retroWorld(
         sources: [{ tracker: 'github', repository: repositories[0]!, discover: false }],
       },
       polling: { intervalSeconds: 60, clock: polling.clock },
-      retro: {
-        settings: { ...retroSettings, ...options.settings },
-        repositories,
-        repositoryOutputs:
-          options.repositoryOutputs === null
-            ? []
-            : (options.repositoryOutputs ?? repositories.map(repository => ({ repository, retroLabel: 'factory:retro', triageRequestLabel: 'needs-triage' }))),
-      },
+      retro: retroOptions,
       retroInvestigation: ports,
+      ...(definition ? { definition } : {}),
     });
     if (options.paused) await control.accept({ request_id: `pause-${++requestSequence}`, operation: 'pause', origin: 'local-cli' });
     const stop = new AbortController();

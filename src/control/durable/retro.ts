@@ -17,6 +17,9 @@ import {
   type RetroWorkFacts,
 } from '../rules/retro.js';
 import { retroNextDueAt } from '../rules/retro-schedule.js';
+import { investigationHold } from '../rules/investigation-wait.js';
+import { investigationView, type AttemptCharge, type AttemptDiagnosis, type InvestigationBudget, type InvestigationRow } from '../rules/investigation.js';
+import { readCredentialWaits, registerAttemptDiagnosis } from './credential-waits.js';
 import { retroPublicationPlan } from '../rules/retro-publication.js';
 import {
   retroResultNotRecorded,
@@ -39,12 +42,13 @@ import type {
   RetroRepositoryOutput,
   RetroStatusView,
   RetroSummaryView,
+  InvestigationView,
   RetroView,
   RetroWorkView,
   RetrosView,
 } from '../types.js';
 import type { InvestigationIntent, InvestigationStop } from '../../sandbox/index.js';
-import { acceptOnce, requestIn } from './documents.js';
+import { acceptOnce, installationIn, requestIn } from './documents.js';
 import { readWorks, type WorkRecord } from './work-record.js';
 import type { Session } from './store.js';
 
@@ -59,6 +63,8 @@ export type RetroAttemptEnd = {
   code: string;
   cessation: InvestigationStop;
   spentMs: number;
+  /** `exempt`: a failure of the provider asked for a wait and spent no attempt; absent: the attempt is charged. */
+  charge?: AttemptCharge;
 };
 /** What the session of one attempt cost, read from the file the Harness left: never reported by the agent. */
 export type RetroUsageRecord = { state: 'measured' | 'unavailable'; usd: number | null; code: string | null };
@@ -75,6 +81,8 @@ export type RetroAttempt = {
   activatedAt: string | null;
   end: RetroAttemptEnd | null;
   usage: RetroUsageRecord | null;
+  /** The failure of the provider the attempt diagnosed, recorded before its environment was asked to stop (see `recordRetroDiagnosis`). */
+  diagnosis?: AttemptDiagnosis;
 };
 
 /** The publication of a Retro still `publishing`: its latest hold, the attempts already made and when the next one may run. */
@@ -240,6 +248,16 @@ export function retroActiveFor(options: RetroOptions | undefined, repository: st
   return retroEnabled(retroAvailableOutputs(options, repository));
 }
 
+/** The codes a Retro ends with when the definition in force stops asking for it: its block (or both outputs) off, or its repository no longer served. */
+export const retroDisabledByDefinition = 'RETRO_DISABLED_BY_DEFINITION';
+export const retroRepositoryRemovedByDefinition = 'RETRO_REPOSITORY_REMOVED_BY_DEFINITION';
+/** Why the definition in force no longer asks for the Retro of `repository` (null: it still does). */
+export function retroWithdrawal(options: RetroOptions | undefined, repository: string): string | null {
+  if (!options || !retroEnabled(retroOutputs(options.settings))) return retroDisabledByDefinition;
+  if (!options.repositories.some(name => name.toLowerCase() === repository.toLowerCase())) return retroRepositoryRemovedByDefinition;
+  return retroActiveFor(options, repository) ? null : retroDisabledByDefinition;
+}
+
 /** Whether the Work exhausted what its Budget gave it: a counter with nothing left, or the spend that refused the next Execution. */
 function budgetExhausted(work: WorkRecord): boolean {
   const exhausted = (counter: BudgetCounter | undefined) => counter !== undefined && availableOf(counter) === 0;
@@ -305,7 +323,7 @@ async function factsOf(work: WorkRecord, passed: ReadonlySet<string>, cost: (wor
 type RetroEnqueueDependencies = { options: RetroOptions | undefined; now: () => string };
 
 /** What starting a queued Retro needs: the installation's calendar instant and the cost of each Work (the tie-break of equal signals). */
-type RetroStartDependencies = { now: () => string; cost: (work: WorkRecord) => Promise<number> };
+type RetroStartDependencies = { now: () => string; cost: (work: WorkRecord) => Promise<number>; limits: InvestigationBudget };
 
 /** Appends one queued Retro of the repository to the index and returns the record it created. */
 function appendQueuedRetro(index: RetroIndexRecord, repository: string, registeredAt: string): RetroSummaryView {
@@ -407,6 +425,8 @@ export async function startQueuedRetro(session: Session, retro_id: string, deps:
         reference: null,
       }));
       document.retro.state = 'investigating';
+      // The limits of this investigation are the ones in force as it begins: a definition applied later changes only the next Retro.
+      document.retro.limits = { attempts: deps.limits.attempts, investigationMs: deps.limits.investigationMs };
       document.retro.works = chosen;
       document.retro.passed = 0;
       document.retro.endedAt = null;
@@ -660,7 +680,7 @@ export async function endRetroAttempt(
   retro_id: string,
   attempt: string,
   end: RetroAttemptEnd,
-  outcome: (attempts: readonly RetroAttempt[]) => { retry: true } | { retry: false; code: string },
+  outcome: (attempts: readonly RetroAttempt[], retro: RetroSummaryView) => { retry: true } | { retry: false; code: string },
 ): Promise<'retrying' | 'failed' | 'not-investigating'> {
   return session.commit(async tx => {
     const document = await tx.doc(retros, retro_id, null);
@@ -669,7 +689,7 @@ export async function endRetroAttempt(
     if (!found) return 'not-investigating' as const;
     found.end = end;
     if (!document.retro || document.retro.state !== 'investigating') return 'not-investigating' as const;
-    const decision = outcome(attempts);
+    const decision = outcome(attempts, document.retro);
     if (decision.retry) return 'retrying' as const;
     document.retro.state = 'failed';
     document.retro.code = decision.code;
@@ -788,16 +808,23 @@ export async function acceptRetroCancel(
  * `retros`/`retro <id>` and the Retro section of `status` are read here; every other operation and query belongs to the installation's own
  * tables.
  */
-export function retroDesk(deps: { session: Session; interrupt?: ((retro_id: string) => Promise<void>) | undefined } & RetroEnqueueDependencies) {
+export function retroDesk(
+  deps: {
+    session: Session;
+    interrupt?: ((retro_id: string) => Promise<void>) | undefined;
+    credential?: (() => string | null) | undefined;
+  } & RetroEnqueueDependencies,
+) {
   const { session } = deps;
+  const views = () => readRetroViews(session, { options: deps.options, credential: deps.credential?.() ?? null, now: deps.now });
   async function withStatus(view: Awaited<ReturnType<Control['inspect']>>): Promise<Awaited<ReturnType<Control['inspect']>>> {
     if (!deps.options || !deps.options.repositories.some(repository => retroActiveFor(deps.options, repository))) return view;
-    return { ...(view as ControlStatus), retro: retroStatusView(await readRetros(session), deps.options) };
+    return { ...(view as ControlStatus), retro: retroStatusView(await views(), deps.options) };
   }
   return {
     async inspect(query: ControlQuery, inner: Control['inspect']): ReturnType<Control['inspect']> {
-      if (query.kind === 'retros') return retroListView(await readRetros(session));
-      if (query.kind === 'retro') return retroDetailView(await readRetros(session), query.retro_id);
+      if (query.kind === 'retros') return retroListView(await views());
+      if (query.kind === 'retro') return retroDetailView(await views(), query.retro_id);
       const view = await inner(query);
       return query.kind === 'status' ? withStatus(view) : view;
     },
@@ -816,6 +843,7 @@ export function retroDesk(deps: { session: Session; interrupt?: ((retro_id: stri
 /** The Retro section of `status`: for each served repository, its latest Retro with its result and when the next one is due. */
 export function retroStatusView(records: readonly RetroRecord[], options: RetroOptions): RetroStatusView {
   return {
+    investigations: retroInvestigationRows(records),
     repositories: options.repositories
       .filter(repository => retroActiveFor(options, repository))
       .map(repository => {
@@ -881,4 +909,94 @@ export function retroListView(records: readonly RetroRecord[]): RetrosView {
 export function retroDetailView(records: readonly RetroRecord[], retro_id: string): RetroView {
   const retro = records.find(record => record.retro_id === retro_id);
   return retro ? { kind: 'retro', retro } : { kind: 'retro-not-found', retro_id, nextStep: 'No Retro with this identity; list them with `factory retros`.' };
+}
+
+/**
+ * The limits of a Retro investigating that was recorded before them, fixed at the first reading with the limits in force then. A Retro that
+ * has its limits keeps them.
+ */
+export async function fixRetroLimits(session: Session, retro_id: string, limits: InvestigationBudget): Promise<void> {
+  await session.commit(async tx => {
+    const retro = (await tx.doc(retros, retro_id, null)).retro;
+    if (retro && retro.state === 'investigating' && !retro.limits) retro.limits = { attempts: limits.attempts, investigationMs: limits.investigationMs };
+  }, BACKGROUND_CONTEXT);
+}
+
+/**
+ * The cause of a failed attempt, in ONE commit and BEFORE its environment is asked to stop: the diagnosis on the attempt and the wait of its
+ * credential in the Installation's registry, the one the Works and the Triage read. Recorded once: an attempt that already has its
+ * diagnosis or its end is left as it is.
+ */
+export async function recordRetroDiagnosis(session: Session, retro_id: string, attempt: string, diagnosis: AttemptDiagnosis): Promise<void> {
+  await session.commit(async tx => {
+    const document = await tx.doc(retros, retro_id, null);
+    const found = attemptsOfDocument(document).find(item => item.attempt === attempt);
+    if (!found || found.end || found.diagnosis) return;
+    found.diagnosis = { ...diagnosis };
+    registerAttemptDiagnosis(await installationIn(tx), { attempt, ...diagnosis });
+  }, BACKGROUND_CONTEXT);
+}
+
+/**
+ * A Retro the definition in force no longer asks for (its block off, or its repository no longer served) while it waits or is blocked: it ends
+ * as failed with the code that says why, nothing is published and every Work of it stays eligible. A Retro with an attempt still open, or
+ * one that already ended or published, is left as it is. `true`: it was cancelled.
+ */
+export async function cancelRetroByDefinition(session: Session, retro_id: string, code: string, at: string): Promise<boolean> {
+  return session.commit(async tx => {
+    const document = await tx.doc(retros, retro_id, null);
+    const retro = document.retro;
+    if (!retro || (retro.state !== 'investigating' && retro.state !== 'queued')) return false;
+    if (attemptsOfDocument(document).some(attempt => !attempt.end)) return false;
+    retro.state = 'failed';
+    retro.code = code;
+    retro.endedAt = at;
+    return true;
+  }, BACKGROUND_CONTEXT);
+}
+
+/** One Retro's investigation as the Operator reads it; absent while it has no attempt and is not investigating. */
+function retroInvestigationOf(
+  document: RetroDocument,
+  context: { limits: InvestigationBudget | null; hold: ReturnType<typeof investigationHold>; now: number },
+): InvestigationView | undefined {
+  const retro = document.retro!;
+  const attempts = document.attempts ?? [];
+  const limits = retro.limits ?? context.limits;
+  if (!limits || (!attempts.length && retro.state !== 'investigating')) return undefined;
+  const open = attempts.find(attempt => !attempt.end);
+  const phase = retro.state === 'investigating' ? (open ? 'running' : context.hold ? 'waiting' : 'queued') : 'over';
+  return investigationView({
+    limits,
+    attempts,
+    phase,
+    hold: context.hold,
+    openMs: open ? Math.max(0, context.now - Date.parse(open.startedAt)) : 0,
+  });
+}
+
+/** The Retros as the Operator reads them, each with its investigation (attempts made and charged, time, wait and next action). */
+export async function readRetroViews(
+  session: Session,
+  deps: { options: RetroOptions | undefined; credential: string | null; now: () => string },
+): Promise<RetroSummaryView[]> {
+  const documents = await readRetroDocuments(session);
+  const now = deps.now();
+  const waiting = documents.some(document => document.retro?.state === 'investigating');
+  const hold = waiting ? investigationHold(await readCredentialWaits(session, await readWorks(session)), deps.credential, now) : null;
+  const settings = deps.options?.settings;
+  const limits = settings ? { investigationMs: settings.investigationMinutes * 60_000, attempts: settings.attempts } : null;
+  return documents.map(document => {
+    const investigation = retroInvestigationOf(document, { limits, hold, now: Date.parse(now) });
+    return investigation ? { ...document.retro!, investigation } : document.retro!;
+  });
+}
+
+/** The investigations of the Retros still investigating, as `status` and the Panel show them. */
+export function retroInvestigationRows(retros: readonly RetroSummaryView[]): InvestigationRow[] {
+  return retros.flatMap(retro =>
+    retro.investigation && (retro.state === 'investigating' || retro.state === 'queued')
+      ? [{ id: retro.retro_id, subject: retro.repository, state: retro.state, ...retro.investigation }]
+      : [],
+  );
 }

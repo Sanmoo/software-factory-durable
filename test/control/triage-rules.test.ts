@@ -174,13 +174,26 @@ const ended = (from: number, to: number, code = 'TRIAGER_PROVIDER_UNAVAILABLE', 
 });
 
 test('the balance counts only the time of the attempts, never the queue, and a recorded attempt is never given back', () => {
-  assert.deepEqual(triageBalance(budget, []), { attemptsLeft: 2, remainingMs: 900_000 });
+  const balance = (made: number, charged: number, spent: number) => ({
+    attemptsMade: made,
+    attemptsCharged: charged,
+    attemptsLeft: 2 - charged,
+    spentMs: spent,
+    remainingMs: 900_000 - spent,
+  });
+  assert.deepEqual(triageBalance(budget, []), balance(0, 0, 0));
   // 4 minutes investigating, then 50 minutes in the queue: only the 4 minutes are spent.
-  assert.deepEqual(triageBalance(budget, [ended(0, 4)]), { attemptsLeft: 1, remainingMs: 660_000 });
-  assert.deepEqual(triageBalance(budget, [ended(0, 4), ended(54, 60)]), { attemptsLeft: 0, remainingMs: 300_000 });
+  assert.deepEqual(triageBalance(budget, [ended(0, 4)]), balance(1, 1, 240_000));
+  assert.deepEqual(triageBalance(budget, [ended(0, 4), ended(54, 60)]), balance(2, 2, 600_000));
   // An attempt still open has spent up to `now`; the balance never goes below zero.
-  assert.deepEqual(triageBalance(budget, [{ end: null }], 360_000), { attemptsLeft: 1, remainingMs: 540_000 });
-  assert.deepEqual(triageBalance(budget, [ended(0, 40), ended(41, 42), ended(43, 44)]), { attemptsLeft: 0, remainingMs: 0 });
+  assert.deepEqual(triageBalance(budget, [{ end: null }], 360_000), balance(1, 1, 360_000));
+  assert.deepEqual(triageBalance(budget, [ended(0, 40), ended(41, 42), ended(43, 44)]), {
+    attemptsMade: 3,
+    attemptsCharged: 3,
+    attemptsLeft: 0,
+    spentMs: 2_520_000,
+    remainingMs: 0,
+  });
 });
 
 test('each budget axis ends the request with its own code; an attempt that ends with balance sends it back to the queue', () => {

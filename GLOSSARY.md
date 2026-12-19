@@ -38,6 +38,10 @@ _Avoid_: seat
 **Triage request** (Pedido de Triagem):
 Registro durável de um pedido de Triage de um Ticket, feito com a label de triagem da Ticket source por um desenvolvedor ou pela fábrica, ao publicar um Candidato; distinto da Triage, que é a avaliação.
 
+**Charged attempt** (Tentativa cobrada):
+Tentativa de uma investigação (Triagem ou Retro) que gasta o limite de tentativas dela. Uma tentativa que o provedor limitou por cota, créditos ou ritmo é feita, mas não cobrada: pede uma espera da credencial, e o tempo que levou é gasto de qualquer modo. Uma falha do agente ou o fim da sessão sem resultado continuam cobrados, e um registro sem evidência mantém o sentido que sempre teve. Os limites de uma investigação ficam fixados nela ao começar.
+_Avoid_: tentativa gasta, tentativa perdida
+
 **Triage capacity** (Capacidade de Triagem):
 Máximo de Triagers investigando ao mesmo tempo na instalação; não é um Slot.
 

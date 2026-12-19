@@ -24,6 +24,15 @@ import type {
 import { ticketLabel } from './admission.js';
 import { combineAggregates } from './inspection.js';
 import {
+  investigationBalance,
+  investigationView,
+  investigationWait,
+  investigationWaitStep,
+  type InvestigationHold,
+  type InvestigationRow,
+} from './investigation.js';
+
+import {
   holdsTriageCapacity,
   isTerminalTriageState,
   triageImpediments,
@@ -37,7 +46,15 @@ type TriageOpenImpediment = TriageImpediment | TriageAuthorshipImpediment;
 /** How the recorded instants (ISO 8601) are read and written; the caller's calendar, never an ambient one. */
 type TriageCalendar = { ms(instant: string): number; instant(ms: number): string };
 /** What the views need beside the records: the limits of this Control (null: none composed), the instant and the queue order. */
-export type TriageViewFacts = { budget: TriageBudget | null; now: number; retentionDays: number; queue: readonly string[]; calendar: TriageCalendar };
+export type TriageViewFacts = {
+  budget: TriageBudget | null;
+  now: number;
+  retentionDays: number;
+  queue: readonly string[];
+  calendar: TriageCalendar;
+  /** The wait that holds the credential of the Triager now, from the registry the Works share (absent or null: none). */
+  hold?: InvestigationHold | null;
+};
 
 const dayMs = 86_400_000;
 const attemptsOf = (request: TriageRequest) => request.attempts ?? [];
@@ -67,8 +84,13 @@ export function triageStateCounts(requests: readonly TriageRequest[]): Record<Tr
 /** Investigation time the request spent: its ended attempts as recorded, the open one up to `now`. Waiting in the queue costs nothing. */
 const attemptMs = (attempt: TriageAttempt, facts: TriageViewFacts) =>
   attempt.end ? (attempt.end.spentMs ?? 0) : facts.now - facts.calendar.ms(attempt.startedAt);
-const spentMs = (request: TriageRequest, facts: TriageViewFacts) =>
-  attemptsOf(request).reduce((sum, attempt) => sum + Math.max(0, attemptMs(attempt, facts)), 0);
+/** The time of the open attempt up to `now`: the one the account still has to count. */
+const openMsOf = (request: TriageRequest, facts: TriageViewFacts) =>
+  attemptsOf(request)
+    .filter(attempt => !attempt.end)
+    .reduce((sum, attempt) => sum + Math.max(0, attemptMs(attempt, facts)), 0);
+/** The limits of the request: the ones fixed when its investigation began, else the ones in force (null: this Control has none composed). */
+const limitsOf = (request: TriageRequest, facts: TriageViewFacts) => request.limits ?? facts.budget;
 function capacityOf(request: TriageRequest): TriageSummaryView['capacity'] {
   const holding = attemptsOf(request).filter(holdsTriageCapacity);
   if (holding.some(attempt => !attempt.end)) return 'investigating';
@@ -84,8 +106,9 @@ function verdictOf(request: TriageRequest): TriageSummaryView['verdict'] {
 const reapply = (request: TriageRequest) => `To request another Triage, remove and reapply ${request.authorization.label} on the Ticket.`;
 function queuedStep(request: TriageRequest, facts: TriageViewFacts) {
   const position = facts.queue.indexOf(request.triage_request_id) + 1;
-  const used = attemptsOf(request).length;
-  const again = used ? ` Its next attempt is a new session (${used} attempt(s) spent, the balance is kept).` : '';
+  const made = attemptsOf(request).length;
+  const charged = attemptsOf(request).filter(attempt => attempt.end?.charge !== 'exempt').length;
+  const again = made ? ` Its next attempt is a new session (${made} attempt(s) made, ${charged} charged; the balance is kept).` : '';
   const queued = `In the single queue${position ? ` (position ${position})` : ''}`;
   const hold = request.startHold;
   if (hold)
@@ -93,6 +116,7 @@ function queuedStep(request: TriageRequest, facts: TriageViewFacts) {
       `${queued}, not started: its Ticket could not be read (${hold.code}, since ${hold.since}). Nothing is spent, it keeps its place and the read is ` +
       `tried again at every poll, while later requests go on.${again} If the code persists, check the Ticket and the source's access.`
     );
+  if (facts.hold) return `${queued}, waiting for its credential. ${investigationWaitStep(facts.hold)}${again} Nothing to do.`;
   return `${queued}; it starts when a unit of Triage capacity is free.${again} Nothing to do.`;
 }
 function publishingStep(request: TriageRequest) {
@@ -113,14 +137,19 @@ const stateSteps: Record<TriageRequestState, (request: TriageRequest, facts: Tri
     `Ended without a Verdict (${request.end?.code ?? 'FAILED'}); nothing was written to the Ticket and this is not an Impediment. ${reapply(request)}`,
 };
 
-/** Attempts and investigation time, used and left; what is left is unknown (null) to a Control without Triage limits. */
-function balanceOf(request: TriageRequest, facts: TriageViewFacts): Pick<TriageSummaryView, 'attempts' | 'investigation'> {
-  const used = attemptsOf(request).length;
-  const spent = spentMs(request, facts);
-  if (!facts.budget) return { attempts: { used, total: null }, investigation: { spentMs: spent, remainingMs: null } };
+/**
+ * Attempts made and charged, and investigation time spent and left; what is left is unknown (null) to a Control without Triage limits and to
+ * a request recorded before its limits. The limits are the ones its investigation began with.
+ */
+function balanceOf(request: TriageRequest, facts: TriageViewFacts): Pick<TriageSummaryView, 'attempts' | 'investigation' | 'waiting'> {
+  const limits = limitsOf(request, facts);
+  const attempts = attemptsOf(request);
+  const account = investigationBalance(limits ?? { attempts: 0, investigationMs: 0 }, attempts, openMsOf(request, facts));
+  const waiting = request.state === 'queued' && facts.hold ? investigationWait(facts.hold) : null;
   return {
-    attempts: { used, total: facts.budget.attempts },
-    investigation: { spentMs: spent, remainingMs: Math.max(0, facts.budget.investigationMs - spent) },
+    attempts: { made: account.attemptsMade, charged: account.attemptsCharged, total: limits?.attempts ?? null },
+    investigation: { spentMs: account.spentMs, remainingMs: limits ? account.remainingMs : null },
+    waiting,
   };
 }
 const endOf = (request: TriageRequest): Pick<TriageSummaryView, 'endCode' | 'endedAt'> =>
@@ -163,10 +192,11 @@ function stopOf(end: NonNullable<TriageAttempt['end']>): NonNullable<TriageAttem
     observedAt: end.cessationObservedAt ?? end.at,
   };
 }
-type AttemptEndView = Pick<TriageAttemptView, 'endedAt' | 'code' | 'spentMs' | 'capacity' | 'stop' | 'attestation' | 'toolCalls' | 'transcript'>;
+type AttemptEndView = Pick<TriageAttemptView, 'endedAt' | 'code' | 'charge' | 'spentMs' | 'capacity' | 'stop' | 'attestation' | 'toolCalls' | 'transcript'>;
 const openAttempt: AttemptEndView = {
   endedAt: null,
   code: null,
+  charge: null,
   spentMs: null,
   capacity: 'investigating',
   stop: null,
@@ -182,6 +212,7 @@ function attemptEnd(end: TriageAttempt['end']): AttemptEndView {
     code: end.code,
     spentMs: end.spentMs ?? null,
     capacity: holdsTriageCapacity({ end }) ? 'retained' : 'released',
+    charge: end.charge ?? 'charged',
     stop: stopOf(end),
     attestation: end.attestation ? { author: end.attestation.author, reason: end.attestation.reason, at: end.attestation.at } : null,
     toolCalls: end.toolCalls ?? null,
@@ -195,6 +226,7 @@ export function triageAttemptView(attempt: TriageAttempt): TriageAttemptView {
     ordinal: attempt.ordinal,
     startedAt: attempt.startedAt,
     ...ended,
+    diagnosis: attempt.diagnosis ? { code: attempt.diagnosis.code, at: attempt.diagnosis.at, credential: attempt.diagnosis.credential } : null,
     release: attempt.release ?? null,
     skillPack: attempt.skillPack ? { id: attempt.skillPack.id, version: attempt.skillPack.version } : null,
     clones: attempt.clones.map(clone => ({ repository: clone.repository, commit: clone.commit, at: clone.at })),
@@ -299,8 +331,27 @@ export function triageHeld(sources: readonly TriageSourcePollView[]): TriageHeld
   );
 }
 
+/** The requests still being investigated or waiting for a session, each as the Operator reads an investigation. */
+function investigationRows(requests: readonly TriageRequest[], facts: TriageViewFacts): InvestigationRow[] {
+  return requests
+    .filter(request => request.state === 'queued' || request.state === 'investigating')
+    .flatMap(request => {
+      const limits = limitsOf(request, facts);
+      if (!limits) return [];
+      const phase = request.state === 'investigating' ? 'running' : facts.hold ? 'waiting' : 'queued';
+      return [
+        {
+          id: request.triage_request_id,
+          subject: ticketLabel(request.ticket),
+          state: request.state,
+          ...investigationView({ limits, attempts: attemptsOf(request), phase, hold: facts.hold ?? null, openMs: openMsOf(request, facts) }),
+        },
+      ];
+    });
+}
+
 /** The Triage section of `status`. */
-export function triageStatus(requests: readonly TriageRequest[], configured: number | null, held: number): TriageStatusView {
+export function triageStatus(requests: readonly TriageRequest[], configured: number | null, held: number, facts: TriageViewFacts): TriageStatusView {
   const impediments = requests.flatMap(triageRequestImpediments);
   const states = triageStateCounts(requests);
   return {
@@ -312,6 +363,7 @@ export function triageStatus(requests: readonly TriageRequest[], configured: num
       impediments: impediments.map(item => ({ ref: item.ref, code: item.code, triage_request_id: item.triage_request_id })),
     },
     held,
+    investigations: investigationRows(requests, facts),
     nextStep: impediments.length
       ? '`factory triages` lists each Impediment with its next step; `factory triage <id>` shows one request.'
       : '`factory triages` lists the requests; nothing needs the operator.',

@@ -1,5 +1,7 @@
 import type { TriageImpediment, TriageRequestState } from './rules/triage.js';
 import type { RetroSignal } from './rules/retro.js';
+import type { InvestigationRow, InvestigationView, InvestigationWait } from './rules/investigation.js';
+export type { InvestigationRow, InvestigationView, InvestigationWait };
 import type { RetroCandidateRejection, RetroCandidateView as RetroResultCandidate, RetroWorkState } from './rules/retro-result.js';
 import type { DependencyAccess, DependencySummary, GitHubConsumption, GitHubUsage } from '../contracts/index.js';
 import type {
@@ -195,6 +197,10 @@ export type FactoryDefinitionInForce = {
   execution?: AdapterExecutionPorts;
   /** The Triage the definition composes; absent: this Host composed none for it (Triage off, or a Host that cannot serve it). */
   triage?: TriagePorts;
+  /** The Retro the definition asks for (its `retro` block and the repositories it serves); absent where the definition has none. */
+  retro?: RetroOptions;
+  /** The Retro's ports the definition composes; absent where the definition has no `retro` block or this Host cannot serve it. */
+  retroInvestigation?: RetroPorts;
   /** What the definition gives Control of the world: its repositories, Ticket sources and MCP registrations. */
   access?: AccessDependencies;
 };
@@ -3935,6 +3941,12 @@ export type TriageRequest = {
   /** Every activation of the Triager of this request, oldest first. Absent = none started (nothing spent). */
   attempts?: TriageAttempt[];
   /**
+   * The limits of this investigation, fixed when it started (`triager.attempts`, `triager.investigationMinutes` of the definition in force
+   * then): a definition applied later changes only the next request. Absent in a record written before them: the limits in force at its
+   * first reading are fixed then.
+   */
+  limits?: { attempts: number; investigationMs: number };
+  /**
    * Why the latest pass could not start an attempt of this `queued` request: its Ticket could not be read (`code`: the read's own code).
    * It spends nothing and keeps the request's place; the queue goes on with the next request. Null or absent: no such obstacle.
    */
@@ -3968,6 +3980,11 @@ export type TriageAttempt = {
   skillPack: { id: string; version: string; manifestSha256: string } | null;
   /** Candidate repositories cloned for this attempt, with the commit read. */
   clones: { repository: string; commit: string; at: string }[];
+  /**
+   * The failure of the provider the attempt diagnosed (its code and the credential it used), recorded BEFORE its environment was asked to
+   * stop. An end with the same code is exempt from the attempts limit; an attempt that ended with no diagnosis has no evidence and keeps its charge.
+   */
+  diagnosis?: { code: string; at: string; credential: string | null };
   /** Ids of the MCP Profiles active in the attempt (absent until the Triager was activated, and in older records). */
   mcpProfiles?: string[];
   /**
@@ -3985,6 +4002,8 @@ export type TriageAttempt = {
     cessation: InvestigationStop;
     transcript: string | null;
     spentMs?: number;
+    /** `exempt`: a failure of the provider the Factory diagnosed asked for a wait, not for another attempt; absent or `charged`: the attempt spends the limit. */
+    charge?: 'charged' | 'exempt';
     cessationObservedAt?: string;
     toolCalls?: Record<string, number> | null;
     /**
@@ -4099,6 +4118,11 @@ export type TriagePorts = {
   capacity: number;
   /** `triager.attempts`: the attempts of one request. */
   attempts: number;
+  /**
+   * The identity of the credential the Triager uses (a credential file of the installation, or the OAuth login of its provider): the key of
+   * the waits it shares with every role of that credential. Never a value. Absent: no identity, no shared wait.
+   */
+  credential?: string | null;
   /** Calendar clock of the investigation time (default the system's); tests substitute it. `sleep` ends early on abort. */
   clock?: TriageClock;
   /** How often a running attempt's environment is observed for an agent that ended without reporting (default 2000 ms). */
@@ -4181,6 +4205,8 @@ export type RetroPorts = {
   environment: InvestigationEnvironmentPort;
   /** `retro.environment` of the configuration. */
   limits: InvestigationLimits;
+  /** The identity of the credential the Retrospector uses, as `TriagePorts.credential` says for the Triager. */
+  credential?: string | null;
   /** Calendar clock of the investigation time (default the system's); tests substitute it. `sleep` ends early on abort. */
   clock?: TriageClock;
   /** How often a running attempt's environment is observed for an agent that ended without reporting (default 2000 ms). */
@@ -4277,8 +4303,10 @@ export type TriageSummaryView = {
   endedAt: string | null;
   lastEventAt: string;
   /** `total`/`remainingMs` null: this Control has no Triage limits composed. */
-  attempts: { used: number; total: number | null };
+  attempts: { made: number; charged: number; total: number | null };
   investigation: { spentMs: number; remainingMs: number | null };
+  /** Why the request does not start now: the wait of the credential of its Triager, shared with every role of it (null: none). */
+  waiting: InvestigationWait | null;
   capacity: 'none' | 'investigating' | 'retained';
   /** `published`: the comment is on the Ticket (`link`); `recorded`: accepted and not (or never) published. */
   verdict: { state: 'none' | 'recorded' | 'published'; link: string | null };
@@ -4292,6 +4320,10 @@ export type TriageAttemptView = {
   startedAt: string;
   endedAt: string | null;
   code: string | null;
+  /** `exempt`: a failure of the provider asked for a wait and spent no attempt; `charged`: it spent one (null while open). */
+  charge: 'charged' | 'exempt' | null;
+  /** The failure of the provider the attempt diagnosed before its environment was asked to stop (null: none was). */
+  diagnosis: { code: string; at: string; credential: string | null } | null;
   spentMs: number | null;
   capacity: 'investigating' | 'retained' | 'released';
   stop: { confirmed: boolean; code: string | null; observedAt: string | null } | null;
@@ -4356,6 +4388,8 @@ export type TriageStatusView = {
   states: Record<TriageRequestState, number>;
   intervention: { requests: number; impediments: { ref: string; code: string; triage_request_id: string }[] };
   held: number;
+  /** The requests still being investigated or waiting for a session, each with its attempts made and charged, its time and its wait. */
+  investigations: InvestigationRow[];
   nextStep: string;
 };
 export type TriageTranscriptView = {
@@ -4460,6 +4494,13 @@ export type RetroSummaryView = {
   endedAt: string | null;
   /** What the Retrospector's session cost, as the SDK estimates it: outside the cost of every Work. Null when not measured. */
   costUsd: number | null;
+  /**
+   * The limits of its investigation, fixed when it started (`retro.attempts`, `retro.investigationMinutes` then): a definition applied later
+   * changes only the next Retro. Absent in a record written before them: the limits in force at its first reading are fixed then.
+   */
+  limits?: { attempts: number; investigationMs: number };
+  /** The investigation as the Operator reads it (attempts made and charged, time, wait and next action); absent until its first attempt. */
+  investigation?: InvestigationView;
 };
 export type RetrosView = { kind: 'retros'; scope: 'installation'; retros: RetroSummaryView[]; nextStep: string };
 export type RetroView = { kind: 'retro'; retro: RetroSummaryView } | { kind: 'retro-not-found'; retro_id: string; nextStep: string };
@@ -4480,7 +4521,7 @@ export type RetroRepositoryView = {
   nextDueAt: string | null;
 };
 /** The Retro section of `status`: one entry per served repository, in the configured order. */
-export type RetroStatusView = { repositories: RetroRepositoryView[] };
+export type RetroStatusView = { repositories: RetroRepositoryView[]; investigations: InvestigationRow[] };
 /**
  * The receipt of `factory retro cancel <id>`: `accepted` when the Retro was still running or waiting and ends as failed with
  * `CANCELLED_BY_OPERATOR`; `not-applied` when it does not exist or already ended, with the reason. `attempt`: the attempt the command
@@ -4543,6 +4584,7 @@ export type TriageRequestsView = {
   /** Ids of the `queued` requests, first to be investigated first. */
   queue: string[];
 };
+
 /** What the latest round found for one Ticket carrying `needs-triage` (or holding a live request) in a source with Triage. */
 export type TriageCandidateView = { ticket: TicketRef; observedAt: string } & (
   | { outcome: 'requested' | 'queued' | 'suspended' | 'abandoned' | 'tracked'; triage_request_id: string; code?: string; labels?: string[] }

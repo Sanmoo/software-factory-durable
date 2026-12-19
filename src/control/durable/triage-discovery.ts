@@ -295,7 +295,42 @@ export function createTriageDiscovery(deps: { session: Session; access: AccessDe
   const githubSource = (repository: string) =>
     configured().find((source): source is GitHubSource => source.tracker === 'github' && source.repository.toLowerCase() === repository.toLowerCase());
 
+  const jiraSource = (source: Extract<TriageSourceRef, { tracker: 'jira' }>) =>
+    configured().find((item): item is JiraSource => item.tracker === 'jira' && item.siteId === source.siteId && item.projectId === source.projectId);
+
+  /** The origin of a request's source as it stands in the definition in force, or the code that says it cannot be read. */
+  function originOf(request: TriageRequest): Origin<GitHubTicketRef> | Origin<JiraTicketRef> | { code: string } {
+    const { source } = request;
+    if (source.tracker === 'github') {
+      const found = githubSource(source.repository);
+      const scope = access.repositories.find(item => item.repository.toLowerCase() === source.repository.toLowerCase());
+      return found?.triage && scope ? githubOrigin(access, found, found.triage, scope) : { code: 'TRIAGE_SOURCE_NOT_CONFIGURED' };
+    }
+    const found = jiraSource(source);
+    const tracker = access.trackers?.jira;
+    return found?.triage && tracker ? jiraOrigin(tracker, found, found.triage) : { code: 'TRIAGE_SOURCE_NOT_CONFIGURED' };
+  }
+
+  /**
+   * The authorization of a request re-read from its Ticket right before its next session: still `needs-triage`, open, in its source and
+   * without a Work, then `authorized`; otherwise the same move discovery makes (`moved`: abandoned or suspended, nothing is investigated).
+   * A Ticket that cannot be read concludes nothing (`unread`).
+   */
+  async function revalidate(request: TriageRequest): Promise<{ kind: 'authorized' } | { kind: 'moved' } | { kind: 'unread'; code: string }> {
+    const origin = originOf(request);
+    if ('code' in origin) return { kind: 'unread', code: origin.code };
+    const facts = await (origin as Origin<TicketRef>).read(request.ticket);
+    if (facts.kind !== 'observed') return { kind: 'unread', code: facts.code };
+    const decision = await decide(origin as Origin<TicketRef>, facts, request);
+    if (decision.action === 'abandon' || decision.action === 'suspend') {
+      await move({ ticket: facts.ticket, observedAt: facts.observedAt }, request, decision);
+      return { kind: 'moved' };
+    }
+    return { kind: 'authorized' };
+  }
+
   return {
+    revalidate,
     views: (): TriageSourcePollView[] => [...views.values()],
     /** The `triage` block of the GitHub source of a repository, available or not (`needs-triage` suspends admission in both cases). */
     githubTriage: (repository: string): SourceTriage | undefined => githubSource(repository)?.triage,

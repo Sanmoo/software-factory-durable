@@ -142,10 +142,11 @@ const ended = (spentMs: number, code = 'RETRO_RESULT_NOT_RECORDED') => ({
 });
 
 test('the Retro charges only the time of its attempts: the attempts left and the time left come from the durable records', () => {
-  assert.deepEqual(retroBalance(budget, []), { attemptsLeft: 2, remainingMs: 10 * minute });
-  assert.deepEqual(retroBalance(budget, [ended(4 * minute)]), { attemptsLeft: 1, remainingMs: 6 * minute });
-  assert.deepEqual(retroBalance(budget, [ended(4 * minute), ended(6 * minute)]), { attemptsLeft: 0, remainingMs: 0 });
-  assert.deepEqual(retroBalance(budget, [ended(12 * minute)]), { attemptsLeft: 1, remainingMs: 0 }, 'the time never goes below zero');
+  const left = (balance: ReturnType<typeof retroBalance>) => ({ attemptsLeft: balance.attemptsLeft, remainingMs: balance.remainingMs });
+  assert.deepEqual(left(retroBalance(budget, [])), { attemptsLeft: 2, remainingMs: 10 * minute });
+  assert.deepEqual(left(retroBalance(budget, [ended(4 * minute)])), { attemptsLeft: 1, remainingMs: 6 * minute });
+  assert.deepEqual(left(retroBalance(budget, [ended(4 * minute), ended(6 * minute)])), { attemptsLeft: 0, remainingMs: 0 });
+  assert.deepEqual(left(retroBalance(budget, [ended(12 * minute)])), { attemptsLeft: 1, remainingMs: 0 }, 'the time never goes below zero');
 });
 
 test('a transient failure gives way to another attempt while attempts and time are left; the axes that run out fail with their code', () => {

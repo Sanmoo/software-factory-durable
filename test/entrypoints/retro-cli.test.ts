@@ -125,6 +125,8 @@ const retroKeys = [
   'code',
   'costUsd',
   'endedAt',
+  'investigation',
+  'limits',
   'passed',
   'publishingHold',
   'registeredAt',

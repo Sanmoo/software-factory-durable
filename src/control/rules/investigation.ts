@@ -1,14 +1,33 @@
-// What every bounded investigation shares: the budget of attempts and investigation time, the capacity of an attempt until its stop is
-// confirmed, and the time charged to an attempt a dead Control left open. Pure: the caller passes the attempt records and the clock facts.
+// What every bounded investigation shares: the limits fixed when it starts, the balance of attempts and investigation time kept apart from
+// the attempts it made, the capacity of an attempt until its stop is confirmed, the cause that exempts an attempt from the limit and the
+// time charged to an attempt a dead Control left open. Pure: the caller passes the attempt records and the clock facts.
+import { harnessFailureCodes } from '../../contracts/index.js';
 
 /** The code an investigation or an attempt cancelled by the operator ends with. */
 export const cancelledByOperator = 'CANCELLED_BY_OPERATOR';
 /** The two installation limits of one investigation: the investigation clock and the number of attempts. */
 export type InvestigationBudget = { investigationMs: number; attempts: number };
 
+/**
+ * Whether an ended attempt spends the attempts limit: `charged` (the default, and the meaning of a record that never said) or `exempt`
+ * (a temporary failure of the provider the Factory diagnosed, which asks for a wait, not for another attempt). The time it took is spent
+ * either way.
+ */
+export type AttemptCharge = 'charged' | 'exempt';
+/** The cause of a failed attempt, diagnosed from what its session reported and recorded BEFORE its environment is asked to stop. */
+export type AttemptDiagnosis = { code: string; at: string; credential: string | null };
+
 /** What the rules read of an attempt record: the investigation time it spent and how its stop was answered (`end: null` = still open). */
 export type InvestigationAttemptFacts = {
-  end: { at: string; code: string; spentMs?: number; cessation: { cessationConfirmed: boolean; code?: string }; attestation?: unknown } | null;
+  diagnosis?: AttemptDiagnosis | undefined;
+  end: {
+    at: string;
+    code: string;
+    spentMs?: number;
+    charge?: AttemptCharge | undefined;
+    cessation: { cessationConfirmed: boolean; code?: string };
+    attestation?: unknown;
+  } | null;
 };
 
 /**
@@ -27,16 +46,57 @@ export const permanentAttemptCodes: readonly string[] = [
 ];
 
 /**
- * What an investigation has left. Only the time of its attempts is spent (`end.spentMs` of each ended one, `openMs` for the one still
- * open): waiting in a queue costs nothing, and the balance is read from the durable attempts, so a restart of the Control gives nothing back.
+ * The failures of the provider that ask for a wait and never for another attempt: the quota of the credential, its credit balance and the
+ * provider's rate or availability. Any other end keeps the charge it always had.
  */
-export function investigationBalance(
-  budget: InvestigationBudget,
-  attempts: readonly InvestigationAttemptFacts[],
-  openMs = 0,
-): { attemptsLeft: number; remainingMs: number } {
-  const spent = attempts.reduce((sum, attempt) => sum + Math.max(0, attempt.end ? (attempt.end.spentMs ?? 0) : openMs), 0);
-  return { attemptsLeft: Math.max(0, budget.attempts - attempts.length), remainingMs: Math.max(0, budget.investigationMs - spent) };
+export const exemptAttemptCodes: readonly string[] = [
+  harnessFailureCodes['quota-limit'],
+  harnessFailureCodes['credits-exhausted'],
+  harnessFailureCodes['rate-limit'],
+];
+export const exemptsAttempt = (code: string) => exemptAttemptCodes.includes(code);
+
+/** The diagnosis of an attempt that ended with `code` (null: the end is no recognized failure of the provider, so it has no evidence to exempt). */
+export const attemptDiagnosis = (code: string, at: string, credential: string | null): AttemptDiagnosis | null =>
+  exemptsAttempt(code) ? { code, at, credential } : null;
+
+/** How an attempt that ended with `code` is charged: exempt only when its own diagnosis recorded that very cause. */
+export const chargeOfEnd = (code: string, diagnosis: AttemptDiagnosis | undefined): AttemptCharge =>
+  diagnosis !== undefined && diagnosis.code === code && exemptsAttempt(code) ? 'exempt' : 'charged';
+
+/**
+ * The code an attempt another process left open ends with: what its recorded diagnosis says, so the cause, its deadline and its exemption
+ * survive the interruption; without a diagnosis the end has no evidence and keeps `interrupted`.
+ */
+export const interruptedEndCode = (attempt: Pick<InvestigationAttemptFacts, 'diagnosis'>, interrupted: string) => attempt.diagnosis?.code ?? interrupted;
+
+/** The limits an investigation runs under: the ones its record fixed when it started, else the ones in force at the first reading. */
+export const limitsInForce = (recorded: InvestigationBudget | undefined, inForce: InvestigationBudget): InvestigationBudget => recorded ?? inForce;
+
+/** What an investigation has left, and what it made: the attempts it made and the ones that spent the limit, kept apart. */
+export type InvestigationAccount = {
+  attemptsMade: number;
+  attemptsCharged: number;
+  attemptsLeft: number;
+  spentMs: number;
+  remainingMs: number;
+};
+
+/**
+ * What an investigation has left. Every attempt is made, but only the charged ones spend the attempts limit; the time of every attempt is
+ * spent (`end.spentMs` of each ended one, `openMs` for the one still open) and waiting in a queue or for a provider costs nothing. The
+ * balance is read from the durable attempts, so a restart of the Control gives nothing back.
+ */
+export function investigationBalance(budget: InvestigationBudget, attempts: readonly InvestigationAttemptFacts[], openMs = 0): InvestigationAccount {
+  const spentMs = attempts.reduce((sum, attempt) => sum + Math.max(0, attempt.end ? (attempt.end.spentMs ?? 0) : openMs), 0);
+  const attemptsCharged = attempts.filter(attempt => attempt.end?.charge !== 'exempt').length;
+  return {
+    attemptsMade: attempts.length,
+    attemptsCharged,
+    attemptsLeft: Math.max(0, budget.attempts - attemptsCharged),
+    spentMs,
+    remainingMs: Math.max(0, budget.investigationMs - spentMs),
+  };
 }
 
 /**
@@ -49,4 +109,78 @@ export function interruptedAttemptSpentMs(input: { startedAt: number; recorded: 
   const latest = Math.max(input.startedAt, ...input.recorded);
   const until = latest > input.startedAt ? Math.min(latest, input.endedAt) : input.endedAt;
   return Math.max(0, until - input.startedAt);
+}
+
+/** The state an investigation is in, as far as its next action goes. */
+export type InvestigationPhase = 'waiting' | 'running' | 'queued' | 'over';
+
+/** Why the next session of an investigation does not start now: the wait of its credential, from the registry the Works share. */
+export type InvestigationWait = {
+  credential: string | null;
+  reason: 'quota' | 'credits' | 'rate' | 'unavailable';
+  code: string;
+  until: string;
+  exhausted: boolean;
+};
+
+/** What the Operator reads of an investigation: its limits, what it made and what is charged, the time, why it waits and what happens next. */
+export type InvestigationView = {
+  limits: { attempts: number; investigationMinutes: number };
+  attempts: { made: number; charged: number; left: number };
+  time: { spentMs: number; remainingMs: number };
+  waiting: InvestigationWait | null;
+  nextAction: string;
+};
+
+/** The wait that holds the credential of an investigation, as the registry the Works share reports it (`CredentialHold`). */
+export type InvestigationHold = {
+  credential: string | null;
+  code: string;
+  reason: InvestigationWait['reason'];
+  notBefore: string;
+  exhausted: boolean;
+};
+
+/** One investigation as the Panel shows it: its subject and state, with the account of its attempts and its time. */
+export type InvestigationRow = InvestigationView & { id: string; subject: string; state: string };
+
+/** The wait of a credential as an investigation shows it. */
+export const investigationWait = (hold: InvestigationHold): InvestigationWait => ({
+  credential: hold.credential,
+  reason: hold.reason,
+  code: hold.code,
+  until: hold.notBefore,
+  exhausted: hold.exhausted,
+});
+/** What the Operator does (or does not) while a credential wait holds the next session. */
+export const investigationWaitStep = (hold: InvestigationHold) =>
+  `The next session starts after ${hold.notBefore}, with no test call: the wait costs no attempt and no investigation time, and the request keeps its place.` +
+  (hold.code === harnessFailureCodes['credits-exhausted']
+    ? ` Restore the credit balance of ${hold.credential ?? 'the credential'} with its provider first.`
+    : '');
+const idleNextAction = (account: InvestigationAccount, phase: InvestigationPhase) => {
+  if (phase === 'over') return 'Nothing: the investigation is over.';
+  if (phase === 'running') return 'A session is running; its end decides whether another one starts.';
+  if (account.remainingMs <= 0) return 'No investigation time is left: no further session starts.';
+  if (account.attemptsLeft <= 0) return 'No attempt is left: no further session starts.';
+  return 'The next session starts as soon as the investigation capacity is free.';
+};
+
+/** The investigation as the CLI and the Panel show it. */
+export function investigationView(input: {
+  limits: InvestigationBudget;
+  attempts: readonly InvestigationAttemptFacts[];
+  phase: InvestigationPhase;
+  hold: InvestigationHold | null;
+  openMs?: number;
+}): InvestigationView {
+  const account = investigationBalance(input.limits, input.attempts, input.openMs ?? 0);
+  const waiting = input.phase === 'waiting' ? input.hold : null;
+  return {
+    limits: { attempts: input.limits.attempts, investigationMinutes: Math.round(input.limits.investigationMs / 60_000) },
+    attempts: { made: account.attemptsMade, charged: account.attemptsCharged, left: account.attemptsLeft },
+    time: { spentMs: account.spentMs, remainingMs: account.remainingMs },
+    waiting: waiting ? investigationWait(waiting) : null,
+    nextAction: waiting ? investigationWaitStep(waiting) : idleNextAction(account, input.phase),
+  };
 }
