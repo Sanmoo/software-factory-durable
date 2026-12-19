@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import type { PreservationObservation } from '../../src/contracts/index.js';
+import { checkpointCommitSubject, type PreservationObservation } from '../../src/contracts/index.js';
 import type { PreservationOccasion } from '../../src/control/types.js';
-import { gateCorrectionPrompt, ownMergesOf, verifiedHeads } from '../../src/control/rules/preservation-gate.js';
+import { gateCorrectionPrompt, ownRangeOf, verifiedHeads } from '../../src/control/rules/preservation-gate.js';
 import { gateLossReason, workflowsRefusalCode } from '../../src/control/rules/preservation.js';
 import { activityOf, app, base, branch, compared, decide, gateOver, guest, head, other, pushed, remote, tip } from './preservation-gate-doubles.js';
 
@@ -202,7 +202,7 @@ test("an origin GitHub's rate limit keeps Control from reading is waited out and
   assert.deepEqual(codes(log), ['WORKSPACE_UNTRACKED', 'REMOTE_UNCONFIRMED', 'REMOTE_UNCONFIRMED', head]);
   assert.equal(log.launched.length, 1, 'only the dirty workspace went back to the Builder: a wait for GitHub is nothing to correct');
   // Each check, comparison and sleep is the caller's cancellable wait.
-  assert.equal(log.waits, 4 + 4 + 2);
+  assert.equal(log.waits, 4 + 4 + 2 + 1, "checks, comparisons, sleeps and the own-range read are the caller's cancellable waits");
   // Even after two refusals a wait is no refusal of the Builder's work, and GitHub's transport waits a minute when it gave no window.
   const transport = { state: 'unknown' as const, code: 'ORIGIN_NOT_READ_GITHUB_TRANSPORT_UNAVAILABLE', cause: 'GITHUB_TRANSPORT_UNAVAILABLE' };
   const late = gateOver({ observations: [guest({ untracked: 1 }), guest({ untracked: 1 }), guest()], origins: [transport, tip(head)] });
@@ -885,6 +885,131 @@ test('a commit the checkpoint published that the check after it does not find on
   assert.equal(log.checks[1]!.checkpoint, false);
 });
 
+// An automatic checkpoint commit in the Work's own range goes back to the Builder ONCE, to give it a message that says what it
+// changes; the refusal never counts toward the loss and the next check accepts even if the commit is still there.
+const checkpoint = '4'.repeat(40);
+const checkpointDetail =
+  `${head} holds the automatic checkpoint commit(s) ${checkpoint} in the Work's own range over ${base}: ` +
+  `the message does not say what changes, and a commit whose subject is "WIP: automatic Factory checkpoint" must be rewritten`;
+/** A Work branch tip, the Factory's own, whose own range holds an automatic checkpoint commit. */
+const checkpointWorld = (patch: Partial<Parameters<typeof gateOver>[0]> = {}) =>
+  gateOver({
+    observations: [guest()],
+    range: { merges: { state: 'complete', commits: [] }, checkpoints: { state: 'complete', commits: [checkpoint] } },
+    activity: activityOf([pushed(head, app)]),
+    ...patch,
+  });
+
+test('an automatic checkpoint commit in the own range goes back to the Builder once to be rewritten, leased on the Factory tip; the next check accepts it', async () => {
+  const { log, gate } = checkpointWorld();
+  assert.deepEqual(await gate.gate('ci-wait', returned()), { outcome: 'accepted' });
+  assert.deepEqual(codes(log), ['CHECKPOINT_COMMIT_UNREWRITTEN', head]);
+  assert.deepEqual(log.checks[0], {
+    occasion: 'ci-wait',
+    decision: { outcome: 'refused', code: 'CHECKPOINT_COMMIT_UNREWRITTEN', detail: checkpointDetail },
+    lease: { sha: head, human: false },
+    discarded: [],
+  });
+  assert.deepEqual(log.ranges, [head], 'the own range is read for the accepted head');
+  assert.equal(log.launched.length, 1);
+  const [launched] = log.launched;
+  assert.deepEqual(launched!.pushPolicy, { branch, head, expected: head, remote, wip: true });
+  const { prompt } = launched!;
+  assert.ok(prompt.includes(`The gate refused, once and without counting toward the loss: CHECKPOINT_COMMIT_UNREWRITTEN: ${checkpointDetail}`));
+  assert.ok(!/refusal 1 of 3/.test(prompt));
+  assert.match(prompt, /Rewrite each automatic checkpoint commit in the Work's range/);
+  assert.match(prompt, /git -C \/workspace\/checkout commit --amend/);
+  assert.match(prompt, /fold it into your own next commit/);
+  assert.ok(prompt.includes(`(any other push is refused): ${pushOf(head)}`));
+  assert.ok(prompt.includes(`The push replaces the Work branch only while origin is still at ${head}, the tip the Factory read.`));
+  assert.deepEqual(log.events, [
+    ['preservation-refused', ['CHECKPOINT_COMMIT_UNREWRITTEN']],
+    ['preservation-accepted', [head]],
+  ]);
+  // Every checkpoint commit of the range is named.
+  const two = checkpointWorld({ range: { merges: { state: 'complete', commits: [] }, checkpoints: { state: 'complete', commits: [checkpoint, other] } } });
+  await two.gate.gate('ci-wait', returned());
+  const detail = two.log.checks[0]!.decision.outcome === 'refused' ? two.log.checks[0]!.decision.detail : '';
+  assert.ok(detail.startsWith(`${head} holds the automatic checkpoint commit(s) ${checkpoint}, ${other} in the Work's own range over ${base}:`));
+});
+
+test('no checkpoint refusal with a human commit, a human lease or a tip that is not the Factory own', async () => {
+  const human = checkpointWorld({ facts: { human: [other] } });
+  assert.deepEqual(await human.gate.gate('ci-wait', returned()), { outcome: 'accepted' });
+  assert.deepEqual([codes(human.log), human.log.launched.length, human.log.ranges], [[head], 0, []]);
+  // The human tip a correction of the same return of control integrated is not refused either.
+  const integrated = checkpointWorld({
+    observations: [guest({ remote: { state: 'present', sha: other } }), guest()],
+    origins: [tip(other), tip(head)],
+    comparisons: { [other]: compared(other, head, 0) },
+  });
+  assert.deepEqual(await integrated.gate.gate('question', returned()), { outcome: 'accepted' });
+  assert.deepEqual(codes(integrated.log), ['HEAD_NOT_PUBLISHED', head]);
+  assert.deepEqual([integrated.log.launched.length, integrated.log.ranges], [1, []]);
+  // A tip the Factory App did not push, or whose push activity was not read, is someone else's.
+  const dev = checkpointWorld({ activity: activityOf([pushed(head, { login: 'dev', id: 7 })]) });
+  assert.deepEqual(await dev.gate.gate('ci-wait', returned()), { outcome: 'accepted' });
+  assert.deepEqual([codes(dev.log), dev.log.launched.length], [[head], 0]);
+  const unread = checkpointWorld({ activity: undefined });
+  assert.deepEqual(await unread.gate.gate('ci-wait', returned()), { outcome: 'accepted' });
+  assert.deepEqual([codes(unread.log), unread.log.launched.length], [[head], 0]);
+  // A tip the gate already confirmed is the Factory's own, whatever the activity says.
+  const confirmed = checkpointWorld({ activity: undefined, facts: { preserved: [head] } });
+  assert.deepEqual(await confirmed.gate.gate('ci-wait', returned()), { outcome: 'accepted' });
+  assert.deepEqual(codes(confirmed.log), ['CHECKPOINT_COMMIT_UNREWRITTEN', head]);
+});
+
+test('no checkpoint refusal in a Publication Execution, for a head the Work already verified or published, or for a range Control could not read', async () => {
+  const publication = checkpointWorld({ publication: true });
+  assert.deepEqual(await publication.gate.gate('ci-wait', returned()), { outcome: 'accepted' });
+  assert.deepEqual([codes(publication.log), publication.log.launched.length, publication.log.methods, publication.log.ranges], [[head], 0, 0, []]);
+  const published = checkpointWorld({ verified: [other, head] });
+  assert.deepEqual(await published.gate.gate('ci-wait', returned()), { outcome: 'accepted' });
+  assert.deepEqual([codes(published.log), published.log.launched.length, published.log.ranges], [[head], 0, []]);
+  // Another verified or published head leaves the refusal of this one in place.
+  const elsewhere = checkpointWorld({ verified: [other] });
+  await elsewhere.gate.gate('ci-wait', returned());
+  assert.deepEqual(codes(elsewhere.log), ['CHECKPOINT_COMMIT_UNREWRITTEN', head]);
+  const unread = (code: string) => ({
+    merges: { state: 'unknown' as const, code },
+    checkpoints: { state: 'unknown' as const, code },
+  });
+  for (const range of [unread('OWN_RANGE_NOT_READ'), unread('OWN_RANGE_TRUNCATED')]) {
+    const world = checkpointWorld({ range });
+    assert.deepEqual(await world.gate.gate('ci-wait', returned()), { outcome: 'accepted' });
+    assert.deepEqual([codes(world.log), world.log.launched.length], [[head], 0]);
+  }
+});
+
+test('the single check, with no Builder session to return a refusal to, never refuses a checkpoint', async () => {
+  const { log, gate } = checkpointWorld();
+  assert.deepEqual(await gate.checkOnce('boot-end'), { outcome: 'checked', refusal: null, saved: null });
+  assert.deepEqual([log.launched.length, log.ranges, log.methods], [0, [], 0]);
+});
+
+test('the checkpoint commit refusal never counts toward the loss: three other refusals are still needed, before or after it', async () => {
+  const after = checkpointWorld({ observations: [guest(), guest({ stashes: 1 }), guest({ stashes: 2 }), guest({ stashes: 3 })] });
+  const lost = await after.gate.gate('question', returned());
+  assert.deepEqual(lost.outcome === 'lost' && [lost.refusal.code, lost.refusals], ['STASH_PRESENT', 3]);
+  assert.deepEqual(codes(after.log), ['CHECKPOINT_COMMIT_UNREWRITTEN', 'STASH_PRESENT', 'STASH_PRESENT', 'STASH_PRESENT']);
+  assert.equal(after.log.launched.length, 3);
+  assert.match(after.log.launched[1]!.prompt, /refusal 1 of 3/);
+  assert.match(after.log.launched[2]!.prompt, /refusal 2 of 3/);
+  const before = checkpointWorld({ observations: [guest({ stashes: 1 }), guest({ stashes: 2 }), guest()] });
+  assert.deepEqual(await before.gate.gate('question', returned()), { outcome: 'accepted' });
+  assert.deepEqual(codes(before.log), ['STASH_PRESENT', 'STASH_PRESENT', 'CHECKPOINT_COMMIT_UNREWRITTEN', head]);
+  assert.equal(before.log.launched.length, 3);
+  const prompt = before.log.launched[2]!.prompt;
+  assert.ok(prompt.includes('The gate refused, once and without counting toward the loss: CHECKPOINT_COMMIT_UNREWRITTEN:'));
+  assert.ok(!/refusal 3 of 3/.test(prompt));
+});
+
+test('a branch whose checkpoint was already rewritten to another subject, still authored by the Factory, is accepted', async () => {
+  const { log, gate } = checkpointWorld({ range: { merges: { state: 'complete', commits: [] }, checkpoints: { state: 'complete', commits: [] } } });
+  assert.deepEqual(await gate.gate('ci-wait', returned()), { outcome: 'accepted' });
+  assert.deepEqual([codes(log), log.launched.length], [[head], 0]);
+});
+
 // In a repository that accepts only rebase, a Work branch whose own range over its base holds a merge
 // commit goes back to the Builder ONCE, to redo the update by rebase; the refusal never counts toward the loss.
 const merged = '5'.repeat(40);
@@ -897,7 +1022,7 @@ const mergedWorld = (patch: Partial<Parameters<typeof gateOver>[0]> = {}) =>
   gateOver({
     observations: [guest()],
     methods: rebaseOnlyMethods,
-    merges: { state: 'complete', merges: [merged] },
+    range: { merges: { state: 'complete', commits: [merged] }, checkpoints: { state: 'complete', commits: [] } },
     activity: activityOf([pushed(head, app)]),
     ...patch,
   });
@@ -912,7 +1037,7 @@ test('a merge commit in the own range of a rebase-only repository goes back to t
     lease: { sha: head, human: false },
     discarded: [],
   });
-  assert.deepEqual(log.merges, [head], 'the own range is read for the commit the check accepted, once');
+  assert.deepEqual(log.ranges, [head, head], 'each accepted check reads the own range: the second to rule out a checkpoint');
   assert.deepEqual(log.reads[1], { compareFrom: undefined, activity: true }, 'whose the tip is is read with its push activity');
   assert.equal(log.launched.length, 1);
   const [launched] = log.launched;
@@ -933,7 +1058,7 @@ test('a merge commit in the own range of a rebase-only repository goes back to t
     ['preservation-refused', ['MERGE_COMMIT_REBASE_ONLY']],
     ['preservation-accepted', [head]],
   ]); // Every merge commit of the own range is named.
-  const two = mergedWorld({ merges: { state: 'complete', merges: [merged, wip] } });
+  const two = mergedWorld({ range: { merges: { state: 'complete', commits: [merged, wip] }, checkpoints: { state: 'complete', commits: [] } } });
   await two.gate.gate('ci-wait', returned());
   const detail = two.log.checks[0]!.decision.outcome === 'refused' ? two.log.checks[0]!.decision.detail : '';
   assert.ok(detail.startsWith(`${head} holds the merge commit(s) ${merged}, ${wip} in the Work's own range over ${base}:`));
@@ -954,6 +1079,16 @@ test('the merge commit refusal never counts toward the loss: three other refusal
   assert.equal(before.log.launched.length, 3);
 });
 
+test('a merge commit and a checkpoint commit on the same head each go back once, and neither counts toward the loss', async () => {
+  const { log, gate } = mergedWorld({ range: { merges: { state: 'complete', commits: [merged] }, checkpoints: { state: 'complete', commits: [checkpoint] } } });
+  assert.deepEqual(await gate.gate('ci-wait', returned()), { outcome: 'accepted' });
+  assert.deepEqual(codes(log), ['MERGE_COMMIT_REBASE_ONLY', 'CHECKPOINT_COMMIT_UNREWRITTEN', head]);
+  assert.equal(log.launched.length, 2);
+  assert.ok(log.launched[0]!.prompt.includes('The gate refused, once and without counting toward the loss: MERGE_COMMIT_REBASE_ONLY:'));
+  assert.ok(log.launched[1]!.prompt.includes('The gate refused, once and without counting toward the loss: CHECKPOINT_COMMIT_UNREWRITTEN:'));
+  assert.ok(!/refusal \d of 3/.test(log.launched.map(item => item.prompt).join('\n')));
+});
+
 test('no merge commit refusal with a human commit, unknown methods, a repository that accepts a merge commit or squash, or no merge commit known', async () => {
   const acceptedAtOnce = async (patch: Partial<Parameters<typeof gateOver>[0]>) => {
     const { log, gate } = mergedWorld(patch);
@@ -962,15 +1097,19 @@ test('no merge commit refusal with a human commit, unknown methods, a repository
     return log;
   };
   const human = await acceptedAtOnce({ facts: { human: [other] } });
-  assert.deepEqual(human.merges, [], 'a branch with a human commit is never read for merge commits');
+  assert.deepEqual(human.ranges, [], 'a branch with a human commit is never read for merge commits');
   const unknown = await acceptedAtOnce({ methods: { state: 'unknown', code: 'MERGE_SETTINGS_NOT_READ', nextStep: 'read again' } });
-  assert.deepEqual([unknown.merges, unknown.facts], [[], 1], 'unknown methods read nothing more: only the lease reads the tip facts');
+  assert.deepEqual(
+    [unknown.ranges, unknown.facts],
+    [[head], 2],
+    'unknown methods refuse no merge commit, but the range is read to rule out a checkpoint and the facts with the lease',
+  );
   await acceptedAtOnce({ methods: { state: 'complete', value: ['merge', 'rebase'] } });
   await acceptedAtOnce({ methods: { state: 'complete', value: ['squash', 'rebase'] } });
   await acceptedAtOnce({ methods: { state: 'complete', value: ['squash'] } });
   await acceptedAtOnce({ methods: { state: 'complete', value: [] } });
-  await acceptedAtOnce({ merges: { state: 'complete', merges: [] } });
-  await acceptedAtOnce({ merges: { state: 'unknown', code: 'OWN_RANGE_NOT_READ' } });
+  await acceptedAtOnce({ range: { merges: { state: 'complete', commits: [] }, checkpoints: { state: 'complete', commits: [] } } });
+  await acceptedAtOnce({ range: { merges: { state: 'unknown', code: 'OWN_RANGE_NOT_READ' }, checkpoints: { state: 'unknown', code: 'OWN_RANGE_NOT_READ' } } });
   // A tip the Factory App did not push, or whose push activity was not read, is someone else's: the branch has a human commit.
   await acceptedAtOnce({ activity: activityOf([pushed(head, { login: 'dev', id: 7 })]) });
   await acceptedAtOnce({ activity: undefined });
@@ -989,25 +1128,25 @@ test('no merge commit refusal over the human tip a correction of the same return
   });
   assert.deepEqual(await gate.gate('question', returned()), { outcome: 'accepted' });
   assert.deepEqual(codes(log), ['HEAD_NOT_PUBLISHED', head]);
-  assert.deepEqual(log.merges, []);
+  assert.deepEqual(log.ranges, []);
 });
 
 test('the single check, with no Builder session to return a refusal to, never refuses a merge commit', async () => {
   const { log, gate } = mergedWorld();
   assert.deepEqual(await gate.checkOnce('boot-end'), { outcome: 'checked', refusal: null, saved: null });
-  assert.deepEqual([log.methods, log.merges], [0, []]);
+  assert.deepEqual([log.methods, log.ranges], [0, []]);
 });
 
 test('a Publication Execution, which only publishes the verified head, never refuses a merge commit', async () => {
   const { log, gate } = mergedWorld({ publication: true });
   assert.deepEqual(await gate.gate('ci-wait', returned()), { outcome: 'accepted' });
-  assert.deepEqual([codes(log), log.launched.length, log.methods, log.merges], [[head], 0, 0, []]);
+  assert.deepEqual([codes(log), log.launched.length, log.methods, log.ranges], [[head], 0, 0, []]);
 });
 
 test('a head the Work already verified or published is never refused for a merge commit: its pull request keeps the reviewed content', async () => {
   const published = mergedWorld({ verified: [other, head] });
   assert.deepEqual(await published.gate.gate('ci-wait', returned()), { outcome: 'accepted' });
-  assert.deepEqual([codes(published.log), published.log.launched.length, published.log.merges], [[head], 0, []]);
+  assert.deepEqual([codes(published.log), published.log.launched.length, published.log.ranges], [[head], 0, []]);
   // Another verified or published head leaves the refusal of this one in place.
   const elsewhere = mergedWorld({ verified: [other] });
   await elsewhere.gate.gate('ci-wait', returned());
@@ -1017,7 +1156,11 @@ test('a head the Work already verified or published is never refused for a merge
 test('an Execution whose handoff already returned the merge commit to the Builder never refuses it again at the gate', async () => {
   const refused = mergedWorld({ handoffRefused: true });
   assert.deepEqual(await refused.gate.gate('ci-wait', returned()), { outcome: 'accepted' });
-  assert.deepEqual([codes(refused.log), refused.log.launched.length, refused.log.merges], [[head], 0, []]);
+  assert.deepEqual(
+    [codes(refused.log), refused.log.launched.length, refused.log.ranges],
+    [[head], 0, [head]],
+    'no merge refusal; the range is still read to rule out a checkpoint',
+  );
 });
 
 test('the verified or published heads of a Work: the verified head and the one it named before the Base merge, every attempted and every linked head', () => {
@@ -1037,19 +1180,43 @@ test('the verified or published heads of a Work: the verified head and the one i
   assert.deepEqual(verifiedHeads({ verified: null, linkedHeads: [d] }), [d]);
 });
 
-test('the merge commits of the own range come from the comparison of exactly the base tip with the Work branch tip; a cut one without them is unknown', () => {
-  const commit = (sha: string, merge = false) => ({ sha, subject: 's', author: null, authorName: null, ...(merge ? { merge: true as const } : {}) });
+test('the own range comes from the comparison of exactly the base tip with the Work branch tip: its merge and checkpoint commits; a cut one without either is unknown', () => {
+  const factoryAuthor = 'Software Factory Builder';
+  const commit = (sha: string, merge = false, subject = 's', authorName: string | null = null) => ({
+    sha,
+    subject,
+    author: null,
+    authorName,
+    ...(merge ? { merge: true as const } : {}),
+  });
   const comparison = (commits: ReturnType<typeof commit>[], truncated = false) => ({ ...compared(other, head, 0), commits, truncated });
-  assert.deepEqual(ownMergesOf(comparison([commit(human), commit(merged, true), commit(wip)]), other, head), { state: 'complete', merges: [merged] });
-  assert.deepEqual(ownMergesOf(comparison([commit(human), commit(wip)]), other, head), { state: 'complete', merges: [] });
-  // A cut comparison still proves the merge commits it shows.
-  assert.deepEqual(ownMergesOf(comparison([commit(merged, true)], true), other, head), { state: 'complete', merges: [merged] });
-  assert.deepEqual(ownMergesOf(comparison([commit(human)], true), other, head), { state: 'unknown', code: 'OWN_RANGE_TRUNCATED' });
-  const notRead = { state: 'unknown', code: 'OWN_RANGE_NOT_READ' };
-  assert.deepEqual(ownMergesOf(null, other, head), notRead);
-  assert.deepEqual(ownMergesOf({ state: 'unknown', code: 'X' }, other, head), notRead);
-  assert.deepEqual(ownMergesOf(comparison([commit(merged, true)]), wip, head), notRead, 'another base tip');
-  assert.deepEqual(ownMergesOf(comparison([commit(merged, true)]), other, wip), notRead, 'another branch tip');
+  const range = (merges: string[], checkpoints: string[]) => ({
+    merges: { state: 'complete', commits: merges },
+    checkpoints: { state: 'complete', commits: checkpoints },
+  });
+  const cut = (merges: string[], checkpoints: string[]) => ({
+    merges: merges.length ? { state: 'complete', commits: merges } : { state: 'unknown', code: 'OWN_RANGE_TRUNCATED' },
+    checkpoints: checkpoints.length ? { state: 'complete', commits: checkpoints } : { state: 'unknown', code: 'OWN_RANGE_TRUNCATED' },
+  });
+  const checkpoint = 'c'.repeat(40);
+  assert.deepEqual(ownRangeOf(comparison([commit(human), commit(merged, true), commit(wip)]), other, head), range([merged], []));
+  assert.deepEqual(ownRangeOf(comparison([commit(human), commit(wip)]), other, head), range([], []));
+  // A cut comparison still proves the merge commits and the checkpoints it shows; a kind it showed none of is unknown.
+  assert.deepEqual(ownRangeOf(comparison([commit(merged, true)], true), other, head), cut([merged], []));
+  assert.deepEqual(ownRangeOf(comparison([commit(checkpoint, false, checkpointCommitSubject)], true), other, head), cut([], [checkpoint]));
+  assert.deepEqual(ownRangeOf(comparison([commit(human)], true), other, head), cut([], []));
+  // The checkpoint commit is recognized by its exact subject, never by the author: a rewritten commit keeps the Factory as author.
+  assert.deepEqual(ownRangeOf(comparison([commit(checkpoint, false, checkpointCommitSubject, factoryAuthor)]), other, head), range([], [checkpoint]));
+  assert.deepEqual(ownRangeOf(comparison([commit(checkpoint, false, 'wip: automatic factory checkpoint', factoryAuthor)]), other, head), range([], []));
+  assert.deepEqual(ownRangeOf(comparison([commit(checkpoint, false, `${checkpointCommitSubject} (amended)`, factoryAuthor)]), other, head), range([], []));
+  const notRead = {
+    merges: { state: 'unknown', code: 'OWN_RANGE_NOT_READ' },
+    checkpoints: { state: 'unknown', code: 'OWN_RANGE_NOT_READ' },
+  };
+  assert.deepEqual(ownRangeOf(null, other, head), notRead);
+  assert.deepEqual(ownRangeOf({ state: 'unknown', code: 'X' }, other, head), notRead);
+  assert.deepEqual(ownRangeOf(comparison([commit(merged, true)]), wip, head), notRead, 'another base tip');
+  assert.deepEqual(ownRangeOf(comparison([commit(merged, true)]), other, wip), notRead, 'another branch tip');
 });
 
 // The workflow barrier. With `workflows: false` the guest lists the `.github/workflows/` paths changed in the commits the

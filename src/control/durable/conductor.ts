@@ -98,13 +98,13 @@ import { readOriginOf } from './origin-read.js';
 import { channelWorkspaceNote, gateLossReason, gateRefusedCode, unpublishedLossReason, type GateRefusal } from '../rules/preservation.js';
 import {
   humanTips,
-  ownMergesOf,
+  ownRangeOf,
   preservationGate,
   preservedHeads,
   type GateCorrected,
   type GateCorrection,
   type GateOriginRead,
-  type OwnMerges,
+  type OwnRange,
   verifiedHeads,
 } from '../rules/preservation-gate.js';
 import { credentialLifecycle as credentialRules } from '../rules/credential-lifecycle.js';
@@ -1619,14 +1619,17 @@ function conductorOf(deps: ConductorDependencies) {
     return { origin, comparison: null, activity: undefined };
   }
   /**
-   * The merge commits of the Work's own range on origin: GitHub's comparison of the base tip Control reads with `commit`, the Work branch tip
-   * the gate accepted. A read that does not conclude is unknown.
+   * The merge and automatic checkpoint commits of the Work's own range on origin: GitHub's comparison of the base tip Control reads with
+   * `commit`, the Work branch tip the gate accepted. A read that does not conclude is unknown.
    */
-  async function readOwnMerges(access: AccessDependencies, work: WorkRecord, branch: string, base: string, commit: string): Promise<OwnMerges> {
+  async function readOwnRange(access: AccessDependencies, work: WorkRecord, branch: string, base: string, commit: string): Promise<OwnRange> {
     const tips = await readOrigin(access)(work, branch, undefined, base).catch(() => null);
-    if (tips?.kind !== 'observed') return { state: 'unknown', code: tips?.code ?? 'ORIGIN_NOT_READ' };
+    if (tips?.kind !== 'observed') {
+      const code = tips?.code ?? 'ORIGIN_NOT_READ';
+      return { merges: { state: 'unknown', code }, checkpoints: { state: 'unknown', code } };
+    }
     const compared = await readOrigin(access)(work, branch, tips.base, base).catch(() => null);
-    return ownMergesOf(compared?.kind === 'observed' ? compared.comparison : null, tips.base, commit);
+    return ownRangeOf(compared?.kind === 'observed' ? compared.comparison : null, tips.base, commit);
   }
   /** v2 ticket 12 (V2-16/V2-17): the loss of the environment of `execution`, recorded from Control's own reads of `origin` (`loss.ts`). */
   async function recordLossOf(
@@ -2042,7 +2045,7 @@ function conductorOf(deps: ConductorDependencies) {
             code: 'MERGE_METHODS_NOT_READ',
             nextStep: 'the methods are read with the checks of the Work pull request',
           },
-        ownMerges: commit => readOwnMerges(access(), work, execution.request.branch, execution.request.base, commit),
+        ownRange: commit => readOwnRange(access(), work, execution.request.branch, execution.request.base, commit),
         verifiedHeads: async () => verifiedHeads((await readWork(session, work.work_id))?.publication),
         handoffRefused: async () => {
           const shown = (await readWork(session, work.work_id))?.execution;
