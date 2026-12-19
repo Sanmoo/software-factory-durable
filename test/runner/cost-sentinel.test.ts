@@ -83,7 +83,7 @@ test('when the plan selects the in-process scenarios, the nightly time of each f
   const withScenarios = fixturePolicy({ checks: [...fixturePolicy().checks, scenarios, sentinel] });
   const result = night(30_000, 1, withScenarios, [50_000, 40_000]);
   assert.deepEqual(result.findings, []);
-  assert.equal(result.section[1], '  ok control rule: 180.0 s of 180 s (static 30.0 s, tests 150.0 s over 3 files and 2 scenario features)');
+  assert.equal(result.section[1], '  ok control rule: 180.0 s of 180 s (static 30.0 s, tests 150.0 s over 3 files and 2 scenario runs)');
   assert.deepEqual(night(31_000, 1, withScenarios, [50_000, 40_000]).findings, [
     { rule: 'canonical-cost:over-limit', location: 'control rule: estimated 181.0 s, over the 180 s limit' },
   ]);
@@ -94,11 +94,11 @@ test('when the plan selects the in-process scenarios, the nightly time of each f
 test('the estimate spreads the selected tests over the lanes the machine has, one more than its CPUs', () => {
   // One CPU, two lanes: 100 s (a) alone, 60 s (b) and 40 s (c) on the other.
   assert.equal(night(10_000, 1).section[1], '  ok control rule: 110.0 s of 180 s (static 10.0 s, tests 100.0 s over 3 files)');
-  // Two CPUs, three lanes: with two scenario features of 50 s and 40 s, 100 s (a), 60 s (b) + 40 s and 50 s + 40 s.
+  // Two CPUs, three lanes: with two scenario runs of 50 s and 40 s, 100 s (a), 60 s (b) + 40 s and 50 s + 40 s.
   const withScenarios = fixturePolicy({ checks: [...fixturePolicy().checks, scenarios, sentinel] });
   assert.equal(
     night(30_000, 2, withScenarios, [50_000, 40_000]).section[1],
-    '  ok control rule: 130.0 s of 180 s (static 30.0 s, tests 100.0 s over 3 files and 2 scenario features)',
+    '  ok control rule: 130.0 s of 180 s (static 30.0 s, tests 100.0 s over 3 files and 2 scenario runs)',
   );
 });
 

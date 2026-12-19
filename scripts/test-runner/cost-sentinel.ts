@@ -1,8 +1,9 @@
 // The canonical change sentinel of the Validation cost quality gate: for each canonical change the policy declares, the same planner
 // validation by change uses selects what it would run, and its wall clock is estimated from that night's measurements, running
-// nothing: the static stage it runs, plus its selected tests spread over the machine's lanes, with each feature of in-process scenarios
-// as one more unit of the lanes when the plan selects them. A judged canonical change over its limit is a finding; one the policy does not judge
-// (documentation) is only reported. Under each estimate, its costliest selected test files with the night's time and why each was selected.
+// nothing: the static stage it runs, plus its selected tests spread over the machine's lanes, with each Cucumber run of in-process scenarios
+// (a batch of features) as one more unit of the lanes when the plan selects them. A judged canonical change over its limit is a finding;
+// one the policy does not judge (documentation) is only reported. Under each estimate, its costliest selected test files with the night's
+// time and why each was selected.
 // Pure: the runner passes the night's graph, test sources, times per test file and static steps.
 // Beside it, the per-file limit (check test-file-cost): a test file validation by change can select (outside the full tier and every
 // periodic family) fails over the limit with tonight's time; the files over it at adoption are tolerated one by one, each with the
@@ -24,7 +25,7 @@ export interface SentinelInput {
   staticSteps: readonly StepResult[];
   /** Wall clock of tonight's whole static stage. */
   staticMs: number;
-  /** Wall clock of each feature unit of tonight's in-process scenarios (check e2e-tests). */
+  /** Wall clock of each Cucumber run (a batch of features) of tonight's in-process scenarios (check e2e-tests). */
   scenariosMs: readonly number[];
 }
 
@@ -118,7 +119,7 @@ export interface EstimateInput {
   cpus: number;
   /** Milliseconds of the last measurement per test file and per scenario feature. */
   timings: Readonly<Record<string, number>>;
-  /** The scenario features, one unit of the lanes each when the plan selects the in-process scenarios. */
+  /** The scenario features, run in batches of the lanes when the plan selects the in-process scenarios. */
   features: readonly string[];
   /** Wall clock of the static stage, already run when the estimate is made. */
   staticMs: number;
@@ -126,13 +127,14 @@ export interface EstimateInput {
 
 /**
  * Estimated seconds of validation by change, as the canonical change sentinel estimates it: the static stage, then Dependency
- * vulnerabilities and the Go tests alone when selected, then the selected tests and scenario features spread over the lanes. A unit without a last
- * time costs its declared share: an affected-tests check's costSeconds over its level's tests, e2e-tests' over the features.
+ * vulnerabilities and the Go tests alone when selected, then the selected tests and the batches of scenario features spread over the lanes. A
+ * file or feature without a last time costs its declared share: an affected-tests check's costSeconds over its level's tests, e2e-tests'
+ * over the features.
  */
 export function estimatedSeconds(plan: ValidationPlan, tests: readonly string[], input: EstimateInput): number {
   const { levelOf = () => 'integration', timings } = input;
   const declared = new Map<string, number>();
-  let units: number[] = [],
+  let featureMs: Record<string, number> = {},
     serialMs = 0;
   for (const entry of plan.entries) {
     if (entry.decision !== 'run') continue;
@@ -140,11 +142,14 @@ export function estimatedSeconds(plan: ValidationPlan, tests: readonly string[],
     if (entry.check.scope === 'affected-tests') {
       const pool = entry.check.level ? tests.filter(file => levelOf(file) === entry.check.level).length : tests.length;
       for (const file of entry.files) if (!declared.has(file)) declared.set(file, declaredMs / pool);
-    } else if (entry.check.id === 'e2e-tests') units = input.features.map(feature => timings[feature] ?? declaredMs / input.features.length);
+    } else if (entry.check.id === 'e2e-tests')
+      featureMs = Object.fromEntries(input.features.map(feature => [feature, timings[feature] ?? declaredMs / input.features.length]));
     else if (entry.check.id === 'vulnerabilities' || entry.check.id === 'go-tests') serialMs += declaredMs;
   }
   const lanes = planLanes('ci', [...declared.keys()], input.manifest, input.cpus, timings);
   const groupOf = batchGroupOf(levelOf, input.manifest, input.sources);
+  const features = planBatches(Object.keys(featureMs), () => 'features', lanes.concurrency, featureMs);
+  const units = [...features.batches, ...features.alone.map(feature => [feature])].map(batch => batch.reduce((sum, feature) => sum + featureMs[feature]!, 0));
   return (input.staticMs + serialMs + lanesMs(lanes, file => timings[file] ?? declared.get(file)!, units, groupOf, timings)) / 1000;
 }
 
@@ -180,7 +185,7 @@ export function judgeCanonicalChanges(input: SentinelInput): { findings: { rule:
       });
     rows.push(
       `  ${over ? 'over' : 'ok'} ${canonical.name}: ${seconds(totalMs)} s of ${canonical.limitSeconds} s${canonical.judged ? '' : ', report only'}` +
-        ` (static ${seconds(staticMs)} s, tests ${seconds(testsMs)} s over ${selected.length} files${scenarios ? ` and ${input.scenariosMs.length} scenario features` : ''}` +
+        ` (static ${seconds(staticMs)} s, tests ${seconds(testsMs)} s over ${selected.length} files${scenarios ? ` and ${input.scenariosMs.length} scenario runs` : ''}` +
         `${plan.widened ? `; widened: ${plan.widened}` : ''})`,
     );
     const roots = new Map(

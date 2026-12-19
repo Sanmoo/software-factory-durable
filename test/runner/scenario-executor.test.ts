@@ -32,7 +32,45 @@ test('a scenario whose steps all pass is green, and the report gives its time an
   const result = await run(t, { feature: feature(scenario('    Dado um estado\n    Então o resultado é 2\n')) });
   assert.deepEqual([result.ok, result.findings], [true, []]);
   assert.match(result.section![0]!, /^e2e: 1 scenarios; suite setup and loading \d+\.\d\d s$/);
-  assert.match(result.section![1]!, /^ {2}scenario \d+\.\d\d s .*executor\.feature:4 Um cenário$/);
+  assert.match(result.section![1]!, /^ {2}feature \d+\.\d\d s .*executor\.feature \(1 scenarios\)$/);
+  assert.match(result.section![2]!, /^ {2}scenario \d+\.\d\d s .*executor\.feature:4 Um cenário$/);
+});
+
+test('several features run in one execution: the report gives the time of each feature, of the setup and of each scenario, and a failing scenario fails the check at its feature and line', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'sf-scenarios-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  await writeFile(join(directory, 'entrega.feature'), feature(scenario('    Dado um estado\n    Então o resultado é 2\n')));
+  await writeFile(
+    join(directory, 'painel.feature'),
+    feature(scenario('    Dado um estado\n    Então o resultado é 2\n') + scenario('    Então o resultado é 3\n')),
+  );
+  await writeFile(join(directory, 'steps.mjs'), definitions);
+  const result = await runE2E(process.cwd(), childEnvironment(process.env), new AbortController().signal, {
+    features: [join(directory, 'entrega.feature'), join(directory, 'painel.feature')],
+    imports: [join(directory, 'steps.mjs')],
+  });
+  assert.equal(result.ok, false);
+  assert.deepEqual(
+    result.findings!.map(item => [item.rule, item.location.replace(/^.*\//, '')]),
+    [['e2e:failed', 'painel.feature:9 o resultado é 3 — Error: o resultado é 2, não 3']],
+  );
+  assert.deepEqual(
+    Object.keys(result.features!).map(file => file.replace(/^.*\//, '')),
+    ['entrega.feature', 'painel.feature'],
+  );
+  assert.ok(Object.values(result.features!).every(ms => ms > 0));
+  const section = result.section!.map(line => line.replace(/ \S*\//, ' '));
+  assert.match(section[0]!, /^e2e: 3 scenarios; suite setup and loading \d+\.\d\d s$/);
+  assert.deepEqual(
+    section.slice(1).map(line => line.replace(/\d+\.\d\d s/, 'T s')),
+    [
+      '  feature T s entrega.feature (1 scenarios)',
+      '  scenario T s entrega.feature:4 Um cenário',
+      '  feature T s painel.feature (2 scenarios)',
+      '  scenario T s painel.feature:4 Um cenário',
+      '  scenario T s painel.feature:8 Um cenário',
+    ],
+  );
 });
 
 test('a wrong assertion fails at the line of its step', async t => {
