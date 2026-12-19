@@ -50,7 +50,7 @@ export const tip = 'b'.repeat(40);
 export const remoteUrl = 'https://github.com/acme/project.git';
 export const observationIntervalSeconds = 20;
 const pullRequestRule = { type: 'pull_request', ruleset_id: 1, ruleset_source_type: 'Repository', ruleset_source: 'acme/project' };
-const model = { provider: productionProfile.model.providerId, model: productionProfile.model.modelId };
+const model = { provider: productionProfile.model.providerId, model: productionProfile.model.modelId, modelProfile: 'gpt' };
 const repository = { ...worldScope, correctionLimit: 3, recoveryLimit: 3 };
 /** What a scenario changes in the configured repository: its correction limit, its cost ceiling, its Execution timeout, its stacked pull requests. */
 export type RepositoryChange = { correctionLimit?: number; costLimitUsd?: number; timeoutSeconds?: number; stackedPullRequests?: boolean };
