@@ -285,7 +285,7 @@ test('AC2: an indeterminate refusal is never settled live (host evidence first):
   assert.deepEqual(outcome(await h.retry(work.work_id, 'PREPARE_ENVIRONMENT_PREPARATION_INCOMPLETE', 'r50-held')), ['not-applied', 'RECOVERY_NOT_BLOCKED']);
 });
 
-test('an unconfirmed start keeps the Hold and its Slot; the phase held shows the controller restart step that proves the Sandbox did not start', async t => {
+test('an unconfirmed start keeps the Hold and its Slot; the phase held shows the probe step that proves the Sandbox did not start, the restart only as the resource', async t => {
   const h = await harness(t, { start: [{ status: 'indeterminate', code: 'SANDBOX_START_UNCONFIRMED', detail: 'the service gave no readable answer' }] });
   await h.until(async () => (await h.work())?.execution?.state === 'held', 'held with its Slot');
   const work = await h.work();
@@ -301,8 +301,9 @@ test('an unconfirmed start keeps the Hold and its Slot; the phase held shows the
     { code: 'held', waitingFor: 'held:START_SANDBOX_START_UNCONFIRMED', nextStep: execution.held!.nextStep },
     'the phase held shows the Hold the refusal recorded, not awaiting-readiness',
   );
-  assert.match(listed.phase.nextStep!, /the Slot stays occupied until a controller restart confirms that the Sandbox did not start/);
-  assert.match(listed.phase.nextStep!, /restart the controller \(`factory run`, or its service\)/);
+  assert.match(listed.phase.nextStep!, /the Slot stays occupied until the adapter answers again and its inventory proves that the Sandbox did not start/);
+  assert.match(listed.phase.nextStep!, /probes this every 5 minutes and, once proven, releases the Slot by itself/);
+  assert.match(listed.phase.nextStep!, /Only if the Hold persists .*restart the controller \(`factory run`, or its service\)/);
   assert.deepEqual((await h.show(work.work_id)).chain.phase, listed.phase, 'list and show give the same held phase');
   assert.deepEqual([h.doubles.calls('activate').length, work.budget!.recoveries.consumed, work.pendingRecovery], [0, 0, null]);
 });
@@ -529,6 +530,50 @@ test('the periodic probe frees the Slot of an Unconfirmed start proven absent, w
   work = await h.work();
   assert.deepEqual([h.doubles.calls('activate').length, work.bootDeferral, work.budget!.recoveries.consumed], [1, null, 0], 'one boot, nothing charged');
   assert.equal(calls.length, 1, 'no inventory call again without an Unconfirmed start Hold');
+});
+
+test('a probe whose adapter did not close the start of the Work leaves its Hold unproven and probes it again, recording no proof', async t => {
+  const calls: { adapter: string; workIds: readonly string[] }[] = [];
+  let closed = false;
+  const answers = ['not-closed', 'closed'];
+  const h = await harness(t, {
+    start: [{ status: 'indeterminate', code: 'SANDBOX_START_UNCONFIRMED' }],
+    reconcile: async input => {
+      calls.push(input);
+      if (answers.shift() === 'closed') {
+        closed = true;
+        return closures(input);
+      }
+      // The inventory proved the absence, but the boot record of this Work could not be closed: only another Work's start was.
+      return { ...closures(input), closed: [{ environment: 'env-2', boot: 'boot-2', workId: 'another-work' }] };
+    },
+  });
+  observeAfterProbe(h, () => closed);
+  await h.until(async () => (await h.work())?.execution?.state === 'held', 'held with its Slot');
+  const heldExecutionId = (await h.work()).execution!.executionId;
+  await advanceUntil(h, 300_000);
+  assert.equal(calls.length, 1, 'the first probe ran');
+  let work = await h.work();
+  assert.deepEqual(
+    [work.execution!.state, work.execution!.slot.held, work.execution!.held?.code, work.bootDeferral ?? null, work.execution!.recovery ?? []],
+    ['held', true, 'START_SANDBOX_START_UNCONFIRMED', null, []],
+    'the Work whose start was not closed is not settled: the Hold stays an Unconfirmed start',
+  );
+  assert.equal(
+    work.impediments.some(item => item.code === 'RECOVERY_CESSATION_UNCONFIRMED'),
+    false,
+    'no cessation impediment turns the Hold into one that is no longer probed',
+  );
+  assert.equal(
+    work.history.some(item => item.event === 'unconfirmed-start-probed'),
+    false,
+    'no proof is recorded without a settlement it led to',
+  );
+  await advanceUntil(h, 600_000);
+  assert.equal(calls.length, 2, 'the Hold is probed again on the next probe');
+  work = await h.work();
+  assert.deepEqual([work.execution!.executionId, work.execution!.state, work.execution!.slot.held], [heldExecutionId, 'released', false]);
+  assert.equal(work.history.filter(item => item.event === 'unconfirmed-start-probed').length, 1, 'the proof is recorded once, with the settlement');
 });
 
 test('a probe whose adapter does not answer leaves the Hold intact and tries again on the next probe', async t => {

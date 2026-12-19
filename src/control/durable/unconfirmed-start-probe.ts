@@ -43,11 +43,14 @@ export function createUnconfirmedStartProbe(deps: {
     }
     return grouped;
   };
-  /** The same reconciliation the controller start runs, only for the Works the adapter's inventory proved absent. */
-  async function settleProven(ports: AdapterExecutionPorts, adapter: string, works: readonly WorkRecord[]) {
-    for (const candidate of works) {
+  /**
+   * The same reconciliation the controller start runs, only for the Works whose unanswered start the adapter closed: a Work whose
+   * start record was not closed keeps its Hold and is probed again.
+   */
+  async function settleClosed(ports: AdapterExecutionPorts, adapter: string, workIds: readonly string[]) {
+    for (const workId of workIds) {
       if (deps.stopped()) return;
-      const work = await readWork(deps.session, candidate.work_id);
+      const work = await readWork(deps.session, workId);
       if (!work || !isHeld(work) || work.execution?.adapter !== adapter) continue;
       await reconcileExecution({ session: deps.session, ports, controllerRunId: deps.controllerRunId, inventory: 'empty' }, work, 'probe').catch(() => {
         // The Hold stays and the next probe tries again: the adapter already closed the unanswered start.
@@ -69,7 +72,12 @@ export function createUnconfirmedStartProbe(deps: {
       return;
     }
     if (answer.status !== 'probed' || !answer.proven) return;
-    await settleProven(ports, adapter, works);
+    const requested = new Set(works.map(work => work.work_id));
+    await settleClosed(
+      ports,
+      adapter,
+      [...new Set(answer.closed.map(start => start.workId))].filter(workId => requested.has(workId)),
+    );
   }
   async function probeDue() {
     const ports = deps.ports();

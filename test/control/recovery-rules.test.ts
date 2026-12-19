@@ -567,11 +567,14 @@ test('every known preparation refusal proves that nothing of the preparation sti
   assert.equal(retriesEnvironmentBase('PREPARE_ENVIRONMENT_PREPARATION_INCOMPLETE'), false);
 });
 
-test('the refusal step of an unconfirmed start keeps the Slot until a controller restart proves the Sandbox did not start', () => {
+test('the refusal step of an unconfirmed start keeps the Slot until the probe proves the Sandbox did not start, with the restart only as the resource when the Hold persists', () => {
   for (const code of ['START_SANDBOX_START_UNCONFIRMED', 'START_MICROVM_START_UNCONFIRMED']) {
     const unconfirmed = sandboxRefusalNextStep('start', code);
-    assert.match(unconfirmed, /the Slot stays occupied until a controller restart confirms that the Sandbox did not start/, code);
-    assert.match(unconfirmed, /restart the controller \(`factory run`, or its service\)/, code);
+    assert.match(unconfirmed, /the Slot stays occupied until the adapter answers again and its inventory proves that the Sandbox did not start/, code);
+    assert.match(unconfirmed, /probes this every 5 minutes and, once proven, releases the Slot by itself, charges nothing/, code);
+    assert.match(unconfirmed, /returns the Work to the capacity wait: no Operator act is needed/, code);
+    assert.match(unconfirmed, /Only if the Hold persists .*restart the controller \(`factory run`, or its service\)/, code);
+    assert.doesNotMatch(unconfirmed, /until a controller restart/, code);
     assert.match(unconfirmed, /`factory show`/, code);
   }
   assert.equal(
