@@ -125,7 +125,7 @@ test('incompatibility is refused before any change: not paused, unclean stop, un
   assert.deepEqual(blocked(refused), ['upgrade:configuration', 'upgrade:storage']);
   assert.match(
     refused.checks.find(item => item.id === 'upgrade:configuration')!.message,
-    /CONFIGURATION_SCHEMA_VERSION_NOT_5 schemaVersion \(Remove operators\. Move models, .* to factory\.yaml, with schemaVersion: 1, and declare schemaVersion: 5 in config\.yaml\./,
+    /CONFIGURATION_SCHEMA_VERSION_NOT_5 schemaVersion \(Remove operators\. Move models, .* to factory\.yaml, with schemaVersion: 2, declare each role's model as a Profile of modelProfiles that models names \(see the installation guide\), and declare schemaVersion: 5 in config\.yaml\./,
   );
   assert.match(refused.checks.find(item => item.id === 'upgrade:storage')!.message, /STORAGE_DOCUMENT_UNKNOWN/);
   assert.deepEqual(await snapshot(bad.root, bad.context.storagePath), snapshotBad, 'nothing deleted, resubmitted or migrated');
