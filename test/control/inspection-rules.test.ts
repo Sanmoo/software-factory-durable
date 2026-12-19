@@ -315,8 +315,8 @@ test('the chain names the Model profile each role ran under, once for a Profile 
   };
   const chain = chainOf(work({ execution: named, history }), [], { ageSeconds: () => null, timeoutSeconds: null, lastPolledAt: at });
   assert.deepEqual(chain.models, [
-    { role: 'builder', provider: 'prov', model: 'm-builder', profile: 'shared', source: 'builder-session' },
-    { role: 'standards', provider: 'prov', model: 'm-builder', profile: 'shared', source: 'opinion' },
+    { role: 'builder', provider: 'prov', model: 'm-builder', modelProfile: 'shared', source: 'builder-session' },
+    { role: 'standards', provider: 'prov', model: 'm-builder', modelProfile: 'shared', source: 'opinion' },
     { role: 'spec', provider: 'prov', model: 'm-old', source: 'opinion' },
   ]);
 });

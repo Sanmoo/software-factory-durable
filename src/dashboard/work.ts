@@ -83,7 +83,8 @@ function models(chain: WorkShow['chain']): Html | null {
   return html`<p>
     Modelos por papel:
     ${chain.models.map(
-      (item, index) => html`${index ? ' · ' : ''}${item.role} <b>${item.profile ?? 'sem nome registrado'}</b> (${item.provider}/${item.model}, ${item.source})`,
+      (item, index) =>
+        html`${index ? ' · ' : ''}${item.role} <b>${item.modelProfile ?? 'sem nome registrado'}</b> (${item.provider}/${item.model}, ${item.source})`,
     )}
   </p>`;
 }
@@ -151,7 +152,7 @@ const placed = new Set([
   ...['code', 'branch', 'message'].map(path => `work.unverifiedBaseBranch.${path}`),
   'chain.ticket.url',
   'chain.phase.code',
-  ...['role', 'provider', 'model', 'profile', 'source'].map(path => `chain.models.*.${path}`),
+  ...['role', 'provider', 'model', 'modelProfile', 'source'].map(path => `chain.models.*.${path}`),
   ...['executionId', 'purpose', 'mode', 'adapter', 'state', 'outcome', 'startedAt'].map(path => executionPath + path),
   ...['round', 'branch', 'kind', 'attempt', 'conclusion', 'reviewers.*.role', 'reviewers.*.state', 'reviewers.*.conclusion'].map(path => reviewPath + path),
   ...['id', 'outcome', 'reason'].map(path => `${executionPath}gates.*.${path}`),

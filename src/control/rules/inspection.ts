@@ -387,11 +387,11 @@ export function chainOf(
   const models: ChainView['models'] = [];
   const seenModel = new Set<string>();
   // The Profile's name is shown when the record has one: a record written before the Profiles had names says nothing of it.
-  const model = (role: InspectionRole, provider: string, name: string, source: 'builder-session' | 'opinion', profile?: string) => {
-    const key = `${role}:${provider}:${name}:${profile ?? ''}`;
+  const model = (role: InspectionRole, provider: string, name: string, source: 'builder-session' | 'opinion', modelProfile?: string) => {
+    const key = `${role}:${provider}:${name}:${modelProfile ?? ''}`;
     if (!seenModel.has(key)) {
       seenModel.add(key);
-      models.push({ role, provider, model: name, ...(profile === undefined ? {} : { profile }), source });
+      models.push({ role, provider, model: name, ...(modelProfile === undefined ? {} : { modelProfile }), source });
     }
   };
   for (const question of questions)

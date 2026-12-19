@@ -121,8 +121,8 @@ const show = {
     questions: [],
     references: [],
     models: [
-      { role: 'builder', provider: 'openai', model: 'gpt-6-luna', profile: 'gpt', source: 'builder-session' },
-      { role: 'standards', provider: 'openai', model: 'gpt-6-luna', profile: 'gpt', source: 'opinion' },
+      { role: 'builder', provider: 'openai', model: 'gpt-6-luna', modelProfile: 'gpt', source: 'builder-session' },
+      { role: 'standards', provider: 'openai', model: 'gpt-6-luna', modelProfile: 'gpt', source: 'opinion' },
       { role: 'spec', provider: 'legacy-provider', model: 'legacy-model', source: 'opinion' },
     ],
     observations: [],
