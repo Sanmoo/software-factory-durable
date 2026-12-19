@@ -57,7 +57,15 @@ import {
   returnedFailureRecovery,
   reviewIncompleteCode,
 } from '../rules/recovery.js';
-import { applyContinuationRequest, applyHarnessWait, applyRecoveryRequest, backoffRunning, bootDeferralRunning } from './recovery-request.js';
+import {
+  applyContactLossWait,
+  applyContinuationRequest,
+  applyHarnessWait,
+  applyRecoveryRequest,
+  backoffRunning,
+  bootDeferralRunning,
+} from './recovery-request.js';
+import { contactLossEnding, contactLossLimit, contactLossWaitsSeconds } from '../rules/boot-rotation.js';
 import { budgetEndProgress, budgetExhaustedCode, originProgress } from '../rules/budget-continuation.js';
 import { impediment, type ImpedimentCode } from '../rules/impediment-owner.js';
 import type { CheckoutFingerprint, InterruptionCause } from '../../contracts/index.js';
@@ -537,6 +545,7 @@ function chargeOf(decision: Exclude<ReturnType<typeof chargeDecision>, { kind: '
     return { kind: 'correction', correctionId: decision.correctionId, counter: 'corrections', state: 'preserved', settledAt: now };
   // No counter: the confirmed start marks the correction as started, nothing is consumed.
   if (decision.kind === 'free') return { kind: 'correction', correctionId: decision.correctionId, counter: null, state: 'reserved', settledAt: null };
+  if (decision.kind === 'contact-loss') return { kind: 'contact-loss', correctionId: decision.correctionId, counter: null, state: 'reserved', settledAt: null };
   return { kind: 'none', correctionId: null, counter: null, state: 'none', settledAt: null };
 }
 /**
@@ -546,7 +555,10 @@ function chargeOf(decision: Exclude<ReturnType<typeof chargeDecision>, { kind: '
 function motiveOf(work: WorkRecord, resume: ExecutionView['request']['resume'] | undefined): Motive {
   // Ticket 48: a pending continuation after a budget end with progress draws on `continuations`, never on `recoveries`.
   if (work.pendingRecovery)
-    return { kind: work.pendingRecovery.kind === 'budget-continuation' ? 'continuation' : 'recovery', correctionId: work.correction?.correctionId ?? null };
+    return {
+      kind: work.pendingRecovery.kind === 'budget-continuation' ? 'continuation' : work.pendingRecovery.kind === 'contact-loss' ? 'contact-loss' : 'recovery',
+      correctionId: work.correction?.correctionId ?? null,
+    };
   // Each reconciliation of a human change spends the Work's normal budget: human pushes in series never run without a bound.
   if (resume?.reason === 'HUMAN_CHANGE_INCORPORATION') return { kind: 'reconciliation' };
   if (work.correction)
@@ -577,6 +589,9 @@ const startedCorrection = (execution: ExecutionView) =>
       ? execution.charge.correctionId
       : null;
 
+/** The charges that consume the pending request that opened the Execution (a Contact loss wait consumes none of the counters). */
+const pendingChargeKinds: readonly ExecutionCharge['kind'][] = ['recovery', 'continuation', 'contact-loss'];
+
 /**
  * Consumption exactly once with the confirmed start; events, tests, pushes and renewals never charge. A Repair Execution starts its
  * Correction with the confirmed start however that start was paid: one Execution spends one unit, and the closure of a Correction reads
@@ -587,12 +602,12 @@ export function consumeReservation(work: WorkRecord, execution: ExecutionView, a
   if (!charge || charge.state !== 'reserved' || !work.budget) return;
   Object.assign(charge, { state: 'consumed', settledAt: at });
   if (work.correction?.correctionId === startedCorrection(execution)) work.correction.consumed = true;
-  // A free correction: started, nothing consumed.
+  if (pendingChargeKinds.includes(charge.kind)) work.pendingRecovery = null;
+  // A free correction or a contact loss wait: started, nothing consumed.
   if (!charge.counter) return;
   const counter = counterOf(work.budget, charge.counter);
   if (counter.reserved === execution.executionId) counter.reserved = null;
   counter.consumed += 1;
-  if (charge.kind === 'recovery' || charge.kind === 'continuation') work.pendingRecovery = null;
   budgetHistory(work, 'budget-consumed', execution.executionId, charge.counter);
 }
 /** A refused automatic start attempt spends its recovery unit even though nothing started (the refusal's hold may have released it already). */
@@ -1076,9 +1091,9 @@ export function applyConfirmedCessation(
   at: string,
   /** `returned`: the Execution itself returned its end (live); false for an end the boot reconciliation decided for an interrupted one. */
   options: { returned: boolean },
-): 'recovery' | 'blocked' | null {
+): 'recovery' | 'blocked' | 'contact-lost-blocked' | null {
   const executionId = execution.executionId;
-  let answered: 'recovery' | 'blocked' | null = null;
+  let answered: 'recovery' | 'blocked' | 'contact-lost-blocked' | null = null;
   const end = execution.end!;
   end.cessation = 'confirmed';
   write(execution, { kind: 'cessation-confirmed' }, at, occupancy);
@@ -1103,23 +1118,60 @@ export function applyConfirmedCessation(
   // back through the queue as ONE operational recovery after its persisted wait (same commit as the cessation, never lost by a crash).
   if (end.outcome === 'stopped') work.queue = { ...work.queue, pending: true };
   // Ticket 25: a cancelled Work never comes back through the queue (no recovery, no continuation).
-  // Ticket 48: a Builder budget end WITH Host-observed progress continues on its own counter; without (or unknown) progress it recovers.
-  const progress = execution.checkout?.progress ?? null;
-  if (end.outcome === 'failure' && end.code === budgetExhaustedCode && progress?.kind === 'progress' && !work.cancellation) {
-    applyContinuationRequest(work, {
-      executionId,
-      code: end.code,
-      at,
-      detail: `${end.code}:progress:${progress.commits ? 'commits' : ''}${progress.commits && progress.checkout ? '+' : ''}${progress.checkout ? 'checkout' : ''}`,
-    });
-  } else if (end.outcome === 'failure' && !work.cancellation && waitsAfterFailure(work, execution, end, at)) {
-    // The failure waits by itself: an operational recovery, or the Harness quota's reset.
-    answered = 'recovery';
-  } else answered = settleReturnedFailure(work, execution, at, options.returned);
+  answered = end.outcome === 'failure' ? settleFailureEnd(work, execution, options, at) : settleReturnedFailure(work, execution, at, options.returned);
   history(work, 'slot-released', executionId);
   settleCancelled(work, at);
   return answered;
 }
+
+/**
+ * A failed end returns by itself or blocks: a Contact loss waits 5, 15 or 45 min (the 4th in a row blocks) without spending an operational
+ * recovery; a Builder budget end with Host-observed progress continues on its own counter; a transient failure is ONE operational recovery.
+ */
+function settleFailureEnd(
+  work: WorkRecord,
+  execution: ExecutionView,
+  options: { returned: boolean },
+  at: string,
+): 'recovery' | 'blocked' | 'contact-lost-blocked' | null {
+  const end = execution.end!;
+  const contact = work.cancellation ? null : endingContactLoss(work, execution);
+  if (contact && contact.run >= contactLossLimit) return 'contact-lost-blocked';
+  if (contact) {
+    applyContactLossWait(work, { executionId: execution.executionId, cause: contact.cause, run: contact.run, waitSeconds: contactLossWaitOf(contact.run), at });
+    return 'recovery';
+  }
+  if (!work.cancellation && budgetContinues(execution)) {
+    applyContinuationRequest(work, { executionId: execution.executionId, code: end.code!, at, detail: budgetProgressDetail(execution) });
+    return null;
+  }
+  if (!work.cancellation && waitsAfterFailure(work, execution, end, at)) return 'recovery';
+  return settleReturnedFailure(work, execution, at, options.returned);
+}
+
+/** A Builder budget end with Host-observed progress: it continues on its own counter. */
+const budgetContinues = (execution: ExecutionView) => execution.end?.code === budgetExhaustedCode && execution.checkout?.progress?.kind === 'progress';
+
+/** What a budget continuation's history says of the progress that opened it. */
+function budgetProgressDetail(execution: ExecutionView) {
+  const progress = execution.checkout?.progress;
+  const parts =
+    progress?.kind === 'progress'
+      ? `${progress.commits ? 'commits' : ''}${progress.commits && progress.checkout ? '+' : ''}${progress.checkout ? 'checkout' : ''}`
+      : '';
+  return `${execution.end!.code}:progress:${parts}`;
+}
+
+/** The Contact loss of the boot that ended this Execution: recorded in the ledger or about to be, the run is the same. */
+function endingContactLoss(work: WorkRecord, execution: ExecutionView) {
+  const boot = execution.dispatch.boot;
+  if (!boot) return null;
+  const check = execution.bootEndCheck?.boot === boot ? execution.bootEndCheck : null;
+  return contactLossEnding(work.bootLedger, { boot, endCode: execution.end?.code, checkCause: check?.cause ?? null });
+}
+
+/** The wait of a Contact loss run of 1..3; the limit keeps the block, so any value here is one of the three waits. */
+const contactLossWaitOf = (run: number) => contactLossWaitsSeconds[Math.min(Math.max(1, run), contactLossWaitsSeconds.length) - 1]!;
 
 /** A failed end that comes back by itself after a wait: a transient failure as ONE operational recovery, or the Harness wait at its end. */
 function waitsAfterFailure(work: WorkRecord, execution: ExecutionView, end: NonNullable<ExecutionView['end']>, at: string): boolean {

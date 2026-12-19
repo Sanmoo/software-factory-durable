@@ -12,6 +12,7 @@ import { validateQuestionRequest } from '../rules/questions.js';
 import { reviewIncompleteRound } from '../rules/recovery.js';
 import { reviewNotStarted } from '../rules/review.js';
 import { continueStop, stopQuestion, stopsOf, type StopCode } from '../rules/stop-question.js';
+import { contactLossLimit, noProgressBoots } from '../rules/boot-rotation.js';
 import { openCurrentWork, loadWork, type WorkRecord } from './work-record.js';
 import { applyCostGrant, applyGrant, ensureBudget } from './budget.js';
 import { cancelIn } from './cycles.js';
@@ -41,8 +42,13 @@ function blockedPublication(work: WorkRecord) {
   return { reevaluable: reevaluableReasons(publication.reasons), rereading: publication.reevaluation?.state === 'pending' || liveBlockUnread(publication) };
 }
 const aboutConversion = (question: QuestionView) => question.stop?.code === 'CONVERSION_NOT_APPLIED';
-/** The last two boots of the Work, as the diagnostic of a no-progress stop names them. */
-const lastBoots = (work: WorkRecord) => work.bootLedger?.slice(-2);
+/** The boots a stop's diagnostic names: the two V2-14 read, or the four Contact losses that blocked the Work. */
+const stopBoots = (work: WorkRecord, code: StopCode) =>
+  code === 'SANDBOX_CONTACT_LOST'
+    ? work.bootLedger?.slice(-contactLossLimit)
+    : code === 'NO_PROGRESS_BETWEEN_BOOTS'
+      ? noProgressBoots(work.bootLedger)
+      : undefined;
 /**
  * The ids of the Work's Questions about the not-applied conversion, read as its own Impediment while the stop they ask about is decided:
  * the Question exists BECAUSE that stop exists, so it is no evidence that the stop ended.
@@ -311,7 +317,7 @@ function questionOf(
       repository: work.repository.repository,
       reviewNotStarted: notStartedCode(work, subject.stop),
       marker: workMarker(work.work_id, work.publication),
-      boots: lastBoots(work),
+      boots: stopBoots(work, subject.stop),
     }),
     nextStep: `This Work stopped (${subject.stop}). ${answers}.`,
     detail: `stopped:${subject.stop}`,

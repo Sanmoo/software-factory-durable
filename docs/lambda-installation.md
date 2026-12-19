@@ -455,9 +455,20 @@ Factory não alcança por nenhum canal, continua sendo perda: não há o que sal
 
 **Sem progresso entre boots.** Dois boots seguidos do mesmo Trabalho encerrados por troca planejada
 ou perda sem nenhum commit novo no `origin` bloqueiam o Trabalho com `NO_PROGRESS_BETWEEN_BOOTS`
-em vez de um terceiro boot. Depois de corrigir a causa (em geral um passo maior que um boot),
+em vez de um terceiro boot. A decisão lê os dois últimos boots do registro que não são Perda de
+contato: uma Perda de contato não conta nem quebra a sequência, e a causa usual é um passo maior
+que um boot quando nenhum dos dois boots perdeu o contato com o Sandbox. Depois de corrigir a causa,
 `factory resume <trabalho> --request-id <id>` retira o bloqueio, zera a sequência e devolve o
 Trabalho à fila como uma retomada operacional.
+
+**Perda de contato.** Uma Perda em que a fábrica não conseguiu observar o workspace do Sandbox nem
+manter o canal de ferramentas com ele (a causa registrada é `GATE_OBSERVATION_UNAVAILABLE`, com o
+código da observação, ou `SANDBOX_CHANNEL_UNRECOVERABLE`, em qualquer adapter) não conta como boot
+sem progresso. Depois da 1ª, 2ª e 3ª Perda de contato seguida, o Trabalho volta pela fila e retoma
+como numa recuperação operacional, com uma espera de 5, 15 ou 45 min e sem gastar recuperação; o
+histórico registra a espera, até quando e que nada foi cobrado. A 4ª Perda de contato seguida bloqueia
+o Trabalho com `SANDBOX_CONTACT_LOST` e publica uma Pergunta; qualquer outro fim de boot zera a
+sequência, e `factory resume <trabalho> --request-id <id>` ou a resposta à Pergunta também a zeram.
 
 Como melhor esforço, o hook de término do guest empurra o `HEAD` commitado para
 `refs/factory/lost/<trabalho>/<boot>`. O hook não aceita nenhum parâmetro de quem o chama: só aciona

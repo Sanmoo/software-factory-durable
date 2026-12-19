@@ -12,6 +12,10 @@ import { validateQuestionRequest } from '../rules/questions.js';
 // at a resume, the Work branch on `origin` no longer continues the commit a preservation gate confirmed. Every function is ONE commit
 // on the reserved Execution that found it, BEFORE any boot: nothing was started and nothing is written to the repository.
 
+/** An Execution already charged to an operational recovery or to a Contact loss wait keeps its charge and goes on. */
+const keepsRecoveryCharge = (execution: { charge?: { kind: string } | null } | null | undefined) =>
+  execution?.charge?.kind === 'recovery' || execution?.charge?.kind === 'contact-loss';
+
 /** The Work's current Execution, still the reservation the table releases before its start: that row is the guard, never a state written here. */
 const reserved = (work: WorkRecord, executionId: string) =>
   work.execution && work.execution.executionId === executionId && unstartedReservation(work) ? work.execution : null;
@@ -50,7 +54,7 @@ export async function followRewrittenHistory(
         executionId,
         detail: `${input.branch}:${input.confirmed}->${input.current}`,
       });
-    if (execution.charge?.kind === 'recovery') return 'followed' as const;
+    if (keepsRecoveryCharge(execution)) return 'followed' as const;
     // Released by the phase table, in this commit: the predicate above is its own `release-before-start` row, so the write always applies.
     await releaseUnstarted(execution, work, at, tx, {
       code: 'ORIGIN_HISTORY_REWRITTEN',

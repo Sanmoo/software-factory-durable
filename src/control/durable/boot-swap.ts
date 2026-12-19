@@ -1,7 +1,18 @@
 import type { Session } from './store.js';
 import { allOf, currentExecution, guardedChange, workExists, type WorkRecord } from './work-record.js';
 import type { BootLedgerEntry, BootNoticeRecord, BootSwapRecord } from '../types.js';
-import { bootLoopDecision, noProgressImpediment, rememberBoot } from '../rules/boot-rotation.js';
+import {
+  bootLoopDecision,
+  contactLoss,
+  contactLossRun,
+  contactLossWait,
+  contactLostBlock,
+  contactLostCode,
+  contactLostImpediment,
+  noProgressImpediment,
+  rememberBoot,
+} from '../rules/boot-rotation.js';
+import { applyContactLossWait } from './recovery-request.js';
 
 // v2 ticket 09 (V2-10, V2-13, V2-14): the durable trace of a planned boot swap and the Work's ledger of ended boots. Every step is
 // recorded with the Execution it belongs to; an activation is recorded BEFORE its launch. Nothing here decides a swap: `rules/boot-rotation`
@@ -145,7 +156,46 @@ export async function recordBootEnd(session: Session, work_id: string, entry: Bo
         detail: `${decision.boots[0].boot},${decision.boots[1].boot}:${decision.tip ?? 'absent'}`,
       });
     }
+    settleContactLoss(work, entry, work_id);
     return decision;
+  });
+}
+
+/**
+ * A Contact loss boot enters the ledger: the 1st, 2nd and 3rd in a row leave the Work waiting 5, 15 or 45 min with nothing charged (the same
+ * when the end was settled before the boot entered the ledger); the 4th blocks the Work with `SANDBOX_CONTACT_LOST` in THIS commit.
+ */
+function settleContactLoss(work: WorkRecord, entry: BootLedgerEntry, work_id: string) {
+  if (!contactLoss(entry)) return;
+  const run = contactLossRun(work.bootLedger);
+  const waitSeconds = contactLossWait(run);
+  if (waitSeconds !== null) return waitContactLoss(work, entry, run, waitSeconds);
+  blockContactLost(work, entry, work_id);
+}
+
+/** The end was settled before this boot entered the ledger: the pending recovery becomes the Contact loss wait, not a charged one. */
+function waitContactLoss(work: WorkRecord, entry: BootLedgerEntry, run: number, waitSeconds: number) {
+  const pending = work.pendingRecovery;
+  if (!pending || pending.executionId !== entry.executionId || pending.kind === 'contact-loss' || pending.kind === 'budget-continuation') return;
+  applyContactLossWait(work, { executionId: entry.executionId, cause: entry.cause!, run, waitSeconds, at: pending.requestedAt ?? entry.at });
+}
+
+/** The 4th Contact loss in a row blocks the Work in the commit that records the boot. */
+function blockContactLost(work: WorkRecord, entry: BootLedgerEntry, work_id: string) {
+  const block = contactLostBlock(work.bootLedger);
+  if (!block) return;
+  if (work.pendingRecovery?.executionId === entry.executionId) {
+    work.pendingRecovery = null;
+    work.queue = { ...work.queue, pending: false };
+  }
+  if (work.impediments.some(item => item.code === contactLostCode)) return;
+  work.impediments.push(contactLostImpediment({ boots: block, workId: work_id }, entry.at));
+  work.history.push({
+    at: entry.at,
+    event: 'boot-contact-lost-blocked',
+    origin: 'controller-dispatch',
+    executionId: entry.executionId,
+    detail: block.map(item => item.boot).join(','),
   });
 }
 

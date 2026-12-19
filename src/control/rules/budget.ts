@@ -136,6 +136,8 @@ export type Motive =
   | { kind: 'recovery'; correctionId: string | null }
   /** Ticket 48: a continuation after a Builder budget end with progress (charged once to `continuations`, never to `recoveries`). */
   | { kind: 'continuation'; correctionId: string | null }
+  /** A boot that closed a Contact loss run of 1..3: waits 5, 15 or 45 min and charges no recovery unit. */
+  | { kind: 'contact-loss'; correctionId: string | null }
   /**
    * The reconciliation the Factory starts by itself for a human change: one unit of `corrections`, the Work's normal Execution budget,
    * with no correction of its own and no counter of its own.
@@ -147,12 +149,14 @@ export type ChargeDecision =
   /** Runs as a correction without reserving any counter. */
   | { kind: 'free'; correctionId: string }
   | { kind: 'reserve'; counter: BudgetCounterName; correctionId: string | null }
+  /** Runs with no counter reserved: a Contact loss wait never spends the Work's operational recoveries. */
+  | { kind: 'contact-loss'; correctionId: string | null }
   | { kind: 'exhausted'; counter: BudgetCounterName; code: (typeof exhaustionCodes)[BudgetCounterName] }
   /** The Work's spend reached its cost ceiling: the next Execution is not charged at all. */
   | { kind: 'cost-exhausted'; code: typeof costLimitCode };
 
 /** The counter each charged motive draws on. */
-const counterOfMotive: Record<Exclude<Motive['kind'], 'none'>, BudgetCounterName> = {
+const counterOfMotive: Record<Exclude<Motive['kind'], 'none' | 'contact-loss'>, BudgetCounterName> = {
   correction: 'corrections',
   reconciliation: 'corrections',
   recovery: 'recoveries',
@@ -165,11 +169,20 @@ const counterOfMotive: Record<Exclude<Motive['kind'], 'none'>, BudgetCounterName
 export function chargeDecision(budget: WorkBudget, motive: Motive, spent?: CostSpent): ChargeDecision {
   if (spent && costExhausted(budget, spent)) return { kind: 'cost-exhausted', code: costLimitCode };
   if (motive.kind === 'none') return { kind: 'none' };
-  if (motive.kind === 'correction' && motive.consumed) return { kind: 'preserve', correctionId: motive.correctionId };
-  if (motive.kind === 'correction' && motive.free) return { kind: 'free', correctionId: motive.correctionId };
+  if (motive.kind === 'contact-loss') return { kind: 'contact-loss', correctionId: motive.correctionId };
+  const fixed = correctionCharge(motive);
+  if (fixed) return fixed;
   const counter = counterOfMotive[motive.kind];
   if (availableOf(counterOf(budget, counter)) === 0) return { kind: 'exhausted', counter, code: exhaustionCodes[counter] };
   return { kind: 'reserve', counter, correctionId: motive.kind === 'reconciliation' ? null : motive.correctionId };
+}
+
+/** A correction that is preserved (already consumed) or free (only moves a Stack) takes no counter. */
+function correctionCharge(motive: Motive): ChargeDecision | null {
+  if (motive.kind !== 'correction') return null;
+  if (motive.consumed) return { kind: 'preserve', correctionId: motive.correctionId };
+  if (motive.free) return { kind: 'free', correctionId: motive.correctionId };
+  return null;
 }
 
 /** Whole cents: a ceiling and a spend as the person who pays them reads them. */

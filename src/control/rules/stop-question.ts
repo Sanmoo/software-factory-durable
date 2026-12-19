@@ -12,6 +12,7 @@ import { markerCorrection, protectionUnavailableOnPlanReason } from './publicati
 export const stopCodes = [
   'RECOVERY_BLOCKED',
   'NO_PROGRESS_BETWEEN_BOOTS',
+  'SANDBOX_CONTACT_LOST',
   'EXECUTION_TIMEOUT',
   'RECOVERY_CONTEXT_INSUFFICIENT',
   'PUBLICATION_NOT_PUBLISHABLE',
@@ -69,6 +70,7 @@ export function stopsOf(input: {
   const askable: Record<StopCode, () => boolean> = {
     RECOVERY_BLOCKED: () => Boolean(request && !request.override && askableBlock(request)),
     NO_PROGRESS_BETWEEN_BOOTS: () => true,
+    SANDBOX_CONTACT_LOST: () => true,
     EXECUTION_TIMEOUT: () => true,
     RECOVERY_CONTEXT_INSUFFICIENT: () => true,
     PUBLICATION_NOT_PUBLISHABLE: () => !input.returning && !input.ownPullRequest,
@@ -98,7 +100,7 @@ export function continueStop(code: StopCode, recoveries: BudgetCounter) {
   const recovers = then === 'recover' || then === 'reevaluate-or-recover';
   return {
     lift: then === 'recover' ? code : null,
-    bootsFromZero: code === 'NO_PROGRESS_BETWEEN_BOOTS',
+    bootsFromZero: code === 'NO_PROGRESS_BETWEEN_BOOTS' || code === 'SANDBOX_CONTACT_LOST',
     grantRecoveries: recovers && availableOf(recoveries) === 0 ? continueAmount(recoveries) : 0,
     then,
   };
@@ -128,6 +130,13 @@ const why: Record<StopCode, Why> = {
         ? `its publication activation ended with ${failure}, and a publication is never repeated by itself.`
         : `its Execution ended with ${failure}, the same failure as the Execution before it, so the Factory does not try again by itself.`,
   NO_PROGRESS_BETWEEN_BOOTS: (_detail, _publication, _unexpected, boots) => noProgressWhy(boots),
+  SANDBOX_CONTACT_LOST: (_detail, _publication, _unexpected, boots) => {
+    const listed = boots?.length ? ` (${boots.map(bootEndText).join('; ')})` : '';
+    return (
+      `its last four boots lost contact with the Sandbox (an unstable provider or a guest that fell by itself)${listed}. ` +
+      'Check the provider of the adapter and the logs; trying again starts counting boots from zero.'
+    );
+  },
   EXECUTION_TIMEOUT: () => 'its Execution reached its time limit and was interrupted. Trying again starts a new Execution with a new clock.',
   RECOVERY_CONTEXT_INSUFFICIENT: () =>
     'the context the Builder needs to resume the work could not be assembled. Shorten the Ticket or make it state what is still to do, then try again.',

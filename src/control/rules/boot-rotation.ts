@@ -116,7 +116,13 @@ export const swapContinuationPrompt = (input: { interrupted: boolean }) =>
 
 /** V2-14: the diagnostic of the block, "sem progresso entre boots". */
 export const noProgressCode = 'NO_PROGRESS_BETWEEN_BOOTS';
-/** How many boots of the Work the ledger keeps (the rule reads the last two). */
+/** The block of a Work whose last four boots in a row were Contact losses. */
+export const contactLostCode = 'SANDBOX_CONTACT_LOST';
+/** How many Contact losses in a row block the Work. */
+export const contactLossLimit = 4;
+/** Waits before the next boot after the 1st, 2nd and 3rd Contact loss in a row: 5, 15 and 45 minutes. */
+export const contactLossWaitsSeconds = [300, 900, 2700] as const;
+/** How many boots of the Work the ledger keeps (the rule reads the last two and the Contact loss run). */
 export const bootLedgerLimit = 16;
 
 /** How an ended boot is named by the diagnostics: its boot, how it ended and the cause it recorded, when any. */
@@ -124,15 +130,18 @@ export type BootEnding = Pick<BootLedgerEntry, 'boot' | 'end' | 'cause'>;
 /** The refusal a lost boot records as its cause, with the observation code when there was one. */
 type LossRefusal = Pick<GateRefusal, 'code' | 'observation'>;
 
+/** Whether a recorded loss cause is a Contact loss cause: an unavailable observation or an unrecoverable tool channel. */
+export function contactLossCause(cause: string | null | undefined): boolean {
+  if (!cause) return false;
+  return cause === channelUnrecoverableCode || cause === gateObservationUnavailableCode || cause.startsWith(`${gateObservationUnavailableCode} (`);
+}
+
 /**
  * Whether an ended boot is a Contact loss: the Factory could not observe the workspace of the Sandbox or keep its tool channel with it,
  * the same rule for every sandbox. A loss that recorded another cause, or none, is not one; neither is another end.
  */
 export function contactLoss(entry: Pick<BootLedgerEntry, 'end' | 'cause'>): boolean {
-  if (entry.end !== 'loss' || !entry.cause) return false;
-  return (
-    entry.cause === channelUnrecoverableCode || entry.cause === gateObservationUnavailableCode || entry.cause.startsWith(`${gateObservationUnavailableCode} (`)
-  );
+  return entry.end === 'loss' && contactLossCause(entry.cause);
 }
 
 /**
@@ -150,9 +159,55 @@ export function bootEndText(entry: BootEnding): string {
   return `${entry.boot} ended by ${ended}${entry.cause ? `: ${entry.cause}` : ' (cause not recorded)'}`;
 }
 
+/** The cause a lost boot records: an unrecoverable channel names itself; else the refusal of the check, with its observation; else the code. */
+export function bootLossCause(input: { endCode?: string | null | undefined; checkCause?: string | null | undefined }): string {
+  if (input.endCode === channelUnrecoverableCode) return channelUnrecoverableCode;
+  if (input.checkCause) return input.checkCause;
+  return lossCause({ code: input.endCode ?? 'CONTROLLER_CRASH' });
+}
+
 /** The ledger after one more ended boot: order kept, one entry per boot (a repeated record replaces it), oldest dropped. */
 export function rememberBoot(ledger: readonly BootLedgerEntry[] | null | undefined, entry: BootLedgerEntry): BootLedgerEntry[] {
   return [...(ledger ?? []).filter(item => item.boot !== entry.boot), entry].slice(-bootLedgerLimit);
+}
+
+/** How many Contact losses in a row close the ledger. */
+export function contactLossRun(ledger: readonly BootLedgerEntry[] | null | undefined): number {
+  let run = 0;
+  for (let index = (ledger?.length ?? 0) - 1; index >= 0; index -= 1) {
+    if (!contactLoss(ledger![index]!)) break;
+    run += 1;
+  }
+  return run;
+}
+
+/** The wait before the next boot after `run` Contact losses in a row (1..3): 5, 15 or 45 minutes; null for another run. */
+export function contactLossWait(run: number): number | null {
+  return run >= 1 && run <= contactLossWaitsSeconds.length ? contactLossWaitsSeconds[run - 1]! : null;
+}
+
+/** The last four boots when the ledger closes with four Contact losses in a row: the block of the Work. */
+export function contactLostBlock(ledger: readonly BootLedgerEntry[] | null | undefined): BootLedgerEntry[] | null {
+  return contactLossRun(ledger) >= contactLossLimit ? (ledger ?? []).slice(-contactLossLimit) : null;
+}
+
+/**
+ * The Contact loss the ended boot of an Execution closes the ledger with: whether the ledger already holds the boot or Control records it
+ * after the end, the run it ends and the cause it records are the same. Null when the boot is not a Contact loss.
+ */
+export function contactLossEnding(
+  ledger: readonly BootLedgerEntry[] | null | undefined,
+  ending: { boot: string; endCode?: string | null | undefined; checkCause?: string | null | undefined },
+): { run: number; cause: string } | null {
+  const recorded = (ledger ?? []).find(entry => entry.boot === ending.boot);
+  if (recorded) return contactLoss(recorded) ? { run: contactLossRun(rememberBoot(ledger, recorded)), cause: recorded.cause! } : null;
+  const cause = bootLossCause(ending);
+  return contactLossCause(cause) ? { run: contactLossRun(ledger) + 1, cause } : null;
+}
+
+/** The two boots V2-14 reads: the last two of the ledger that are not a Contact loss. */
+export function noProgressBoots(ledger: readonly BootLedgerEntry[] | null | undefined): BootLedgerEntry[] {
+  return (ledger ?? []).filter(entry => !contactLoss(entry)).slice(-2);
 }
 
 const known = (tip: OriginObservation) => tip.state !== 'unknown';
@@ -173,8 +228,10 @@ const withoutProgress = (entry: BootLedgerEntry) => entry.end !== 'end' && known
 export function bootLoopDecision(
   ledger: readonly BootLedgerEntry[] | null | undefined,
 ): { outcome: 'proceed' } | { outcome: 'blocked'; code: typeof noProgressCode; boots: [BootLedgerEntry, BootLedgerEntry]; tip: string | null } {
-  const [first, second] = (ledger ?? []).slice(-2);
-  if (!first || !second || !withoutProgress(first) || !withoutProgress(second)) return { outcome: 'proceed' };
+  const boots = noProgressBoots(ledger);
+  if (boots.length < 2) return { outcome: 'proceed' };
+  const [first, second] = boots as [BootLedgerEntry, BootLedgerEntry];
+  if (!withoutProgress(first) || !withoutProgress(second)) return { outcome: 'proceed' };
   return { outcome: 'blocked', code: noProgressCode, boots: [first, second], tip: second.endTip.state === 'present' ? second.endTip.sha : null };
 }
 
@@ -195,6 +252,21 @@ export function noProgressImpediment(
       'Inspect the Work (`factory show`, `factory logs`), change what makes the step indivisible or the boot duration of the ' +
       `sandbox profile, then let the Work try again with \`factory resume ${input.workId ?? '<work>'} --request-id <id>\` (it returns as one operational recovery and the sequence of ` +
       'boots is counted from zero), or cancel it.',
+  });
+}
+
+export function contactLostImpediment(input: { boots: readonly BootLedgerEntry[]; workId?: string }, since: string): Impediment {
+  const ids = input.boots.map(item => item.boot).join(', ');
+  const listed = input.boots.map(bootEndText).join('; ');
+  return impediment({
+    code: contactLostCode,
+    scope: 'work',
+    since,
+    nextStep:
+      `Contact lost (perda de contato): the last four boots of this Work (${ids}) lost contact with the Sandbox — an unstable provider or a guest ` +
+      `that fell by itself — and the Factory could not observe the workspace or keep the tool channel with it. The last four boots: ${listed}. ` +
+      'Check the provider of the adapter and the logs (`factory show`, `factory logs`), then let the Work try again with ' +
+      `\`factory resume ${input.workId ?? '<work>'} --request-id <id>\` (it returns as one operational recovery and clears the sequence of boots), or cancel it.`,
   });
 }
 
