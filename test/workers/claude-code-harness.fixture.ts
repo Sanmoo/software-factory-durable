@@ -22,13 +22,18 @@ type HarnessToolUse = { name: string; input: Record<string, unknown> };
  * One scripted answer of a request: a text answer, one tool call, several in the same response, the subscription's quota rejected (with its
  * reset, or `null` when it gave none), or a request that ends with the final error class of the SDK; `retries` are the error classes the
  * binary retried before that answer; `model` answers as another model than the one asked; `overage`, the answer ran in the subscription's
- * paid overage. `retry` is a request the binary retries with this error class until the session ends (ten attempts at most); `waitMs`, a
+ * paid overage; `events` are the quota events it emitted before the answer and `says` the text of its own message of a failed request.
+ * `retry` is a request the binary retries with this error class until the session ends (ten attempts at most); `waitMs`, a
  * request that takes this long before answering; and as the first turn only, `announce` replaces the inventory the binary announces, or with
  * `null` ends the binary before it announces a session.
  */
 export type HarnessTurn =
   | (({ text: string } | { toolUse: HarnessToolUse } | { toolUses: HarnessToolUse[] } | { quota: number | null } | { fail: SDKAssistantMessageError }) & {
       retries?: readonly SDKAssistantMessageError[];
+      /** The quota events (`rate_limit_info`) the binary emitted before the answer. */
+      events?: readonly Record<string, unknown>[];
+      /** The text of the binary's own message for a failed request. */
+      says?: string;
       model?: string;
       overage?: true;
     })
@@ -86,8 +91,10 @@ function doubledQuery(turns: HarnessTurn[], log: HarnessLog) {
           }
           log.requests++;
           const id = `msg_${log.requests}`;
+          for (const info of turn.events ?? []) yield message({ type: 'rate_limit_event', rate_limit_info: info });
           if ('fail' in turn) {
-            yield message({ type: 'assistant', error: turn.fail, parent_tool_use_id: null, message: { id, model: '<synthetic>', content: [] } });
+            const content = turn.says === undefined ? [] : [{ type: 'text', text: turn.says }];
+            yield message({ type: 'assistant', error: turn.fail, parent_tool_use_id: null, message: { id, model: '<synthetic>', content } });
             return;
           }
           if ('quota' in turn) {
@@ -321,3 +328,56 @@ async function inProcess(
   timer?.mock.restore();
   return { result, disk, records: f.records, harness: { ...log } };
 }
+
+/** What a failed request of the model does to an attempt: the failure the Harness gives it, with the code the Builder and the Reviewers give the same cause. */
+const failureResetsAt = Math.floor(Date.now() / 1000) + 7200;
+export const investigationFailures: { what: string; turns: HarnessTurn[]; completion: Record<string, unknown> }[] = [
+  {
+    what: 'a balance too low',
+    turns: [{ fail: 'billing_error', says: 'Credit balance is too low' }],
+    completion: { status: 'failure', code: 'WORKER_HARNESS_CREDITS_EXHAUSTED' },
+  },
+  {
+    what: 'a request rejected for credits',
+    turns: [{ events: [{ status: 'rejected', errorCode: 'credits_required', resetsAt: failureResetsAt }], fail: 'rate_limit' }],
+    completion: { status: 'failure', code: 'WORKER_HARNESS_CREDITS_EXHAUSTED' },
+  },
+  { what: 'a quota the subscription rejected', turns: [{ quota: failureResetsAt }], completion: { status: 'failure', code: 'WORKER_HARNESS_QUOTA_LIMIT' } },
+  {
+    what: 'a final rate_limit the binary did not retry',
+    turns: [{ fail: 'rate_limit' }],
+    completion: { status: 'failure', code: 'WORKER_HARNESS_QUOTA_LIMIT' },
+  },
+  {
+    what: 'a rate_limit the binary retried and gave up on',
+    turns: [{ retries: ['rate_limit'], fail: 'rate_limit' }],
+    completion: { status: 'failure', code: 'WORKER_HARNESS_RATE_LIMIT' },
+  },
+  { what: 'an overloaded provider', turns: [{ fail: 'overloaded' }], completion: { status: 'failure', code: 'WORKER_HARNESS_RATE_LIMIT' } },
+  { what: 'a generic billing_error', turns: [{ fail: 'billing_error' }], completion: { status: 'failure', code: 'WORKER_CREDENTIAL_REFUSED' } },
+  {
+    what: 'an account on hold',
+    turns: [{ fail: 'account_on_hold', says: 'Credit balance is too low' }],
+    completion: { status: 'failure', code: 'WORKER_CREDENTIAL_REFUSED' },
+  },
+  { what: 'a refused credential', turns: [{ retry: 'authentication_failed' }], completion: { status: 'failure', code: 'WORKER_CREDENTIAL_REFUSED' } },
+  { what: 'a model the provider does not know', turns: [{ retry: 'model_not_found' }], completion: { status: 'failure', code: 'WORKER_MODEL_NOT_FOUND' } },
+  { what: 'a final server_error', turns: [{ fail: 'server_error' }], completion: { status: 'interrupted', concluded: false, closedBy: 'provider' } },
+  {
+    what: 'a request the provider refused as invalid',
+    turns: [{ fail: 'invalid_request', says: 'Credit balance is too low' }],
+    completion: { status: 'interrupted', concluded: false, closedBy: null },
+  },
+  {
+    what: 'a paid overage disabled for lack of credits on a request that went through',
+    turns: [{ events: [{ status: 'allowed', overageStatus: 'rejected', overageDisabledReason: 'out_of_credits' }], text: 'No result.' }],
+    completion: { status: 'completed', concluded: false, closedBy: null },
+  },
+];
+/** The completion of an attempt without its transcript and tool tallies. */
+export const reportedCompletion = (completion: Record<string, unknown>) => ({
+  ...completion,
+  transcript: undefined,
+  toolCalls: undefined,
+  sessionTools: undefined,
+});

@@ -219,6 +219,7 @@ test('the owner secret receiver lets every lifecycle result the launcher accepts
     { kind: 'worker-result', status: 'interrupted', receipt },
     { kind: 'worker-result', status: 'interrupted', receipt, harnessFailure: 'rate-limit', retryAfterSeconds: 30 },
     { kind: 'worker-result', status: 'interrupted', receipt, harnessFailure: 'rate-limit', sdkError: 'overloaded' },
+    { kind: 'worker-result', status: 'interrupted', receipt, harnessFailure: 'credits-exhausted' },
     {
       kind: 'worker-result',
       status: 'interrupted',

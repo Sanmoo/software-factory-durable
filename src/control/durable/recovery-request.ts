@@ -2,6 +2,7 @@ import { availableOf, counterOf, exhaustionCodes, exhaustionImpediment, initialB
 import { providerMessageLimit, type UsageQueryResult } from '../../contracts/index.js';
 import {
   bootCapacityWait,
+  harnessCreditsCode,
   harnessRateCode,
   harnessQuotaWait,
   harnessRateWait,
@@ -205,7 +206,12 @@ function harnessUsageDetail(usage: UsageQueryResult | undefined) {
 function harnessWaitDetail(code: string, quota: HarnessWait | undefined, notBefore: string, source: HarnessWaitSource, why: string) {
   const credential = quota?.credential ?? null;
   const whose = credential ?? 'the Builder credential';
-  const what = code === harnessRateCode ? `the provider's rate limit of ${whose}` : `the Harness quota of ${whose}`;
+  const what =
+    code === harnessRateCode
+      ? `the provider's rate limit of ${whose}`
+      : code === harnessCreditsCode
+        ? `the credit balance of ${whose}`
+        : `the Harness quota of ${whose}`;
   const reason = why ? ` (${why})` : '';
   return (
     `${code}; ${what} waits until ${notBefore}; source ${source}${reason}` +

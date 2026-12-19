@@ -217,7 +217,7 @@ export function refusalOf(message: SDKMessage, expected: readonly string[], mode
   return undefined;
 }
 
-export type HarnessFailure = 'credential-refused' | 'model-not-found' | 'quota-limit' | 'rate-limit' | 'provider-unavailable';
+export type HarnessFailure = 'credential-refused' | 'model-not-found' | 'quota-limit' | 'credits-exhausted' | 'rate-limit' | 'provider-unavailable';
 /** How a request to the model failed: its Harness failure and, for a rate limit of its provider, the SDK error class that ended it. */
 export type HarnessRequestFailure = { failure: HarnessFailure; sdkError?: SdkError };
 const harnessFailures: Partial<Record<SDKAssistantMessageError, HarnessFailure>> = {
@@ -232,14 +232,33 @@ const harnessFailures: Partial<Record<SDKAssistantMessageError, HarnessFailure>>
 };
 
 /**
+ * What the binary itself says when the balance of an API key cannot pay a request: the text of its own message (a synthetic one, never the
+ * provider's raw error) for a `billing_error`. Any other billing refusal reads otherwise, and stays the generic one.
+ */
+const insufficientBalanceText = /^credit balance is too low\b/i;
+/** The first text of a message the binary wrote itself: the model that answers a failed request is `<synthetic>`, never another one's words. */
+const binaryText = (message: Extract<SDKMessage, { type: 'assistant' }>) => {
+  if (message.message.model !== '<synthetic>') return '';
+  const block = message.message.content?.find(item => item.type === 'text');
+  return block?.type === 'text' ? block.text.trim() : '';
+};
+
+/**
  * The failures of a session's requests to the model, by the class the binary gives each message. A refused credential or an unknown model
  * ends the session at its first retry, since repeating cannot fix it; a transient provider failure only once the binary gave up retrying. A
  * `rate_limit` that ends the session is the credential's quota when the subscription rejected it (a `rate_limit_event` `rejected`) or when
  * the binary did not retry it (a quota or spend cap, which brings no event); a `rate_limit` the binary retried and gave up on, and an
  * `overloaded` (the provider with no capacity), are the provider's rate limit, keeping the SDK error class that ended the session.
+ *
+ * A lack of credits is told only by the refusal that ends the session: a `billing_error` whose own message says the balance is too low, or
+ * the final `rate_limit` after an event that rejected the request for credits (`errorCode` `credits_required`). An event that only says the
+ * paid overage is disabled for lack of credits (`overageDisabledReason`) describes a request that may well have been accepted, so it says
+ * nothing by itself; a response that went through after such an event clears it. Every other `billing_error`, an account on hold and a
+ * refused credential stay a refused credential: none of them says the balance is gone.
  */
 export function harnessClassifier() {
   let rejected = false;
+  let creditsRequired = false;
   let retriedRateLimit = false;
   const retry = (error: SDKAssistantMessageError): HarnessRequestFailure | undefined => {
     if (error === 'rate_limit') retriedRateLimit = true;
@@ -247,7 +266,9 @@ export function harnessClassifier() {
     const failure = harnessFailures[error];
     return failure === undefined || failure === 'provider-unavailable' ? undefined : { failure };
   };
-  const answer = (error: SDKAssistantMessageError): HarnessRequestFailure | undefined => {
+  const answer = (error: SDKAssistantMessageError, text: string): HarnessRequestFailure | undefined => {
+    if (error === 'billing_error' && insufficientBalanceText.test(text)) return { failure: 'credits-exhausted' };
+    if (error === 'rate_limit' && creditsRequired) return { failure: 'credits-exhausted' };
     if (error === 'rate_limit') return rejected || !retriedRateLimit ? { failure: 'quota-limit' } : { failure: 'rate-limit', sdkError: 'rate_limit' };
     if (error === 'overloaded') return { failure: 'rate-limit', sdkError: 'overloaded' };
     const failure = harnessFailures[error];
@@ -255,13 +276,16 @@ export function harnessClassifier() {
   };
   return (message: SDKMessage): HarnessRequestFailure | undefined => {
     if (message.type === 'rate_limit_event') {
-      if (message.rate_limit_info.status === 'rejected') rejected = true;
+      const { status, errorCode } = message.rate_limit_info;
+      if (status === 'rejected') rejected = true;
+      creditsRequired = status === 'rejected' && errorCode === 'credits_required';
       return undefined;
     }
     if (message.type === 'system' && message.subtype === 'api_retry') return retry(message.error);
     if (message.type !== 'assistant') return undefined;
-    if (message.error) return answer(message.error);
+    if (message.error) return answer(message.error, binaryText(message));
     retriedRateLimit = false;
+    creditsRequired = false;
     return undefined;
   };
 }
@@ -930,9 +954,11 @@ const completedNormally = (signal: AbortSignal, ended: Awaited<ReturnType<typeof
   !signal.aborted && ended?.interrupted === false && ended.result?.subtype === 'success';
 
 /** The Harness failures that close a Reviewer's session with their own opinion code; any other one is a plain interruption. */
-const reviewerClosures: Partial<Record<HarnessFailure, 'credential' | 'quota' | 'rate'>> = {
+const reviewerClosures: Partial<Record<HarnessFailure, 'credential' | 'model' | 'quota' | 'credits' | 'rate'>> = {
   'credential-refused': 'credential',
+  'model-not-found': 'model',
   'quota-limit': 'quota',
+  'credits-exhausted': 'credits',
   'rate-limit': 'rate',
 };
 

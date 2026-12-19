@@ -112,3 +112,71 @@ test(
     }
   },
 );
+
+test(
+  'a lack of credits ends a Builder on Claude Code only when the final refusal says it, and nothing else becomes one',
+  { timeout: remainingMs() },
+  async t => {
+    const write = { name: 'mcp__factory__write', input: { path: 'a.txt', content: 'x' } };
+    const resetsAt = Math.floor(Date.now() / 1000) + 7200;
+    const credits = { status: 'interrupted', harnessFailure: 'credits-exhausted' };
+    const overageOff = { overageStatus: 'rejected', overageDisabledReason: 'out_of_credits' };
+    const cases: { what: string; turns: HarnessTurn[]; ended: Record<string, unknown> }[] = [
+      {
+        what: 'a billing_error whose own message says the balance is too low',
+        turns: [{ fail: 'billing_error', says: 'Credit balance is too low' }],
+        ended: credits,
+      },
+      {
+        what: 'a request the subscription rejected for credits, confirmed by the final rate_limit, which gives no reset to wait for',
+        turns: [{ events: [{ status: 'rejected', errorCode: 'credits_required', resetsAt }], fail: 'rate_limit' }],
+        ended: credits,
+      },
+      {
+        what: 'the same rejection after the binary retried',
+        turns: [{ retries: ['rate_limit'], events: [{ status: 'rejected', errorCode: 'credits_required' }], fail: 'rate_limit' }],
+        ended: credits,
+      },
+      {
+        what: 'a billing_error with no word about the balance',
+        turns: [{ fail: 'billing_error' }],
+        ended: { status: 'interrupted', harnessFailure: 'credential-refused' },
+      },
+      {
+        what: 'an account on hold',
+        turns: [{ fail: 'account_on_hold', says: 'Credit balance is too low' }],
+        ended: { status: 'interrupted', harnessFailure: 'credential-refused' },
+      },
+      { what: 'a refused credential', turns: [{ retry: 'authentication_failed' }], ended: { status: 'interrupted', harnessFailure: 'credential-refused' } },
+      {
+        what: 'a request the plan rejected whose paid overage is disabled for lack of credits, which stays the quota with its reset',
+        turns: [{ events: [{ status: 'rejected', resetsAt, ...overageOff }], fail: 'rate_limit' }],
+        ended: { status: 'interrupted', harnessFailure: 'quota-limit', quotaResetsAt: new Date(resetsAt * 1000).toISOString() },
+      },
+      {
+        what: 'a request that went through after a rejection for credits, before a later rate_limit the binary did not retry',
+        turns: [{ events: [{ status: 'rejected', errorCode: 'credits_required' }], toolUse: write }, { fail: 'rate_limit' }],
+        ended: { status: 'interrupted', harnessFailure: 'quota-limit' },
+      },
+      { what: 'a request the model does not know', turns: [{ retry: 'model_not_found' }], ended: { status: 'interrupted', harnessFailure: 'model-not-found' } },
+      { what: 'a final server_error', turns: [{ fail: 'server_error' }], ended: { status: 'interrupted', providerUnavailable: true } },
+      {
+        what: 'a request the provider refused as invalid',
+        turns: [{ fail: 'invalid_request', says: 'Credit balance is too low' }],
+        ended: { status: 'interrupted' },
+      },
+      { what: 'a response cut by the output limit', turns: [{ fail: 'max_output_tokens' }], ended: { status: 'interrupted' } },
+      { what: 'an error the binary does not name', turns: [{ fail: 'unknown' }], ended: { status: 'interrupted' } },
+      {
+        what: 'a request accepted while the paid overage is disabled for lack of credits',
+        turns: [{ events: [{ status: 'allowed', ...overageOff }], text: 'done' }],
+        ended: { status: 'completed' },
+      },
+    ];
+    for (const item of cases) {
+      const run = await buildInProcess(t, item.turns);
+      assert.deepEqual(endedWith(run.result), item.ended, item.what);
+      assert.equal(run.result.quotaResetsAt, item.ended.quotaResetsAt, `${item.what}: the reset only goes with a quota`);
+    }
+  },
+);

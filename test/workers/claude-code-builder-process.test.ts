@@ -136,6 +136,22 @@ suite('a Builder on Claude Code at the worker process boundary', { concurrency: 
     assert.equal(run.api.messages().length, 1, 'the binary does not retry a spend limit of the key');
   });
 
+  test(
+    'a credit balance the API says is too low ends the activation as a lack of credits, not as a refused credential, without retrying',
+    { timeout: remainingMs() },
+    async t => {
+      const run = await launch(t, [{ creditBalance: true }]);
+      assert.equal(run.code, 0);
+      const result = run.messages.find(message => message.kind === 'worker-result');
+      assert.deepEqual(
+        [result?.status, result?.harnessFailure, result?.quotaResetsAt],
+        ['interrupted', 'credits-exhausted', undefined],
+        JSON.stringify(run.messages),
+      );
+      assert.equal(run.api.messages().length, 1, 'the binary does not retry a balance too low');
+    },
+  );
+
   test('a Builder whose request ran in the paid overage of the subscription says so in its result', { timeout: remainingMs() }, async t => {
     const run = await launch(t, [{ text: 'done', overage: true }], { subscription: true });
     assert.equal(run.code, 0);

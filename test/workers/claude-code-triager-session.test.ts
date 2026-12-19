@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { remainingMs } from '../runner/budget.js';
 import { modelId } from './claude-code-guest.fixture.js';
-import { triageInProcess } from './claude-code-harness.fixture.js';
+import { investigationFailures as failures, reportedCompletion as reported, triageInProcess } from './claude-code-harness.fixture.js';
 import { cartSource, validVerdict } from './claude-code-triager.fixture.js';
 
 // A Triager's attempt on the Claude Code Harness, by import, with the Harness doubled: its tools in the attempt's shell, the Host's clone and
@@ -103,4 +103,26 @@ test('an inventory other than the Triager set ends its attempt on Claude Code be
 test('a binary that ends without announcing a session fails the Triager attempt as a failed session', { timeout: remainingMs() }, async t => {
   const run = await triageInProcess(t, [{ announce: null }, call('concluir_triagem', validVerdict)]);
   assert.deepEqual([run.completion, run.harness.requests, run.verdicts], [{ status: 'failure', code: 'TRIAGER_SESSION_FAILED' }, 0, []]);
+});
+
+test(
+  'a failed request of the model ends a Triager attempt on Claude Code with the code of its cause, as the other roles say it',
+  { timeout: remainingMs() },
+  async t => {
+    for (const item of failures) {
+      const run = await triageInProcess(t, item.turns);
+      assert.deepEqual(JSON.parse(JSON.stringify(reported(run.completion))), item.completion, item.what);
+      assert.deepEqual(run.verdicts, [], item.what);
+    }
+  },
+);
+
+test('a Verdict the Control accepted stays the result of a Triager attempt whatever the failure after it', { timeout: remainingMs() }, async t => {
+  for (const item of failures.filter(({ completion }) => completion.status !== 'completed')) {
+    const run = await triageInProcess(t, [call('concluir_triagem', validVerdict), ...item.turns]);
+    assert.ok(run.completion.status === 'completed', `${item.what}: ${JSON.stringify(run.completion)}`);
+    assert.equal(run.completion.concluded, true, item.what);
+    assert.equal(run.completion.closedBy, null, item.what);
+    assert.deepEqual(run.verdicts, [validVerdict], item.what);
+  }
 });

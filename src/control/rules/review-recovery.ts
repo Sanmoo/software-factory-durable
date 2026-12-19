@@ -12,6 +12,7 @@ import type { CarriedOpinionView, ExecutionView, HarnessWait, ReviewerFailure, R
 import { isGitHubWait } from './github-wait.js';
 import {
   credentialRenewal,
+  harnessCreditsCode,
   harnessQuotaCode,
   harnessWaitHold,
   harnessRateCode,
@@ -99,7 +100,7 @@ export function harnessLimitedReview(rounds: readonly ReviewRoundView[]): {
   usageQuery?: UsageQueryResult;
   sdkError?: SdkError;
 } | null {
-  const code = [harnessQuotaCode, harnessRateCode].find(item => failedRoles(rounds, item).length);
+  const code = [harnessQuotaCode, harnessCreditsCode, harnessRateCode].find(item => failedRoles(rounds, item).length);
   const role = code ? failedRoles(rounds, code)[0]! : null;
   if (!role) return null;
   const opinion = rounds.at(-1)!.reviewers[role].opinion;
@@ -115,6 +116,7 @@ export const reviewerCredential = (credentials: Partial<Record<ReviewerRole, str
 export type RoundStop = [code: string, nextStep: string, quota?: HarnessWait];
 const harnessStopCauses: Record<string, string> = {
   [harnessQuotaCode]: 'The Harness quota of %s ran out',
+  [harnessCreditsCode]: 'The credit balance of %s ran out',
   [harnessRateCode]: "The provider's rate limit of %s held it",
 };
 /** When a stopped round is redone: after the reset, the wait the provider asked for, the rate wait or the fixed wait. */
@@ -178,6 +180,7 @@ export function roundStopOf(rounds: readonly ReviewRoundView[], retryLimited: bo
 }
 const harnessHeldStops: Record<string, { why: string; waiting: string }> = {
   [harnessQuotaCode]: { why: 'the Harness quota of a reviewer ran out', waiting: 'the quota reset' },
+  [harnessCreditsCode]: { why: 'the credit balance of a reviewer ran out', waiting: 'the fixed wait' },
   [harnessRateCode]: { why: "the provider's rate limit stopped a reviewer", waiting: 'the rate wait' },
 };
 /** A review round held for a wait with nothing running: the operator's decision on a reviewer stop, or the reset of a reviewer's Harness quota. */

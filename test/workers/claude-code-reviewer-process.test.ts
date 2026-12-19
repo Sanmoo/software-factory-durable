@@ -313,3 +313,15 @@ test(
     assert.deepEqual(resubmissionCodes(result.opinion), ['format'], 'the one request the session carried is recorded; the one the budget refused is not');
   },
 );
+
+test(
+  'a model the provider does not know ends a Reviewer on Claude Code with its own failure code, not as an interruption a retry would repeat',
+  { timeout: remainingMs() },
+  async t => {
+    const run = await launch(t, [{ modelNotFound: true }], { role: 'standards', files, bootstrap: review([]) });
+    assert.equal(run.code, 0, run.output);
+    const result = resultOf(run);
+    assert.deepEqual([result.status, result.opinion.conclusion, result.opinion.code], ['interrupted', 'failure', 'WORKER_MODEL_NOT_FOUND']);
+    assert.deepEqual(result.opinion.findings, [], 'a failure is never zero findings');
+  },
+);

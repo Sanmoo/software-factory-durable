@@ -12,6 +12,7 @@ import {
   type HarnessFailure,
   type HarnessRequestFailure,
 } from './claude-code-session.js';
+import { harnessFailureCodes } from '../contracts/index.js';
 import { readClaudeCodeCredential } from './claude-code.js';
 import { openMcpTools } from './mcp-client.js';
 import type { QualificationLimits } from './oauth-qualification.js';
@@ -28,8 +29,9 @@ export type ClaudeCodeInvestigationOptions<Host> = Omit<InvestigationSessionOpti
   /** The code an attempt fails with when the binary ended without announcing a session. */
   sessionFailedCode: string;
 };
-export type ModelNotFound = { status: 'failure'; code: 'WORKER_MODEL_NOT_FOUND' };
-export type ClaudeCodeInvestigationResult = InvestigationSessionResult | ModelNotFound;
+/** A failed request the session ended on, as the other roles say it: the attempt fails with the code the Harness failure gives them. */
+export type HarnessFailed = { status: 'failure'; code: (typeof harnessFailureCodes)[Exclude<HarnessFailure, 'provider-unavailable'>] };
+export type ClaudeCodeInvestigationResult = InvestigationSessionResult | HarnessFailed;
 
 /** What the Host knows of the session: whether the Control accepted a result, and how many calls of each tool reached it. */
 type SessionState = { concluded: boolean; toolCalls: Record<string, number> };
@@ -43,21 +45,22 @@ async function registeredCredential(options: { profile: ClaudeCodeProfile; promp
 }
 
 /**
- * How the session ended, from Host facts only: an accepted result completes it whatever ended the binary afterwards. A failed request to
- * the model closes the session as the provider's failure, as any provider error does on the Pi: an investigation attempt has no credential
- * Block nor wait, so a refused credential and a quota limit are only a failed attempt. A model the provider does not know fails the attempt
- * with the code the other roles record, since another attempt with the same profile cannot succeed.
+ * How the session ended, from Host facts only: an accepted result completes it whatever ended the binary afterwards, and nothing else
+ * reclassifies it. A failed request to the model that repeating cannot fix (a refused credential, a model the provider does not know, the
+ * credential's quota, a balance too low, the provider's rate limit) fails the attempt with the code the Builder and the Reviewers give the
+ * same cause, which is all the Control reads; an investigation attempt holds no credential nor waits. A transient failure of the provider
+ * closes it as the provider's, as any provider error does on the Pi. The Host's own budget closes it by its count first.
  */
 function resultOf(
   state: SessionState,
   ended: boolean,
   failure: HarnessFailure | undefined,
   closure: BudgetClosure | undefined,
-): Pick<InvestigationSessionResult, 'status' | 'concluded' | 'closedBy'> | ModelNotFound {
+): Pick<InvestigationSessionResult, 'status' | 'concluded' | 'closedBy'> | HarnessFailed {
   if (state.concluded) return { status: 'completed', concluded: true, closedBy: null };
   if (ended) return { status: 'completed', concluded: false, closedBy: null };
   const closedBy = closedByBudget(closure);
-  if (!closedBy && failure === 'model-not-found') return { status: 'failure', code: 'WORKER_MODEL_NOT_FOUND' };
+  if (!closedBy && failure && failure !== 'provider-unavailable') return { status: 'failure', code: harnessFailureCodes[failure] };
   return { status: 'interrupted', concluded: false, closedBy: closedBy ?? (failure ? 'provider' : null) };
 }
 

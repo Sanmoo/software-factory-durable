@@ -276,6 +276,21 @@ export type ReviewerRole = 'standards' | 'spec';
 /** The SDK error class a Harness reports of a request that failed: its rate limit, or the provider with no capacity. */
 export const sdkErrors = ['rate_limit', 'overloaded'] as const;
 export type SdkError = (typeof sdkErrors)[number];
+/**
+ * The failures a Harness reports of a request to the model that repeating cannot fix, by the end code each one gives a Builder, a Reviewer
+ * (as the code of its failed opinion) or an investigation attempt: one table for the worker and the Host, so no layer classifies again.
+ * `quota-limit` is the credential's quota, `credits-exhausted` a balance the refusal itself said is too low, and `rate-limit` the provider's
+ * rate or capacity.
+ */
+export const harnessFailureCodes = {
+  'credential-refused': 'WORKER_CREDENTIAL_REFUSED',
+  'model-not-found': 'WORKER_MODEL_NOT_FOUND',
+  'quota-limit': 'WORKER_HARNESS_QUOTA_LIMIT',
+  'credits-exhausted': 'WORKER_HARNESS_CREDITS_EXHAUSTED',
+  'rate-limit': 'WORKER_HARNESS_RATE_LIMIT',
+  'provider-refused': 'WORKER_PROVIDER_REFUSED',
+} as const;
+export type HarnessFailureKind = keyof typeof harnessFailureCodes;
 /** One finding identifiable by its basis: a documented rule (preserved instruction), a requirement (preserved request) or a heuristic. */
 export type ReviewFinding = {
   id: string;

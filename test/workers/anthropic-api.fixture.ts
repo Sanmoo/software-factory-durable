@@ -10,7 +10,13 @@ type ToolUse = { name: string; input: Record<string, unknown> };
  * rejects the request without a retry. `modelNotFound`: the API does not know the model asked (404).
  */
 export type ScriptedTurn = (
-  { text: string } | { toolUse: ToolUse } | { toolUses: ToolUse[] } | { quota: number } | { spendLimit: true } | { modelNotFound: true }
+  | { text: string }
+  | { toolUse: ToolUse }
+  | { toolUses: ToolUse[] }
+  | { quota: number }
+  | { spendLimit: true }
+  | { creditBalance: true }
+  | { modelNotFound: true }
 ) & {
   model?: string;
   overage?: true;
@@ -49,9 +55,9 @@ export async function anthropicApi(turns: readonly ScriptedTurn[]): Promise<Anth
       const body = Buffer.concat(chunks).toString('utf8');
       const path = request.url ?? '';
       requests.push({ method: request.method ?? '', path, headers: request.headers, body });
-      const fail = (status: number, type: string, headers: Record<string, string> = {}) => {
+      const fail = (status: number, type: string, headers: Record<string, string> = {}, message = `test double: ${type}`) => {
         response.writeHead(status, { 'content-type': 'application/json', ...headers });
-        response.end(JSON.stringify({ type: 'error', error: { type, message: `test double: ${type}` } }));
+        response.end(JSON.stringify({ type: 'error', error: { type, message } }));
       };
       if (request.method !== 'POST' || !messagesPath.test(path)) return fail(404, 'not_found_error');
       if (request.headers['x-api-key'] !== apiKey && request.headers.authorization !== `Bearer ${subscriptionToken}`) return fail(401, 'authentication_error');
@@ -77,6 +83,13 @@ export async function anthropicApi(turns: readonly ScriptedTurn[]): Promise<Anth
         );
         return;
       }
+      if ('creditBalance' in turn)
+        return fail(
+          400,
+          'invalid_request_error',
+          {},
+          'Your credit balance is too low to access the Anthropic API. Please go to Plans & Billing to upgrade or purchase credits.',
+        );
       const unified = 'anthropic-ratelimit-unified';
       if ('quota' in turn)
         return fail(429, 'rate_limit_error', {

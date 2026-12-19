@@ -9,12 +9,14 @@ import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
 import {
   builderBudgetV1,
+  harnessFailureCodes,
   harnessOf,
   isWorkerRefusal,
   qualificationRequestsV1,
   reviewerBudgetV1,
   sdkErrors,
   sessionFormats,
+  type HarnessFailureKind,
   type InterruptionCause,
   type SdkError,
   type UsageQueryResult,
@@ -173,19 +175,11 @@ const limitCodes = {
   context: 'WORKER_CONTEXT_LIMIT',
   'provider-bytes': 'WORKER_PROVIDER_OUTPUT_LIMIT',
 } as const;
-// The failures a Harness reports that repeating cannot fix.
-const harnessFailureCodes = {
-  'credential-refused': 'WORKER_CREDENTIAL_REFUSED',
-  'model-not-found': 'WORKER_MODEL_NOT_FOUND',
-  'quota-limit': 'WORKER_HARNESS_QUOTA_LIMIT',
-  'rate-limit': 'WORKER_HARNESS_RATE_LIMIT',
-  'provider-refused': 'WORKER_PROVIDER_REFUSED',
-} as const satisfies Record<(typeof harnessFailures)[number], string>;
 /** An own interrupted Builder: its budget count, a Harness or provider failure or a byte limit, else a plain interruption. */
 function builderInterruptedCode(result: {
   budgetExhausted?: 'requests' | 'tools' | undefined;
   providerUnavailable?: true | undefined;
-  harnessFailure?: keyof typeof harnessFailureCodes | undefined;
+  harnessFailure?: HarnessFailureKind | undefined;
   limitExceeded?: keyof typeof limitCodes | undefined;
 }): string {
   if (result.budgetExhausted) return 'WORKER_BUDGET_EXHAUSTED';

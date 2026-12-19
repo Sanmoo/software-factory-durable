@@ -5,7 +5,7 @@ import { test } from 'node:test';
 import { createRetrospectorDetails } from '../../src/workers/index.js';
 import { remainingMs } from '../runner/budget.js';
 import { modelId } from './claude-code-guest.fixture.js';
-import { retrospectorInProcess } from './claude-code-harness.fixture.js';
+import { investigationFailures as failures, reportedCompletion as reported, retrospectorInProcess } from './claude-code-harness.fixture.js';
 import { cartSource, validResult } from './claude-code-retrospector.fixture.js';
 
 // A Retrospector's attempt on the Claude Code Harness, by import, with the Harness doubled: its tools in the attempt's shell, the Host's
@@ -187,4 +187,24 @@ test('a model request past the retro-v1 count closes a Retrospector attempt on C
   );
   assert.equal(run.harness.requests, 49, 'counted once its response is observed');
   assert.deepEqual(run.conclusions, []);
+});
+
+test(
+  'a failed request of the model ends a Retrospector attempt on Claude Code with the code of its cause, as the other roles say it',
+  { timeout: remainingMs() },
+  async t => {
+    for (const item of failures) {
+      const run = await retrospectorInProcess(t, item.turns);
+      assert.deepEqual(JSON.parse(JSON.stringify(reported(run.completion))), item.completion, item.what);
+    }
+  },
+);
+
+test('a result the Control accepted stays the result of a Retrospector attempt whatever the failure after it', { timeout: remainingMs() }, async t => {
+  for (const item of failures.filter(({ completion }) => completion.status !== 'completed')) {
+    const run = await retrospectorInProcess(t, [call('concluir_retro', validResult), ...item.turns]);
+    assert.ok(run.completion.status === 'completed', `${item.what}: ${JSON.stringify(run.completion)}`);
+    assert.equal(run.completion.concluded, true, item.what);
+    assert.equal(run.completion.closedBy, null, item.what);
+  }
 });

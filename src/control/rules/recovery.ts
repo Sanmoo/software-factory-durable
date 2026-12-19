@@ -128,8 +128,13 @@ export const harnessQuotaCode = 'WORKER_HARNESS_QUOTA_LIMIT';
  * the rate limits of the credential repeat, neither recovered nor blocked, like the quota.
  */
 export const harnessRateCode = 'WORKER_HARNESS_RATE_LIMIT';
-/** A wait of the Harness credential (its quota, or its provider's rate): it holds every role of the credential and charges nothing. */
-export const isHarnessWait = (code: string | null | undefined) => code === harnessQuotaCode || code === harnessRateCode;
+/**
+ * the refusal that ended the session said the balance of the credential is too low (the worker's own reading of the Harness's facts, never
+ * re-read here): like the quota, the Work waits the fixed interval with no reset, neither recovered nor blocked, and the operator is told why.
+ */
+export const harnessCreditsCode = 'WORKER_HARNESS_CREDITS_EXHAUSTED';
+/** A wait of the Harness credential (its quota, its credit balance, or its provider's rate): it holds every role of the credential and charges nothing. */
+export const isHarnessWait = (code: string | null | undefined) => code === harnessQuotaCode || code === harnessCreditsCode || code === harnessRateCode;
 /** The persisted wait of a quota limit: until the reset the Harness gave, or the fixed interval when it gave none ahead of `atMs`. */
 export function harnessQuotaWait(resetsAtMs: number | null, atMs: number): { notBeforeMs: number; waitSeconds: number } {
   const notBeforeMs = resetsAtMs !== null && resetsAtMs > atMs ? resetsAtMs : atMs + harnessQuotaWaitSeconds * 1000;
