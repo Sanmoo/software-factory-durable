@@ -242,76 +242,54 @@ test('batch groups: the unit files and the files of test/control share processes
   ]);
 });
 
-test('batch groups: the integration files of test/workers form their own group, never with another; a module mock or an isolated mark runs alone', () => {
-  const levelOf = (file: string) => (file.endsWith('-rules.test.ts') ? 'unit' : 'integration');
-  const manifest = parseManifest(
-    { schemaVersion: 1, files: { 'test/workers/global-session.test.ts': { isolated: true, reason: 'replaces a global the other files read' } } },
-    () => true,
-  );
-  const sources = new Map([
-    // Written apart, so that the runner does not find a module swap in this file and keep it alone.
-    ['test/workers/swap-session.test.ts', "import { mock, test } from 'node:test';\nmock." + "module('@anthropic-ai/claude-agent-sdk', { exports: {} });\n"],
-    ['test/workers/fixture-session.test.ts', "import { test } from 'node:test';\nimport { harness } from './harness.fixture.js';\n"],
-    ['test/workers/harness.fixture.ts', "import { mock } from 'node:test';\nmock." + "module('@anthropic-ai/claude-agent-sdk', { exports: {} });\n"],
-  ]);
-  const groupOf = batchGroupOf(levelOf, manifest, sources);
-  assert.deepEqual(
-    [
-      'test/workers/plain-session.test.ts',
-      'test/workers/budget-rules.test.ts',
-      'test/workers/swap-session.test.ts',
-      'test/workers/fixture-session.test.ts',
-      'test/workers/global-session.test.ts',
-      'test/control/plain-flow.test.ts',
-      'test/runner/plain.test.ts',
-    ].map(groupOf),
-    ['workers', 'unit', undefined, undefined, undefined, 'control', undefined],
-  );
-  const parallel = ['test/workers/a.test.ts', 'test/workers/b.test.ts', 'test/control/c-flow.test.ts', 'test/control/d-flow.test.ts'];
-  assert.deepEqual(batchFiles(parallel, groupOf, 1, {}).batches, [
-    ['test/workers/a.test.ts', 'test/workers/b.test.ts'],
-    ['test/control/c-flow.test.ts', 'test/control/d-flow.test.ts'],
-  ]);
-});
-
-test('batch groups: the integration files of test/entrypoints share processes in their own group; a module mock or an isolated mark runs alone, and a unit file of the folder stays unit', () => {
-  const levelOf = (file: string) => (file.endsWith('-arguments.test.ts') ? 'unit' : 'integration');
-  const manifest = parseManifest(
-    { schemaVersion: 1, files: { 'test/entrypoints/global-cli.test.ts': { isolated: true, reason: 'replaces a global the other files read' } } },
-    () => true,
-  );
-  const sources = new Map([
-    // Written apart, so that the runner does not find a module swap in this file and keep it alone.
-    ['test/entrypoints/swap-cli.test.ts', "import { mock, test } from 'node:test';\nmock." + "module('../../src/entrypoints/cli.js', { namedExports: {} });\n"],
-    ['test/entrypoints/fixture-cli.test.ts', "import { test } from 'node:test';\nimport { world } from './swap.fixture.js';\n"],
-    ['test/entrypoints/swap.fixture.ts', "import { mock } from 'node:test';\nmock." + "module('node:child_process', { namedExports: {} });\n"],
-  ]);
-  const groupOf = batchGroupOf(levelOf, manifest, sources);
-  assert.deepEqual(
-    [
-      'test/entrypoints/plain-cli.test.ts',
-      'test/entrypoints/cli-arguments.test.ts',
-      'test/entrypoints/swap-cli.test.ts',
-      'test/entrypoints/fixture-cli.test.ts',
-      'test/entrypoints/global-cli.test.ts',
-      'test/sandbox/plain.test.ts',
-    ].map(groupOf),
-    ['entrypoints', 'unit', undefined, undefined, undefined, undefined],
-  );
-  const parallel = [
-    'test/entrypoints/a-cli.test.ts',
-    'test/control/b-flow.test.ts',
-    'test/entrypoints/c-cli.test.ts',
-    'test/control/d-flow.test.ts',
-    'test/entrypoints/e-arguments.test.ts',
-    'test/control/f-arguments.test.ts',
-  ];
-  assert.deepEqual(batchFiles(parallel, groupOf, 1, {}).batches, [
-    ['test/entrypoints/a-cli.test.ts', 'test/entrypoints/c-cli.test.ts'],
-    ['test/control/b-flow.test.ts', 'test/control/d-flow.test.ts'],
-    ['test/entrypoints/e-arguments.test.ts', 'test/control/f-arguments.test.ts'],
-  ]);
-});
+for (const [folder, other] of [
+  ['workers', 'entrypoints'],
+  ['entrypoints', 'workers'],
+] as const) {
+  test(`batch groups: the integration files of test/${folder} share processes in their own group, never with another; a module mock or an isolated mark runs alone, and a unit file of the folder stays unit`, () => {
+    const levelOf = (file: string) => (file.endsWith('-rules.test.ts') ? 'unit' : 'integration');
+    const manifest = parseManifest(
+      { schemaVersion: 1, files: { [`test/${folder}/global.test.ts`]: { isolated: true, reason: 'replaces a global the other files read' } } },
+      () => true,
+    );
+    const sources = new Map([
+      // Written apart, so that the runner does not find a module swap in this file and keep it alone.
+      [`test/${folder}/swap.test.ts`, "import { mock, test } from 'node:test';\nmock." + "module('node:child_process', { namedExports: {} });\n"],
+      [`test/${folder}/fixture.test.ts`, "import { test } from 'node:test';\nimport { world } from './swap.fixture.js';\n"],
+      [`test/${folder}/swap.fixture.ts`, "import { mock } from 'node:test';\nmock." + "module('node:child_process', { namedExports: {} });\n"],
+    ]);
+    const groupOf = batchGroupOf(levelOf, manifest, sources);
+    assert.deepEqual(
+      [
+        `test/${folder}/plain.test.ts`,
+        `test/${folder}/budget-rules.test.ts`,
+        `test/${folder}/swap.test.ts`,
+        `test/${folder}/fixture.test.ts`,
+        `test/${folder}/global.test.ts`,
+        'test/control/plain-flow.test.ts',
+        'test/runner/plain.test.ts',
+        'test/sandbox/plain.test.ts',
+      ].map(groupOf),
+      [folder, 'unit', undefined, undefined, undefined, 'control', undefined, undefined],
+    );
+    const parallel = [
+      `test/${folder}/a.test.ts`,
+      `test/${other}/b.test.ts`,
+      'test/control/c-flow.test.ts',
+      `test/${folder}/d.test.ts`,
+      `test/${other}/e.test.ts`,
+      'test/control/f-flow.test.ts',
+      `test/${folder}/g-rules.test.ts`,
+      'test/control/h-rules.test.ts',
+    ];
+    assert.deepEqual(batchFiles(parallel, groupOf, 1, {}).batches, [
+      [`test/${folder}/a.test.ts`, `test/${folder}/d.test.ts`],
+      [`test/${other}/b.test.ts`, `test/${other}/e.test.ts`],
+      ['test/control/c-flow.test.ts', 'test/control/f-flow.test.ts'],
+      [`test/${folder}/g-rules.test.ts`, 'test/control/h-rules.test.ts'],
+    ]);
+  });
+}
 
 test('lanes: a full-only file runs only in full (both passes), never in fast or ci, and the report names it', () => {
   const manifest = parseManifest(
