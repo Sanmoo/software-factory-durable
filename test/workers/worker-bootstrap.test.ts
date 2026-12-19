@@ -19,6 +19,9 @@ const baseContext: ToolContext = {
   phaseId: 'review-1',
 };
 
+// The process's own environment, taken before any case swaps it: a case that builds several worlds restores this one, not a projection.
+const inherited = process.env;
+
 async function world(t: TestContext, role: ToolContext['role'] = 'standards') {
   const context = { ...baseContext, role };
   let guestCalls = 0;
@@ -40,10 +43,9 @@ async function world(t: TestContext, role: ToolContext['role'] = 'standards') {
     throw new Error('a refused bootstrap reached the provider');
   });
   // The worker accepts only the Host's minimal environment projection; the refusals below come after that check.
-  const saved = process.env;
   process.env = { PATH: '', LANG: 'C', LC_ALL: 'C', NODE_DISABLE_COMPILE_CACHE: '1', TMPDIR: join(f.root, 't'), XDG_CACHE_HOME: join(f.root, 'c') };
   t.after(() => {
-    process.env = saved;
+    process.env = inherited;
   });
   const bootstrap = {
     version: 1,
