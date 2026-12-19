@@ -202,7 +202,7 @@ function harnessWaitDetail(code: string, quota: HarnessWait | undefined, notBefo
  * Inside a commit: the Harness ran out of the quota of the role's credential, or its provider limited the rate of that credential with the
  * quota left. The Work keeps its queue position behind the persisted wait: the wait the provider asked for (`Retry-After`), else until the
  * reset the Harness gave, else the fixed interval (quota) or the rate wait that grows with the rate limits in a row of the credential
- * (`HarnessWait.streak`); the wait is the credential's (`harnessWaitHold`). No budget unit is touched and nothing blocks.
+ * (`HarnessWait.streak`); the wait is the credential's (`credentialHold`, read from the Installation's registry). No budget unit is touched and nothing blocks.
  */
 export function applyHarnessWait(
   work: WorkRecord,
