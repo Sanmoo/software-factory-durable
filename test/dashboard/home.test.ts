@@ -324,3 +324,39 @@ test('the main screen says nothing about a previous Factory definition when ever
   } as unknown as ControlStatus);
   assert.ok(previousDefinitionLine(two.text)!.includes('2 Execuções continuam'), two.text);
 });
+
+const waiting = (credentialWaits: object[]) => ({ ...status, credentialWaits }) as unknown as ControlStatus;
+const quotaWait = {
+  credential: 'credentials/claude-code.json',
+  state: 'exhausted',
+  until: '2026-12-06T23:00:00.000Z',
+  waits: [
+    { reason: 'quota', observedAt: '2026-12-06T21:00:00.000Z', until: '2026-12-06T22:00:00.000Z', waitSeconds: 3600, source: 'usage-reset' },
+    { reason: 'unavailable', observedAt: '2026-12-06T21:30:00.000Z', until: '2026-12-06T23:00:00.000Z', waitSeconds: 60, source: 'rate-backoff' },
+  ],
+  nextAction: 'Nothing to do: the wait of credentials/claude-code.json (quota, unavailable) ends by itself at 2026-12-06T23:00:00.000Z.',
+};
+
+test('the credentials that wait show their identity, what they are without, each reason with its deadline and what to do, in their own section', async () => {
+  const { text } = await rendered(() => list([blocked]), waiting([quotaWait, { ...quotaWait, credential: 'login:openai', state: 'pace', waits: [quotaWait.waits[1]] }]));
+  const section = text.split('<h2>Credenciais em espera</h2>')[1]!.split('<h2>')[0]!;
+  for (const shown of [
+    'credentials/claude-code.json',
+    'sem cota ou créditos',
+    'login:openai',
+    'só em espera de ritmo ou disponibilidade',
+    'cota esgotada até <b>2026-12-06 22:00:00 UTC</b>',
+    'provedor indisponível até <b>2026-12-06 23:00:00 UTC</b>',
+    'até <b>2026-12-06 23:00:00 UTC</b>',
+    'Nothing to do: the wait of credentials/claude-code.json',
+  ])
+    assert.ok(section.includes(shown), shown);
+  assert.ok(!text.split('<summary>Instalação</summary>')[1]!.includes('credentialWaits'), 'shown in its place, not again in the Installation block');
+  const none = await rendered(() => list([blocked]));
+  assert.ok(!none.text.includes('Credenciais em espera'), 'no credential waits: no section');
+});
+
+test('a credential name is escaped, never run as markup', async () => {
+  const { text } = await rendered(() => list([blocked]), waiting([{ ...quotaWait, credential: hostile }]));
+  assert.ok(!text.includes(hostile) && !/<script/i.test(text));
+});

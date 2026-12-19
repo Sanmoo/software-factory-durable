@@ -1732,6 +1732,23 @@ Then(/^a CLI mostra que o Trabalho aguarda a quota do Harness até as (\d\d):00$
   assert.equal(new Date(reset).getUTCHours(), Number(hour), 'o reinício que o Builder recebeu');
   await shown(this, `aguardando a quota do Harness até ${reset}`, work => terms['aguarda a quota do Harness até'](work, reset));
 });
+Then(
+  /^a CLI mostra a espera da credencial até as (\d\d):00, com o motivo, sem cota ou créditos, e a próxima ação$/,
+  async function (this: FactoryWorld, hour: string) {
+    const reset = quotaReset.get(this)!;
+    assert.equal(new Date(reset).getUTCHours(), Number(hour), 'o reinício que o Builder recebeu');
+    const waiting = (await this.status()).credentialWaits ?? [];
+    assert.equal(waiting.length, 1, JSON.stringify(waiting));
+    const [wait] = waiting;
+    assert.deepEqual([wait!.state, wait!.until, wait!.exhaustedUntil, wait!.waits.map(item => [item.reason, item.until])], ['exhausted', reset, reset, [['quota', reset]]]);
+    assert.match(wait!.credential, /^credentials\/[\w.-]+$/, 'a identidade da credencial é a referência dela, nunca um valor');
+    assert.match(wait!.nextAction, /ends by itself at/);
+    assert.doesNotMatch(JSON.stringify(waiting), /token|secret|sk-/i);
+  },
+);
+Then('a CLI não mostra mais a espera da credencial', async function (this: FactoryWorld) {
+  assert.equal((await this.status()).credentialWaits, undefined);
+});
 Then('a CLI mostra que o novo Trabalho aguarda a quota do Harness', function (this: FactoryWorld) {
   return showsQuotaWait(this, 'outro');
 });
@@ -1868,6 +1885,15 @@ Then('o Painel mostra que o Trabalho aguarda a quota do Harness', function (this
   return onPage(this, 'o Painel não mostra a quota do Harness na Espera do Trabalho', page =>
     /· Espera <b>quota do Harness até [^<]+<\/b>/.test(row(page) ?? '') ? true : undefined,
   );
+});
+Then(/^o Painel mostra a espera da credencial até as (\d\d):00$/, function (this: FactoryWorld, hour: string) {
+  const reset = quotaReset.get(this)!;
+  assert.equal(new Date(reset).getUTCHours(), Number(hour), 'o reinício que o Builder recebeu');
+  if (!opened.has(this)) opened.set(this, { path: '/', credential: true });
+  return onPage(this, 'o Painel não mostra a espera da credencial', page => {
+    const shownWait = group(page, 'Credenciais em espera');
+    return shownWait.includes('sem cota ou créditos') && shownWait.includes('cota esgotada até') && shownWait.includes(reset.slice(11, 16)) ? true : undefined;
+  });
 });
 Then('o Painel mostra o achado {string} não adotado, com a justificativa {string}', function (this: FactoryWorld, finding: string, justification: string) {
   return onPage(this, `a página do Trabalho não mostra o achado "${finding}" não adotado, com a justificativa "${justification}"`, page =>

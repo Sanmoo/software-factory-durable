@@ -12,8 +12,11 @@ Funcionalidade: Harness Claude Code
     Quando o Builder esbarra no limite de quota do Harness, com reinício às 19:00
     Então a CLI mostra que o Trabalho aguarda a quota do Harness até as 19:00
     E o Painel mostra que o Trabalho aguarda a quota do Harness
+    E a CLI mostra a espera da credencial até as 19:00, com o motivo, sem cota ou créditos, e a próxima ação
+    E o Painel mostra a espera da credencial até as 19:00
     Quando chegam as 19:00
-    Então a CLI mostra um Trabalho em execução para o Ticket
+    Então a CLI não mostra mais a espera da credencial
+    E a CLI mostra um Trabalho em execução para o Ticket
 
   Cenário: Durante a espera de quota, outro Trabalho não começa
     Dado uma instalação com o Builder no Harness Claude Code
