@@ -20,10 +20,11 @@ import { recordTicketDocument } from '../../src/workers/read-ticket.js';
 
 /**
  * A scripted response, a request the binary retries with this error class until the session ends (ten attempts at most), or a request that
- * takes this long before answering. As the first turn only, `announce` replaces the inventory the binary announces, or with `null` ends the
+ * takes this long before answering. A scripted response's `relayed` is what the binary hands the model in place of the result of its tool
+ * calls (the pointer it sends for a result it keeps from the model); without it the model gets the result. As the first turn only, `announce` replaces the inventory the binary announces, or with `null` ends the
  * binary before it announces a session.
  */
-export type HarnessTurn = ScriptedTurn | { retry: string } | { waitMs: number } | { announce: string[] | null };
+export type HarnessTurn = (ScriptedTurn & { relayed?: string }) | { retry: string } | { waitMs: number } | { announce: string[] | null };
 type SdkTool = { name: string; handler(args: unknown, extra: unknown): Promise<{ content: unknown[]; isError?: boolean }> };
 
 /** What the doubled Harness saw: the session options, each user turn it was asked, each request to the model, and each tool call with its result. */
@@ -85,18 +86,27 @@ function doubledQuery(turns: HarnessTurn[], log: HarnessLog) {
           yield event({ type: 'message_start', message: { id, model, usage: { input_tokens: 10, output_tokens: 1 } } });
           if (signal.aborted) return;
           const uses = 'toolUse' in turn ? [turn.toolUse] : 'toolUses' in turn ? turn.toolUses : [];
-          const content = uses.length ? uses.map(use => ({ type: 'tool_use', ...use })) : [{ type: 'text', text: 'text' in turn ? turn.text : '' }];
+          const content = uses.length
+            ? uses.map((use, at) => ({ type: 'tool_use', id: `toolu_${log.requests}_${at}`, ...use }))
+            : [{ type: 'text', text: 'text' in turn ? turn.text : '' }];
           yield message({ type: 'assistant', parent_tool_use_id: null, message: { id, model, content } });
           yield event({ type: 'message_delta', usage: { output_tokens: 5 } });
           yield event({ type: 'message_stop' });
           if (!uses.length) break;
-          for (const use of uses) {
+          for (const [at, use] of uses.entries()) {
             if (signal.aborted) return;
             const tool = tools.find(item => `mcp__factory__${item.name}` === use.name);
             const result = tool
               ? await tool.handler(use.input, {})
               : { content: [{ type: 'text', text: `No such tool available: ${use.name}` }], isError: true };
             log.calls.push({ name: use.name, result });
+            const relayed =
+              'relayed' in turn && turn.relayed !== undefined ? turn.relayed : result.content.map(block => (block as { text?: string }).text ?? '').join('');
+            yield message({
+              type: 'user',
+              parent_tool_use_id: null,
+              message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: `toolu_${log.requests}_${at}`, content: relayed }] },
+            });
           }
         }
         yield message({ type: 'result', subtype: 'success', total_cost_usd: (cost += 0.001) });

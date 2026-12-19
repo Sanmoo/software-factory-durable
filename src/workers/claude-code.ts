@@ -21,9 +21,28 @@ export function claudeCodeExecutable(): string {
 }
 
 /**
+ * The most tokens of one tool result the binary hands to the model, set in `MAX_MCP_OUTPUT_TOKENS`. The rule: no less than the byte
+ * limit of the Factory `read` (`reviewerReadLineBytes`) counted at the worst case of one token per byte, with a margin. The binary counts
+ * a result in tokens, and a window of JSON full of hashes and ids costs far more of them than prose of the same size.
+ */
+export const mcpOutputTokens = 100_000;
+
+/**
+ * The most characters of one Factory tool result the binary relays to the model, declared on each tool (`anthropic/maxResultSizeChars`).
+ * Without the declaration the binary keeps any MCP result over 50,000 characters from the model and relays a pointer to a file with a
+ * preview of 2 KB, which is less than the 51,200 bytes a `read` window can hold. The rule is the one of `mcpOutputTokens`: no less than
+ * the byte limit of the `read`, with a margin (a character is never more than a byte).
+ *
+ * The guarantee that a window arrives whole comes from these two limits. The binary also tells the session when it withheld a result
+ * (the pointer is the text of the result), and the session then counts that read as failed instead of covered.
+ */
+export const mcpResultChars = 100_000;
+
+/**
  * Variables every Claude Code process gets: the binary never updates itself and sends nothing besides the requests to the model API.
  * Tool search stays off because, for a model id the binary does not know, it announces a native placeholder tool to the model. The
- * skills it bundles, its memory and the instruction files it would look for are off: a Factory session reads only the Factory's.
+ * skills it bundles, its memory and the instruction files it would look for are off: a Factory session reads only the Factory's. The
+ * ceiling on a tool result is the one a whole window of the Factory `read` needs.
  */
 export const claudeCodeEnvironment: Readonly<Record<string, string>> = {
   DISABLE_AUTOUPDATER: '1',
@@ -32,6 +51,7 @@ export const claudeCodeEnvironment: Readonly<Record<string, string>> = {
   CLAUDE_CODE_DISABLE_BUNDLED_SKILLS: '1',
   CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1',
   CLAUDE_CODE_DISABLE_CLAUDE_MDS: '1',
+  MAX_MCP_OUTPUT_TOKENS: String(mcpOutputTokens),
 };
 
 /**

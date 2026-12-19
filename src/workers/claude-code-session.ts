@@ -35,6 +35,7 @@ import {
   claudeCodeCredentialVariables,
   claudeCodeEnvironment,
   claudeCodeExecutable,
+  mcpResultChars,
   spawnClaudeCode,
   readClaudeCodeCredential,
   type ClaudeCodeCredential,
@@ -86,7 +87,7 @@ export function mcpTool(definition: ToolDefinition, signal: AbortSignal) {
   // An open schema (an MCP source that did not answer at the start) keeps the model's arguments: its shape alone would drop them all. The
   // Agent SDK takes a whole object schema at run time, though its type names only a shape.
   const input = parameters.additionalProperties === true ? (schema as unknown as z.ZodRawShape) : schema.shape;
-  return tool(definition.name, definition.description, input, async args => {
+  const served = tool(definition.name, definition.description, input, async args => {
     try {
       const result = await definition.execute(randomUUID(), args, signal, undefined, undefined as never);
       return {
@@ -98,6 +99,8 @@ export function mcpTool(definition: ToolDefinition, signal: AbortSignal) {
       return { content: [{ type: 'text' as const, text: error instanceof Error ? error.message : String(error) }], isError: true };
     }
   });
+  // What the tool returns reaches the model whole up to this size: the binary's own limit for an MCP result is smaller than a `read` window.
+  return { ...served, _meta: { ...served._meta, 'anthropic/maxResultSizeChars': mcpResultChars } };
 }
 
 /** Denies any call to a tool outside the session's set; a failure of the hook itself blocks the call. */
@@ -390,6 +393,41 @@ function reviewerSessionTools(options: Options, invocation: Invocation, observer
     yielded: () => false,
   };
 }
+
+/**
+ * What the binary says in place of a result it kept from the model: a pointer to a file with a preview (`<persisted-output>`), or its
+ * refusal of a result over the token ceiling.
+ */
+const withheldResult = /^(?:<persisted-output>|Error: result \([^)]*\) exceeds maximum allowed tokens)/;
+
+/**
+ * Watches what the binary relays to the model for each `read` of the session: a result it kept from the model is reported to `withhold`
+ * with the arguments of the call, so the Host observation never counts as read what the model did not receive.
+ */
+export function relayedReads(withhold: (args: unknown) => void) {
+  const calls = new Map<string, unknown>();
+  const asked = (message: SDKMessage) => {
+    if (message.type !== 'assistant') return;
+    for (const block of message.message.content) if (block.type === 'tool_use' && block.name === announcedToolName('read')) calls.set(block.id, block.input);
+  };
+  const relayed = (message: SDKMessage) => {
+    if (message.type !== 'user' || !Array.isArray(message.message.content)) return;
+    for (const block of message.message.content) {
+      if (block.type !== 'tool_result' || !calls.has(block.tool_use_id)) continue;
+      if (withheldResult.test(textOf(block.content))) withhold(calls.get(block.tool_use_id));
+      calls.delete(block.tool_use_id);
+    }
+  };
+  return {
+    observe(message: SDKMessage) {
+      asked(message);
+      relayed(message);
+    },
+  };
+}
+
+const textOf = (content: unknown) =>
+  typeof content === 'string' ? content : Array.isArray(content) ? content.map(block => (block as { text?: unknown }).text ?? '').join('') : '';
 
 /** The text blocks of the last assistant message the session streamed, joined: a Reviewer's whole verdict. */
 function lastAssistantText() {
@@ -777,6 +815,7 @@ async function activation(options: Options, invocation: Invocation, receipt: Out
   const usage = usageRecord(profile.directory);
   const observer = createReadObserver({ bash: reviewerBashOffered(invocation) });
   const verdict = lastAssistantText();
+  const relayed = relayedReads(args => observer.withhold(args));
   const allowed = toolsOf(options, invocation, signal, observer, ending.critical, mcp.tools);
   const roleTools = { ...allowed, tools: allowed.tools.map(definition => ending.track(definition)) };
   const announced = roleTools.tools.map(definition => announcedToolName(definition.name));
@@ -815,6 +854,7 @@ async function activation(options: Options, invocation: Invocation, receipt: Out
         budget.observe(message);
         usage.observe(message);
         verdict.observe(message);
+        relayed.observe(message);
       },
     );
     return { input, session, turns };
