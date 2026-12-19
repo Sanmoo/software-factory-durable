@@ -10,9 +10,7 @@ import { readWork, ticketIndex, works, type WorkRecord } from '../../src/control
 import { createDiscovery, discoveryWork } from '../../src/control/durable/discovery.js';
 import { ticketKey } from '../../src/control/rules/admission.js';
 import type { AccessDependencies } from '../../src/control/types.js';
-import { createCodeRepository, type PatchRead } from '../../src/code-repository/index.js';
-import { createGitHubAccess } from '../../src/platform/github/index.js';
-import { githubWorld, worldScope } from '../entrypoints/github-world-fixture.js';
+import { recordedComparisons } from '../entrypoints/base-merge-comparisons.js';
 import { app, ownPull } from './publication-doubles.js';
 import { githubDoubles, scope, ticket, type Remote } from './doubles.js';
 
@@ -55,20 +53,6 @@ async function recordedWork(): Promise<WorkRecord> {
     repository: { ...record.repository, repository: 'acme/project', repositoryId: 3 },
     ticket: ticket(1096),
   };
-}
-
-/** The identity GitHub's two answers get from the CodeRepository adapter: the facts `readBaseMerge` brings to the adoption. */
-async function recordedComparisons(t: Parameters<typeof githubWorld>[0]): Promise<{ before: PatchRead; after: PatchRead }> {
-  const compare = {
-    [`${baseHead}...${ownHead}`]: { status: 'ahead', ahead_by: 1, ...(await read<{ behind_by: number }>('compare-before')) },
-    [`${mergeCommit}...${rebasedHead}`]: { status: 'ahead', ahead_by: 1, ...(await read<{ behind_by: number }>('compare-after')) },
-  };
-  const world = await githubWorld(t, { issues: [], pulls: [], checks: { compare } });
-  const code = createCodeRepository({ github: createGitHubAccess({ root: world.root, appId: 1, privateKeyFile: 'credentials/app.pem', gh: world.gh }) });
-  const proof = await code.readPatchProof!(worldScope, { before: { from: baseHead, to: ownHead }, after: { from: mergeCommit, to: rebasedHead } });
-  assert.equal(proof.kind, 'observed');
-  if (proof.kind !== 'observed') throw new Error('comparisons not observed');
-  return proof;
 }
 
 test("a Work blocked in BASE_TARGET_CHANGED by GitHub's clean rebase over its Base's merge is adopted by the next discovery, with no act of anybody", async t => {
@@ -119,7 +103,12 @@ test("a Work blocked in BASE_TARGET_CHANGED by GitHub's clean rebase over its Ba
     issues: [],
     main: mergeCommit,
     refs: { ...refsBefore, [recorded.branch!]: rebasedHead },
-    baseMerges: { [own.number]: { events: ['automatic_base_change_succeeded', 'head_ref_force_pushed'], ...(await recordedComparisons(t)) } },
+    baseMerges: {
+      [own.number]: {
+        events: ['automatic_base_change_succeeded', 'head_ref_force_pushed'],
+        ...(await recordedComparisons(t, { before: { from: baseHead, to: ownHead }, after: { from: mergeCommit, to: rebasedHead } })),
+      },
+    },
   };
   const github = githubDoubles(remote);
   const access: AccessDependencies = {
