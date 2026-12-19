@@ -13,6 +13,8 @@ type ReviewerModel = {
 export type LegacyProfile = {
   /** The profile's Harness (absent: the Pi, the only one this release runs). */
   harness?: 'pi';
+  /** The name of the Model profile the role was configured from; absent when no definition named it. */
+  modelProfile?: string;
   id: typeof piProfileId;
   directory: string;
   systemPrompt: string;
@@ -27,6 +29,8 @@ export type LegacyProfile = {
  */
 export type ApiKeyProfile = {
   harness?: 'pi';
+  /** The name of the Model profile the role was configured from; absent when no definition named it. */
+  modelProfile?: string;
   id: typeof piProfileId;
   directory: string;
   systemPrompt: string;
@@ -45,6 +49,8 @@ export type ReviewerProfile =
   | ApiKeyProfile
   | {
       harness?: 'pi';
+      /** The name of the Model profile the role was configured from; absent when no definition named it. */
+      modelProfile?: string;
       id: typeof piProfileId;
       directory: string;
       systemPrompt: string;
@@ -58,6 +64,8 @@ export type ReviewerProfile =
 /** A role on the Claude Code Harness: an Anthropic model by id, with the credential the role's file holds. */
 export type ClaudeCodeProfile = {
   harness: 'claude-code';
+  /** The name of the Model profile the role was configured from; absent when no definition named it. */
+  modelProfile?: string;
   directory: string;
   systemPrompt: string;
   providerId: 'anthropic';

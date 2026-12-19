@@ -930,7 +930,7 @@ async function reviewerOpinion(
     finalText,
     sessionFile: session.file,
     sessionMode: { mode: session.mode, from: session.from, code: session.code },
-    model: { providerId: profile.providerId, modelId: profile.modelId },
+    model: { providerId: profile.providerId, modelId: profile.modelId, ...(profile.modelProfile === undefined ? {} : { modelProfile: profile.modelProfile }) },
     profile: { id: claudeCodeProfileId, modelBudget: invocation.modelBudget ?? null },
     host: observer.summary(review.required),
     resubmissions,

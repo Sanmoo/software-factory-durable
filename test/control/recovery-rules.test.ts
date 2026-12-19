@@ -694,7 +694,10 @@ test('a credential the Harness refused, or a model it does not know, blocks with
   assert.deepEqual(classifyInterruption('WORKER_MODEL_OAUTH_UNSUPPORTED'), { kind: 'blocking', code: 'WORKER_MODEL_OAUTH_UNSUPPORTED' });
   assert.deepEqual(returnedFailureRecovery({ code: 'WORKER_MODEL_OAUTH_UNSUPPORTED', previous: null }), { kind: 'block', why: 'deterministic' });
   const oauth = blockedFailureImpediment('w-1', 'request:b-1:WORKER_MODEL_OAUTH_UNSUPPORTED', 'WORKER_MODEL_OAUTH_UNSUPPORTED', since, 'deterministic');
-  assert.match(oauth.nextStep, /model of `models\.builder` does not run with an OAuth login: change the model or use a profile with `apiKey`/);
+  assert.match(
+    oauth.nextStep,
+    /model of the Model profile `models\.builder` names does not run with an OAuth login: change the model or use a profile with `apiKey`/,
+  );
   assert.match(oauth.nextStep, /factory resume w-1 --override-blocked-recovery request:b-1:WORKER_MODEL_OAUTH_UNSUPPORTED --request-id <id>/);
   // Overload and server errors stay a transient provider unavailability.
   assert.deepEqual(classifyInterruption('WORKER_PROVIDER_UNAVAILABLE'), { kind: 'recoverable' });
@@ -716,7 +719,10 @@ test('#670: a worker refusal blocks without a recovery; an unreadable Claude Cod
   }
   for (const code of ['WORKER_CREDENTIAL_INVALID', 'CLAUDE_CODE_CREDENTIAL_FORMAT']) {
     const { nextStep } = blockedFailureImpediment('w-1', `request:b-1:${code}`, code, since, 'deterministic');
-    assert.match(nextStep, /could not read the Claude Code credential of the role \(the `credentialFile` of the Model profile `models\.<role>` names\): it must be an absolute path/);
+    assert.match(
+      nextStep,
+      /could not read the Claude Code credential of the role \(the `credentialFile` of the Model profile `models\.<role>` names\): it must be an absolute path/,
+    );
     assert.match(nextStep, /mode 0600, in the format `factory login` writes; fix it or run `factory login --harness claude-code`; then/);
   }
   const handoff = blockedFailureImpediment('w-1', 'request:b-1:WORKER_HANDOFF_UNAVAILABLE', 'WORKER_HANDOFF_UNAVAILABLE', since, 'deterministic');
@@ -1031,7 +1037,10 @@ test("a returned failure blocked for repeating, or in a publication, is the deve
 test('a reviewer credential refused without a named role points at the reviewer entries of the configuration', () => {
   const { scope, nextStep } = reviewerCredentialImpediment('w-1', [], '2026-12-04T10:00:00.000Z');
   assert.equal(scope, 'work');
-  assert.match(nextStep, /^The Harness refused the credential of a reviewer \(the `credentialFile` of the Model profile its entry in `models` names\) \(REVIEWER_CREDENTIAL_REFUSED\)/);
+  assert.match(
+    nextStep,
+    /^The Harness refused the credential of a reviewer \(the `credentialFile` of the Model profile its entry in `models` names\) \(REVIEWER_CREDENTIAL_REFUSED\)/,
+  );
   assert.match(nextStep, /\(REVIEWER_CREDENTIAL_REFUSED\); its own boot was stopped and nothing is retried automatically\. Renew it with/);
   assert.doesNotMatch(nextStep, /The API answered/, 'without a recorded refusal nothing of the provider is quoted');
 });

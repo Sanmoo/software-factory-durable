@@ -3553,7 +3553,13 @@ export type ChainView = {
     reference: string;
   }[];
   /** Models and configuration actually recorded for each role (session profiles, opinions, Builder policies). */
-  models: { role: InspectionRole; provider: string; model: string; source: 'builder-session' | 'opinion' }[];
+  models: {
+    role: InspectionRole;
+    provider: string;
+    model: string;
+    /** The name of the Model profile the role ran under; absent in a record that has none. */ profile?: string;
+    source: 'builder-session' | 'opinion';
+  }[];
   configuration: { builder: ExecutionView['request']['policies'] | null; timeoutSeconds: number | null };
   observations: ObservationView[];
 };

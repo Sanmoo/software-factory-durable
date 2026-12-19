@@ -498,6 +498,8 @@ export function productionModelChecks(
     ['triager', models.triager],
   ];
   if (models.retro) configured.push(['retro', models.retro]);
+  // The Model profile the role names, when the definition named one: the operator fixes the role's reference or the Profile.
+  const named = (model: ConfiguredModel) => (model.modelProfile === undefined ? '' : ` Model profile: ${model.modelProfile}.`);
   return configured.map(([role, model]) => {
     const choice = chooseHarness(model, productionProfile, role);
     if (choice.status === 'chosen' && choice.profile.harness === 'claude-code') {
@@ -507,7 +509,7 @@ export function productionModelChecks(
         status: proven ? ('ok' as const) : ('unverified' as const),
         message: `The Claude Code Harness (${claudeCodeProfileId}) runs the ${names[role]} with ${model.model}: ${
           proven ? 'proven by a real acceptance; model access not tested offline.' : 'accepted and not yet proven by a real acceptance.'
-        }`,
+        }${named(model)}`,
         nextStep: proven
           ? 'None required.'
           : 'None required; the Harness is marked proven once its real acceptance passes. Model access is not tested offline.',
@@ -519,8 +521,8 @@ export function productionModelChecks(
       id: `worker-profile:${role}`,
       status: supported ? ('ok' as const) : ('blocked' as const),
       message: supported
-        ? `Supported by ${productionProfile.sdkProfileId} (${auth}); model access not tested offline.`
-        : `On the Pi, this release supports ${piModelsAccepted}; any role may run on the Claude Code Harness instead.`,
+        ? `Supported by ${productionProfile.sdkProfileId} (${auth}); model access not tested offline.${named(model)}`
+        : `On the Pi, this release supports ${piModelsAccepted}; any role may run on the Claude Code Harness instead.${named(model)}`,
       nextStep: 'Configure the supported provider/model explicitly per role; no default, inheritance or silent fallback exists.',
     };
   });

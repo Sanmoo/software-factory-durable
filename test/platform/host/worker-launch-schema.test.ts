@@ -182,3 +182,13 @@ test('the Execution base a Builder launch and bootstrap deliver is a branch name
   for (const role of ['standards', 'spec'])
     assert.equal(bootstrapped(legacy, role, { factoryBase: 'factory/3-abcdef12' }), false, `reviewer ${role} bootstrap`);
 });
+
+test('a profile of any kind may carry the name of the Model profile it was configured from, and only a name', () => {
+  const profiles = { legacy, oauth, opencodeGo, claudeCode };
+  for (const [name, profile] of Object.entries(profiles)) {
+    assert.equal(launch({ ...profile, modelProfile: 'shared' }), true, `${name} launch with a name`);
+    for (const role of roles) assert.equal(bootstrapped({ ...profile, modelProfile: 'shared' }, role), true, `${name} bootstrap of ${role}`);
+    for (const invalid of ['', 'has space', 'ghp_' + 'SYNTHETIC0123456789', 7, { name: 'x' }])
+      assert.equal(launch({ ...profile, modelProfile: invalid }), false, `${name}: ${JSON.stringify(invalid)}`);
+  }
+});

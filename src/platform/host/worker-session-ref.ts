@@ -39,6 +39,8 @@ export const sessionRefSchema = z.strictObject({
     tools: z.array(z.string().regex(/^[a-z_]{1,32}$/)).max(16),
     // Absent in a reference recorded before the Harness existed: the Pi's session.
     harness: z.enum(harnesses).exactOptional(),
+    // Absent in a reference recorded before the Model profiles had names; a name never makes a session incompatible.
+    modelProfile: z.string().max(64).exactOptional(),
   }),
 });
 export type HostSessionRef = z.infer<typeof sessionRefSchema>;
