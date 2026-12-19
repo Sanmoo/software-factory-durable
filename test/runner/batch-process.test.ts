@@ -7,6 +7,9 @@ import { childEnvironment, runTestBatch } from '../../scripts/test-runner/steps.
 
 // A batch runs several test files in one process, as the runner runs the unit files: each case writes its own fixture test files and
 // runs them through the batch's process and reporter, which give each file its own time, case count and failures.
+// Each case starts a process. The one whose process dies proves a death; the others have no existing point of support in process: their
+// subject is what node:test reports of several files in one process (the loading of all of them, a file that does not load, the cases of
+// the files interleaved under a seed), and node:test's own run() in process runs once per process (a second run() never ends).
 
 async function batch(t: { after(fn: () => Promise<void>): void }, files: Record<string, string>, randomSeed?: number) {
   const directory = await mkdtemp(join(tmpdir(), 'sf-batch-'));
