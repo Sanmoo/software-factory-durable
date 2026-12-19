@@ -588,7 +588,14 @@ export async function runTestBatch(
     const lines = (await readFile(path, 'utf8').catch(() => ''))
       .split('\n')
       .filter(Boolean)
-      .map(line => JSON.parse(line) as (FileResult & { completed?: never }) | { completed: true });
+      .flatMap(line => {
+        try {
+          return [JSON.parse(line) as (FileResult & { completed?: never }) | { completed: true }];
+        } catch {
+          // A line cut by a process that died while writing it: its file stays without a result, and the batch fails for it.
+          return [];
+        }
+      });
     const fileOf = new Map(files.map(item => [resolve(root, item.path), item.file]));
     const results = lines.flatMap(line => ('completed' in line ? [] : [{ ...line, file: fileOf.get(line.file) ?? line.file }]));
     return { results, completed: lines.some(line => 'completed' in line), ok: exit.code === 0 && !signal.aborted, output: exit.output };
