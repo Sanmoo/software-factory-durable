@@ -302,6 +302,8 @@ export interface StepResult {
   check?: string;
   findings?: { rule: string; location: string }[];
   graph?: Graph;
+  /** A run of in-process scenarios: the time of each of its features (the sum of its scenarios), by path. */
+  features?: Record<string, number>;
   /** Lines this step adds to the report. */
   section?: string[];
 }

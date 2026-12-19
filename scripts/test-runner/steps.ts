@@ -524,9 +524,9 @@ export function realSteps(root: string, env: NodeJS.ProcessEnv, log: (line: stri
       return kept.flat();
     },
     // The @release scenarios run the release's factory as a process, over their own steps; the in-process run leaves them out.
-    e2e: (check, run, signal, feature) =>
+    e2e: (check, run, signal, features) =>
       runE2E(root, fileEnvironment(childEnv, run), signal, {
-        features: [feature ?? 'features/'],
+        features: features ?? ['features/'],
         check,
         ...(check === 'e2e-release'
           ? { imports: ['dist/test/e2e/release-steps.js'], tags: '@release' }

@@ -559,6 +559,15 @@ test('estimated cost: each scenario feature is one more unit of the lanes, and D
   assert.equal(estimatedSeconds(wide, tests, { ...lanes(ones), features: ['features/a.feature'] }), 11 + 100 + 2);
 });
 
+test('estimated cost: the scenario features run in batches, one per lane, each one unit of the lanes costing the sum of its features', () => {
+  const raw = JSON.parse(JSON.stringify(policy.raw));
+  raw.checks.push({ id: 'e2e-tests', gate: 'E2E tests', tier: 'full', appliesTo: ['src/**'], scope: 'whole', cadence: 'change', costSeconds: 30 });
+  const plan = planValidation('change', parsePolicy(raw, 'x'), change(['src/control/rules/a.ts']), g, tests, undefined);
+  const features = ['features/a.feature', 'features/b.feature', 'features/c.feature', 'features/d.feature'];
+  const measured = { 'test/control/b.test.ts': 10_000, ...Object.fromEntries(features.map(feature => [feature, 4_000])) };
+  assert.equal(estimatedSeconds(plan, tests, { ...lanes(measured), features }), 11 + 16, 'one CPU, two lanes: the 10 s file, then two batches of 8 s');
+});
+
 test('estimated cost: the Go tests run alone after the lanes, at their declared cost', () => {
   const raw = JSON.parse(JSON.stringify(policy.raw));
   raw.checks.push({ id: 'go-tests', gate: 'Integration tests', tier: 'full', appliesTo: ['agent/**'], scope: 'whole', cadence: 'change', costSeconds: 15 });

@@ -103,14 +103,14 @@ export interface Steps {
   mutation(signal: AbortSignal): Promise<StepResult>;
   /** The Go tests of the Factory's static binary (agent/, with the toolchain pinned in mise.toml), run when the plan selects them. */
   goTests(signal: AbortSignal): Promise<StepResult>;
-  /** The feature files of features/ with in-process scenarios (a file tagged @release as a whole is left out): one unit of the lanes each. */
+  /** The feature files of features/ with in-process scenarios (a file tagged @release as a whole is left out), run in batches of the lanes. */
   listFeatures(): Promise<string[]>;
   /**
    * A check of the E2E tests quality gate (the scenarios of features/ over the compiled steps): `e2e-tests` in process, `e2e-release` over
-   * the run's release build. `e2e-tests` runs one `feature` per unit of the parallel lane; `e2e-release` after the test lanes, reusing their
-   * release build.
+   * the run's release build. `e2e-tests` runs a batch of `features` per unit of the parallel lane, in one Cucumber run; `e2e-release` after
+   * the test lanes, reusing their release build.
    */
-  e2e(check: E2ECheck, run: FileRun, signal: AbortSignal, feature?: string): Promise<StepResult>;
+  e2e(check: E2ECheck, run: FileRun, signal: AbortSignal, features?: readonly string[]): Promise<StepResult>;
 }
 
 /**
@@ -330,7 +330,7 @@ export async function runTier(options: RunOptions, steps: Steps): Promise<Outcom
       summary.static.push(step);
       if (!step.ok && step.output) steps.log(step.output.trimEnd());
       summary.failures.push(...staticFailures([step], policy));
-      // A check of several units (a feature each) fails when any of them does.
+      // A check of several units (a batch of features each) fails when any of them does.
       if (step.check) outcomes[step.check] = outcomes[step.check] === 'failed' || !step.ok ? 'failed' : 'passed';
     };
     try {
@@ -424,19 +424,22 @@ export async function runTier(options: RunOptions, steps: Steps): Promise<Outcom
             ? (timings[unit] ?? -1)
             : Array.isArray(unit)
               ? unit.reduce((sum, file) => sum + (timings[file] ?? 0), 0)
-              : (timings[unit.name] ?? Infinity);
+              : unit.name.split(' ').reduce((sum, feature) => sum + (timings[feature] ?? Infinity), 0);
         const units = [...batchPlan.batches, ...batchPlan.alone].sort((a, b) => cost(b) - cost(a));
-        // Each feature of in-process scenarios is one more unit of the parallel lane, placed by its last time as the costliest files (first
-        // without one); its time is saved under its path, beside the test files'.
+        // The features of in-process scenarios run in batches, by the same rule as the test files', one Cucumber run each: one more unit of
+        // the parallel lane, placed by the sum of its features' last times as the costliest files (first when one has none). Each feature's
+        // time is saved under its path, beside the test files'.
         const parallel: (string | string[] | CheckUnit)[] = [...units];
-        for (const feature of features) {
+        const featureBatches = planBatches(features, () => 'features', lanePlan.concurrency, timings);
+        for (const batch of [...featureBatches.batches, ...featureBatches.alone.map(feature => [feature])]) {
+          const name = batch.join(' ');
           const unit: CheckUnit = {
-            name: feature,
+            name,
             run: async () => {
-              const step = await steps.e2e('e2e-tests', run, controller.signal, feature);
-              steps.log(`${step.ok ? 'ok  ' : 'FAIL'} ${(step.ms / 1000).toFixed(1).padStart(6)} s ${feature} (e2e-tests, ${step.name})`);
-              record({ ...step, name: `${step.name} ${feature}` });
-              timings[feature] = step.ms;
+              const step = await steps.e2e('e2e-tests', run, controller.signal, batch);
+              steps.log(`${step.ok ? 'ok  ' : 'FAIL'} ${(step.ms / 1000).toFixed(1).padStart(6)} s ${name} (e2e-tests, ${step.name})`);
+              record({ ...step, name: `${step.name} ${name}` });
+              Object.assign(timings, step.features);
             },
           };
           const at = parallel.findIndex(item => cost(item) < cost(unit));
@@ -491,7 +494,7 @@ export async function runTier(options: RunOptions, steps: Steps): Promise<Outcom
           record(await steps.goTests(controller.signal));
         }
         // The canonical changes are planned as validation by change would plan them, with tonight's graph and times; nothing runs.
-        // Each feature's time, measured in tonight's lanes, is one unit of each estimate that selects the scenarios; a judged canonical change over its limit fails the check.
+        // Each Cucumber run's time, measured in tonight's lanes, is one unit of each estimate that selects the scenarios; a judged canonical change over its limit fails the check.
         progress.stage = 'after the test lanes';
         if (selects('canonical-change-cost')) {
           const sentinelStarted = steps.now();

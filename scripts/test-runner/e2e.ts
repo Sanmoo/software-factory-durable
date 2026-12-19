@@ -76,9 +76,13 @@ export function e2eResult(run: E2ERun, check: E2ECheck = 'e2e-tests'): StepResul
   const timed = scenarios.map(finished => {
     const pickle = pickleOf(finished.testCaseStartedId);
     const ms = (seconds(finished.timestamp) - seconds(started.get(finished.testCaseStartedId)!.timestamp)) * 1000;
-    return { ms, line: `  scenario ${(ms / 1000).toFixed(2)} s ${pickle?.uri}:${pickle?.location.line} ${pickle?.name}` };
+    return { ms, uri: pickle?.uri ?? '?', line: `  scenario ${(ms / 1000).toFixed(2)} s ${pickle?.uri}:${pickle?.location.line} ${pickle?.name}` };
   });
   const setupMs = Math.max(0, run.ms - timed.reduce((sum, item) => sum + item.ms, 0));
+  // A feature's time is the sum of its scenarios: the setup and loading of the run are the run's, reported once.
+  const byFeature = new Map<string, typeof timed>();
+  for (const item of timed) byFeature.set(item.uri, [...(byFeature.get(item.uri) ?? []), item]);
+  const features = Object.fromEntries([...byFeature].map(([uri, items]) => [uri, items.reduce((sum, item) => sum + item.ms, 0)]));
   return {
     name: `cucumber (${scenarios.length} scenarios)`,
     ms: run.ms,
@@ -86,6 +90,13 @@ export function e2eResult(run: E2ERun, check: E2ECheck = 'e2e-tests'): StepResul
     check,
     findings,
     output: findings.length ? `${findings.map(f => `${f.rule}: ${f.location}`).join('\n')}\n${run.output}` : '',
-    section: [`e2e: ${scenarios.length} scenarios; suite setup and loading ${(setupMs / 1000).toFixed(2)} s`, ...timed.map(item => item.line)],
+    features,
+    section: [
+      `e2e: ${scenarios.length} scenarios; suite setup and loading ${(setupMs / 1000).toFixed(2)} s`,
+      ...[...byFeature].flatMap(([uri, items]) => [
+        `  feature ${(features[uri]! / 1000).toFixed(2)} s ${uri} (${items.length} scenarios)`,
+        ...items.map(item => item.line),
+      ]),
+    ],
   };
 }

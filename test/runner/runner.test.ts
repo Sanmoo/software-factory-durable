@@ -884,7 +884,7 @@ test('validation by change runs each feature as a unit of the lanes, beside the 
       { name: 'depcruise', ms: 1, ok: true, check: 'boundaries', graph: graphOf({ 'src/b.ts': [], 'test/a.test.ts': ['src/b.ts'] }) },
     ],
     listFeatures: async () => ['features/entrega.feature', 'features/painel.feature'],
-    e2e: async (_check, run, _signal, feature) => {
+    e2e: async (_check, run, _signal, [feature] = []) => {
       runs.push(run);
       events.push(`e2e ${feature}`);
       await new Promise(resolve => setImmediate(resolve));
@@ -945,9 +945,10 @@ test('each feature unit takes its place among the test files by its last measure
     saveTimings: async timings => {
       saved = timings;
     },
-    e2e: async (_check, _run, _signal, feature) => {
+    e2e: async (_check, _run, _signal, [feature] = []) => {
       events.push(`e2e ${feature}`);
-      return { name: 'cucumber', ms: feature === 'features/entrega.feature' ? 12_000 : 2_000, ok: true, check: 'e2e-tests', findings: [] };
+      const ms = feature === 'features/entrega.feature' ? 12_000 : 2_000;
+      return { name: 'cucumber', ms, ok: true, check: 'e2e-tests', findings: [], features: { [feature!]: ms } };
     },
   });
   assert.equal((await runTier({ tier: 'ci', filters: [] }, steps)).exitCode, 0);
@@ -957,6 +958,38 @@ test('each feature unit takes its place among the test files by its last measure
   );
   assert.equal(saved['features/entrega.feature'], 12_000);
   assert.equal(saved['features/painel.feature'], 2_000);
+});
+
+test('the features run in as many Cucumber executions as the lanes, grouped by their last times, and each keeps its own time', async () => {
+  let saved: Record<string, number> = {};
+  const { steps, events } = fakeSteps({
+    cpus: 1,
+    loadPolicy: async () => fixturePolicy({ checks: [...fixturePolicy().checks, e2eCheck] }),
+    changedSet: async base => ({ files: ['src/b.ts'], deleted: [], base }),
+    staticAnalysis: async () => [
+      { name: 'depcruise', ms: 1, ok: true, check: 'boundaries', graph: graphOf({ 'src/b.ts': [], 'test/a.test.ts': ['src/b.ts'] }) },
+    ],
+    listFeatures: async () => ['features/a.feature', 'features/b.feature', 'features/c.feature', 'features/d.feature'],
+    loadTimings: async () => ({ 'features/a.feature': 8_000, 'features/b.feature': 5_000, 'features/c.feature': 4_000, 'features/d.feature': 2_000 }),
+    saveTimings: async timings => {
+      saved = timings;
+    },
+    e2e: async (_check, _run, _signal, features) => {
+      events.push(`e2e ${features!.join(' ')}`);
+      const times = Object.fromEntries(features!.map((feature, index) => [feature, 1_000 * (index + 1)]));
+      return { name: 'cucumber', ms: 9_000, ok: true, check: 'e2e-tests', findings: [], features: times };
+    },
+  });
+  assert.equal((await runTier({ tier: 'ci', filters: [] }, steps)).exitCode, 0);
+  assert.deepEqual(
+    events.filter(event => event.startsWith('e2e')),
+    ['e2e features/a.feature features/d.feature', 'e2e features/b.feature features/c.feature'],
+    'two lanes, two executions, each the costliest first',
+  );
+  assert.deepEqual(
+    [saved['features/a.feature'], saved['features/d.feature'], saved['features/b.feature'], saved['features/c.feature']],
+    [1_000, 2_000, 1_000, 2_000],
+  );
 });
 
 test('validation by change of a feature alone runs the E2E scenarios and no test file: a scenario file does not widen the validation', async () => {
@@ -1015,7 +1048,7 @@ const sentinelNight = (canonicalChanges: unknown[]) => {
       return { file, ms: 7_000, ok: true, counts };
     },
     listFeatures: async () => ['features/entrega.feature', 'features/painel.feature'],
-    e2e: async (_check, _run, _signal, feature) => {
+    e2e: async (_check, _run, _signal, [feature] = []) => {
       fake.events.push(`e2e ${feature}`);
       return { name: 'cucumber', ms: feature === 'features/entrega.feature' ? 9_000 : 3_000, ok: true, check: 'e2e-tests', findings: [] };
     },
@@ -1032,7 +1065,7 @@ test("integral validation reports each canonical change estimated with the ci pl
   assert.ok(events.indexOf('e2e features/painel.feature') < events.indexOf('run test/serial.test.ts'), "tonight's features run in the parallel lane");
   assert.equal(integrals[0]!.checks['canonical-change-cost'], 'passed');
   // a and slow (7 s each) and tonight's features (9 s and 3 s) over the 8 lanes, after the 4 s static stage.
-  assert.match(outcome.report, /\n {2}ok one line in b: 13\.0 s of 20 s \(static 4\.0 s, tests 9\.0 s over 2 files and 2 scenario features\)\n/);
+  assert.match(outcome.report, /\n {2}ok one line in b: 13\.0 s of 20 s \(static 4\.0 s, tests 9\.0 s over 2 files and 2 scenario runs\)\n/);
   assert.doesNotMatch(outcome.report, /FAILURE/);
 });
 
