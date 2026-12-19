@@ -3,7 +3,7 @@ import { constants } from 'node:fs';
 import { lstat, open, realpath } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path';
 import { z } from 'zod';
-import { builderToolNames, harnessOf, runtimeProfileOf, sessionFormats, type Harness, type SessionFormat } from '../../contracts/index.js';
+import { builderToolNames, harnessOf, modelProfileField, runtimeProfileOf, sessionFormats, type Harness, type SessionFormat } from '../../contracts/index.js';
 import { fileName, sessionFileLimits, sessionRefSchema, type HostSessionRef } from './worker-session-ref.js';
 
 /**
@@ -202,7 +202,7 @@ export async function observePreservedSessionOutcome(
         sdkProfile: runtimeProfileOf(launch.profile),
         providerId: launch.profile.providerId,
         modelId: launch.profile.modelId,
-        ...(launch.profile.modelProfile === undefined ? {} : { modelProfile: launch.profile.modelProfile }),
+        ...modelProfileField(launch.profile),
         skillPack: launch.skillPack ?? null,
         tools,
       },

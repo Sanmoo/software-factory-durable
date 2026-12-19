@@ -16,7 +16,14 @@ import type { PromptTemplate, ToolDefinition } from '#factory-pi';
 import { formatSkillsForPrompt } from '#factory-pi-core/skills.js';
 import { createSyntheticSourceInfo } from '#factory-pi-core/source-info.js';
 import { expandPromptTemplate } from '#factory-pi-prompt-templates';
-import { claudeCodeProfileId, defaultWorkerThinkingLevel, effectDescriptionLimit, effectTextWithheld, type InterruptionCause } from '../contracts/index.js';
+import {
+  claudeCodeProfileId,
+  defaultWorkerThinkingLevel,
+  effectDescriptionLimit,
+  effectTextWithheld,
+  modelProfileField,
+  type InterruptionCause,
+} from '../contracts/index.js';
 import { profileSessionsDirectory, profileUsageRecord } from '../platform/host/index.js';
 import type { createRecords, OutputReference } from '../records/index.js';
 import type { ToolProjection } from '../sandbox/index.js';
@@ -930,7 +937,7 @@ async function reviewerOpinion(
     finalText,
     sessionFile: session.file,
     sessionMode: { mode: session.mode, from: session.from, code: session.code },
-    model: { providerId: profile.providerId, modelId: profile.modelId, ...(profile.modelProfile === undefined ? {} : { modelProfile: profile.modelProfile }) },
+    model: { providerId: profile.providerId, modelId: profile.modelId, ...modelProfileField(profile) },
     profile: { id: claudeCodeProfileId, modelBudget: invocation.modelBudget ?? null },
     host: observer.summary(review.required),
     resubmissions,
