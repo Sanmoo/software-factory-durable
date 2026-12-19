@@ -11,6 +11,7 @@ import { piProfileId } from '../../src/contracts/index.js';
 import type { ProposalHandoff } from '../../src/contracts/index.js';
 import { remainingMs } from '../runner/budget.js';
 import { recordTicketDocument } from '../../src/workers/read-ticket.js';
+import { capture, caseRepository, diffOptions, git, readWindows } from './long-line-patch.fixture.js';
 
 // I-local: native Pi SDK loop, real Records, real owner tool transport/confined read programs; doubled ONLY the provider HTTP boundary
 // (scripted offline responses) and the VM exec. Not evidence of a real model, guest or VM.
@@ -671,4 +672,43 @@ test('a verdict refused by role or by basis is NOT sent back: only a format erro
     assert.deepEqual([result.opinion.conclusion, result.opinion.code, 'resubmissions' in result.opinion], ['failure', expected, false]);
     t.mock.restoreAll();
   }
+});
+
+const patchPath = '/artifacts/review/r1/committed.patch';
+/** A Pi reviewer reads the patch of the Case, window by window, and its opinion says whether the Host found it fully read. */
+async function readPatchOfCase(t: Parameters<typeof provider>[0] & { after(fn: () => Promise<void>): void }, patch: string, offsets: number[]) {
+  files[patchPath] = patch;
+  t.after(async () => {
+    delete files[patchPath];
+  });
+  provider(t, [{ tools: offsets.map(offset => ({ name: 'read', arguments: { path: patchPath, offset } })) }, { text: verdict(clean('spec')) }]);
+  const { f, session } = await reviewerSession(t, 'spec');
+  const result = await session.activate({ context: reviewer('spec'), prompt: 'Review round 1.', signal: f.authority.signal, review: review([patchPath]) });
+  assert.ok('opinion' in result && result.opinion);
+  return result.opinion;
+}
+
+test('a Pi reviewer reads the committed patch of the Case in full: no required input is left unread', { timeout: remainingMs() }, async t => {
+  const f = await caseRepository(t);
+  capture(f, 1);
+  const patch = await readFile(join(f.artifacts, 'review', 'r1', 'committed.patch'), 'utf8');
+  const { offsets, stuckAt } = readWindows(patch);
+  assert.equal(stuckAt, null, 'every window of the written patch shows at least one line');
+  const opinion = await readPatchOfCase(t, patch, offsets);
+  assert.deepEqual(
+    [opinion.conclusion, opinion.hostChecks],
+    ['clean', { reads: offsets.length, failedReads: [], requiredNotFullyRead: [], downgraded: [], bashCalls: 0 }],
+  );
+});
+
+test('a Pi reviewer cannot read the diff Git prints for the same change: its first long line gives no window', { timeout: remainingMs() }, async t => {
+  const f = await caseRepository(t);
+  const raw = git(f.checkout, 'diff', ...diffOptions, f.base, 'HEAD');
+  const { offsets, stuckAt } = readWindows(raw);
+  assert.ok(stuckAt !== null);
+  const opinion = await readPatchOfCase(t, raw, [...offsets, stuckAt + 1, stuckAt + 2]);
+  assert.deepEqual(
+    [opinion.conclusion, opinion.hostChecks.requiredNotFullyRead, opinion.hostChecks.downgraded],
+    ['incomplete', [patchPath], ['REQUIRED_INPUT_NOT_FULLY_READ']],
+  );
 });
