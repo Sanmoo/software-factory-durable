@@ -278,3 +278,132 @@ test('AC1/AC2 after a restart (pilot 35 state): held refusals of an earlier cont
   assert.deepEqual([work.execution!.blockedStart!.code, work.execution!.blockedStart!.cessation], ['START_CHECKOUT_INVALID', 'confirmed']);
   assert.deepEqual(outcome(await assets.retry(work.work_id, 'START_CHECKOUT_INVALID', 'r50-restart')), ['accepted', null]);
 });
+
+test('a restart that proves an unconfirmed start absent returns the Work to the queue behind the capacity wait, nothing charged, and the boot retries by itself', async t => {
+  const code = 'START_SANDBOX_START_UNCONFIRMED';
+  const h = await harness(t, { start: [{ status: 'indeterminate', code: 'SANDBOX_START_UNCONFIRMED' }] });
+  await h.until(async () => (await h.work())?.execution?.state === 'held', 'held with its Slot');
+  let work = await h.work();
+  assert.deepEqual([work.execution!.held?.code, work.execution!.slot.held, work.bootDeferral ?? null], [code, true, null]);
+  await h.restart();
+  work = await h.work();
+  const released = work.execution!;
+  assert.deepEqual([released.state, released.slot.held, released.held?.code], ['released', false, code], 'the Slot is freed with the Hold code kept');
+  assert.deepEqual(
+    [work.bootDeferral?.code, work.bootDeferral?.waitSeconds, work.bootDeferral?.attempt, work.bootDeferral?.unconfirmedStarts, work.queue.pending],
+    [code, 15, 0, 1, true],
+    'the capacity wait carries the Hold code and the Work keeps its place in the queue',
+  );
+  assert.deepEqual(
+    [work.pendingRecovery, work.budget!.recoveries.consumed, work.budget!.corrections.consumed, work.budget!.continuations?.consumed],
+    [null, 0, 0, 0],
+    'nothing charged and the budget intact',
+  );
+  assert.equal(
+    work.impediments.some(item => item.code === 'RECOVERY_BLOCKED'),
+    false,
+    'never blocked',
+  );
+  assert.ok(work.dispatch.reasons.includes('BOOT_CAPACITY_WAIT'), 'the wait is visible in dispatch');
+  assert.deepEqual(
+    released.recovery!.map(item => [item.trigger, item.decision, item.cessation.result, item.code]),
+    [['boot', 'requeued', 'confirmed', code]],
+  );
+  const deferred = work.history.find(item => item.event === 'boot-deferred');
+  assert.ok(
+    deferred && 'detail' in deferred && deferred.detail.includes(code) && deferred.detail.includes('nothing charged'),
+    'the history says nothing charged',
+  );
+  h.doubles.jumpCalendar(20_000);
+  await h.until(async () => (await h.work()).execution?.end?.outcome === 'completed', 'booted again after the wait');
+  work = await h.work();
+  assert.deepEqual([h.doubles.calls('activate').length, work.bootDeferral, work.budget!.recoveries.consumed], [1, null, 0], 'the boot was retried by itself');
+});
+
+test('the same restart settlement holds for a MicroVM start left unconfirmed', async t => {
+  const code = 'START_MICROVM_START_UNCONFIRMED';
+  const h = await harness(t, { start: [{ status: 'indeterminate', code: 'MICROVM_START_UNCONFIRMED' }] });
+  await h.until(async () => (await h.work())?.execution?.state === 'held', 'held with its Slot');
+  assert.equal((await h.work()).execution!.held?.code, code);
+  await h.restart();
+  const work = await h.work();
+  assert.deepEqual([work.execution!.state, work.execution!.slot.held, work.execution!.held?.code], ['released', false, code]);
+  assert.deepEqual([work.bootDeferral?.code, work.bootDeferral?.waitSeconds, work.bootDeferral?.unconfirmedStarts], [code, 15, 1]);
+  assert.deepEqual([work.pendingRecovery, work.budget!.recoveries.consumed, work.impediments.some(item => item.code === 'RECOVERY_BLOCKED')], [null, 0, false]);
+  assert.ok(work.history.some(item => item.event === 'boot-deferred' && item.detail.includes('nothing charged')));
+});
+
+test('the third unconfirmed start in a row blocks with the refused-start path, and a capacity wait starts the count over', async t => {
+  const unconfirmed = 'START_SANDBOX_START_UNCONFIRMED';
+  const capacity = 'START_INSUFFICIENT_MEMORY_FOR_BOOT';
+  const refusal = { status: 'indeterminate' as const, code: 'SANDBOX_START_UNCONFIRMED' };
+
+  const h = await harness(t, { start: [refusal, refusal, refusal] });
+  const waitAfterRestart = async (waits: number, waitSeconds: number) => {
+    await h.until(async () => (await h.work())?.execution?.state === 'held', 'held with its Slot');
+    await h.restart();
+    const work = await h.work();
+    assert.deepEqual([work.bootDeferral?.code, work.bootDeferral?.waitSeconds, work.bootDeferral?.unconfirmedStarts], [unconfirmed, waitSeconds, waits]);
+    assert.equal(
+      work.impediments.some(item => item.code === 'RECOVERY_BLOCKED'),
+      false,
+    );
+    h.doubles.jumpCalendar((waitSeconds + 5) * 1000);
+  };
+  await waitAfterRestart(1, 15);
+  await waitAfterRestart(2, 60);
+  await h.until(async () => (await h.work())?.execution?.state === 'held', 'the third Hold');
+  await h.restart();
+  const blocked = await h.work();
+  assert.deepEqual([blocked.execution!.state, blocked.execution!.slot.held, blocked.execution!.held?.code], ['released', false, unconfirmed]);
+  assert.deepEqual(
+    [blocked.execution!.blockedStart?.code, blocked.execution!.blockedStart?.cessation, blocked.execution!.blockedStart?.retry],
+    [unconfirmed, 'confirmed', null],
+  );
+  const impediment = blocked.impediments.find(item => item.code === 'RECOVERY_BLOCKED')!;
+  assert.ok(impediment.nextStep.includes(`factory resume ${blocked.work_id} --retry-blocked-start ${unconfirmed} --request-id <id>`), impediment.nextStep);
+  assert.deepEqual([blocked.pendingRecovery, blocked.budget!.recoveries.consumed, h.doubles.calls('activate').length], [null, 0, 0]);
+
+  const reset = await harness(t, {
+    start: [refusal, { status: 'failure', code: 'INSUFFICIENT_MEMORY_FOR_BOOT' }, refusal],
+  });
+  await reset.until(async () => (await reset.work())?.execution?.state === 'held', 'held');
+  await reset.restart();
+  let work = await reset.work();
+  assert.deepEqual([work.bootDeferral?.code, work.bootDeferral?.unconfirmedStarts], [unconfirmed, 1]);
+  reset.doubles.jumpCalendar(20_000);
+  await reset.until(async () => (await reset.work())?.bootDeferral?.code === capacity, 'capacity wait');
+  work = await reset.work();
+  assert.deepEqual([work.bootDeferral?.attempt, work.bootDeferral?.unconfirmedStarts ?? null], [1, null], 'another code leaves no unconfirmed count');
+  reset.doubles.jumpCalendar(70_000);
+  await reset.until(async () => (await reset.work())?.execution?.state === 'held', 'held again');
+  await reset.restart();
+  work = await reset.work();
+  assert.deepEqual(
+    [work.bootDeferral?.code, work.bootDeferral?.waitSeconds, work.bootDeferral?.attempt, work.bootDeferral?.unconfirmedStarts],
+    [unconfirmed, 15, 0, 1],
+    'the wait with another code zeroed the count and the wait run',
+  );
+  assert.equal(
+    work.impediments.some(item => item.code === 'RECOVERY_BLOCKED'),
+    false,
+  );
+  assert.equal(work.execution?.blockedStart ?? null, null);
+  reset.doubles.jumpCalendar(20_000);
+  await reset.until(async () => (await reset.work()).execution?.end?.outcome === 'completed', 'booted again');
+});
+
+test('a start the restart cannot close keeps the Hold and the Slot', async t => {
+  const code = 'START_SANDBOX_START_UNCONFIRMED';
+  const h = await harness(t, { start: [{ status: 'indeterminate', code: 'SANDBOX_START_UNCONFIRMED' }] });
+  await h.until(async () => (await h.work())?.execution?.state === 'held', 'held with its Slot');
+  // The adapter inventory neither proved the Sandbox absent nor closed the start: the observation stays indeterminate.
+  h.doubles.sandbox.observe = async () => ({ condition: 'indeterminate', cessationConfirmed: false });
+  await h.restart();
+  const work = await h.work();
+  assert.deepEqual([work.execution!.state, work.execution!.slot.held, work.execution!.held?.code], ['held', true, code]);
+  assert.equal(work.bootDeferral ?? null, null, 'no capacity wait without the proof');
+  assert.equal(work.execution!.blockedStart ?? null, null, 'no refused-start block without the proof');
+  assert.ok(work.impediments.some(item => item.code === 'RECOVERY_CESSATION_UNCONFIRMED'));
+  assert.deepEqual([work.pendingRecovery, work.budget!.recoveries.consumed], [null, 0]);
+});

@@ -1,5 +1,14 @@
 import { availableOf, counterOf, exhaustionCodes, exhaustionImpediment, initialBudget } from '../rules/budget.js';
-import { bootCapacityWait, harnessRateCode, harnessQuotaWait, harnessRateWait, isHarnessWait, recoveryBackoff, recoveryRequest } from '../rules/recovery.js';
+import {
+  bootCapacityWait,
+  harnessRateCode,
+  harnessQuotaWait,
+  harnessRateWait,
+  isHarnessWait,
+  recoveryBackoff,
+  recoveryRequest,
+  unconfirmedStartSettlement,
+} from '../rules/recovery.js';
 import type { WorkRecord } from './work-record.js';
 import type { HarnessWait } from '../types.js';
 
@@ -122,8 +131,15 @@ export function applyContinuationRequest(work: WorkRecord, input: { executionId:
  * behind a persisted capacity wait that grows while the refusals repeat (reset by the next operational boot). No budget unit is touched.
  */
 export function applyBootDeferral(work: WorkRecord, input: { executionId: string; code: string; detail?: string | null; at: string }) {
+  const unconfirmed = unconfirmedStartSettlement({ code: input.code, previous: work.bootDeferral });
+  // An Unconfirmed start counts only the Unconfirmed start waits in a row: another code's wait starts its 15/60 s wait over.
   // A Harness wait is not a capacity refusal: a run of capacity refusals after it starts at its second wait, whatever the Harness counted.
-  const attempt = work.bootDeferral ? (isHarnessWait(work.bootDeferral.code) ? 0 : work.bootDeferral.attempt) + 1 : 0;
+  const attempt =
+    unconfirmed?.kind === 'wait'
+      ? unconfirmed.unconfirmedStarts - 1
+      : work.bootDeferral
+        ? (isHarnessWait(work.bootDeferral.code) ? 0 : work.bootDeferral.attempt) + 1
+        : 0;
   const waitSeconds = bootCapacityWait(attempt);
   const notBefore = new Date(Date.parse(input.at) + waitSeconds * 1000).toISOString();
   work.bootDeferral = {
@@ -133,6 +149,7 @@ export function applyBootDeferral(work: WorkRecord, input: { executionId: string
     notBefore,
     waitSeconds,
     attempt,
+    ...(unconfirmed?.kind === 'wait' ? { unconfirmedStarts: unconfirmed.unconfirmedStarts } : {}),
     ...(input.detail ? { detail: input.detail.slice(0, 512) } : {}),
   };
   work.history.push({

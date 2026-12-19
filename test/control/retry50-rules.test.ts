@@ -7,10 +7,13 @@ import {
   blockingStartRefusal,
   bootCapacityWait,
   classifyInterruption,
+  interruptionSettlement,
   isBootCapacityRefusal,
+  isUnconfirmedStart,
   refusedWithoutActivity,
   remediesFor,
   retryBlockedStartDecision,
+  unconfirmedStartSettlement,
   type StartRetryFacts,
 } from '../../src/control/rules/recovery.js';
 
@@ -136,4 +139,62 @@ test('the Factory retries a refused start by itself only by preparing the enviro
     'START_CHECKOUT_INVALID',
   ])
     assert.equal(automaticStartRemedy(other), null, `${other} stays an operator block`);
+});
+
+test('an unconfirmed start proved absent returns to the capacity wait until the third in a row', () => {
+  for (const code of ['START_SANDBOX_START_UNCONFIRMED', 'START_MICROVM_START_UNCONFIRMED', 'START_ANYTHING_START_UNCONFIRMED']) {
+    assert.ok(isUnconfirmedStart(code), code);
+    assert.deepEqual(unconfirmedStartSettlement({ code, previous: null }), { kind: 'wait', unconfirmedStarts: 1 });
+    assert.deepEqual(unconfirmedStartSettlement({ code, previous: { code, unconfirmedStarts: 1 } }), { kind: 'wait', unconfirmedStarts: 2 });
+    assert.deepEqual(unconfirmedStartSettlement({ code, previous: { code, unconfirmedStarts: 2 } }), { kind: 'block' });
+  }
+  for (const other of [
+    'START_SANDBOX_START_REFUSED',
+    'START_SANDBOX_NOT_STARTED',
+    'START_INSUFFICIENT_MEMORY_FOR_BOOT',
+    'WORKER_START_UNCERTAIN',
+    'START_SANDBOX_START_UNCONFIRMED_SUFFIX',
+    null,
+  ])
+    assert.equal(isUnconfirmedStart(other), false, String(other));
+  assert.equal(unconfirmedStartSettlement({ code: 'START_CHECKOUT_INVALID', previous: null }), null);
+  // Another code's wait (a capacity refusal or a Harness limit), or no wait at all, starts the count over.
+  for (const previous of [{ code: 'START_INSUFFICIENT_MEMORY_FOR_BOOT' }, { code: 'WORKER_HARNESS_QUOTA_LIMIT' }, { code: 'WORKER_HARNESS_RATE_LIMIT' }, null])
+    assert.deepEqual(
+      unconfirmedStartSettlement({ code: 'START_SANDBOX_START_UNCONFIRMED', previous }),
+      { kind: 'wait', unconfirmedStarts: 1 },
+      JSON.stringify(previous),
+    );
+});
+
+test('the settlement of an unconfirmed start proved absent requeues it behind the wait, and blocks on the third in a row', () => {
+  const notStarted = { kind: 'not-started', basis: 'no-activation-request' } as const;
+  const base = { cessation: 'confirmed' as const, preActivation: true, start: notStarted };
+  for (const code of ['START_SANDBOX_START_UNCONFIRMED', 'START_MICROVM_START_UNCONFIRMED'])
+    assert.deepEqual(
+      interruptionSettlement({ ...base, heldCode: code }),
+      { decision: 'requeued', code, start: { kind: 'not-started', detail: 'no-activation-request' } },
+      code,
+    );
+  assert.deepEqual(
+    interruptionSettlement({
+      ...base,
+      heldCode: 'START_SANDBOX_START_UNCONFIRMED',
+      previousWait: { code: 'START_SANDBOX_START_UNCONFIRMED', unconfirmedStarts: 1 },
+    }),
+    { decision: 'requeued', code: 'START_SANDBOX_START_UNCONFIRMED', start: { kind: 'not-started', detail: 'no-activation-request' } },
+  );
+  assert.deepEqual(
+    interruptionSettlement({
+      ...base,
+      heldCode: 'START_SANDBOX_START_UNCONFIRMED',
+      previousWait: { code: 'START_SANDBOX_START_UNCONFIRMED', unconfirmedStarts: 2 },
+    }),
+    { decision: 'blocked', code: 'START_SANDBOX_START_UNCONFIRMED', start: { kind: 'not-started', detail: 'no-activation-request' } },
+  );
+  assert.deepEqual(
+    interruptionSettlement({ ...base, heldCode: 'START_CHECKOUT_INVALID' }),
+    { decision: 'blocked', code: 'START_CHECKOUT_INVALID', start: { kind: 'not-started', detail: 'no-activation-request' } },
+    'holds of other codes keep their settlement',
+  );
 });

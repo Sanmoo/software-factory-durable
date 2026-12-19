@@ -77,7 +77,10 @@ Commit que a sessão perdida de uma Perda fez e que não chegou ao `origin`; a S
 Confirmação de que o Builder de uma Execution parou e não escreve mais; só ela libera o Slot de uma Execution que começou.
 
 **Hold** (Execução segurada):
-Execution parada à espera de uma decisão ou de uma prova de cessação; nunca é retomada sozinha e mantém o Slot enquanto a cessação não é confirmada. Não é um Impediment.
+Execution parada à espera de uma decisão ou de uma prova de cessação; mantém o Slot enquanto a cessação não é confirmada. Nunca é retomada sozinha, exceto o Início não confirmado: quando o inventário do adapter prova que o Sandbox não começou, a fábrica libera o Slot e tenta o boot de novo, sem cobrar. Não é um Impediment.
+
+**Unconfirmed start** (Início não confirmado):
+Pedido de boot a que o adapter não deu resposta legível, de modo que a fábrica não sabe se o Sandbox começou. A Execution fica num Hold até o inventário do adapter provar que o Sandbox não começou.
 
 **Recovery** (Recuperação):
 Execution que a fábrica começa sozinha depois de uma falha que não pede o julgamento de ninguém, como uma Perda; cada uma gasta uma unidade do orçamento de recuperações do Work. A retomada depois de um reinício feito pelo operador não é uma Recovery.

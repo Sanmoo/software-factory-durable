@@ -2530,6 +2530,8 @@ export type WorkView = {
     waitSeconds: number;
     /** the index of this wait in its run: of capacity refusals in a row, or (`WORKER_HARNESS_RATE_LIMIT`) of rate limits in a row of the credential. */
     attempt: number;
+    /** The unconfirmed starts in a row this wait answers (1, 2); present only on the wait of an Unconfirmed start. */
+    unconfirmedStarts?: number;
     /** v2 (Operator decision 5): the cause the sandbox gave for the refusal, when it gave one (the reason shown for the wait). */ detail?: string | null;
     /** a Harness wait (`WORKER_HARNESS_QUOTA_LIMIT`, `WORKER_HARNESS_RATE_LIMIT`) holds every role of this credential (`ExecutionPorts.builderCredential`, `reviewerCredentials`). */
     credential?: string | null;
