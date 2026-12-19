@@ -65,6 +65,8 @@ test(
         sessionTools: ['bash', 'concluir_retro', 'read'],
         toolCalls: { bash: 1, read: 1, concluir_retro: 1 },
         closedBy: null,
+        harnessFailure: null,
+        quotaResetsAt: null,
       },
     );
     assert.deepEqual(run.attempt.conclusions, [{ result: validResult, withheldSecrets: [] }]);

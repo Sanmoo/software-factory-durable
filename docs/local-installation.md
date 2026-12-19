@@ -521,7 +521,8 @@ O que a API responde decide o que acontece com o Trabalho:
   conferir a assinatura Go da workspace.
 - **429**: a sessão do worker termina no 429, sem nova tentativa, e a fábrica consulta o endpoint de uso
   (`https://opencode.ai/inference/go/v1/usage`) com a mesma chave. A consulta tem três resultados: um medidor em
-  `rate-limited` (com o `resetsAt` mais distante entre eles), nenhum medidor em `rate-limited`, ou a consulta falhou
+  `rate-limited` (com o `resetsAt` mais distante entre eles, a renovação que libera todos os medidores esgotados; se algum
+  deles não traz um reset válido, o reset fica desconhecido), nenhum medidor em `rate-limited`, ou a consulta falhou
   (status não-ok, corpo inválido, tempo esgotado ou exceção). Nos dois casos abaixo a espera não gasta Recuperação, o
   Trabalho mantém a posição na fila e volta sozinho, e ela vale para todos os papéis da mesma credencial; o `factory show`
   (`quotaWait`) e o Painel mostram o fim da espera e a credencial.
@@ -534,10 +535,41 @@ O que a API responde decide o que acontece com o Trabalho:
     60 s, 120 s, 240 s, 480 s e 960 s; do sexto seguido em diante, o intervalo fixo. Uma Execution da credencial que
     termina sem 429 recomeça a contagem, e uma cota esgotada não soma a ela. Num Revisor, o limite de ritmo para a
     rodada de revisão com a mesma espera.
+- **Falta de créditos** (`WORKER_HARNESS_CREDITS_EXHAUSTED`, no Revisor com o mesmo código): só o `error.type` igual a
+  `CreditsError` diz isso, qualquer que seja o status; um 402 genérico não basta e é uma recusa permanente (abaixo).
+  Repetir não resolve: o Trabalho bloqueia para o operador, sem gastar Recuperação. A espera e a troca de modelo por falta
+  de créditos são decisão do Control.
 - **Outra recusa permanente** (outro 4xx, como modelo desconhecido ou bloqueado pela região): o Trabalho bloqueia com
   `WORKER_PROVIDER_REFUSED` (no Revisor, `REVIEWER_PROVIDER_REFUSED`), com a mensagem da API e o próximo passo:
   conferir o modelo e a configuração de privacidade da workspace.
-- **Falha transitória** (rede, tempo esgotado, 5xx): segue a regra de toda falha transitória do modelo.
+- **Indisponibilidade** (408, 5xx, rede ou tempo esgotado): segue a regra de toda falha transitória do modelo
+  (`WORKER_PROVIDER_UNAVAILABLE`). Uma falha que nenhum desses fatos explica não é indisponibilidade: termina a sessão como
+  interrompida (`WORKER_INTERRUPTED`, no Revisor `REVIEWER_INTERRUPTED`), sem classe.
+
+### O que a API da OpenAI responde (login da fábrica)
+
+Pelo caminho OpenAI Responses (`gpt-6-luna` com o login da fábrica) o Pi entrega uma falha de requisição HTTP como
+`OpenAI API error (<status>): <corpo do erro>`, com uma linha de dica depois do corpo nos dois códigos de assinatura
+compartilhada; a falha de uma resposta já aberta chega como `<code>: <mensagem>`, e a de transporte com as frases do
+próprio SDK (`Connection error.`, `Request timed out.`, o fim do stream sem evento terminal). O worker lê só o status e
+os campos `code` e `type` do corpo, nunca a mensagem do provedor, e a sessão termina na falha, sem nova tentativa:
+
+- **Limite explícito de uso da assinatura** (`WORKER_HARNESS_QUOTA_LIMIT`): `usage_limit_reached`,
+  `subscription_sharing_usage_limit_exceeded` (a assinatura dividida com outros apps) ou
+  `subscription_sharing_workplace_individual_usage_limit_exceeded` (o limite individual do membro do workspace). O prazo
+  vem do corpo (`resets_at` em segundos de época, ou `resets_in_seconds` a partir de agora) só quando é confiável: no
+  futuro e a menos de 31 dias; sem ele, vale o intervalo fixo da cota.
+- **Saldo insuficiente explícito** (`WORKER_HARNESS_CREDITS_EXHAUSTED`): só o código `insufficient_quota`. Uma falha
+  do login (401, 403), um 429 isolado ou uma mensagem genérica nunca provam falta de créditos.
+- **Ritmo** (`WORKER_HARNESS_RATE_LIMIT`): qualquer outro 429.
+- **Login recusado** (401, 403: `WORKER_CREDENTIAL_REFUSED`), **modelo inexistente** (`model_not_found`:
+  `WORKER_MODEL_NOT_FOUND`) e **outra recusa permanente** (outro 4xx: `WORKER_PROVIDER_REFUSED`) bloqueiam para o operador.
+- **Indisponibilidade** (408, 5xx, transporte): `WORKER_PROVIDER_UNAVAILABLE`. Um erro ambíguo é só uma sessão
+  interrompida e não autoriza nenhuma troca.
+
+O resultado público leva a classe (e o prazo da cota) no Builder, no Revisor, no Triager e no Retrospector; nenhum deles
+leva a mensagem bruta do provedor, a chave ou o token. A mensagem da API só acompanha, filtrada e limitada, a recusa que o
+operador corrige.
 
 ## Fontes de Tickets
 

@@ -62,6 +62,8 @@ test(
         sessionTools: ['bash', 'concluir_triagem', 'read', 'request_clone'],
         toolCalls: { request_clone: 1, bash: 1, concluir_triagem: 1 },
         closedBy: null,
+        harnessFailure: null,
+        quotaResetsAt: null,
       },
     );
     assert.deepEqual(run.attempt.verdicts, [validVerdict]);

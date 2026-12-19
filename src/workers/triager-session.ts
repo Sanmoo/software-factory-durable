@@ -18,6 +18,7 @@ import { openMcpTools, type McpSources } from './mcp-client.js';
 import { containsSecret } from './secret-scan.js';
 import { triagerAttemptLimits, triagerTools, type TriagerHost } from './triager-tools.js';
 import { catalogModel, sessionRefusal, thinkingLevelOf } from './worker-session.js';
+import { openaiFailureOf, type ProviderFailure, type ProviderFailureClass } from './provider-failure.js';
 import type { ReviewerProfile } from './worker-start.js';
 
 /** The Host facts handed to the tool set of one investigation session, whoever its role. */
@@ -68,6 +69,9 @@ export type InvestigationSessionResult = {
   /** How many calls of each session tool reached its implementation (operator metadata; never arguments or results). */
   toolCalls: Record<string, number>;
   closedBy: 'requests' | 'tools' | 'provider' | null;
+  /** `closedBy: 'provider'`: the class its provider's failure has, when the Pi's facts give one, and the reset of a used-up quota, when reliable. */
+  harnessFailure: ProviderFailureClass | null;
+  quotaResetsAt: string | null;
 };
 
 const resources = (systemPrompt: string): ResourceLoader => ({
@@ -144,7 +148,7 @@ async function openRuntime<Host>(options: InvestigationSessionOptions<Host>, sec
   };
 }
 
-type Qualification = Pick<ReturnType<typeof qualifySession>, 'check' | 'tool' | 'failed' | 'exhausted' | 'providerFailed'>;
+type Qualification = Pick<ReturnType<typeof qualifySession>, 'check' | 'tool' | 'failed' | 'exhausted' | 'providerFailed' | 'providerError'>;
 
 /**
  * The two counts of `triager-v1` for a profile with its own key, which has no OAuth qualification to hold them.
@@ -157,15 +161,17 @@ function countBudget(runtime: ModelRuntime, signal: AbortSignal, abort: () => vo
   let failed = false;
   let exhausted: 'requests' | 'tools' | null = null;
   let providerFailed = false;
+  let providerError: string | undefined;
   const close = (by: 'requests' | 'tools') => {
     if (!failed) exhausted = by;
     failed = true;
     abort();
     return new Error('WORKER_QUALIFICATION_CLOSED');
   };
-  const observe = (message: { stopReason?: string }) => {
+  const observe = (message: { stopReason?: string; errorMessage?: string }) => {
     if (message.stopReason !== 'error' || failed || signal.aborted) return;
     providerFailed = true;
+    providerError = message.errorMessage;
     failed = true;
   };
   const native = runtime.streamSimple.bind(runtime);
@@ -188,6 +194,7 @@ function countBudget(runtime: ModelRuntime, signal: AbortSignal, abort: () => vo
     failed: () => failed,
     exhausted: () => exhausted,
     providerFailed: () => providerFailed,
+    providerError: () => providerError,
     tool: tool => ({
       ...tool,
       async execute(...args) {
@@ -224,12 +231,34 @@ async function openSession<Host>(options: InvestigationSessionOptions<Host>, run
   return { session, manager };
 }
 
-/** How the session ended, from Host facts only: an accepted Verdict is a completed session whatever aborted it afterwards. */
-function resultOf(state: Conversation, aborted: boolean, qualification: Qualification): Pick<InvestigationSessionResult, 'status' | 'concluded' | 'closedBy'> {
-  if (state.concluded) return { status: 'completed', concluded: true, closedBy: null };
-  if (!aborted && !state.interrupted && !qualification.failed()) return { status: 'completed', concluded: false, closedBy: null };
-  const provider = qualification.providerFailed() ? ('provider' as const) : null;
-  return { status: 'interrupted', concluded: false, closedBy: qualification.exhausted() ?? provider };
+/**
+ * How the session ended, from Host facts only: an accepted Verdict is a completed session whatever aborted it afterwards. A model request
+ * that failed closes it `provider` when its provider's facts say why (a class, or an unavailability), with the class and the reset of a
+ * used-up quota; a failure they do not explain closes it with no cause, and is never taken for an unavailability.
+ */
+function resultOf(
+  state: Conversation,
+  aborted: boolean,
+  qualification: Qualification,
+  oauth: boolean,
+): Pick<InvestigationSessionResult, 'status' | 'concluded' | 'closedBy' | 'harnessFailure' | 'quotaResetsAt'> {
+  if (state.concluded) return { status: 'completed', concluded: true, ...closedBy(null) };
+  if (!aborted && !state.interrupted && !qualification.failed()) return { status: 'completed', concluded: false, ...closedBy(null) };
+  const exhausted = qualification.exhausted();
+  if (exhausted || !qualification.providerFailed()) return { status: 'interrupted', concluded: false, ...closedBy(exhausted) };
+  // Only the release's OAuth profile has facts to read; a profile with its own key (a fixture) has always been a provider failure.
+  const failure = oauth ? openaiFailureOf(qualification.providerError(), Date.now()) : ({ kind: 'unavailable' } as const);
+  return { status: 'interrupted', concluded: false, ...providerClosure(failure) };
+}
+
+/** How a session closed: by what, and, for a failure of its provider with a class, the class and the reset of a used-up quota. */
+const closedBy = (by: InvestigationSessionResult['closedBy'], harnessFailure: ProviderFailureClass | null = null, quotaResetsAt: string | null = null) =>
+  ({ closedBy: by, harnessFailure, quotaResetsAt }) as const;
+/** An ambiguous failure closes nothing as the provider's; an unavailability is the provider's; a class is too, with its evidence. */
+function providerClosure(failure: ProviderFailure) {
+  if (failure.kind === 'ambiguous') return closedBy(null);
+  if (failure.kind === 'unavailable') return closedBy('provider');
+  return closedBy('provider', failure.kind, failure.resetsAt ?? null);
 }
 
 /** The conversation itself: the first prompt, then whatever the model does with its tools until it concludes, stops or is closed. */
@@ -283,7 +312,7 @@ async function converse<Host>(options: RoleSessionOptions<Host>, runtime: ModelR
       if (!state.concluded) throw error;
     });
     return {
-      ...resultOf(state, signal.aborted, qualification),
+      ...resultOf(state, signal.aborted, qualification, !('apiKey' in options.profile)),
       sessionFile: manager.getSessionFile() ?? null,
       sessionTools: tools.map(tool => tool.name).sort(),
       toolCalls,
