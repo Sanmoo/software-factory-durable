@@ -21,7 +21,8 @@ async function harness(t: { after(fn: () => Promise<void>): void }, options: { r
   const remote: Remote = { pulls: {}, issues: [remoteIssue(3)], refs: { main } };
   const github = githubDoubles(remote);
   const queue: Script[] = [];
-  const execution = executionDoubles(remote, queue);
+  const refusals: { status: 'failure'; code: string; detail?: string }[] = [];
+  const execution = executionDoubles(remote, queue, { prepareRefusal: () => refusals.shift() });
   let calendar = 0;
   const time = manualClock();
   const current = await openControl({
@@ -70,7 +71,7 @@ async function harness(t: { after(fn: () => Promise<void>): void }, options: { r
     failure: 'WORKER_INTERRUPTED',
     during: () => void Object.assign(execution.guest, { head: null }),
   });
-  return { remote, queue, execution, work, show, settle, until, activations, control, contactFail };
+  return { remote, queue, refusals, execution, work, show, settle, until, activations, control, contactFail };
 }
 
 test('the incident path: the contact loss records its cause, waits 5 min without charging a recovery, and the substitute comes back without spending one', async t => {
@@ -176,4 +177,21 @@ test('four Contact losses in a row block the Work with SANDBOX_CONTACT_LOST, pub
   const blockedExecution = work.execution!.executionId;
   await h.settle('returned', v => v?.execution?.executionId !== blockedExecution && v?.execution?.state === 'started');
   assert.equal((await h.work())!.budget!.recoveries.consumed, 1);
+});
+
+test('a boot refused after the wait of a Contact loss is an ordinary operational recovery: it spends the recovery budget and stops there', async t => {
+  const h = await harness(t, { recoveryLimit: 2 });
+  const refusal = { status: 'failure' as const, code: 'ENVIRONMENT_BASE_PREPARATION_FAILED', detail: 'guest preparation exit 1' };
+  h.queue.push(h.contactFail(), { kind: 'hang', head: main });
+  await h.settle('contact loss waits', v => v?.pendingRecovery?.kind === 'contact-loss' && v.execution?.slot.held === false);
+  // The boot that follows the wait finds the Sandbox still unstable: every preparation is refused.
+  h.refusals.push(...Array.from({ length: 10 }, () => refusal));
+  await h.settle('recovery budget reached', v => v?.impediments.some(item => item.code === 'RECOVERY_LIMIT_REACHED'));
+  const work = (await h.work())!;
+  assert.deepEqual(
+    [work.impediments.some(item => item.code === 'RECOVERY_BLOCKED'), work.budget!.recoveries.consumed, work.pendingRecovery?.kind],
+    [false, 2, undefined],
+    'the refusals after the wait are charged one recovery each, never a free loop',
+  );
+  assert.equal(h.execution.calls.filter(call => call.kind === 'prepare').length, 4, 'the first boot, the boot after the wait and two charged attempts');
 });

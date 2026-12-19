@@ -832,6 +832,8 @@ function settleRefusedStart(
   if (automatic?.kind === 'retry') {
     const request_id = `automatic:${execution.executionId}`;
     work.environmentRetry = { request_id, executionId: execution.executionId, at };
+    // The wait of a Contact loss is spent once its boot is refused: the retry is an ordinary operational recovery, charged and bounded.
+    if (work.pendingRecovery?.kind === 'contact-loss') work.pendingRecovery = null;
     applyRecoveryRequest(work, {
       executionId: execution.executionId,
       code: blocked,
