@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
+import { writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { test } from 'node:test';
-import type { FactoryDefinitionInForce } from '../../src/control/index.js';
-import { liveFactoryDefinition } from '../../src/entrypoints/factory-definition.js';
+import type { FactoryDefinitionInForce, FactoryDefinitionPort } from '../../src/control/index.js';
+import { liveFactoryDefinition, type FactoryDefinitionReport } from '../../src/entrypoints/factory-definition.js';
 import { definitionHarness, type DefinitionContext } from '../control/definition-fixture.js';
 import { remoteIssue, scope, type Remote } from '../control/doubles.js';
 import { remainingMs, untilHolds } from '../runner/budget.js';
@@ -133,5 +135,70 @@ ticketSources: []
     const admitted = (await h.works()).find(work => work.repository.repository === 'acme/other');
     assert.ok(admitted, 'a repository the applied definition adds is admitted from the next cycle');
     assert.deepEqual((await h.status()).polling.repositories.map(item => item.repository).sort(), ['acme/other', 'acme/project']);
+  },
+);
+
+test(
+  'a definition commit that keeps the factory.yaml text opens no transition and the Executions keep the commit they fixed',
+  { timeout: remainingMs() },
+  async t => {
+    let release!: () => void;
+    const hang = new Promise<void>(resolve => (release = resolve));
+    t.after(() => release());
+    const first = '1'.repeat(40);
+    const next = '2'.repeat(40);
+    const text = `schemaVersion: 1
+models:
+  builder: {provider: synthetic, model: first-model}
+  standards: {provider: synthetic, model: standards-model}
+  spec: {provider: synthetic, model: spec-model}
+  triager: {provider: synthetic, model: triager-model}
+repositories: []
+ticketSources: []
+`;
+    let tip = { commit: first, text };
+    const composition = (context: DefinitionContext): FactoryDefinitionInForce => ({
+      execution: context.execution.ports,
+      access: { tracker: context.github.tracker, repository: context.github.repository, repositories: [scope], sources: access([scope]).sources },
+    });
+    let port: (FactoryDefinitionPort & { report(): FactoryDefinitionReport }) | undefined;
+    const h = await definitionHarness(t, {
+      remote: { pulls: {}, issues: [remoteIssue(3), remoteIssue(4)] },
+      capacity: 2,
+      hang: () => hang,
+      definition: context => {
+        writeFileSync(
+          join(context.root, 'factory.applied.json'),
+          JSON.stringify({ repository: 'acme/factory-definition', branch: 'main', commit: first, text }),
+          {
+            mode: 0o600,
+          },
+        );
+        const created = liveFactoryDefinition(
+          context.root,
+          { report: { repository: 'acme/factory-definition', branch: 'main', installationId: 7, commit: first }, composed: composition(context) },
+          async () => ({ kind: 'read', commit: tip.commit, text: tip.text }),
+          async () => ({ status: 'composed', composed: composition(context) }),
+        );
+        port = created;
+        return { port: created };
+      },
+    });
+    await h.until(
+      'the two Executions are dispatched',
+      async () => (await h.works()).filter(work => ['reserved', 'started'].includes(work.execution?.state ?? '')).length === 2,
+    );
+    tip = { commit: next, text };
+    await h.cycle();
+    const status = await h.status();
+    assert.equal(port?.commit(), first, 'the commit in force stays the last application');
+    assert.equal(status.definitionTransitions, undefined, 'a commit that keeps the factory.yaml text opens no transition');
+    assert.deepEqual(
+      (await h.works()).map(work => work.execution?.definitionCommit),
+      [first, first],
+      'the Executions keep the commit they fixed',
+    );
+    assert.equal(port?.report().commit, first, 'the report keeps the copy commit');
+    assert.equal(port?.report().tip, undefined);
   },
 );
