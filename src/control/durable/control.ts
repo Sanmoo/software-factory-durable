@@ -50,6 +50,7 @@ import {
   initialize,
   ownCycles,
   stackBaseFor,
+  type CommitContainment,
   pendingJiraWorks,
   pendingWorks,
   publishedJiraWorks,
@@ -676,13 +677,20 @@ export async function openControl(input: {
     const work = await readWork(state, work_id);
     const scope = work ? configuredRepository(work.repository.repository) : undefined;
     if (!scope?.stackedPullRequests) return null;
-    return stackBaseFor(state, work_id, result, () => stackSupport(scope));
+    return stackBaseFor(state, work_id, result, () => stackSupport(scope), containment(scope));
   };
   // Each pass's GitHub requests are counted under the origin it serves (none composed: nothing is counted).
   const attributedTo = <T>(origin: GitHubOrigin, run: () => Promise<T>): Promise<T> => attributed(options.access?.github, origin, run);
   /** What `status` shows of the controller's GitHub consumption (nothing when it is not measured). */
   const githubUsage = () => (options.access?.github ? { github: options.access.github.usage() } : {});
   const stackSupport = async (scope: ConfiguredRepository) => options.access?.repository.readStackSupport?.(scope);
+  /** Whether a branch or commit holds a commit: GitHub's comparison, null when it was not read (the Work then waits, with the wait saying so). */
+  const containment =
+    (scope: ConfiguredRepository): CommitContainment =>
+    async (commit, ref) => {
+      const compared = await options.access?.repository.compareCommits?.(scope, commit, ref).catch(() => null);
+      return compared?.state === 'complete' ? compared.status === 'ahead' || compared.status === 'identical' : null;
+    };
   // Question publication and answer ingestion need the tracker; they run whatever the dispatch barrier (no spawn involved).
   const jiraTracker = pollingJira(options);
   const jiraLinks = jiraTracker ? createJiraLinkDesk({ session: state, tracker: jiraTracker, stopped: () => stopped }) : undefined;

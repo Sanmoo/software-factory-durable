@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import {
   dependencyImpedimentCodes,
   dependencyImpediments,
+  deliveriesOwed,
   dependenciesMayHaveChanged,
   dispatchBlockers,
   notPublishableImpediment,
@@ -260,7 +261,10 @@ test('a pending Dependency waits for nobody, unless an own blocker has no cycle 
 });
 
 test('every unsatisfied blocker code is a pending dependency and anything else is inconclusive, each named in its impediment', () => {
-  assert.deepEqual([...dependencyImpedimentCodes], ['DEPENDENCIES_NOT_EVALUATED', 'DEPENDENCY_PENDING', 'DEPENDENCY_EVALUATION_INCONCLUSIVE']);
+  assert.deepEqual(
+    [...dependencyImpedimentCodes],
+    ['DEPENDENCIES_NOT_EVALUATED', 'DEPENDENCY_PENDING', 'DEPENDENCY_EVALUATION_INCONCLUSIVE', 'STACK_BASE_MISSING_DEPENDENCY'],
+  );
   const pendingCodes = ['EXTERNAL_BLOCKER_NOT_DONE', 'OWN_TICKET_NOT_DONE', 'OWN_CYCLE_OPEN', 'OWN_CYCLE_MEMORY_MISSING'];
   const result = {
     reasons: [
@@ -566,6 +570,90 @@ test('with several pending Dependencies in the same pile, a Work stacks over the
   assert.equal(refusal({ result, bases: { ...bases, 'w-299': { ...bases['w-299'], ready: false } } }), 'BASE_NOT_READY');
   const between = { ...bases, 'w-299': { ...ready, below: 'w-300' }, 'w-300': { ...ready, below: 'w-298' } };
   assert.equal(stacking({ result, bases: between })?.work_id, 'w-299', 'a sibling between them in the pile still makes one pile');
+});
+
+/** #298 Done and delivered on the trunk, #299 pending with its pull request ready: the pile of #299 may have left the trunk before #298 merged. */
+const trunkDependency = evaluate(observe([dependency(298, true), dependency(299)]), {
+  [key(298)]: { source: 'work', applicable: { work_id: 'w-298', cycle: 1, result: 'delivered', mergeConfirmed: true }, previousCycles: [] },
+  [key(299)]: own('w-299'),
+});
+const lacking = { code: 'STACK_BASE_MISSING_DEPENDENCY', dependency: { label: '#298', url: url(298) } } as const;
+
+test('a Work does not stack over a Base that lacks the delivery of a Dependency already satisfied on the trunk, and the rule names that Dependency', () => {
+  assert.deepEqual(
+    trunkDependency.blockers.map(item => [item.label, item.satisfied]),
+    [
+      ['#298', true],
+      ['#299', false],
+    ],
+  );
+  assert.deepEqual(placing({ result: trunkDependency, delivered: { 'w-298': 'missing' } }), { notStacked: lacking });
+  assert.equal(stacking({ result: trunkDependency, delivered: { 'w-298': 'missing' } }), null);
+  assert.deepEqual(
+    placing({ result: trunkDependency, delivered: { 'w-298': 'contained' } }),
+    placing({ result: trunkDependency }),
+    'with the Base holding it: as today',
+  );
+  assert.equal(stacking({ result: trunkDependency, delivered: { 'w-298': 'contained' } })?.work_id, 'w-299');
+  assert.equal(stacking({ result: trunkDependency })?.work_id, 'w-299', 'a delivery with no merge commit known has nothing to check');
+});
+
+test('a Base whose delivery could not be read does not let the Work start: the wait says the read was inconclusive, and a missing one prevails', () => {
+  assert.deepEqual(placing({ result: trunkDependency, delivered: { 'w-298': 'unread' } }), { notStacked: { ...lacking, unread: true } });
+  const two = evaluate(observe([dependency(297, true), dependency(298, true), dependency(299)]), {
+    [key(297)]: { source: 'work', applicable: { work_id: 'w-297', cycle: 1, result: 'delivered', mergeConfirmed: true }, previousCycles: [] },
+    [key(298)]: { source: 'work', applicable: { work_id: 'w-298', cycle: 1, result: 'delivered', mergeConfirmed: true }, previousCycles: [] },
+    [key(299)]: own('w-299'),
+  });
+  assert.deepEqual(placing({ result: two, delivered: { 'w-297': 'unread', 'w-298': 'missing' } }), { notStacked: lacking });
+  assert.deepEqual(placing({ result: two, delivered: { 'w-297': 'contained', 'w-298': 'contained' } }), placing({ result: two }));
+});
+
+test('the wait for the delivery shows as an Impediment that holds the dispatch, names the Dependency and the next step, and never starts the Work', () => {
+  for (const [label, notStacked, said] of [
+    ['missing', lacking, /does not contain the delivery of its Dependency #298 \(https:\/\/github.com\/acme\/project\/issues\/298\)/],
+    ['unread', { ...lacking, unread: true }, /could not be read.*never starts/],
+  ] as const) {
+    const evaluation = { ...trunkDependency, notStacked };
+    const impediments = dependencyImpediments(evaluation, 'now').filter(item => item.code === 'STACK_BASE_MISSING_DEPENDENCY');
+    assert.equal(impediments.length, 1, label);
+    assert.match(impediments[0]!.nextStep, said, label);
+    assert.match(impediments[0]!.nextStep, /no Execution and no Question/, label);
+    assert.equal(impediments[0]!.owner, 'none', label);
+    assert.equal(startable(evaluation), false, label);
+    assert.deepEqual(
+      dispatchBlockers({ impediments, evaluation: { attemptId: 'a', conclusion: 'pending' }, currentAttempt: 'a' }),
+      ['STACK_BASE_MISSING_DEPENDENCY'],
+      label,
+    );
+  }
+  assert.ok((dependencyImpedimentCodes as readonly string[]).includes('STACK_BASE_MISSING_DEPENDENCY'));
+  assert.deepEqual(
+    dependencyImpediments({ ...trunkDependency, notStacked: { code: 'BASE_NOT_READY' } }, 'now').map(item => item.code),
+    ['DEPENDENCY_PENDING'],
+    'any other reason not to stack stays a diagnostic',
+  );
+});
+
+test('the delivery a Base must hold is owed by a Work that did not join a stack nor publish over the trunk, and by satisfied own Dependencies only', () => {
+  assert.deepEqual(
+    deliveriesOwed({ result: trunkDependency }).map(item => item.label),
+    ['#298'],
+  );
+  assert.deepEqual(deliveriesOwed({ result: trunkDependency, joined: true }), [], 'on a stack, GitHub moves the pile');
+  assert.deepEqual(deliveriesOwed({ result: trunkDependency, published: true }), [], 'published over the trunk, it holds it');
+  assert.deepEqual(
+    deliveriesOwed({ result: evaluate(observe([dependency(298, true), dependency(299)]), { [key(299)]: own('w-299') }) }),
+    [],
+    'an external one',
+  );
+  assert.equal(stacking({ result: trunkDependency, delivered: { 'w-298': 'missing' }, joined: true })?.work_id, 'w-299');
+  assert.equal(stacking({ result: trunkDependency, delivered: { 'w-298': 'missing' }, published: true })?.work_id, 'w-299');
+  assert.deepEqual(
+    placing({ result: trunkDependency, delivered: { 'w-298': 'missing' }, bases: { 'w-299': { ...ready, ready: false } } }),
+    { notStacked: { code: 'BASE_NOT_READY' } },
+    'the first condition that failed in the order the rule decides',
+  );
 });
 
 const delivered: BaseFacts = { ...ready, open: false, delivered: true };

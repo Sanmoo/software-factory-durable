@@ -73,7 +73,9 @@ export type StackRelease = { work_id: string; label: string; url: string; ticket
 /**
  * Why a pending Work did not stack, the first condition that failed in the order the rule decides; `STACKS_UNSUPPORTED` and
  * `STACKS_UNOBSERVED` come from the read of GitHub's native stacks, the latter with the code of that read (`readCode`) when it has one;
- * `PILE_NOT_MOVED`, from a move of the Work's own pile that was refused or stopped (its `STACK_STOPPED` says why).
+ * `PILE_NOT_MOVED`, from a move of the Work's own pile that was refused or stopped (its `STACK_STOPPED` says why);
+ * `STACK_BASE_MISSING_DEPENDENCY`, from a Base that lacks the delivery on the trunk of a Dependency already satisfied (the one case that holds
+ * the Work, as an Impediment).
  */
 export type NotStacked = {
   code:
@@ -85,8 +87,13 @@ export type NotStacked = {
     | 'BASE_NOT_READY'
     | 'STACKS_UNSUPPORTED'
     | 'STACKS_UNOBSERVED'
-    | 'PILE_NOT_MOVED';
+    | 'PILE_NOT_MOVED'
+    | 'STACK_BASE_MISSING_DEPENDENCY';
   readCode?: string;
+  /** With `STACK_BASE_MISSING_DEPENDENCY`: the satisfied Dependency whose delivery the Base lacks (or whose containment was not read), by its label and URL. */
+  dependency?: { label: string; url: string };
+  /** With `STACK_BASE_MISSING_DEPENDENCY`: the read of whether the Base holds the delivery was not conclusive: the wait goes on, and a read that fails never releases the Work. */
+  unread?: true;
 };
 /**
  * Where the stack rule places a pending Work: stacked over an open Base, released by the delivery of the Base it started over, or neither,
@@ -125,7 +132,29 @@ type StackInput = {
   startedOver: readonly string[];
   /** Whether the move of the Work's own pile onto its Dependency was refused or stopped: it waits for the Done instead. */
   pileNotMoved?: boolean;
+  /**
+   * Whether the Base the Work would stack over holds the delivery on the trunk of each satisfied own Dependency it owes (by `work_id`):
+   * `unread` when that could not be concluded. A Dependency absent here has no merge commit known, so nothing is checked for it.
+   */
+  delivered?: Record<string, DeliveryInBase>;
 };
+/** Whether a Base holds the merge commit of a Dependency's delivery: it does, it does not, or the comparison could not be read. */
+export type DeliveryInBase = 'contained' | 'missing' | 'unread';
+/**
+ * The satisfied own Dependencies whose delivery the Base of a Work must hold before it stacks over it. Not owed once the Work joined a native
+ * stack (GitHub keeps its pile on its Base) nor published over the trunk (it already holds the trunk).
+ */
+export const deliveriesOwed = (input: { result: StackDependencies; joined?: boolean; published?: boolean }): StackBlocker[] =>
+  input.joined || input.published ? [] : input.result.blockers.filter(item => item.satisfied && item.classification === 'own' && item.work_id);
+/** The first satisfied Dependency the Base lacks, else the first one whose delivery in it was not read; null when it holds every one it owes. */
+function missingDelivery(input: StackInput): NotStacked | null {
+  const owed = deliveriesOwed(input).filter(item => input.delivered?.[item.work_id!] && input.delivered[item.work_id!] !== 'contained');
+  const lacking = owed.find(item => input.delivered![item.work_id!] === 'missing');
+  const found = lacking ?? owed[0];
+  if (!found) return null;
+  const dependency = { label: found.label, url: found.url };
+  return { code: 'STACK_BASE_MISSING_DEPENDENCY', dependency, ...(lacking ? {} : { unread: true as const }) };
+}
 /** Whether the Work goes on a pile whose Base is not ready: it started stacked, or it is published over the trunk. */
 const joinsUnready = (input: StackInput) => input.started || Boolean(input.published);
 /** The Works of a pile from this one down, each once. */
@@ -140,8 +169,9 @@ const pileOf = (bases: StackInput['bases'], work_id: string) => {
  * every pending direct Dependency an own Work, all in the same pile, and the highest of them (which contains the others) of the same
  * destination with its own pull request open and ready for human review. Ready decides only the start: once the Work started stacked
  * (`started`), it stays stacked, and a Work published over the trunk (`published`) joins the pile without it. A Work that started stacked
- * over a Base now Delivered is released instead (`release`). Otherwise the pending Work is not stacked, with the first condition that
- * failed; any other conclusion has no place (null).
+ * over a Base now Delivered is released instead (`release`). A Base that lacks the delivery on the trunk of a Dependency already satisfied
+ * (`delivered`) is no Base to go onto, whether or not the Work started over it: the Work waits until the Base holds it. Otherwise the
+ * pending Work is not stacked, with the first condition that failed; any other conclusion has no place (null).
  */
 export function stackBase(input: StackInput): StackPlace | null {
   if (input.result.conclusion !== 'pending') return null;
@@ -156,6 +186,8 @@ export function stackBase(input: StackInput): StackPlace | null {
   if (unfit) return refused(unfit);
   const held = !base!.ready && !joinsUnready(input) ? 'BASE_NOT_READY' : input.pileNotMoved ? 'PILE_NOT_MOVED' : null;
   if (held) return { notStacked: { code: held } };
+  const lacking = missingDelivery(input);
+  if (lacking) return { notStacked: lacking };
   return {
     stackedOn: {
       work_id: blocker.work_id!,
@@ -347,7 +379,12 @@ export function evaluateDependencies(input: { observation: DependencyObservation
 export const dependenciesMayHaveChanged = (listed: DependencySummary, seen: DependencySummary | undefined) =>
   !seen || listed.kind === 'unreadable' || listed.kind !== seen.kind || (listed as { value?: string }).value !== (seen as { value?: string }).value;
 
-export const dependencyImpedimentCodes = ['DEPENDENCIES_NOT_EVALUATED', 'DEPENDENCY_PENDING', 'DEPENDENCY_EVALUATION_INCONCLUSIVE'] as const;
+export const dependencyImpedimentCodes = [
+  'DEPENDENCIES_NOT_EVALUATED',
+  'DEPENDENCY_PENDING',
+  'DEPENDENCY_EVALUATION_INCONCLUSIVE',
+  'STACK_BASE_MISSING_DEPENDENCY',
+] as const;
 const satisfactionCodes = new Set(['EXTERNAL_BLOCKER_NOT_DONE', 'OWN_TICKET_NOT_DONE', 'OWN_CYCLE_OPEN', 'OWN_CYCLE_MEMORY_MISSING']);
 type Holding<T = Pick<DependencyReason, 'code' | 'ticket'>> = {
   reasons: readonly T[];
@@ -381,16 +418,34 @@ export function inconclusiveOwner(causes: readonly (DependencyProblemCause | und
 }
 
 /**
+ * The wait of a Work whose Base lacks the delivery of a Dependency already satisfied on the trunk: it never starts, nor asks anything, and ends
+ * on its own once polling finds the delivery in the Base (the pile rebased onto the trunk, or any other way). Nobody owns it.
+ */
+function baseMissingDependency(
+  notStacked: NotStacked | undefined,
+  since: string,
+): { code: 'STACK_BASE_MISSING_DEPENDENCY'; scope: 'work'; since: string; nextStep: string; owner: ImpedimentOwner }[] {
+  if (notStacked?.code !== 'STACK_BASE_MISSING_DEPENDENCY' || !notStacked.dependency) return [];
+  const { label, url } = notStacked.dependency;
+  const waits = 'The Work waits, with no Execution and no Question; the Factory neither moves the pile nor starts over the trunk.';
+  const nextStep = notStacked.unread
+    ? `Whether the Base this Work would stack over contains the delivery of its Dependency ${label} (${url}), already satisfied on the trunk, could not be read: nothing is concluded and the Work never starts over an unread Base. ${waits} Polling reads it again.`
+    : `The Base this Work would stack over does not contain the delivery of its Dependency ${label} (${url}), already satisfied on the trunk. ${waits} It starts once the Base contains it (the pile rebased onto the trunk, or any other way): polling re-evaluates every cycle.`;
+  return [{ code: 'STACK_BASE_MISSING_DEPENDENCY', scope: 'work', since, nextStep, owner: 'none' }];
+}
+
+/**
  * Work-scoped impediments derived from one evaluation; pending blockers and an inconclusive read coexist, neither hides the other. A pending
  * Dependency waits for nobody, unless one of its reasons is an own blocker without cycle memory: then it belongs to the operator.
  */
 export function dependencyImpediments(
-  result: Pick<DependencyConclusion, 'reasons' | 'stackedOn' | 'released'>,
+  result: Pick<DependencyConclusion, 'reasons' | 'stackedOn' | 'released' | 'notStacked'>,
   since: string,
 ): { code: (typeof dependencyImpedimentCodes)[number]; scope: 'work'; since: string; nextStep: string; owner: ImpedimentOwner }[] {
   const pending = holding(result);
   const structural = result.reasons.filter(reason => !satisfactionCodes.has(reason.code));
   return [
+    ...baseMissingDependency(result.notStacked, since),
     ...(pending.length
       ? [
           {

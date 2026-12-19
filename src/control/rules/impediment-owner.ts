@@ -36,6 +36,7 @@ export const impedimentOwners = {
   DEPENDENCIES_NOT_EVALUATED: 'none',
   DEPENDENCY_PENDING: 'none',
   DEPENDENCY_EVALUATION_INCONCLUSIVE: 'none',
+  STACK_BASE_MISSING_DEPENDENCY: 'none',
   ENVIRONMENT_NOT_EVALUATED: 'none',
   WORK_CANCELLED: 'none',
   // Internal losses: the Factory recovers from them by itself once the previous Execution ceased.

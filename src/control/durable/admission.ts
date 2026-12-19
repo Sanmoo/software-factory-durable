@@ -25,13 +25,16 @@ import { ownPullRequestOf } from '../rules/delivery.js';
 import {
   dependencyImpedimentCodes,
   dependencyImpediments,
+  deliveriesOwed,
   ownCycleFor,
   stackBase,
   publishedOverTrunk,
   stackedBase,
   type BaseFacts,
+  type DeliveryInBase,
   type OwnCycle,
   type OwnCycleFacts,
+  type StackBase,
   type StackPlace,
   type StackDependencies,
 } from '../rules/dependencies.js';
@@ -378,6 +381,7 @@ export async function stackBaseFor(
   work_id: string,
   result: StackDependencies,
   support: () => Promise<StackSupportObservation | undefined>,
+  contains?: CommitContainment,
 ): Promise<StackPlace | null> {
   const work = await readWork(session, work_id);
   if (!work) return null;
@@ -389,7 +393,7 @@ export async function stackBaseFor(
     joined: work.stack?.stack != null,
     pileNotMoved: work.stackStop?.cause === 'pile-not-moved',
   };
-  return stackOver(session, target, result, support);
+  return stackOver(session, target, result, support, contains);
 }
 /** Dependencies named by their index key are linked to their Ticket's current Work, as own; unfound ones stay external. */
 async function withOwnWorks(session: Session, blockers: StackDependencies['blockers']): Promise<StackDependencies['blockers']> {
@@ -402,15 +406,54 @@ async function withOwnWorks(session: Session, blockers: StackDependencies['block
 }
 /** Native stacks are read only before a first start stacked or a first join: a release follows either, read before it. */
 const stacksSeen = (target: { started: boolean; joined: boolean }) => target.started || target.joined;
+/**
+ * Whether `ref` (a branch or a commit) holds `commit` on the trunk's repository: null when the comparison could not be read, which never
+ * lets a Work start over that `ref`.
+ */
+export type CommitContainment = (commit: string, ref: string) => Promise<boolean | null>;
+/**
+ * Whether the Base holds the delivery on the trunk of each satisfied own Dependency the Work owes it, by that Dependency's Work: its merge
+ * commit read against the Base's branch and against the head its pull request was last seen at. One Base that lacks it lacks it for the
+ * Work; a comparison that could not be read, or none composed, is `unread`. A Dependency with no merge commit known is left out.
+ */
+async function deliveriesIn(
+  session: Session,
+  target: { joined: boolean; published: boolean },
+  result: StackDependencies,
+  base: StackBase,
+  contains: CommitContainment | undefined,
+): Promise<Record<string, DeliveryInBase>> {
+  const owed = deliveriesOwed({ result, ...target });
+  const delivered: Record<string, DeliveryInBase> = {};
+  if (!owed.length) return delivered;
+  const pull = (await readWork(session, base.work_id))?.publication;
+  const heads = [base.branch, pull?.state === 'published' ? (pull.pullRequest?.headSha ?? null) : null].filter((ref): ref is string => Boolean(ref));
+  for (const item of owed) {
+    const commit = (await readWork(session, item.work_id!))?.delivery?.merge?.mergeCommitSha;
+    if (!commit) continue;
+    const held: (boolean | null)[] = [];
+    for (const ref of new Set(heads)) {
+      held.push((await contains?.(commit, ref)) ?? null);
+      if (held.at(-1) === false) break;
+    }
+    delivered[item.work_id!] = held.includes(false) ? 'missing' : held.includes(null) ? 'unread' : 'contained';
+  }
+  return delivered;
+}
 async function stackOver(
   session: Session,
   target: { repositoryId: number; started: boolean; startedOver: readonly string[]; published: boolean; joined: boolean; pileNotMoved: boolean },
   result: StackDependencies,
   support: () => Promise<StackSupportObservation | undefined>,
+  contains?: CommitContainment,
 ): Promise<StackPlace | null> {
   if (result.conclusion !== 'pending') return null;
   const blockers = await withOwnWorks(session, result.blockers);
-  const found = stackBase({ result: { ...result, blockers }, ...target, bases: await baseFacts(session, blockers) });
+  const judged = { result: { ...result, blockers }, ...target, bases: await baseFacts(session, blockers) };
+  const first = stackBase(judged);
+  // Only a Base the rule would go onto is read for the deliveries it owes, so a Work with none to wait for costs no comparison.
+  const found =
+    first && 'stackedOn' in first ? stackBase({ ...judged, delivered: await deliveriesIn(session, target, judged.result, first.stackedOn, contains) }) : first;
   if (!found || !('stackedOn' in found) || stacksSeen(target)) return found;
   // Undefined: no reader of native stacks is composed, so nothing observed them.
   const read = await support();
