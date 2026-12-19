@@ -455,7 +455,7 @@ function quotaCredentials(input: ProductionInput) {
 }
 
 /** What the composition says of a role's profile: the Pi's SDK profile, or the Claude Code binary with the installation credential file. */
-type ProfileSummary =
+type ProfileSummary = { modelProfile?: string } & (
   | {
       harness: 'pi';
       id: string;
@@ -476,7 +476,8 @@ type ProfileSummary =
       thinkingLevel: WorkerThinkingLevel;
       credentialFile: string;
       systemPromptSha256: string;
-    };
+    }
+);
 
 type CompositionRefusal =
   | { status: 'refused'; code: 'WORKER_PROFILE_UNSUPPORTED'; roles: (Role | 'triager' | 'retro')[] }

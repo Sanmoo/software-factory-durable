@@ -137,3 +137,14 @@ test('the doctor warns when the subscription token nears one year from the date 
   const key = await claudeCodeCredentialDiagnostic(await credential(t, saved('api-key', `sk-ant-api03-${'a'.repeat(40)}`, now - 340 * day)), now);
   assert.equal(key.status, 'ok', 'an API key has no such date');
 });
+
+test('the doctor names the Model profile a role runs, and a Profile accepted on the Builder is blocked on the Triager by the same rule', () => {
+  const deepseek = { provider: 'opencode-go', model: 'deepseek-v4.1-flash', credentialFile: 'credentials/opencode-go.json', modelProfile: 'deepseek' };
+  const checks = productionModelChecks({ builder: deepseek, standards: pi, spec: pi, triager: deepseek });
+  const byRole = Object.fromEntries(checks.map(check => [check.id, check]));
+  assert.equal(byRole['worker-profile:builder']?.status, 'ok');
+  assert.match(byRole['worker-profile:builder']?.message ?? '', /Model profile: deepseek\.$/);
+  assert.equal(byRole['worker-profile:triager']?.status, 'blocked', 'the Triager keeps the model of the release');
+  assert.match(byRole['worker-profile:triager']?.message ?? '', /Model profile: deepseek\.$/);
+  assert.doesNotMatch(byRole['worker-profile:standards']?.message ?? '', /Model profile/, 'a model no definition named has no name to show');
+});

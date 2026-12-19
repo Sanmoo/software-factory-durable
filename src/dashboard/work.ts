@@ -77,6 +77,17 @@ function findings(execution: Execution): Html | null {
     </ul>`;
 }
 
+/** The Model profile each role ran under, as the records name it; a record from before the Profiles had names shows its model alone. */
+function models(chain: WorkShow['chain']): Html | null {
+  if (!chain.models.length) return null;
+  return html`<p>
+    Modelos por papel:
+    ${chain.models.map(
+      (item, index) => html`${index ? ' · ' : ''}${item.role} <b>${item.profile ?? 'sem nome registrado'}</b> (${item.provider}/${item.model}, ${item.source})`,
+    )}
+  </p>`;
+}
+
 function entry(base: string, execution: Execution, usage: WorkUsage | undefined, logs: LogsView | undefined): Html {
   const captures = logs?.captures.filter(capture => capture.executionId === execution.executionId) ?? [];
   return html`<li>
@@ -140,6 +151,7 @@ const placed = new Set([
   ...['code', 'branch', 'message'].map(path => `work.unverifiedBaseBranch.${path}`),
   'chain.ticket.url',
   'chain.phase.code',
+  ...['role', 'provider', 'model', 'profile', 'source'].map(path => `chain.models.*.${path}`),
   ...['executionId', 'purpose', 'mode', 'adapter', 'state', 'outcome', 'startedAt'].map(path => executionPath + path),
   ...['round', 'branch', 'kind', 'attempt', 'conclusion', 'reviewers.*.role', 'reviewers.*.state', 'reviewers.*.conclusion'].map(path => reviewPath + path),
   ...['id', 'outcome', 'reason'].map(path => `${executionPath}gates.*.${path}`),
@@ -161,6 +173,7 @@ function detail(base: string, show: WorkShow, usage: UsageView | undefined, logs
             <dd><b>${dimension.value}</b> <small>${dimension.note}</small></dd>`,
       )}
     </dl>
+    ${models(chain)}
     ${work.unpublishedClaim ? html`<p class="note warn">${unpublishedClaim(work.unpublishedClaim)} <small>${work.unpublishedClaim.nextStep}</small></p>` : null}
     ${work.unverifiedBaseBranch ? unverifiedBaseBranch(work.unverifiedBaseBranch) : null} ${omitted(base, show.omitted)}
     <ol>

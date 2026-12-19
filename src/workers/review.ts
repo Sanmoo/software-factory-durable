@@ -420,7 +420,7 @@ export function composeOpinion(input: {
   finalText: string | null;
   sessionFile: string | null;
   sessionMode?: SessionMode;
-  model: { providerId: string; modelId: string };
+  model: { providerId: string; modelId: string; modelProfile?: string };
   profile: { id: string; modelBudget: string | null };
   host: ReturnType<ReturnType<typeof createReadObserver>['summary']>;
   /** Why an interrupted session closed (Host fact): its own request/tool budget count, a model request that failed without a Host abort, a
@@ -529,7 +529,7 @@ export const opinionSchema = z.strictObject({
       .nullable()
       .optional(),
   }),
-  model: z.strictObject({ providerId: z.string().max(128), modelId: z.string().max(128) }),
+  model: z.strictObject({ providerId: z.string().max(128), modelId: z.string().max(128), modelProfile: z.string().max(64).exactOptional() }),
   profile: z.strictObject({ id: z.string().max(128), modelBudget: z.string().max(64).nullable() }),
   input: z.strictObject({
     handoffIndexSha256: z.string().regex(/^[0-9a-f]{64}$/),

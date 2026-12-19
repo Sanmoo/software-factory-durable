@@ -14,6 +14,8 @@ export type SessionProfile = {
   skillPack: string | null;
   tools: string[];
   harness?: Harness;
+  /** The name of the Model profile the session ran under; absent in a profile recorded before profiles had names. It is no part of what a continuation must match. */
+  modelProfile?: string;
 };
 export type WorkerSessionRef = { ref: string; sessionId: string; sha256: string; bytes: number; format: SessionFormat; profile: SessionProfile };
 /** Q6 `observe` of a preserved session for a planned continuation: available and compatible, or why it cannot be continued. */

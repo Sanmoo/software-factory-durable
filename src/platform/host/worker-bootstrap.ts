@@ -16,6 +16,12 @@ import { mcpSourcesSchema } from './mcp-sources.js';
 import { sessionRefSchema } from './worker-session-ref.js';
 
 const identifier = z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$/);
+/** The name of the Model profile a role was configured from: the name the Factory definition gives it, for the records and views that show it. */
+const modelProfileName = z
+  .string()
+  .regex(/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/)
+  .refine(value => !/(?:gh[pousr]_|github_pat_|sk-[a-zA-Z0-9]|ATATT[a-zA-Z0-9]|oc_sk_)/.test(value), 'Secret values are forbidden')
+  .exactOptional();
 const text = z.string().min(1).max(4096);
 /** The Execution base and the Work branch of a handoff share the Factory's branch-name rule. */
 const branchName = z.string().regex(branchNamePattern);
@@ -23,6 +29,7 @@ const cost = z.number().finite().nonnegative();
 const deliveredFindingId = z.string().regex(/^[A-Za-z0-9_.-]{1,32}$/);
 // The profile is discriminated by its Harness (absent: the Pi, the only one this release runs); the worker runs that Harness's session.
 const publicProfile = {
+  modelProfile: modelProfileName,
   harness: z.literal('pi').exactOptional(),
   id: z.literal(piProfileId),
   systemPrompt: text,
@@ -75,6 +82,7 @@ const legacyProfile = z.strictObject({
 });
 // A role on the Claude Code Harness: the configuration admits it on the Builder and the Reviewers.
 const claudeCodeProfile = z.strictObject({
+  modelProfile: modelProfileName,
   harness: z.literal('claude-code'),
   systemPrompt: text,
   providerId: z.literal('anthropic'),

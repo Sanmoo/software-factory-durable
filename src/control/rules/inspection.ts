@@ -386,11 +386,12 @@ export function chainOf(
   const references: ChainView['references'] = [];
   const models: ChainView['models'] = [];
   const seenModel = new Set<string>();
-  const model = (role: InspectionRole, provider: string, name: string, source: 'builder-session' | 'opinion') => {
-    const key = `${role}:${provider}:${name}`;
+  // The Profile's name is shown when the record has one: a record written before the Profiles had names says nothing of it.
+  const model = (role: InspectionRole, provider: string, name: string, source: 'builder-session' | 'opinion', profile?: string) => {
+    const key = `${role}:${provider}:${name}:${profile ?? ''}`;
     if (!seenModel.has(key)) {
       seenModel.add(key);
-      models.push({ role, provider, model: name, source });
+      models.push({ role, provider, model: name, ...(profile === undefined ? {} : { profile }), source });
     }
   };
   for (const question of questions)
@@ -404,7 +405,7 @@ export function chainOf(
     const session = execution.end?.session;
     if (session) {
       references.push({ kind: 'builder-session', executionId: execution.executionId, reference: session.ref });
-      model('builder', session.profile.providerId, session.profile.modelId, 'builder-session');
+      model('builder', session.profile.providerId, session.profile.modelId, 'builder-session', session.profile.modelProfile);
     }
     for (const round of execution.review?.rounds ?? [])
       for (const role of ['standards', 'spec'] as const) {
@@ -412,7 +413,7 @@ export function chainOf(
         if (!opinion) continue;
         references.push({ kind: 'opinion', executionId: execution.executionId, reference: `${opinion.reference.workId}/${opinion.reference.id}` });
         if (opinion.session.file) references.push({ kind: 'reviewer-session', executionId: execution.executionId, reference: opinion.session.file });
-        model(role, opinion.model.providerId, opinion.model.modelId, 'opinion');
+        model(role, opinion.model.providerId, opinion.model.modelId, 'opinion', opinion.model.modelProfile);
       }
   }
   for (const evidence of work.cleanup?.evidence ?? [])
