@@ -47,11 +47,12 @@ test('a file that fails to load fails alone, with its error', async t => {
   assert.match(run.of('broken')!.output!, /cannot load/);
 });
 
-test('a process that dies in the middle leaves the file it was running, and the files after it, without a result', async t => {
-  // node:test runs the files of a batch in the order of their paths.
+test('a process that dies in the middle, even while writing a result, leaves the file it was running and those after it without one', async t => {
+  // node:test runs the files of a batch in the order of their paths. The cut line is what a death in the middle of a write leaves.
+  const cut = `(await import('node:fs')).appendFileSync(process.env.FACTORY_TEST_BATCH_RESULTS, '{"file":"cut');`;
   const run = await batch(t, {
     'a-passes': `test('passes', () => {});`,
-    'b-dies': `test('exits', async () => { ${sleep(200)}; process.exit(7); });`,
+    'b-dies': `test('exits', async () => { ${sleep(200)}; ${cut} process.exit(7); });`,
     'c-after': `test('passes', () => {});`,
   });
   assert.deepEqual([run.completed, run.ok], [false, false]);
