@@ -41,6 +41,8 @@ function blockedPublication(work: WorkRecord) {
   return { reevaluable: reevaluableReasons(publication.reasons), rereading: publication.reevaluation?.state === 'pending' || liveBlockUnread(publication) };
 }
 const aboutConversion = (question: QuestionView) => question.stop?.code === 'CONVERSION_NOT_APPLIED';
+/** The last two boots of the Work, as the diagnostic of a no-progress stop names them. */
+const lastBoots = (work: WorkRecord) => work.bootLedger?.slice(-2);
 /**
  * The ids of the Work's Questions about the not-applied conversion, read as its own Impediment while the stop they ask about is decided:
  * the Question exists BECAUSE that stop exists, so it is no evidence that the stop ended.
@@ -309,6 +311,7 @@ function questionOf(
       repository: work.repository.repository,
       reviewNotStarted: notStartedCode(work, subject.stop),
       marker: workMarker(work.work_id, work.publication),
+      boots: lastBoots(work),
     }),
     nextStep: `This Work stopped (${subject.stop}). ${answers}.`,
     detail: `stopped:${subject.stop}`,

@@ -91,7 +91,7 @@ import {
 } from '../rules/description-gate.js';
 import { recordBootEndCheck, recordGateCheck, recordGateCheckpoint, recordGateCorrection } from './preservation.js';
 import { beginSwap, completeSwap, endSwap, recordBootEnd, recordSwapContinuation, recordSwapNotice, recordSwapStartWait } from './boot-swap.js';
-import { bootRotation, bootSchedule, continuedBy, deferredRoundPrompt, type SwapEffects } from '../rules/boot-rotation.js';
+import { bootRotation, bootSchedule, continuedBy, deferredRoundPrompt, lossCause, type SwapEffects } from '../rules/boot-rotation.js';
 import { inheritedFindings as findingsOf, inheritedRounds as roundsInherited } from '../rules/review.js';
 import { recordLossFrom } from './loss.js';
 import { readOriginOf } from './origin-read.js';
@@ -1215,7 +1215,7 @@ async function noteBootEnd(state: ExecutionState, ports: PhasePorts, stop: Await
   // Every ended boot of the Work enters its ledger. An ordinary end breaks a sequence of boots without progress;
   // a boot ended with its channel unrecoverable, or with unpublished work, is a loss like any other.
   if (state.channelLost) {
-    if (stop?.cessationConfirmed) await ports.bootClock.noteEnd('loss');
+    if (stop?.cessationConfirmed) await ports.bootClock.noteEnd('loss', channelUnrecoverableCode);
   } else await ports.settleUnpublished(stop);
 }
 /** After a budget end whose boot ceased, the Host fingerprints the checkout again; progress decides continuation vs recovery. */
@@ -2123,7 +2123,7 @@ function conductorOf(deps: ConductorDependencies) {
     const stopReasonOf = (ordinary: string) => (state.unpublished || state.channelLost ? 'loss' : ordinary);
     /** After the end of the Execution was recorded and its boot stopped: the declared loss on the Work, and the boot in the ledger (V2-14). */
     const settleUnpublished = async (stop: { cessationConfirmed: boolean } | undefined) => {
-      const lost = state.unpublished as { reason: string } | null;
+      const lost = state.unpublished;
       if (lost && state.boot)
         await recordLossOf(
           access(),
@@ -2137,7 +2137,10 @@ function conductorOf(deps: ConductorDependencies) {
           // The end of the Execution, recorded with its own code, is what the Operator sees of this boot; the loss next to it is
           // detail, and the Slot is released either way.
         });
-      if (stop?.cessationConfirmed) await bootClock.noteEnd(lost ? 'loss' : 'end');
+      if (stop?.cessationConfirmed) {
+        if (lost) await bootClock.noteEnd('loss', environmentEndedCode, lossCause({ refusal: lost.refusal, code: state.endCode ?? environmentEndedCode }));
+        else await bootClock.noteEnd('end');
+      }
     };
     /**
      * The live basis evaluated for its publication in this boot, unless the Base the Execution started over was delivered meanwhile — its
@@ -2475,7 +2478,7 @@ function conductorOf(deps: ConductorDependencies) {
           // The reason is informative; the end recorded next carries the code of the refusal.
         });
       // v2 ticket 09 (V2-13, V2-14): a planned swap that was open ends as lost, and the lost boot enters the Work's ledger.
-      await bootClock.noteEnd('loss', code);
+      await bootClock.noteEnd('loss', code, lossCause({ refusal: state.gateLoss!.refusal, code }));
       await carryBuilderNotes({ session, work, execution, workers: ports.workers });
       const ended = await recordEnd(session, work.work_id, executionId, 'failure', code, null, elapsed()).catch(() => ({ kind: 'stale' as const }));
       const stop = await bootClock.stop('loss');

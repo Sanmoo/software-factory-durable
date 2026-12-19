@@ -1,10 +1,13 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
+  bootEndText,
   bootLoopDecision,
   bootRotation,
   bootSchedule,
   cessationRecheckWait,
+  contactLoss,
+  lossCause,
   noProgressCode,
   type BootClockEffects,
   type OriginRead,
@@ -33,7 +36,17 @@ const boot = (
   from: BootLedgerEntry['startTip'],
   to: BootLedgerEntry['endTip'],
   begin: BootLedgerEntry['begin'] = 'start',
-): BootLedgerEntry => ({ boot: `boot-${n}`, executionId: `exec-${n}`, begin, end, startTip: from, endTip: to, at: `2026-11-21T10:0${n}:00.000Z` });
+  cause?: string,
+): BootLedgerEntry => ({
+  boot: `boot-${n}`,
+  executionId: `exec-${n}`,
+  begin,
+  end,
+  startTip: from,
+  endTip: to,
+  at: `2026-11-21T10:0${n}:00.000Z`,
+  ...(cause ? { cause } : {}),
+});
 
 test('the boot clock comes from the profile boot duration: the margin starts at max minus margin, the interruption at half the margin, and the boot ends at max', () => {
   assert.deepEqual(bootSchedule({ maxSeconds: 3600, rotationMarginSeconds: 600 }), { marginAtMs: 3000000, interruptAtMs: 3300000, endAtMs: 3600000 });
@@ -110,8 +123,21 @@ test('the ledger keeps the boots of the Work in order, one entry per boot, bound
   assert.deepEqual([again.at(-1)!.end, again.at(-1)!.endTip], ['loss', tip(c)]);
 });
 
+test('two boots that lost contact, with no commit between them, still block the third boot', () => {
+  assert.deepEqual(
+    bootLoopDecision([
+      boot(1, 'loss', tip(a), tip(a), 'start', 'GATE_OBSERVATION_UNAVAILABLE (PRESERVATION_OBSERVATION_FAILED)'),
+      boot(2, 'loss', tip(a), tip(a), 'start', 'SANDBOX_CHANNEL_UNRECOVERABLE'),
+    ]),
+    { outcome: 'blocked', code: noProgressCode, boots: ['boot-1', 'boot-2'], tip: a },
+  );
+});
+
 test('the block names the diagnostic, the two boots and the commit that did not move', () => {
-  const impediment = noProgressImpediment({ boots: ['boot-1', 'boot-2'], tip: a, branch: 'factory/3-note' }, '2026-11-21T10:00:00.000Z');
+  const impediment = noProgressImpediment(
+    { boots: [boot(1, 'loss', tip(a), tip(a)), boot(2, 'loss', tip(a), tip(a))], tip: a, branch: 'factory/3-note' },
+    '2026-11-21T10:00:00.000Z',
+  );
   assert.deepEqual([impediment.code, impediment.scope, impediment.since], ['NO_PROGRESS_BETWEEN_BOOTS', 'work', '2026-11-21T10:00:00.000Z']);
   assert.match(impediment.nextStep, /^No progress between boots \(sem progresso entre boots\)/);
   assert.ok(
@@ -121,6 +147,48 @@ test('the block names the diagnostic, the two boots and the commit that did not 
       impediment.nextStep.includes('factory/3-note'),
   );
   assert.match(impediment.nextStep, /no third boot was started/);
+});
+
+test('a Contact loss is a loss whose recorded cause is an unavailable observation or an unrecoverable channel', () => {
+  for (const cause of [
+    'GATE_OBSERVATION_UNAVAILABLE (PRESERVATION_OBSERVATION_FAILED)',
+    'GATE_OBSERVATION_UNAVAILABLE (ANOTHER_OBSERVATION)',
+    'GATE_OBSERVATION_UNAVAILABLE',
+    'SANDBOX_CHANNEL_UNRECOVERABLE',
+  ])
+    assert.equal(contactLoss(boot(1, 'loss', tip(a), tip(a), 'start', cause)), true, cause);
+  for (const entry of [
+    boot(1, 'loss', tip(a), tip(a)),
+    boot(1, 'loss', tip(a), tip(a), 'start', 'HEAD_NOT_PUBLISHED'),
+    boot(1, 'loss', tip(a), tip(a), 'start', 'WORKSPACE_MODIFIED'),
+    boot(1, 'loss', tip(a), tip(a), 'start', 'SANDBOX_ENVIRONMENT_ENDED'),
+    boot(1, 'loss', tip(a), tip(a), 'start', 'PRESERVATION_GATE_REFUSED'),
+    boot(1, 'planned-swap', tip(a), tip(a), 'start', 'GATE_OBSERVATION_UNAVAILABLE (PRESERVATION_OBSERVATION_FAILED)'),
+    boot(1, 'end', tip(a), tip(a), 'start', 'SANDBOX_CHANNEL_UNRECOVERABLE'),
+  ])
+    assert.equal(contactLoss(entry), false, JSON.stringify(entry));
+});
+
+test('the cause of a loss is the refusal of the gate with the observation code, or the code the boot ends with', () => {
+  assert.equal(
+    lossCause({
+      refusal: { code: 'GATE_OBSERVATION_UNAVAILABLE', observation: 'PRESERVATION_OBSERVATION_FAILED' },
+      code: 'WORKER_INTERRUPTED',
+    }),
+    'GATE_OBSERVATION_UNAVAILABLE (PRESERVATION_OBSERVATION_FAILED)',
+  );
+  assert.equal(lossCause({ refusal: { code: 'HEAD_NOT_PUBLISHED' }, code: 'WORKER_INTERRUPTED' }), 'HEAD_NOT_PUBLISHED');
+  assert.equal(lossCause({ refusal: null, code: 'SANDBOX_CHANNEL_UNRECOVERABLE' }), 'SANDBOX_CHANNEL_UNRECOVERABLE');
+  assert.equal(lossCause({ code: 'SANDBOX_ENVIRONMENT_ENDED' }), 'SANDBOX_ENVIRONMENT_ENDED');
+});
+
+test('the two last boots are named by how each ended and its recorded cause, or cause not recorded', () => {
+  assert.equal(
+    bootEndText(boot(1, 'loss', tip(a), tip(a), 'start', 'GATE_OBSERVATION_UNAVAILABLE (PRESERVATION_OBSERVATION_FAILED)')),
+    'boot-1 ended by a loss: GATE_OBSERVATION_UNAVAILABLE (PRESERVATION_OBSERVATION_FAILED)',
+  );
+  assert.equal(bootEndText(boot(2, 'loss', tip(a), tip(a))), 'boot-2 ended by a loss (cause not recorded)');
+  assert.equal(bootEndText(boot(3, 'planned-swap', tip(a), tip(a), 'planned-swap')), 'boot-3 ended by a planned swap (cause not recorded)');
 });
 
 test('the swap notice asks the SAME session for the work in progress, names the one push and the time left, and forbids everything else', () => {
@@ -161,9 +229,11 @@ test('boots whose origin could never be read are not boots without progress', ()
 });
 
 test('the block says exactly what happened and how the Work tries again', () => {
+  const entries = [boot(1, 'loss', tip(a), tip(a), 'start', 'HEAD_NOT_PUBLISHED'), boot(2, 'planned-swap', tip(a), tip(a), 'planned-swap')] as const;
   const text = (tipSha: string | null, workId?: string) =>
-    noProgressImpediment({ boots: ['boot-1', 'boot-2'], tip: tipSha, branch: 'factory/3-note', ...(workId ? { workId } : {}) }, 't').nextStep;
+    noProgressImpediment({ boots: entries, tip: tipSha, branch: 'factory/3-note', ...(workId ? { workId } : {}) }, 't').nextStep;
   const tail = (work: string) =>
+    'The last two boots: boot-1 ended by a loss: HEAD_NOT_PUBLISHED; boot-2 ended by a planned swap (cause not recorded). ' +
     'The usual cause is a single step longer than one boot. Inspect the Work (`factory show`, `factory logs`), change what makes the step indivisible or the boot duration of the ' +
     `sandbox profile, then let the Work try again with \`factory resume ${work} --request-id <id>\` (it returns as one operational recovery and the sequence of ` +
     'boots is counted from zero), or cancel it.';
@@ -171,6 +241,33 @@ test('the block says exactly what happened and how the Work tries again', () => 
     'No progress between boots (sem progresso entre boots): the last two boots of this Work (boot-1, boot-2) each ended by a planned swap or a loss without any new commit published on factory/3-note';
   assert.equal(text(null), `${head} (the branch does not exist on origin), so no third boot was started. ${tail('<work>')}`);
   assert.equal(text(a, 'w-1'), `${head} (still at ${a}), so no third boot was started. ${tail('w-1')}`);
+});
+
+test('the block omits the usual cause of a single long step when either boot is a Contact loss, and names every cause or its absence', () => {
+  const contact = noProgressImpediment(
+    {
+      boots: [
+        boot(1, 'loss', tip(a), tip(a), 'start', 'GATE_OBSERVATION_UNAVAILABLE (PRESERVATION_OBSERVATION_FAILED)'),
+        boot(2, 'loss', tip(a), tip(a), 'start', 'SANDBOX_CHANNEL_UNRECOVERABLE'),
+      ],
+      tip: a,
+      branch: 'factory/3-note',
+    },
+    't',
+  ).nextStep;
+  assert.ok(
+    contact.includes('boot-1 ended by a loss: GATE_OBSERVATION_UNAVAILABLE (PRESERVATION_OBSERVATION_FAILED)') &&
+      contact.includes('boot-2 ended by a loss: SANDBOX_CHANNEL_UNRECOVERABLE'),
+    contact,
+  );
+  assert.doesNotMatch(contact, /The usual cause is a single step longer than one boot/);
+  // An old entry has no cause: the block says so and never invents one.
+  const old = noProgressImpediment(
+    { boots: [boot(1, 'loss', tip(a), tip(a)), boot(2, 'loss', tip(a), tip(a), 'start', 'SANDBOX_CHANNEL_UNRECOVERABLE')], tip: a, branch: 'factory/3-note' },
+    't',
+  ).nextStep;
+  assert.ok(old.includes('boot-1 ended by a loss (cause not recorded)'), old);
+  assert.doesNotMatch(old, /The usual cause is a single step longer than one boot/);
 });
 
 test('the swap notice is exactly this text', () => {
@@ -330,7 +427,9 @@ function rotationOver(world: RotationWorld = {}) {
     },
     recordBootEnd: async entry => {
       await new Promise(resolve => setImmediate(resolve));
-      log.push(`ledger ${entry.boot} ${entry.executionId} ${entry.begin}->${entry.end} ${tipText(entry.startTip)}..${tipText(entry.endTip)} ${entry.at}`);
+      log.push(
+        `ledger ${entry.boot} ${entry.executionId} ${entry.begin}->${entry.end} ${tipText(entry.startTip)}..${tipText(entry.endTip)} ${entry.at}${entry.cause ? `:${entry.cause}` : ''}`,
+      );
       return world.ledger ?? { outcome: 'proceed' };
     },
     at: () => at,
@@ -635,16 +734,20 @@ test('an ordinary end of the boot enters the ledger without reading origin; a lo
   assert.deepEqual(ordinary.log, [`ledger boot-1 exec-1 start->end a..ORIGIN_NOT_READ ${at}`]);
   const lost = rotationOver();
   await lost.rotation.noteEnd('loss');
-  assert.deepEqual(lost.log, ['read tip', 'end swap lost SANDBOX_ENVIRONMENT_ENDED', `ledger boot-1 exec-1 start->loss ORIGIN_NOT_READ..c ${at}`]);
+  assert.deepEqual(lost.log, [
+    'read tip',
+    'end swap lost SANDBOX_ENVIRONMENT_ENDED',
+    `ledger boot-1 exec-1 start->loss ORIGIN_NOT_READ..c ${at}:SANDBOX_ENVIRONMENT_ENDED`,
+  ]);
   const coded = rotationOver({ tip: { kind: 'unavailable', code: 'ORIGIN_NOT_READ_X' } });
-  await coded.rotation.noteEnd('loss', 'PRESERVATION_GATE_REFUSED');
+  await coded.rotation.noteEnd('loss', 'PRESERVATION_GATE_REFUSED', 'GATE_OBSERVATION_UNAVAILABLE (PRESERVATION_OBSERVATION_FAILED)');
   assert.deepEqual(coded.log.slice(1), [
     'end swap lost PRESERVATION_GATE_REFUSED',
-    `ledger boot-1 exec-1 start->loss ORIGIN_NOT_READ..ORIGIN_NOT_READ_X ${at}`,
+    `ledger boot-1 exec-1 start->loss ORIGIN_NOT_READ..ORIGIN_NOT_READ_X ${at}:GATE_OBSERVATION_UNAVAILABLE (PRESERVATION_OBSERVATION_FAILED)`,
   ]);
   const failed = rotationOver({ tip: new Error('down') });
   await failed.rotation.noteEnd('loss');
-  assert.equal(failed.log.at(-1), `ledger boot-1 exec-1 start->loss ORIGIN_NOT_READ..ORIGIN_READ_FAILED ${at}`);
+  assert.equal(failed.log.at(-1), `ledger boot-1 exec-1 start->loss ORIGIN_NOT_READ..ORIGIN_READ_FAILED ${at}:SANDBOX_ENVIRONMENT_ENDED`);
   const bootless = rotationOver({ noBoot: true });
   await bootless.rotation.noteEnd('loss');
   assert.deepEqual(bootless.log, []);

@@ -1,7 +1,8 @@
 import { bootDeleteSlackSeconds, pushCommand, type BuilderGrant, type PushPolicy } from '../../contracts/index.js';
 import { impediment } from './impediment-owner.js';
 import { bootNoticeDue, newBootNotice, originContinuity, type OriginComparison } from './boot-notice.js';
-import { gateRefusedCode, publicationPreservationLines } from './preservation.js';
+import { gateRefusedCode, publicationPreservationLines, type GateRefusal } from './preservation.js';
+import { channelUnrecoverableCode } from './channel-report.js';
 import type { BuilderPrompt } from './builder-activation.js';
 import { bootCapacityWait, environmentEndedCode, isBootCapacityRefusal } from './recovery.js';
 import { codeOf, quietly } from './effect-failures.js';
@@ -117,6 +118,36 @@ export const swapContinuationPrompt = (input: { interrupted: boolean }) =>
 export const noProgressCode = 'NO_PROGRESS_BETWEEN_BOOTS';
 /** How many boots of the Work the ledger keeps (the rule reads the last two). */
 export const bootLedgerLimit = 16;
+/** The refusal of the preservation gate whose check could not observe the guest workspace. */
+const observationRefusalCode = 'GATE_OBSERVATION_UNAVAILABLE';
+
+/** How an ended boot is named by the diagnostics: its boot, how it ended and the cause it recorded, when any. */
+export type BootEnding = Pick<BootLedgerEntry, 'boot' | 'end' | 'cause'>;
+
+/**
+ * Whether an ended boot is a Contact loss: the Factory could not observe the workspace of the Sandbox or keep its tool channel with it,
+ * the same rule for every sandbox. A loss that recorded another cause, or none, is not one; neither is another end.
+ */
+export function contactLoss(entry: Pick<BootLedgerEntry, 'end' | 'cause'>): boolean {
+  if (entry.end !== 'loss' || !entry.cause) return false;
+  return entry.cause === channelUnrecoverableCode || entry.cause === observationRefusalCode || entry.cause.startsWith(`${observationRefusalCode} (`);
+}
+
+/**
+ * The cause a lost boot records: the refusal of the preservation gate that ended it, naming the observation code it could not make, or the
+ * code the boot ends with when there was no refusal.
+ */
+export function lossCause(input: { refusal?: Pick<GateRefusal, 'code' | 'observation'> | null; code: string }): string {
+  const refusal = input.refusal ?? null;
+  if (!refusal) return input.code;
+  return refusal.observation ? `${refusal.code} (${refusal.observation})` : refusal.code;
+}
+
+/** How an ended boot is named by the diagnostics of the block: how it ended and its recorded cause, or `cause not recorded`. */
+export function bootEndText(entry: BootEnding): string {
+  const ended = entry.end === 'planned-swap' ? 'a planned swap' : entry.end === 'loss' ? 'a loss' : 'an ordinary end';
+  return `${entry.boot} ended by ${ended}${entry.cause ? `: ${entry.cause}` : ' (cause not recorded)'}`;
+}
 
 /** The ledger after one more ended boot: order kept, one entry per boot (a repeated record replaces it), oldest dropped. */
 export function rememberBoot(ledger: readonly BootLedgerEntry[] | null | undefined, entry: BootLedgerEntry): BootLedgerEntry[] {
@@ -147,17 +178,20 @@ export function bootLoopDecision(
 }
 
 export function noProgressImpediment(
-  input: { boots: readonly [string, string]; tip: string | null; branch: string; workId?: string },
+  input: { boots: readonly [BootLedgerEntry, BootLedgerEntry]; tip: string | null; branch: string; workId?: string },
   since: string,
 ): Impediment {
+  const [first, second] = input.boots;
+  const usual = contactLoss(first) || contactLoss(second) ? '' : 'The usual cause is a single step longer than one boot. ';
   return impediment({
     code: noProgressCode,
     scope: 'work',
     since,
     nextStep:
-      `No progress between boots (sem progresso entre boots): the last two boots of this Work (${input.boots[0]}, ${input.boots[1]}) each ended by a planned swap or a loss ` +
+      `No progress between boots (sem progresso entre boots): the last two boots of this Work (${first.boot}, ${second.boot}) each ended by a planned swap or a loss ` +
       `without any new commit published on ${input.branch} (${input.tip ? `still at ${input.tip}` : 'the branch does not exist on origin'}), so no third boot was started. ` +
-      'The usual cause is a single step longer than one boot. Inspect the Work (`factory show`, `factory logs`), change what makes the step indivisible or the boot duration of the ' +
+      `The last two boots: ${bootEndText(first)}; ${bootEndText(second)}. ${usual}` +
+      'Inspect the Work (`factory show`, `factory logs`), change what makes the step indivisible or the boot duration of the ' +
       `sandbox profile, then let the Work try again with \`factory resume ${input.workId ?? '<work>'} --request-id <id>\` (it returns as one operational recovery and the sequence of ` +
       'boots is counted from zero), or cancel it.',
   });
@@ -372,8 +406,9 @@ export function bootRotation(input: {
   /**
    * One ended boot of this Work enters its ledger; the limit against loops is decided in that same commit. `loss`
    * reads the Work branch tip on `origin` itself (Control's own read); an ordinary end is never counted, so nothing is read for it.
+   * `code`: the code the boot ends with (the code of an open swap ended as lost); `cause`: what the ledger records of a loss.
    */
-  async function noteEnd(end: 'loss' | 'end', code: string = environmentEndedCode) {
+  async function noteEnd(end: 'loss' | 'end', code: string = environmentEndedCode, cause: string = code) {
     const own = effects.own();
     if (!own) return;
     const endTip: OriginObservation =
@@ -384,7 +419,18 @@ export function bootRotation(input: {
             () => ({ state: 'unknown' as const, code: 'ORIGIN_READ_FAILED' }),
           );
     if (end === 'loss') await quietly(effects.endSwap({ status: 'lost', code }));
-    await quietly(effects.recordBootEnd({ boot: own.boot, executionId, begin, end, startTip, endTip, at: effects.at() }));
+    await quietly(
+      effects.recordBootEnd({
+        boot: own.boot,
+        executionId,
+        begin,
+        end,
+        startTip,
+        endTip,
+        at: effects.at(),
+        ...(end === 'loss' ? { cause } : {}),
+      }),
+    );
   }
 
   /** The swap notice: its OWN activation of the working session, in the boot that is about to end. The session as it left it, or `stale`. */

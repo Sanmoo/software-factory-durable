@@ -1156,6 +1156,8 @@ export type BootLedgerEntry = {
   startTip: OriginObservation;
   endTip: OriginObservation;
   at: string;
+  /** A `loss`: the refusal of the preservation gate, with the observation code when there is one, or the code the boot ended with. */
+  cause?: string;
 };
 /** `commits`: how many commits the notice named as new since `confirmed` (the gate-confirmed commit; null = none was ever confirmed). */
 export type BootNoticeRecord = {

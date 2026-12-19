@@ -602,6 +602,13 @@ async function notesOf(deps: Omit<RecoveryDeps, 'live'>, work: WorkRecord, cease
   }));
 }
 
+/** The code the lost boot ended with, once its Execution settled: the recorded end, else the snapshot's. */
+function lostBootCause(work: WorkRecord | null | undefined, execution: ExecutionView): string {
+  const settled = work?.execution;
+  const code = settled?.executionId === execution.executionId ? settled.end?.code : execution.end?.code;
+  return code ?? 'CONTROLLER_CRASH';
+}
+
 /**
  * Final review, must-fix 1 (V2-10, V2-14, V2-17): the loss of a boot the reconciliation ended without inspecting it, recorded from what
  * Control knows (the Work branch tip and the marker refs by its own reads of `origin`, the last gate-confirmed commit), and the boot in
@@ -632,6 +639,8 @@ async function recordUninspectedLoss(
   const startTip: OriginObservation = swapped?.commit
     ? { state: 'present', sha: swapped.commit }
     : (execution.origin?.atStart ?? { state: 'unknown', code: 'ORIGIN_NOT_READ' });
+  const settled = await readWork(deps.session, work.work_id);
+  const cause = lostBootCause(settled, execution);
   await recordBootEnd(
     deps.session,
     work.work_id,
@@ -643,6 +652,7 @@ async function recordUninspectedLoss(
       startTip,
       endTip: await readOriginTip(deps.access, work, branch),
       at: new Date().toISOString(),
+      cause,
     },
     branch,
   );

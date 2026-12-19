@@ -521,6 +521,10 @@ test('a tool channel that could not be re-established, with the environment stil
   const [failed] = h.executions(work);
   const [loss] = work.losses!;
   assert.deepEqual([failed!.end?.code, work.losses!.length, h.checkpoints().length, h.stopReasons()], ['SANDBOX_CHANNEL_UNRECOVERABLE', 1, 1, ['loss']]);
+  assert.deepEqual(
+    work.bootLedger?.map(item => [item.boot, item.end, item.cause]),
+    [[failed!.dispatch.boot, 'loss', 'SANDBOX_CHANNEL_UNRECOVERABLE']],
+  );
   // The workspace is the checkpoint on the Work branch and the gate accepted exactly that commit.
   assert.deepEqual(
     failed!.preservationGate?.attempts.map(item => [item.outcome, item.code, item.checkpoint?.status ?? null, item.commit ?? null]),
@@ -552,10 +556,40 @@ test('a tool channel that could not be re-established, with the environment out 
   );
   await firstEnded(h);
   const work = (await h.work())!;
+  const [failed] = h.executions(work);
   assert.deepEqual([work.losses!.length, h.checkpoints().length, work.preservation ?? null], [1, 0, null]);
   assert.equal(
     work.losses![0]!.reason,
     `${channelLossBase}; the Factory could not save the workspace (GATE_OBSERVATION_UNAVAILABLE: the guest workspace could not be observed (PRESERVATION_OBSERVATION_FAILED))`,
+  );
+  assert.deepEqual(
+    work.bootLedger?.map(item => [item.boot, item.end, item.cause]),
+    [[failed!.dispatch.boot, 'loss', 'SANDBOX_CHANNEL_UNRECOVERABLE']],
+  );
+});
+
+test('the incident path: a failed activation, the check before the stop with the workspace unavailable and the stop record the refusal and its observation in the boot ledger', async t => {
+  const h = await harness(t);
+  h.queue.push(
+    { kind: 'implement', head: main, failure: 'WORKER_INTERRUPTED', during: () => void Object.assign(h.guest, { head: null }) },
+    { kind: 'hang', head: main },
+  );
+  await firstEnded(h);
+  const work = (await h.work())!;
+  const [failed] = h.executions(work);
+  assert.deepEqual([failed!.end?.outcome, failed!.end?.code], ['failure', 'WORKER_INTERRUPTED']);
+  assert.equal(work.losses!.length, 1);
+  // The cause is the gate refusal with the observation code, never the default of a boot that ended without a code.
+  assert.deepEqual(
+    work.bootLedger?.map(item => [item.boot, item.end, item.cause]),
+    [[failed!.dispatch.boot, 'loss', 'GATE_OBSERVATION_UNAVAILABLE (PRESERVATION_OBSERVATION_FAILED)']],
+  );
+  // The history shows the cause of the ended boot.
+  assert.equal(work.history.filter(item => item.event === 'boot-ended').length, 1);
+  assert.ok(work.history.some(item => item.event === 'boot-ended' && item.detail?.includes('GATE_OBSERVATION_UNAVAILABLE (PRESERVATION_OBSERVATION_FAILED)')));
+  assert.equal(
+    work.history.some(item => item.event === 'boot-ended' && item.detail?.includes('SANDBOX_ENVIRONMENT_ENDED')),
+    false,
   );
 });
 
