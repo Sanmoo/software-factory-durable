@@ -1,4 +1,5 @@
 import type { ToolDefinition } from '#factory-pi';
+import { ticketCaptureMaxBytes } from '../contracts/index.js';
 import type { createRecords, OutputReference } from '../records/index.js';
 import type { ToolContext } from '../sandbox/index.js';
 
@@ -9,8 +10,6 @@ import type { ToolContext } from '../sandbox/index.js';
 type Records = Awaited<ReturnType<typeof createRecords>>;
 /** The Records capture of the Ticket an activation serves: a Host policy, never a model claim. */
 export type TicketCapture = { reference: OutputReference; bytes: number };
-/** Largest Ticket a capture holds, in bytes: well above the controller's bounds of the body and the comments together. */
-export const ticketCaptureMaxBytes = 1_048_576;
 /** Characters one `read_ticket` call returns. */
 export const ticketPageChars = 20000;
 const chunkBytes = 65536;

@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { ticketCaptureMaxBytes } from '../../src/contracts/index.js';
 import {
   boundTicketBody,
   boundTicketComments,
@@ -7,8 +8,10 @@ import {
   isDeveloperAssociation,
   jiraTicketComments,
   ticketBodyBound,
+  ticketBodyMaxBytes,
   ticketCommentsBound,
   ticketCommentsLines,
+  type SelectedComment,
 } from '../../src/control/rules/ticket-comments.js';
 import { fenced, initialPrompt, type TicketBrief, type TicketText } from '../../src/control/rules/continuation.js';
 import { ticketDocument } from '../../src/control/rules/ticket-document.js';
@@ -147,9 +150,60 @@ test('a most recent comment larger than the whole bound is shortened and marked,
   assert.ok(text.includes('inaccessible required source (blocker)'));
 });
 
-test('one bound of the comments in both origins, large enough for a published Verdict', () => {
-  assert.equal(ticketCommentsBound, 128000);
+const utf8 = (text: string) => new TextEncoder().encode(text).length;
+const record = (count: number, size: number) => Array.from({ length: count }, (_, index) => fact(index + 1, `${index}`.padEnd(size, 'ç')));
+
+test('the bound of the comments leaves the capture of the Ticket the body of its worst case and a margin, never a literal', () => {
+  assert.ok(ticketCommentsBound > 128000, 'a recorded state of several large comments fits');
+  assert.ok(ticketCommentsBound + ticketBodyMaxBytes < ticketCaptureMaxBytes);
+  assert.equal(ticketBodyMaxBytes, ticketBodyBound * 3, 'a UTF-16 unit of the body is at most three UTF-8 bytes');
 });
+
+test('a Ticket of nine comments, eight of the size of a recorded Case, reaches the Builder whole in both origins, with no cut statement', () => {
+  const comments = [...record(8, 64000), fact(9, 'Answers to the Triage.')];
+  const delivered = boundTicketComments(comments, ticketCommentsBound);
+  assert.deepEqual([delivered.selected, delivered.omitted, delivered.comments.some(item => item.cut)], [9, 0, false]);
+  const facts = (tracker: 'github' | 'jira') => ({
+    content: tracker === 'github' ? { tracker, url: 'u', comments: { ...delivered, observedAt: 't', sha256: 'e'.repeat(64) } } : null,
+    issue: null,
+  });
+  assert.doesNotMatch(ticketDocument(githubBrief, facts('github')), /cut at the controller's bound/);
+  const jira = { ...card, comments: { ...delivered, observedAt: 't', sha256: 'e'.repeat(64) } };
+  assert.doesNotMatch(ticketDocument(cardBrief, { content: jira, issue: null }), /cut at the controller's bound/);
+});
+
+test('comments above the bound keep cutting the oldest ones, and the cut is declared', () => {
+  const delivered = boundTicketComments(record(12, 64000), ticketCommentsBound);
+  assert.ok(delivered.omitted > 0 && delivered.omitted < 12);
+  assert.deepEqual(
+    delivered.comments.map(item => item.id),
+    record(12, 1)
+      .slice(delivered.omitted)
+      .map(item => item.id),
+  );
+  assert.match(ticketCommentsLines(delivered, fenced)[0]!, new RegExp(`the ${delivered.omitted} oldest of 12 are omitted`));
+});
+
+// The worst case of the document: the body at its bound in characters of three bytes, comments filling the bound in shapes that cost the most
+// besides their text (many small ones, long runs of backticks that lengthen the fence, characters of several bytes).
+const worstShapes: Record<string, (size: number) => SelectedComment[]> = {
+  'many small comments': () => record(6000, 20),
+  'one comment of backticks': size => [fact(1, '`'.repeat(size))],
+  'comments of backticks': () => Array.from({ length: 40 }, (_, index) => fact(index + 1, '`'.repeat(3000))),
+  'comments of three-byte characters': () => record(12, 40000).map(item => ({ ...item, body: item.body.replaceAll('ç', '€') })),
+  'a comment alone above the bound': size => [fact(1, '€'.repeat(size))],
+};
+for (const [shape, build] of Object.entries(worstShapes)) {
+  test(`the recorded document of a Ticket with the body at its bound and comments filling theirs fits the capture: ${shape}`, () => {
+    const delivered = boundTicketComments(build(ticketCommentsBound), ticketCommentsBound);
+    const issueFacts = { observedAt: 't', title: '`'.repeat(256), body: '€'.repeat(ticketBodyBound), truncated: true, sha256: 's'.repeat(64) };
+    const content: TicketText = { ...githubText, comments: { ...delivered, observedAt: 't', sha256: 'e'.repeat(64) } };
+    const document = ticketDocument(githubBrief, { content, issue: issueFacts });
+    assert.ok(utf8(document) <= ticketCaptureMaxBytes, `${utf8(document)} bytes`);
+    const jira = { ...card, summary: '`'.repeat(255), description: '€'.repeat(ticketBodyBound), truncated: true, comments: content.comments };
+    assert.ok(utf8(ticketDocument(cardBrief, { content: jira, issue: null })) <= ticketCaptureMaxBytes);
+  });
+}
 
 const comments = {
   observedAt: '2026-11-21T10:00:00.000Z',

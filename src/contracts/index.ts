@@ -692,5 +692,6 @@ export type {
   ObservedDependency,
 } from './dependencies.js';
 export { ticketKey } from './ticket-key.js';
+export { ticketCaptureMaxBytes } from './ticket-capture.js';
 export type { GitHubConsumption, GitHubOrigin, GitHubQuota, GitHubQuotaView, GitHubRequestCount, GitHubUsage } from './github-usage.js';
 export { attributed } from './github-usage.js';
