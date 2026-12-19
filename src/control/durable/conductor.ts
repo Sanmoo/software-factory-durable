@@ -1215,8 +1215,19 @@ async function noteBootEnd(state: ExecutionState, ports: PhasePorts, stop: Await
   // Every ended boot of the Work enters its ledger. An ordinary end breaks a sequence of boots without progress;
   // a boot ended with its channel unrecoverable, or with unpublished work, is a loss like any other.
   if (state.channelLost) {
-    if (stop?.cessationConfirmed) await ports.bootClock.noteEnd('loss', channelUnrecoverableCode);
+    if (stop?.cessationConfirmed) await ports.bootClock.noteEnd('loss', { code: channelUnrecoverableCode });
   } else await ports.settleUnpublished(stop);
+}
+/** The refusal of the check made before the stop, when the boot ends as a loss of unpublished work. */
+const unpublishedRefusal = (state: ExecutionState) => (state.unpublished ? state.unpublished.refusal : null);
+/** The record of the single check before the stop: the cause of a refusal is what a later reconciliation records of this loss. */
+function bootEndCheckOf(boot: string, refusal: GateRefusal | null, reason: string | null) {
+  return {
+    boot,
+    outcome: refusal ? ('unpublished' as const) : ('published' as const),
+    reason,
+    ...(refusal ? { cause: lossCause({ refusal }) } : {}),
+  };
 }
 /** After a budget end whose boot ceased, the Host fingerprints the checkout again; progress decides continuation vs recovery. */
 async function budgetEndOf(state: ExecutionState, ports: PhasePorts, stop: Awaited<ReturnType<PhasePorts['bootClock']['stop']>>) {
@@ -1339,7 +1350,7 @@ const endEnvironmentEnded: PhaseEnding = async (state, ports) => {
       // The observed reason is informative; the end recorded next carries the code of the environment end.
     });
   // A swap that was open when the boot ended is a loss, and the lost boot enters the Work's ledger.
-  await ports.bootClock.noteEnd('loss');
+  await ports.bootClock.noteEnd('loss', { refusal: unpublishedRefusal(state) });
   // A loss publishes the Notas do Builder the Execution preserved: what the Builder recorded is a fact, like a measurement already made.
   await carryBuilderNotes({ session, work, execution, workers: ports.adapter.workers });
   const ended = await recordEnd(session, work.work_id, execution.executionId, 'failure', environmentEndedCode, null, ports.elapsed()).catch(() => ({
@@ -2099,11 +2110,9 @@ function conductorOf(deps: ConductorDependencies) {
       const { refusal, saved } = checked;
       if (saved) state.checkpointSaved = saved;
       if (refusal) state.unpublished = { reason: unpublishedLossReason({ why, refusal }), refusal };
-      await recordBootEndCheck(session, work.work_id, executionId, {
-        boot: state.boot,
-        outcome: refusal ? 'unpublished' : 'published',
-        reason: state.unpublished?.reason ?? null,
-      }).catch(() => 'stale' as const);
+      await recordBootEndCheck(session, work.work_id, executionId, bootEndCheckOf(state.boot, refusal, state.unpublished?.reason ?? null)).catch(
+        () => 'stale' as const,
+      );
     };
     /**
      * A handoff that arrives once the working Builder was asked to yield opens no round, since the boot may end before the round
@@ -2138,7 +2147,7 @@ function conductorOf(deps: ConductorDependencies) {
           // detail, and the Slot is released either way.
         });
       if (stop?.cessationConfirmed) {
-        if (lost) await bootClock.noteEnd('loss', environmentEndedCode, lossCause({ refusal: lost.refusal, code: state.endCode ?? environmentEndedCode }));
+        if (lost) await bootClock.noteEnd('loss', { refusal: lost.refusal });
         else await bootClock.noteEnd('end');
       }
     };
@@ -2478,7 +2487,7 @@ function conductorOf(deps: ConductorDependencies) {
           // The reason is informative; the end recorded next carries the code of the refusal.
         });
       // v2 ticket 09 (V2-13, V2-14): a planned swap that was open ends as lost, and the lost boot enters the Work's ledger.
-      await bootClock.noteEnd('loss', code, lossCause({ refusal: state.gateLoss!.refusal, code }));
+      await bootClock.noteEnd('loss', { code, refusal: state.gateLoss!.refusal });
       await carryBuilderNotes({ session, work, execution, workers: ports.workers });
       const ended = await recordEnd(session, work.work_id, executionId, 'failure', code, null, elapsed()).catch(() => ({ kind: 'stale' as const }));
       const stop = await bootClock.stop('loss');

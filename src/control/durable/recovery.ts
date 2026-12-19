@@ -14,6 +14,7 @@ import { recordLossFrom } from './loss.js';
 import { recordNotesOf } from './builder-notes.js';
 import { readOriginTip } from './origin-read.js';
 import { recordBootEnd } from './boot-swap.js';
+import { lossCause } from '../rules/boot-rotation.js';
 import type { BuilderNotesObservation, QuestionObservation } from '../../workers/index.js';
 import { blockedRequestReference, harnessOf } from '../../contracts/index.js';
 import { classifyOverrun, overrunNotExcludedImpediment, timeoutImpediment } from '../rules/budget.js';
@@ -90,7 +91,14 @@ export function unconfirmedBoot(
   recorded: boolean,
   work: Pick<WorkRecord, 'preservation' | 'losses'>,
   execution: ExecutionView,
-): { boot: string; environment: string | null; /** What the live check before the stop had found, when one was made. */ checked: string | null } | null {
+): {
+  boot: string;
+  environment: string | null;
+  /** What the live check before the stop had found, when one was made. */
+  checked: string | null;
+  /** The cause the live check recorded for that loss, when it refused: the refusal code with its observation code. */
+  cause: string | null;
+} | null {
   const boot = execution.dispatch.boot;
   if (!recorded || !boot || (['reserved', 'prepared', 'booted'].includes(execution.dispatch.phase) && !execution.start)) return null;
   const preserved =
@@ -101,7 +109,7 @@ export function unconfirmedBoot(
   // The controller that ended (or tried to end) this boot checked it first, while it was alive: its finding stands.
   const check = execution.bootEndCheck?.boot === boot ? execution.bootEndCheck : null;
   if (check && check.outcome !== 'unpublished') return null;
-  return { boot, environment: execution.dispatch.environment, checked: check?.reason ?? null };
+  return { boot, environment: execution.dispatch.environment, checked: check?.reason ?? null, cause: checkCause(check) };
 }
 
 /** An Execution that still needs reconciliation: it may hold a Slot, a reservation or an activity whose cessation was never confirmed. */
@@ -602,11 +610,15 @@ async function notesOf(deps: Omit<RecoveryDeps, 'live'>, work: WorkRecord, cease
   }));
 }
 
-/** The code the lost boot ended with, once its Execution settled: the recorded end, else the snapshot's. */
-function lostBootCause(work: WorkRecord | null | undefined, execution: ExecutionView): string {
+/** The cause the live check recorded of its refusal, when it made one. */
+const checkCause = (check: ExecutionView['bootEndCheck'] | null) => check?.cause ?? null;
+
+/** The cause a reconciled loss records: the refusal the live check recorded, else the code the boot ended with once its Execution settled. */
+function lostCause(work: WorkRecord | null | undefined, execution: ExecutionView, recorded: string | null): string {
+  if (recorded) return recorded;
   const settled = work?.execution;
   const code = settled?.executionId === execution.executionId ? settled.end?.code : execution.end?.code;
-  return code ?? 'CONTROLLER_CRASH';
+  return lossCause({ code: code ?? 'CONTROLLER_CRASH' });
 }
 
 /**
@@ -618,7 +630,7 @@ async function recordUninspectedLoss(
   deps: Omit<RecoveryDeps, 'live'>,
   work: WorkRecord,
   execution: ExecutionView,
-  lost: { boot: string; environment: string | null; checked: string | null },
+  lost: { boot: string; environment: string | null; checked: string | null; cause: string | null },
 ) {
   if (!deps.access) return;
   const branch = execution.request.branch;
@@ -640,7 +652,7 @@ async function recordUninspectedLoss(
     ? { state: 'present', sha: swapped.commit }
     : (execution.origin?.atStart ?? { state: 'unknown', code: 'ORIGIN_NOT_READ' });
   const settled = await readWork(deps.session, work.work_id);
-  const cause = lostBootCause(settled, execution);
+  const cause = lostCause(settled, execution, lost.cause);
   await recordBootEnd(
     deps.session,
     work.work_id,

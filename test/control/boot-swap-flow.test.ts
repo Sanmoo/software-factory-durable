@@ -327,7 +327,32 @@ test('a boot that reaches its maximum duration with work nobody published and it
   const [loss] = work.losses!;
   assert.deepEqual([loss!.boot, loss!.confirmed.commit], [first.dispatch.boot, checkpointCommit]);
   assert.equal(loss!.reason, `BOOT_DURATION_REACHED: the Factory's checkpoint saved the workspace as ${checkpointCommit}`);
+  assert.deepEqual(
+    work.bootLedger?.map(item => [item.boot, item.end, item.cause]),
+    [[first.dispatch.boot, 'loss', 'SANDBOX_ENVIRONMENT_ENDED']],
+  );
   assert.ok(work.pendingRecovery, 'still a loss: a substitute comes back through the queue');
+});
+
+test('a boot that reaches its maximum duration without a workspace the check can observe records the refusal with its observation as the cause of the loss', async t => {
+  const h = await harness(t, () => [{ kind: 'work', head: main, dirty: 1, yields: 'never' }]);
+  await h.working(1);
+  const first = (await h.work())!.execution!;
+  // The guest cannot observe its workspace anymore when the check before the stop runs.
+  h.guest.head = null;
+  h.mono.advance(margin);
+  await h.settle('swap asked', () => h.of('deliver-boot-swap').length === 1 && h.mono.sleepers() > 0);
+  h.mono.advance(half);
+  await h.settle('call interrupted', () => h.of('interrupt-calls').length === 1 && h.mono.sleepers() > 0);
+  h.mono.advance(rest);
+  await h.settle('lost', value => value?.execution?.end?.cessation === 'confirmed');
+  const work = (await h.work())!;
+  assert.deepEqual([work.execution!.end?.code, work.execution!.environmentEnd?.reason], ['SANDBOX_ENVIRONMENT_ENDED', 'BOOT_DURATION_REACHED']);
+  assert.deepEqual(
+    work.bootLedger?.map(item => [item.boot, item.end, item.cause]),
+    [[first.dispatch.boot, 'loss', 'GATE_OBSERVATION_UNAVAILABLE (PRESERVATION_OBSERVATION_FAILED)']],
+  );
+  assert.ok(work.pendingRecovery);
 });
 
 test('an end of the environment the service observed goes straight to the loss, with no check of the workspace', async t => {
@@ -503,6 +528,10 @@ test('V2-14: two boots in a row that publish no new commit block the Work with "
     ],
   );
   const impediment = work.impediments.find(item => item.code === 'NO_PROGRESS_BETWEEN_BOOTS')!;
+  assert.ok(
+    work.history.some(item => item.event === 'boot-loop-blocked' && item.detail === `${work.bootLedger![1]!.boot},${work.bootLedger![2]!.boot}:${wip}`),
+    JSON.stringify(work.history.filter(item => item.event === 'boot-loop-blocked')),
+  );
   assert.match(impediment.nextStep, /sem progresso entre boots/);
   assert.ok(impediment.nextStep.includes(wip));
   assert.deepEqual(
