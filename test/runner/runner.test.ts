@@ -1317,6 +1317,8 @@ test("a batch's deadline is the sum of its files' deadlines: a hung batch stops 
     },
   );
   await hanging;
+  // The other batch ends first, before its own deadline.
+  await new Promise(resolve => setImmediate(resolve));
   // u1, u4 and u5: (3 × 4 s + 60 s) + (3 × 1 s + 60 s) + (3 × 0.5 s + 60 s) = 196.5 s.
   mock.timers.tick(196_499);
   await new Promise(resolve => setImmediate(resolve));
@@ -1329,6 +1331,42 @@ test("a batch's deadline is the sum of its files' deadlines: a hung batch stops 
     ['test/u4.test.ts', 'test/u5.test.ts'].map(
       file =>
         `FAILURE: quality gate Unit tests (unit-tests): ${file}: no result, its batch stopped at its deadline of 196.5 s (the sum of its files' deadlines)`,
+    ),
+  );
+});
+
+test('a batch that reported every file but is held past its deadline (a handle left open) fails every file, naming the deadline', async t => {
+  mock.timers.enable({ apis: ['setTimeout'] });
+  t.after(() => mock.timers.reset());
+  let hung!: () => void;
+  const hanging = new Promise<void>(resolve => {
+    hung = resolve;
+  });
+  const fake = unitRun();
+  const outcome = runTier(
+    { tier: 'ci', filters: [] },
+    {
+      ...fake.steps,
+      runBatch: (files, run, signal) => {
+        if (!files.includes('test/u1.test.ts')) return fake.steps.runBatch(files, run, signal);
+        hung();
+        // node:test reports each file as it ends, but its run does not end while a handle holds the process.
+        return new Promise(resolve =>
+          signal.addEventListener('abort', () => resolve({ results: files.map(file => reported(file, 100)), completed: false, ok: false, output: '' })),
+        );
+      },
+    },
+  );
+  await hanging;
+  // The other batch ends first, before its own deadline.
+  await new Promise(resolve => setImmediate(resolve));
+  mock.timers.tick(196_500);
+  const result = await outcome;
+  assert.equal(result.exitCode, 1, result.report);
+  assert.deepEqual(
+    result.report.split('\n').filter(line => line.startsWith('FAILURE')),
+    ['test/u1.test.ts', 'test/u4.test.ts', 'test/u5.test.ts'].map(
+      file => `FAILURE: quality gate Unit tests (unit-tests): ${file}: its batch stopped at its deadline of 196.5 s (the sum of its files' deadlines)`,
     ),
   );
 });
