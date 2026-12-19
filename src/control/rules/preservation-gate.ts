@@ -38,6 +38,7 @@ import {
   workflowsRefusalCode,
   type GateDecision,
   type GateLease,
+  gateObservationUnavailableCode,
   type GateRefusal,
   type GateRefusalCode,
 } from './preservation.js';
@@ -120,7 +121,7 @@ function gateDecision({
 }): GateDecision {
   if (observation.status !== 'observed')
     return refusedDecision(
-      'GATE_OBSERVATION_UNAVAILABLE',
+      gateObservationUnavailableCode,
       `the guest workspace could not be observed (${observation.code}${observation.detail ? `: ${observation.detail}` : ''})`,
       observation.code,
     );

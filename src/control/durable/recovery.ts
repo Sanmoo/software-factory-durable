@@ -86,10 +86,16 @@ export type RecoveryDeps = {
  * `origin` is a loss. Null otherwise (the Execution names no adapter, or one no longer configured; no activation was requested; the gate
  * accepted there).
  */
+/** Whether the Work already records the loss of this boot while the boot still awaits its entry in the ledger. */
+function recordedLossOf(work: Pick<WorkRecord, 'losses' | 'bootLedger'>, execution: ExecutionView, boot: string): boolean {
+  const recorded = work.losses?.some(item => item.executionId === execution.executionId && item.boot === boot) ?? false;
+  return recorded && !(work.bootLedger ?? []).some(item => item.boot === boot);
+}
+
 export function unconfirmedBoot(
   /** Whether the Sandbox of the Execution's adapter can be asked; when it cannot, what its boot held is never claimed lost. */
   recorded: boolean,
-  work: Pick<WorkRecord, 'preservation' | 'losses'>,
+  work: Pick<WorkRecord, 'preservation' | 'losses' | 'bootLedger'>,
   execution: ExecutionView,
 ): {
   boot: string;
@@ -98,6 +104,8 @@ export function unconfirmedBoot(
   checked: string | null;
   /** The cause the live check recorded for that loss, when it refused: the refusal code with its observation code. */
   cause: string | null;
+  /** The Work already records this loss: the live stop could not confirm its cessation, and only the ledger entry is missing. */
+  lossRecorded: boolean;
 } | null {
   const boot = execution.dispatch.boot;
   if (!recorded || !boot || (['reserved', 'prepared', 'booted'].includes(execution.dispatch.phase) && !execution.start)) return null;
@@ -105,11 +113,12 @@ export function unconfirmedBoot(
     work.preservation?.boot === boot &&
     work.preservation.executionId === execution.executionId &&
     execution.preservationGate?.attempts.at(-1)?.outcome === 'accepted';
-  if (preserved || work.losses?.some(item => item.executionId === execution.executionId && item.boot === boot)) return null;
+  if (preserved) return null;
   // The controller that ended (or tried to end) this boot checked it first, while it was alive: its finding stands.
   const check = execution.bootEndCheck?.boot === boot ? execution.bootEndCheck : null;
-  if (check && check.outcome !== 'unpublished') return null;
-  return { boot, environment: execution.dispatch.environment, checked: check?.reason ?? null, cause: checkCause(check) };
+  const lossRecorded = recordedLossOf(work, execution, boot);
+  if (!lossRecorded && check && check.outcome !== 'unpublished') return null;
+  return { boot, environment: execution.dispatch.environment, checked: check?.reason ?? null, cause: checkCause(check), lossRecorded };
 }
 
 /** An Execution that still needs reconciliation: it may hold a Slot, a reservation or an activity whose cessation was never confirmed. */
@@ -614,45 +623,66 @@ async function notesOf(deps: Omit<RecoveryDeps, 'live'>, work: WorkRecord, cease
 const checkCause = (check: ExecutionView['bootEndCheck'] | null) => check?.cause ?? null;
 
 /** The cause a reconciled loss records: the refusal the live check recorded, else the code the boot ended with once its Execution settled. */
-function lostCause(work: WorkRecord | null | undefined, execution: ExecutionView, recorded: string | null): string {
+function reconciledLossCause(work: WorkRecord | null | undefined, execution: ExecutionView, recorded: string | null): string {
   if (recorded) return recorded;
   const settled = work?.execution;
   const code = settled?.executionId === execution.executionId ? settled.end?.code : execution.end?.code;
   return lossCause({ code: code ?? 'CONTROLLER_CRASH' });
 }
 
+/** The swap that started the boot being reconciled, if one did (`begin = planned-swap`). */
+const swappedInto = (execution: ExecutionView, boot: string) => execution.swaps?.findLast(item => item.outcome?.toBoot === boot)?.outcome ?? null;
+/** The origin tip the lost boot started from: the commit of the swap that started it, else the Execution's start read. */
+function bootStartTip(execution: ExecutionView, swapped: { commit?: string } | null): OriginObservation {
+  if (swapped?.commit) return { state: 'present', sha: swapped.commit };
+  return execution.origin?.atStart ?? { state: 'unknown', code: 'ORIGIN_NOT_READ' };
+}
+
+/** The Work's loss of the reconciled boot: recorded now when the live stop could not, the one the live path recorded otherwise. */
+async function reconcileLoss(
+  session: Session,
+  access: NonNullable<RecoveryDeps['access']>,
+  work: WorkRecord,
+  execution: ExecutionView,
+  lost: { boot: string; environment: string | null; checked: string | null; lossRecorded: boolean },
+): Promise<'recorded' | 'stale'> {
+  if (lost.lossRecorded) return 'recorded';
+  return (
+    await recordLossFrom(
+      { session, access },
+      work,
+      execution,
+      { environment: lost.environment, boot: lost.boot },
+      {
+        reason: lost.checked ?? 'The controller was not running when this boot ended; it was ended at the next controller start without inspection.',
+        terminatedAt: null,
+      },
+      execution.timing?.lastActivity?.elapsedMs ?? null,
+      lost.checked ? 'ended-unpublished' : 'not-inspected',
+    )
+  ).outcome;
+}
+
 /**
  * Final review, must-fix 1 (V2-10, V2-14, V2-17): the loss of a boot the reconciliation ended without inspecting it, recorded from what
  * Control knows (the Work branch tip and the marker refs by its own reads of `origin`, the last gate-confirmed commit), and the boot in
- * the Work's ledger. An Execution that proved never to have started has no end and records nothing.
+ * the Work's ledger. A loss the live path recorded while its stop was unconfirmed only awaits the ledger entry here. An Execution that
+ * proved never to have started has no end and records nothing.
  */
-async function recordUninspectedLoss(
+async function recordReconciledLoss(
   deps: Omit<RecoveryDeps, 'live'>,
   work: WorkRecord,
   execution: ExecutionView,
-  lost: { boot: string; environment: string | null; checked: string | null; cause: string | null },
+  lost: { boot: string; environment: string | null; checked: string | null; cause: string | null; lossRecorded: boolean },
 ) {
-  if (!deps.access) return;
+  const access = deps.access;
+  if (!access) return;
   const branch = execution.request.branch;
-  const recorded = await recordLossFrom(
-    { session: deps.session, access: deps.access },
-    work,
-    execution,
-    lost,
-    {
-      reason: lost.checked ?? 'The controller was not running when this boot ended; it was ended at the next controller start without inspection.',
-      terminatedAt: null,
-    },
-    execution.timing?.lastActivity?.elapsedMs ?? null,
-    lost.checked ? 'ended-unpublished' : 'not-inspected',
-  );
-  if (recorded.outcome !== 'recorded') return;
-  const swapped = execution.swaps?.findLast(item => item.outcome?.toBoot === lost.boot)?.outcome ?? null;
-  const startTip: OriginObservation = swapped?.commit
-    ? { state: 'present', sha: swapped.commit }
-    : (execution.origin?.atStart ?? { state: 'unknown', code: 'ORIGIN_NOT_READ' });
+  if ((await reconcileLoss(deps.session, access, work, execution, lost)) !== 'recorded') return;
+  const swapped = swappedInto(execution, lost.boot);
+  const startTip = bootStartTip(execution, swapped);
   const settled = await readWork(deps.session, work.work_id);
-  const cause = lostCause(settled, execution, lost.cause);
+  const cause = reconciledLossCause(settled, execution, lost.cause);
   await recordBootEnd(
     deps.session,
     work.work_id,
@@ -662,7 +692,7 @@ async function recordUninspectedLoss(
       begin: swapped ? 'planned-swap' : 'start',
       end: 'loss',
       startTip,
-      endTip: await readOriginTip(deps.access, work, branch),
+      endTip: await readOriginTip(access, work, branch),
       at: new Date().toISOString(),
       cause,
     },
@@ -690,7 +720,7 @@ export async function reconcileBoot(deps: RecoveryDeps): Promise<RecoveryView> {
     const lost = unconfirmedBoot(recordedSandbox(deps.ports, work.execution).sandbox !== null, work, work.execution);
     const { cessation, decision } = await reconcileExecution(deps, work, 'boot', undefined, lost ? 'loss' : undefined);
     if (lost && cessation.result === 'confirmed' && decision !== 'stale')
-      await recordUninspectedLoss(deps, work, work.execution, lost).catch(() => {
+      await recordReconciledLoss(deps, work, work.execution, lost).catch(() => {
         // The reconciliation of the Execution is already recorded; the loss next to it is detail, and the next boot reads the
         // Execution as settled.
       });

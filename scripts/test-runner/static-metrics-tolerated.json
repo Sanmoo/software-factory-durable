@@ -484,12 +484,6 @@
     },
     {
       "file": "src/control/durable/recovery.ts",
-      "function": "recordUninspectedLoss",
-      "complexity": 16,
-      "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 16."
-    },
-    {
-      "file": "src/control/durable/recovery.ts",
       "function": "settleInterruption > arrow#2",
       "complexity": 91,
       "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 108."
@@ -497,7 +491,7 @@
     {
       "file": "src/control/durable/recovery.ts",
       "function": "unconfirmedBoot",
-      "complexity": 19,
+      "complexity": 18,
       "decision": "Tolerada por decisão do mantenedor (plano de adoção aprovado em 2026-11-22, S6): complexidade anterior à adoção, medida em 20."
     },
     {

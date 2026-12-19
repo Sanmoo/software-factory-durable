@@ -1219,7 +1219,7 @@ async function noteBootEnd(state: ExecutionState, ports: PhasePorts, stop: Await
   } else await ports.settleUnpublished(stop);
 }
 /** The refusal of the check made before the stop, when the boot ends as a loss of unpublished work. */
-const unpublishedRefusal = (state: ExecutionState) => (state.unpublished ? state.unpublished.refusal : null);
+const unpublishedLossRefusal = (state: ExecutionState) => (state.unpublished ? state.unpublished.refusal : null);
 /** The record of the single check before the stop: the cause of a refusal is what a later reconciliation records of this loss. */
 function bootEndCheckOf(boot: string, refusal: GateRefusal | null, reason: string | null) {
   return {
@@ -1350,7 +1350,7 @@ const endEnvironmentEnded: PhaseEnding = async (state, ports) => {
       // The observed reason is informative; the end recorded next carries the code of the environment end.
     });
   // A swap that was open when the boot ended is a loss, and the lost boot enters the Work's ledger.
-  await ports.bootClock.noteEnd('loss', { refusal: unpublishedRefusal(state) });
+  await ports.bootClock.noteEnd('loss', { refusal: unpublishedLossRefusal(state) });
   // A loss publishes the Notas do Builder the Execution preserved: what the Builder recorded is a fact, like a measurement already made.
   await carryBuilderNotes({ session, work, execution, workers: ports.adapter.workers });
   const ended = await recordEnd(session, work.work_id, execution.executionId, 'failure', environmentEndedCode, null, ports.elapsed()).catch(() => ({
