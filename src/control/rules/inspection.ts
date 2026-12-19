@@ -2,6 +2,7 @@
 // Nothing here is authority: the Work's dimensions stay the source; these rules only correlate, page and classify them, without I/O or clocks.
 import { detachedHeadLabel, harnessOf, type BootUsageReport, type Harness, type StartProfile } from '../../contracts/index.js';
 import { notPublishableImpediment } from './dependencies.js';
+import { nothingToPublishImpediment } from './nothing-to-publish.js';
 import { budgetExhaustedCode } from './budget-continuation.js';
 import { awaitsAnswer } from './questions.js';
 import { readyForHumanReview } from './readiness.js';
@@ -355,7 +356,7 @@ function waitingPhase(work: Work): ChainView['phase'] {
 /** Phase/wait of the Work from its dimensions, in priority order (presentation only). */
 export function phaseOf(work: Work, questions: QuestionView[]): ChainView['phase'] {
   // A Work already re-queued has taken a refused publication's next step: it shows as queued, not blocked.
-  const first = work.impediments.find(item => !(work.queue.pending && item.code === notPublishableImpediment));
+  const first = work.impediments.find(item => !(work.queue.pending && (item.code === notPublishableImpediment || item.code === nothingToPublishImpediment)));
   const open = questions.find(question => awaitsAnswer(question, work));
   if (work.result === 'delivered') return deliveredPhase(work);
   const occupied = occupiedPhase(work);

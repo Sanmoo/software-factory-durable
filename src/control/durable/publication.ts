@@ -54,6 +54,7 @@ import {
 import { retryOrCancelStep } from '../rules/feedback.js';
 import { reviewIncompleteStepOf } from '../rules/recovery.js';
 import { notPublishableImpediment } from '../rules/dependencies.js';
+import { nothingToPublish, nothingToPublishImpediment, nothingToPublishReason, nothingToPublishStep } from '../rules/nothing-to-publish.js';
 import { nextWorkflowPatch, pendingWorkflowPatch, withWorkflowPatchImpediment } from '../rules/workflow-patch.js';
 import { linkRequest } from './admission.js';
 import { allOf, currentExecution, guardedChange, loadWork, openCurrentWork, reconcilableWork, workExists, type WorkRecord } from './work-record.js';
@@ -225,9 +226,14 @@ function blockedNextStep(
 }
 /** Re-derives, from the current publication, the Impediment of a refused publication without the Work's own PR. */
 function syncNotPublishableImpediment(work: WorkRecord, at: string) {
-  work.impediments = work.impediments.filter(item => item.code !== notPublishableImpediment);
+  work.impediments = work.impediments.filter(item => item.code !== notPublishableImpediment && item.code !== nothingToPublishImpediment);
   const publication = work.publication;
   if (publication?.state !== 'not-publishable' || publication.pullRequest || work.result !== 'open') return;
+  // A result with no difference from its base is not an unverified one: it has its own code and asks no Question.
+  if (publication.reasons.includes(nothingToPublishReason)) {
+    work.impediments.push(impediment({ code: nothingToPublishImpediment, scope: 'work', since: at, nextStep: nothingToPublishStep(work.work_id) }));
+    return;
+  }
   const incomplete = reviewIncompleteStepOf(work);
   work.impediments.push(
     impediment({
@@ -240,6 +246,32 @@ function syncNotPublishableImpediment(work: WorkRecord, at: string) {
         `${retryOrCancelStep(work.work_id)}.`,
     }),
   );
+}
+/**
+ * A Work whose publication is blocked, and whose basis Execution ended with a final capture that has no difference from its base, has
+ * nothing to publish: the block is lifted for `NOTHING_TO_PUBLISH`, without reading the remote, pushing or opening a pull request. Whether
+ * the publication was settled.
+ */
+export function settleNothingToPublish(work: WorkRecord, at: string): boolean {
+  const publication = work.publication;
+  const basis = publication ? executions(work).find(item => item.executionId === publication.basisExecutionId) : undefined;
+  if (!publication || publication.state !== 'blocked' || publication.pullRequest || !basis || basis.request.publication || !nothingToPublish(basis)) return false;
+  Object.assign(publication, {
+    state: 'not-publishable',
+    verified: null,
+    expectedRemote: null,
+    requestedAt: null,
+    refsBefore: null,
+    update: null,
+    reasons: [nothingToPublishReason],
+    reevaluation: null,
+    nextStep: nothingToPublishStep(work.work_id),
+    updatedAt: at,
+  });
+  work.impediments = work.impediments.filter(item => item.code !== publicationImpediment && item.code !== guestEffectImpediment);
+  syncNotPublishableImpediment(work, at);
+  history(work, 'publication-evaluated', publication.basisExecutionId, `not-publishable:${nothingToPublishReason}`);
+  return true;
 }
 /**
  * The Workflow patch of the publication after a new basis: a verified basis reads it from its final capture (a new patch, or the workflow

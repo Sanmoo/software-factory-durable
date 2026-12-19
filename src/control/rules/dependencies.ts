@@ -1,5 +1,6 @@
 // Pure Dependency rules over the neutral observation of any tracker, so one rule judges every origin. No I/O, clock, storage or tracker
 // types: callers pass data and time.
+import { nothingToPublishImpediment } from './nothing-to-publish.js';
 import type { DependencyObservation, DependencyProblemCause, DependencySummary, ImpedimentOwner, ObservedDependency } from '../../contracts/index.js';
 
 /** Minimal per-cycle memory (spec §12.4): identity/order, result and confirmed merge; no request content. */
@@ -421,7 +422,8 @@ export function dependencyImpediments(
 /**
  * A refused publication — a Work without its own PR, or a correction that closed without anything publishable: it shows the operator's next
  * step (`--new-review-round`, `repair`, `update-scope` or `cancel`) but never prevents a dispatch, so a correction or scope update that
- * re-queues the Work is admitted; the admission of the next Execution lifts it.
+ * re-queues the Work is admitted; the admission of the next Execution lifts it. A result with no difference from its base
+ * (`NOTHING_TO_PUBLISH`) is the same: its next step is a scope change or the end of the Work.
  */
 export const notPublishableImpediment = 'PUBLICATION_NOT_PUBLISHABLE';
 /**
@@ -439,7 +441,9 @@ export function dispatchBlockers(input: {
   evaluation: { attemptId: string; conclusion: string } | null;
   currentAttempt: string | null;
 }): string[] {
-  const reasons = input.impediments.map(item => item.code).filter(code => code !== notPublishableImpediment && code !== workflowPatchImpediment);
+  const reasons = input.impediments
+    .map(item => item.code)
+    .filter(code => code !== notPublishableImpediment && code !== nothingToPublishImpediment && code !== workflowPatchImpediment);
   if (!input.evaluation && !reasons.includes('DEPENDENCIES_NOT_EVALUATED')) reasons.push('DEPENDENCIES_NOT_EVALUATED');
   if (input.evaluation && (input.currentAttempt === null || input.evaluation.attemptId !== input.currentAttempt)) reasons.push('DEPENDENCIES_NOT_CURRENT');
   return reasons;

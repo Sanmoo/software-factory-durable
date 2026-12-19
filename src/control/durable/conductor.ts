@@ -23,6 +23,7 @@ import type {
   PollingClock,
 } from '../types.js';
 import { stackedBase, startable } from '../rules/dependencies.js';
+import { nothingToPublish } from '../rules/nothing-to-publish.js';
 import { recordEnvironment } from './admission.js';
 import { currentExecution, guardedChange, readWork, type WorkRecord } from './work-record.js';
 import type { OwnerStop } from './owner-stop.js';
@@ -969,6 +970,8 @@ async function awaitCompletion(state: ExecutionState, ports: PhasePorts): Promis
   state.returned = { session: outcome.status === 'failure' ? null : (outcome.session ?? null) };
   await gatePublicationDescription(state, ports, outcome);
   if (outcome.status !== 'success' || !ports.adapter.reviews?.rounds) return { kind: 'returned' };
+  // A result with no difference from its base is neither verified nor published: the Work stops with `NOTHING_TO_PUBLISH` once it ends.
+  if (await emptyResult(ports)) return { kind: 'returned' };
   await verifyRounds(state, ports);
   // The verified commit exists only in this boot's guest; it is published NOW, by a
   // publish-only Builder activation of this same Execution and boot, under the MVP publication rules.
@@ -981,6 +984,11 @@ async function awaitCompletion(state: ExecutionState, ports: PhasePorts): Promis
 async function gatePublicationDescription(state: ExecutionState, ports: PhasePorts, outcome: WorkerCompletion) {
   if (outcome.status !== 'success' || !ports.execution.request.publication) return;
   await ports.gatePublishedDescription(state.returned?.session ?? null);
+}
+/** Whether the Execution ended with a final capture that has no difference from its base, as Control recorded it. */
+async function emptyResult(ports: PhasePorts): Promise<boolean> {
+  const shown = (await ports.readWorks()).find(item => item.work_id === ports.work.work_id)?.execution;
+  return shown?.executionId === ports.execution.executionId && nothingToPublish(shown);
 }
 /**
  * Control's presence/correlation verification of opinions, treatments and the declared gates, committed BEFORE the end.

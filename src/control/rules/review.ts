@@ -28,6 +28,7 @@ import { freeCorrection } from './repair.js';
 import { rebaseOnly } from './checks.js';
 import { mergeCommitDetail, mergeCommitRefusalCode } from './preservation.js';
 import { executionsOf } from './executions.js';
+import { emptyProposal, nothingToPublishReason } from './nothing-to-publish.js';
 import { reviewContextLines, type ReviewTicket } from './review-context.js';
 
 export const reviewerRoles: readonly ReviewerRole[] = ['standards', 'spec'];
@@ -479,7 +480,11 @@ type Reviewed = Pick<ReviewRoundView, 'round' | 'kind' | 'conclusion' | 'applica
 export type CaptureClass =
   | { kind: 'review' }
   | { kind: 'exemption'; exemption: NonNullable<ReviewRoundView['exemption']> }
-  | { kind: 'refusal'; refusal: NonNullable<ReviewRoundView['refusal']> };
+  | { kind: 'refusal'; refusal: NonNullable<ReviewRoundView['refusal']> }
+  /** The capture has no difference from its base (`emptyProposal`): no reviewer runs, and nothing is verified or published. */
+  | { kind: 'empty'; head: string; base: string };
+/** Pure: a capture with no difference from its base is `empty`, before any other class: nothing of it is reviewed, verified or published. */
+export const emptyCapture = (summary: ProposalHandoff): CaptureClass | null => (emptyProposal(summary) ? { kind: 'empty', head: summary.head, base: summary.base } : null);
 /** The latest round whose two reviewers actually ran (legacy rounds without `kind` are reviews). */
 export const lastReviewed = <T extends Pick<ReviewRoundView, 'kind'>>(rounds: readonly T[]): T | undefined =>
   [...rounds].reverse().find(item => (item.kind ?? 'review') === 'review');
@@ -590,6 +595,15 @@ export function refusalPrompt(input: { round: number; base: string; refusal: Non
     `Redo the update of the Work branch over its base by rebase: replay your own commits onto the base commit you merged (for example \`git rebase <that commit>\`, ` +
       'or reset to the commit before the merge and rebase), keep the same content, resolve any conflict and run the gates again. Then call handoff again.',
     'This refusal is returned once in this Execution: the next capture is reviewed as usual, whatever it holds. Your tools are available again.',
+  ].join('\n');
+}
+/** Pure: what the Builder receives when its capture has no difference from its base (`emptyProposal`), before any reviewer. */
+export function emptyPrompt(input: { round: number; head: string; base: string }): string {
+  return [
+    `FACTORY REVIEW — capture ${input.round}: no reviewer ran and nothing will be verified or published: ${nothingToPublishReason}: ` +
+      `commit ${input.head} has no difference from its base ${input.base} (nothing committed, staged, unstaged or untracked).`,
+    'The Work stops with that code and the Operator decides its next step; no branch is pushed and no pull request is opened. Your tools are available again. ' +
+      'If you change the content, call handoff again and it is reviewed as usual; otherwise finish with your final message.',
   ].join('\n');
 }
 /** Pure: what the Builder receives when no new round is needed (or, for the closing capture, the ending notice). */

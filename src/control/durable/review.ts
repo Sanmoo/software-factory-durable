@@ -20,6 +20,7 @@ import {
   type CaptureClass,
   type ReviewPlan,
 } from '../rules/review.js';
+import { nothingToPublishReason } from '../rules/nothing-to-publish.js';
 import { failureLabel, notRetriedReasons, reviewProfile, type CarryPlan } from '../rules/review-recovery.js';
 import { allOf, currentExecution, guardedChange, type WorkRecord } from './work-record.js';
 import { budgetHistory } from './execution.js';
@@ -83,7 +84,7 @@ export function recordHandoff(
     const rounds = execution.review?.rounds ?? [];
     const firstRound = execution.review?.firstRound ?? input.firstRound ?? 1;
     if (current || input.event.round !== (rounds.at(-1)?.round ?? firstRound - 1) + 1) return 'refused' as const;
-    const { exemption, refusal, unreviewed } = unreviewedClass(input.classification, input.failure);
+    const { exemption, refusal, empty, unreviewed } = unreviewedClass(input.classification, input.failure);
     const reviewed = exemptionBasis(exemption, rounds, rebaseBasis(work, execution));
     if (exemption && reviewed?.round !== exemption.reviewedRound) return 'refused' as const;
     const at = new Date().toISOString();
@@ -134,7 +135,7 @@ export function recordHandoff(
       round: input.event.round,
       attempt: 1,
       state: unreviewed ? 'concluded' : 'reviewing',
-      ...(input.classification ? classFields(input.event, exemption, refusal) : {}),
+      ...(input.classification ? classFields(input.event, exemption, refusal, empty) : {}),
       handoff: {
         at,
         invocationId: execution.invocationId,
@@ -154,7 +155,7 @@ export function recordHandoff(
       reviewers,
       applicability: exemption ? 'current' : null,
       conclusion: exemption ? reviewed!.conclusion : null,
-      reasons: unreviewedReasons(exemption, refusal),
+      reasons: unreviewedReasons(exemption, refusal, empty),
       concludedAt: unreviewed ? at : null,
       delivery: null,
     };
@@ -181,6 +182,7 @@ export function recordHandoff(
     }
     if (exemption) history(work, 'review-exempted', executionId, `r${record.round}:${exemption.kind}:r${exemption.reviewedRound}`);
     if (refusal) history(work, 'review-refused', executionId, `r${record.round}:${refusal.code}:${refusal.head}`);
+    if (empty) history(work, 'review-empty', executionId, `r${record.round}:${nothingToPublishReason}:${summary?.head ?? ''}`);
     return 'recorded' as const;
   });
 }
@@ -190,20 +192,21 @@ type Refusal = NonNullable<ReviewRoundView['refusal']>;
 function unreviewedClass(classification: CaptureClass | undefined, failure: string | null) {
   const exemption = classification?.kind === 'exemption' && !failure ? classification.exemption : null;
   const refusal = classification?.kind === 'refusal' && !failure ? classification.refusal : null;
-  return { exemption, refusal, unreviewed: Boolean(exemption ?? refusal) };
+  const empty = classification?.kind === 'empty' && !failure;
+  return { exemption, refusal, empty, unreviewed: Boolean(exemption ?? refusal) || empty };
 }
 /** The class of a capture as its round records it, with the Builder's declarations of that capture. */
-function classFields(event: HandoffEvent, exemption: Exemption | null, refusal: Refusal | null) {
+function classFields(event: HandoffEvent, exemption: Exemption | null, refusal: Refusal | null, empty: boolean) {
   return {
-    kind: exemption ? ('exemption' as const) : refusal ? ('refusal' as const) : ('review' as const),
+    kind: exemption ? ('exemption' as const) : refusal ? ('refusal' as const) : empty ? ('empty' as const) : ('review' as const),
     closing: event.closing === true,
     exemption,
     ...(refusal ? { refusal: { ...refusal, merges: [...refusal.merges] } } : {}),
     declarations: event.declarations ? (JSON.parse(JSON.stringify(event.declarations)) as NonNullable<ReviewRoundView['declarations']>) : null,
   };
 }
-const unreviewedReasons = (exemption: Exemption | null, refusal: Refusal | null) =>
-  exemption ? [`EXEMPT_${exemption.kind.toUpperCase().replace('-', '_')}`] : refusal ? [refusal.code] : [];
+const unreviewedReasons = (exemption: Exemption | null, refusal: Refusal | null, empty: boolean) =>
+  exemption ? [`EXEMPT_${exemption.kind.toUpperCase().replace('-', '_')}`] : refusal ? [refusal.code] : empty ? [nothingToPublishReason] : [];
 
 /** Ticket 28: settle the `recoveries` unit a retry attempt reserved (counter of the Work, never a parallel review budget). */
 export function settleReviewerCharge(

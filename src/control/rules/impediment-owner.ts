@@ -16,6 +16,7 @@ export const impedimentOwners = {
   PUBLICATION_BLOCKED: 'developer',
   STACK_STOPPED: 'developer',
   PUBLICATION_NOT_PUBLISHABLE: 'developer',
+  NOTHING_TO_PUBLISH: 'developer',
   GUEST_EFFECT_OUT_OF_SCOPE: 'developer',
   CORRECTION_LIMIT_REACHED: 'developer',
   RECOVERY_LIMIT_REACHED: 'developer',

@@ -230,6 +230,8 @@ function tryAgain(work: WorkRecord, plan: ReturnType<typeof continueStop>, reque
 function reevaluate(work: WorkRecord, code: StopCode, request_id: string, at: string) {
   const publication = work.publication!;
   work.history.push({ at, event: 'publication-reevaluation-requested', origin: 'controller-dispatch', detail: request_id });
+  // A basis with no difference from its base needs no read of the remote: there is nothing to publish, and nothing is repeated.
+  if (settleNothingToPublish(work, at)) return;
   if (liveBasisRecoverable(publication, work.preservation ?? null)) {
     liftLiveBlock(work, at, `question:${request_id}`);
     return;

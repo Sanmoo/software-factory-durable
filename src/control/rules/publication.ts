@@ -33,6 +33,7 @@ import type {
   WorkflowPatchView,
 } from '../types.js';
 import { fenced } from './continuation.js';
+import { nothingToPublish, nothingToPublishReason } from './nothing-to-publish.js';
 import { withoutWorkflowPatchBlock, workflowPatchReasons, workflowPatchSection } from './workflow-patch.js';
 import { preservationClaim, withNotice, type RecreatedContext } from './boot-notice.js';
 import { closesOrLinks } from './admission.js';
@@ -95,6 +96,8 @@ export function publishableContent(
   options: { live?: boolean } = {},
 ): { ok: true; verified: NonNullable<PublicationView['verified']> } | { ok: false; reasons: string[] } {
   const reasons: string[] = [];
+  // A final capture with no difference from its base has nothing to verify and nothing to publish: its only reason is the one that says so.
+  if (!execution.request.publication && nothingToPublish(execution)) return { ok: false, reasons: [nothingToPublishReason] };
   if (execution.request.publication) reasons.push('PUBLICATION_EXECUTION');
   if (options.live) {
     if (execution.state !== 'started' || execution.end) reasons.push('EXECUTION_NOT_LIVE');

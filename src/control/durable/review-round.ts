@@ -9,6 +9,8 @@ import {
   deliveryPrompt,
   exemptionPrompt,
   lastReviewed,
+  emptyCapture,
+  emptyPrompt,
   mergeCommitCapture,
   planReviews,
   refusalPrompt,
@@ -41,6 +43,7 @@ import type { AccessDependencies, AdapterExecutionPorts, ExecutionPorts, Executi
 import { readWork, type WorkRecord } from './work-record.js';
 import { ticketBriefOf, workingTicket } from './ticket-comments.js';
 import { incorporatedChanges } from '../rules/divergence.js';
+import { nothingToPublishReason } from '../rules/nothing-to-publish.js';
 import { humanTips, verifiedHeads } from '../rules/preservation-gate.js';
 import { onAdapter } from './adapters.js';
 import type { Session } from './store.js';
@@ -66,13 +69,16 @@ type CaptureFacts = {
   last: boolean;
 };
 /**
- * The class of a capture. A merge commit a rebase-only repository cannot integrate goes back to the Builder once, before any reviewer,
+ * The class of a capture. A capture with no difference from its base goes to no reviewer, verification or publication (`emptyCapture`); a merge commit a rebase-only repository cannot integrate goes back to the Builder once, before any reviewer,
  * verification or publication (`mergeCommitCapture`); otherwise no new round only when demonstrably unchanged or held exactly by a new commit,
  * and an old approval is never reused. A single round (no `multi`) or a failed capture is always a review.
  */
 function captureClass(input: CaptureFacts): CaptureClass {
   const { event } = input;
-  if (!input.multi || input.failure || event.status !== 'captured') return { kind: 'review' };
+  if (input.failure || event.status !== 'captured') return { kind: 'review' };
+  const empty = emptyCapture(event.summary);
+  if (empty) return empty;
+  if (!input.multi) return { kind: 'review' };
   const rounds = input.shown?.execution?.review?.rounds ?? [];
   return (
     mergeRefusalOf(input, event.summary, rounds) ??
@@ -92,7 +98,7 @@ function mergeRefusalOf({ shown, execution, last }: CaptureFacts, summary: Propo
   });
 }
 /** What the Work observes of a recorded capture, by its class. */
-const handoffOutcome: Record<CaptureClass['kind'], string> = { review: 'reviewing', exemption: 'review-exempted', refusal: 'review-refused' };
+const handoffOutcome: Record<CaptureClass['kind'], string> = { review: 'reviewing', exemption: 'review-exempted', refusal: 'review-refused', empty: 'review-empty' };
 /** The session of each role's opinion in the last reviewed round, which a later round prefers to continue (null: none). */
 /** The calendar's now (ISO), as the persisted waits record it. */
 const nowOf = (ports: Pick<ExecutionPorts, 'calendar'>) => new Date((ports.calendar ?? Date).now()).toISOString();
@@ -316,6 +322,8 @@ export function createReviewRound(deps: {
     const unreviewed = (): [prompt: string, end: boolean, observed: string] | null => {
       if (classification.kind === 'refusal')
         return [refusalPrompt({ round, base: execution.request.base, refusal: classification.refusal }), false, classification.refusal.code];
+      if (classification.kind === 'empty')
+        return [emptyPrompt({ round, head: classification.head, base: classification.base }), event.closing === true, nothingToPublishReason];
       if (classification.kind === 'review') return null;
       const reviewed = exemptionBasis(classification.exemption, prior, rebaseBasis(work, execution));
       const prompt = exemptionPrompt({ round, exemption: classification.exemption, conclusion: reviewed?.conclusion ?? 'unknown' });
