@@ -9,7 +9,7 @@ import type { DependencySummary } from '../contracts/index.js';
 export type JiraLinkTypeIndication = { id: string; blocks: 'inward' | 'outward' | 'none' };
 /**
  * `linkTypes`: the operator's indications of the scope's site (identical on every source of a site); none = custom types need the operator.
- * `retro`: present when the installation's Factory definition has the `retro` block; `issueTypeId` is the source's configured
+ * `retro`: present only on the source the Retro can publish through (`retro.repository` on, Triage on, picked by the repository output rule); `issueTypeId` is the source's configured
  * `retro.issueTypeId` (null: none yet). The authenticated doctor then also checks creating issues in the project and lists its Card types.
  */
 export type JiraTrackerScope = {
@@ -216,10 +216,10 @@ export type JiraAccessDiagnostic = {
     commentAudience: 'unverified';
     blockerVisibility: 'unverified';
   };
-  /** Present when the installation has the Retro on: the source's configured `retro.issueTypeId` (null: none) and whether the project
+  /** Present when the source is the Retro's repository output: its configured `retro.issueTypeId` (null: none) and whether the project
    * has that Card type (null: not verified). */
   retro?: { issueTypeId: string | null; known: boolean | null };
-  /** Present when the installation has the Retro on and the account can create issues: the project's Card types, with the IDs the
+  /** Present when the source is the Retro's repository output and the account can create issues: the project's Card types, with the IDs the
    * operator sets in `retro.issueTypeId`. */
   issueTypes?: { id: string; name: string }[];
 };

@@ -179,7 +179,7 @@ export type TicketSource =
       routes: { componentId: string; repository: string }[];
       /** The operator's blocking meaning of custom or ambiguous link types, by link type ID (spec §3.2); the same on every source of a site. */
       linkTypes?: { id: string; blocks: 'inward' | 'outward' | 'none' }[];
-      /** Present when the Factory definition has the `retro` block: the authenticated doctor checks creating issues and lists the project's
+      /** Present only on the Jira source the Retro can publish through (`retro.repository` on, Triage on, picked by the repository output rule): the authenticated doctor checks creating issues and lists the project's
        * Card types; `issueTypeId` is the source's configured `retro.issueTypeId` (null: none yet). */
       retro?: { issueTypeId: string | null };
     };

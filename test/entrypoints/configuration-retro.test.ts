@@ -3,7 +3,14 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { definitionComposer, readConfiguration, retroControlOptions, retroIssueSources, retroRepositoryOutputs } from '../../src/entrypoints/configuration.js';
+import {
+  definitionComposer,
+  readConfiguration,
+  retroControlOptions,
+  retroIssueSources,
+  retroJiraOutputSources,
+  retroRepositoryOutputs,
+} from '../../src/entrypoints/configuration.js';
 import { configurationDocument, parseFactoryDefinition, parseInstallationConfiguration } from '../../src/entrypoints/configuration-schema.js';
 import { doctor } from '../../src/entrypoints/doctor.js';
 import type { InvestigationHostProbe } from '../../src/sandbox/index.js';
@@ -331,6 +338,36 @@ test('the repository output needs a Ticket source with Triage on: GitHub gives i
     [],
     'a Host without the Triage prerequisites leaves every output unavailable',
   );
+});
+
+test('only the Jira source the repository output picks is asked for Create issues: the winner, or the Triage one still missing its Card type', () => {
+  const jira = (projectId: string, component: string, repository: string, extra: string) =>
+    `  - tracker: jira\n    discover: false\n    siteId: site-A\n    url: https://equipe.atlassian.net\n    email: fabrica@example.org\n    tokenFile: credentials/jira-token\n    projectId: "${projectId}"\n    label: factory-ready\n    routes: [{componentId: "${component}", repository: ${repository}}]\n${extra}`;
+  const sources = [
+    '  - {tracker: github, repository: owner/project, discover: true, triage: {}}\n',
+    jira('10010', '10021', 'owner/shared', '    triage: {}\n    retro: {issueTypeId: "10101"}\n'),
+    jira('10011', '10031', 'owner/shared', '    triage: {}\n    retro: {issueTypeId: "10102"}\n'),
+    jira('10012', '10041', 'owner/notype', '    triage: {}\n'),
+    jira('10013', '10051', 'owner/notriage', '    retro: {issueTypeId: "10105"}\n'),
+    jira('10014', '10061', 'owner/solo', '    triage: {}\n    retro: {issueTypeId: "10106"}\n'),
+  ].join('');
+  const repositories = ['owner/project', 'owner/shared', 'owner/notype', 'owner/notriage', 'owner/solo']
+    .map(repository => `  - {repository: ${repository}, base: main, installationId: 456, workflows: false}\n`)
+    .join('');
+  const definition = definitionOf({ retroModel: true, retro: '{}', sources, repositories });
+  assert.equal(definition.valid, true, JSON.stringify(definition));
+  if (!definition.valid) return;
+  const projects = (retro: { repository: boolean }, triage: Parameters<typeof retroJiraOutputSources>[0]['triage'] = { status: 'on' }) =>
+    [...retroJiraOutputSources({ retro, triage, ticketSources: definition.effective.ticketSources })].map(source =>
+      source.tracker === 'jira' ? source.projectId : source.repository,
+    );
+  assert.deepEqual(
+    projects({ repository: true }),
+    ['10010', '10012', '10014'],
+    'the first Triage source that wins a repository, or lacks only its Card type; never one without Triage or one that lost',
+  );
+  assert.deepEqual(projects({ repository: false }), [], 'retro.repository off: no source publishes, none is asked');
+  assert.deepEqual(projects({ repository: true }, { status: 'off' }), [], 'Triage off: no source is a repository output');
 });
 
 test('the memory reads the Ticket source of each repository with its Retro label, whatever the output is on', () => {

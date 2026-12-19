@@ -55,8 +55,11 @@ ticketSources:
     routes:
       - {componentId: '10022', repository: acme/project}
 `;
-/** The same installation with the Retro on: `models.retro`, the `retro` block and a Jira source that creates Cards of `issueTypeId`. */
-const withJiraRetro = (issueTypeId: string) => `schemaVersion: 4
+/**
+ * The same installation with the Retro on: `models.retro`, the `retro` block and a Jira source that creates Cards of `issueTypeId`. The
+ * source has Triage on, so it is the repository output of acme/project; `triage: false` drops its block, `repository: false` the output switch.
+ */
+const withJiraRetro = (issueTypeId: string, options: { triage?: boolean; repository?: boolean } = {}) => `schemaVersion: 4
 ${header.replace('  triager: {provider: example, model: triager-model}', '  triager: {provider: example, model: triager-model}\n  retro: {provider: example, model: retro-model}')}  - {repository: acme/tickets, base: main, installationId: 2, workflows: false, label: ready-for-agent}
 ticketSources:
   - {tracker: github, repository: acme/tickets, discover: true}
@@ -71,7 +74,7 @@ ticketSources:
     routes:
       - {componentId: '10022', repository: acme/project}
     retro: {issueTypeId: '${issueTypeId}'}
-retro: {}
+${options.triage === false ? '' : '    triage: {}\n'}retro: {${options.repository === false ? 'repository: false' : ''}}
 `;
 /** An issue of acme/tickets, the GitHub source beside the Jira one. */
 const tracked = (number: number, overrides: Parameters<typeof remoteIssue>[1] = {}) =>
@@ -191,7 +194,8 @@ async function harness(
     | undefined;
   async function start(yaml: string) {
     await writeMigratedConfiguration(root, yaml);
-    const configuration = (await readConfiguration(root)).configuration;
+    // The Host has every Investigation Environment prerequisite, whatever this machine lacks.
+    const configuration = (await readConfiguration(root, { triageHost: async () => [] })).configuration;
     assert.equal(configuration.valid, true, JSON.stringify(configuration));
     if (!configuration.valid) throw new Error('unreachable');
     // The GitHub consumption is the boundary's too: it is never measured here.
@@ -548,6 +552,21 @@ test('factory doctor with Retro on diagnoses the Jira account: Create issues, th
   assert.match(missing.nextStep, /"Create issues"/);
   assert.equal(missing.issueTypes, undefined);
   assert.doesNotMatch(JSON.stringify(missing), /SENTINEL/);
+});
+
+test('factory doctor asks for Create issues only of the Jira source the Retro can publish through', async t => {
+  for (const [name, config] of [
+    ['a Jira source without Triage', withJiraRetro('10101', { triage: false })],
+    ['retro.repository off', withJiraRetro('10101', { repository: false })],
+  ] as const) {
+    const h = await harness(t, { remote: { pulls: {}, issues: [] }, cards: [], scripts: [], worldOptions: { deniedPermissions: ['CREATE_ISSUES'] } });
+    await h.start(config);
+    const result = (await h.doctor()).jiraResults![0]!;
+    assert.deepEqual([result.status, result.code], ['ok', 'JIRA_ACCESS_OK'], name);
+    assert.equal(result.facts?.issueCreate, undefined, `${name}: Create issues is not asked`);
+    assert.equal(result.retro, undefined, `${name}: no Retro diagnosis on the source`);
+    assert.equal(result.issueTypes, undefined, name);
+  }
 });
 
 test("an exact /factory cancel on the Card cancels only that Card's Work, with its reply on the Card; the GitHub Work of the same number is untouched", async t => {

@@ -247,6 +247,30 @@ function retroRepositoryOutputState(
 }
 
 /**
+ * The Jira sources the Retro may publish through: with `retro.repository` on, the Jira source with Triage on that the repository output
+ * rule picks for some repository its routes serve (the one that wins it, or, while no source has an output yet, the first Jira source
+ * with Triage on, which is the one `retro.issueTypeId` is missing from). Only these need the Create issues permission and list Card types.
+ */
+export function retroJiraOutputSources(effective: {
+  retro?: { repository: boolean } | undefined;
+  triage: TriageAvailability;
+  ticketSources: readonly TicketSourceConfiguration[];
+}): Set<TicketSourceConfiguration> {
+  const chosen = new Set<TicketSourceConfiguration>();
+  if (!effective.retro?.repository) return chosen;
+  const on = new Set<unknown>(triageSources(effective));
+  const served = new Set(
+    effective.ticketSources.flatMap(source => (source.tracker === 'jira' ? source.routes.map(route => route.repository.toLowerCase()) : [])),
+  );
+  for (const repository of served) {
+    const withTriage = effective.ticketSources.filter(source => sourceServes(source, repository) && on.has(source));
+    const winner = withTriage.find(source => source.tracker === 'github' || source.retro?.issueTypeId) ?? withTriage.find(source => source.tracker === 'jira');
+    if (winner?.tracker === 'jira') chosen.add(winner);
+  }
+  return chosen;
+}
+
+/**
  * What Control needs to register a Retro of a valid configuration: absent without the block; with it, the block, the served repositories, the
  * available repository outputs, the memory sources and whether the Host can run the Investigation Environment. A Host without the
  * prerequisites launches no Retro.
