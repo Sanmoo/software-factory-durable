@@ -123,6 +123,8 @@ const observationRefusalCode = 'GATE_OBSERVATION_UNAVAILABLE';
 
 /** How an ended boot is named by the diagnostics: its boot, how it ended and the cause it recorded, when any. */
 export type BootEnding = Pick<BootLedgerEntry, 'boot' | 'end' | 'cause'>;
+/** The refusal a lost boot records as its cause, with the observation code when there was one. */
+type LossRefusal = Pick<GateRefusal, 'code' | 'observation'>;
 
 /**
  * Whether an ended boot is a Contact loss: the Factory could not observe the workspace of the Sandbox or keep its tool channel with it,
@@ -137,15 +139,14 @@ export function contactLoss(entry: Pick<BootLedgerEntry, 'end' | 'cause'>): bool
  * The cause a lost boot records: the refusal of the preservation gate that ended it, naming the observation code it could not make, or the
  * code the boot ends with when there was no refusal.
  */
-export function lossCause(input: { refusal?: Pick<GateRefusal, 'code' | 'observation'> | null; code: string }): string {
-  const refusal = input.refusal ?? null;
-  if (!refusal) return input.code;
-  return refusal.observation ? `${refusal.code} (${refusal.observation})` : refusal.code;
+export function lossCause(input: { refusal: LossRefusal; code?: string } | { refusal?: null | undefined; code: string }): string {
+  if (input.refusal) return input.refusal.observation ? `${input.refusal.code} (${input.refusal.observation})` : input.refusal.code;
+  return input.code;
 }
 
-/** How an ended boot is named by the diagnostics of the block: how it ended and its recorded cause, or `cause not recorded`. */
+/** How one of the two blocking boots is named by the diagnostics of the block: how it ended and its recorded cause, or `cause not recorded`. */
 export function bootEndText(entry: BootEnding): string {
-  const ended = entry.end === 'planned-swap' ? 'a planned swap' : entry.end === 'loss' ? 'a loss' : 'an ordinary end';
+  const ended = entry.end === 'planned-swap' ? 'a planned swap' : 'a loss';
   return `${entry.boot} ended by ${ended}${entry.cause ? `: ${entry.cause}` : ' (cause not recorded)'}`;
 }
 
@@ -171,10 +172,10 @@ const withoutProgress = (entry: BootLedgerEntry) => entry.end !== 'end' && known
  */
 export function bootLoopDecision(
   ledger: readonly BootLedgerEntry[] | null | undefined,
-): { outcome: 'proceed' } | { outcome: 'blocked'; code: typeof noProgressCode; boots: [string, string]; tip: string | null } {
+): { outcome: 'proceed' } | { outcome: 'blocked'; code: typeof noProgressCode; boots: [BootLedgerEntry, BootLedgerEntry]; tip: string | null } {
   const [first, second] = (ledger ?? []).slice(-2);
   if (!first || !second || !withoutProgress(first) || !withoutProgress(second)) return { outcome: 'proceed' };
-  return { outcome: 'blocked', code: noProgressCode, boots: [first.boot, second.boot], tip: second.endTip.state === 'present' ? second.endTip.sha : null };
+  return { outcome: 'blocked', code: noProgressCode, boots: [first, second], tip: second.endTip.state === 'present' ? second.endTip.sha : null };
 }
 
 export function noProgressImpediment(
@@ -406,11 +407,14 @@ export function bootRotation(input: {
   /**
    * One ended boot of this Work enters its ledger; the limit against loops is decided in that same commit. `loss`
    * reads the Work branch tip on `origin` itself (Control's own read); an ordinary end is never counted, so nothing is read for it.
-   * `code`: the code the boot ends with (the code of an open swap ended as lost); `cause`: what the ledger records of a loss.
+   * `code`: the code the boot ends with (the code of an open swap ended as lost), default the environment ended code; `refusal`: the
+   * refusal of the preservation gate that ended it, whose code with the observation code is the cause of the loss.
    */
-  async function noteEnd(end: 'loss' | 'end', code: string = environmentEndedCode, cause: string = code) {
+  async function noteEnd(end: 'loss' | 'end', input: { code?: string; refusal?: LossRefusal | null } = {}) {
     const own = effects.own();
     if (!own) return;
+    const code = input.code ?? environmentEndedCode;
+    const cause = input.refusal ? lossCause({ refusal: input.refusal }) : lossCause({ code });
     const endTip: OriginObservation =
       end === 'end'
         ? { state: 'unknown', code: 'ORIGIN_NOT_READ' }

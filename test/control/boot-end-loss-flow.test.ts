@@ -352,9 +352,10 @@ test("V2-17: an Execution whose stop could not be settled is reconciled at the n
     [[left.executionId, left.dispatch.boot, 'ended-unpublished', null, 'absent']],
   );
   assert.deepEqual(h.stopReasons().at(-1), 'loss');
+  // The cause is the refusal of the check before the stop that settled live (HEAD_NOT_PUBLISHED), not the Execution's end code.
   assert.deepEqual(
-    work.bootLedger?.map(item => [item.boot, item.end]),
-    [[left.dispatch.boot, 'loss']],
+    work.bootLedger?.map(item => [item.boot, item.end, item.cause]),
+    [[left.dispatch.boot, 'loss', 'HEAD_NOT_PUBLISHED']],
   );
   await h.settle('substitute started', value => value?.execution?.executionId !== left.executionId && value?.execution?.state === 'started');
   work = (await h.work())!;

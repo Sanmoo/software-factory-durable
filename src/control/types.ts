@@ -1081,7 +1081,14 @@ export type ExecutionView = {
    * of the controller). `published`: clean and on `origin` (also in `preservationGate`); `nothing-unpublished`: a clean workspace at the
    * commit the boot cloned; `unpublished`: a loss, with its reason. Read by the reconciliation when the end could not be settled live.
    */
-  bootEndCheck?: { at: string; boot: string; outcome: 'published' | 'nothing-unpublished' | 'unpublished'; reason: string | null };
+  bootEndCheck?: {
+    at: string;
+    boot: string;
+    outcome: 'published' | 'nothing-unpublished' | 'unpublished';
+    reason: string | null;
+    /** `unpublished`: the cause the boot loss records, the refusal code with its observation code. */
+    cause?: string;
+  };
   /** v2 ticket 11 (V2-21): tool calls of this Execution that started and whose result never arrived (the channel dropped), as the sandbox
    * reported them. Their effects may have happened; a substitute session is told of them and never repeats one by assumption (V2-19). */
   indeterminateEffects?: IndeterminateEffectRecord[];

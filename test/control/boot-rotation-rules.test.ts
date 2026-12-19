@@ -64,18 +64,17 @@ test('two consecutive boots ended by a swap or a loss with no new commit publish
     ['planned-swap', 'loss'],
     ['loss', 'planned-swap'],
   ] as const) {
-    assert.deepEqual(bootLoopDecision([boot(1, ends[0], tip(a), tip(a)), boot(2, ends[1], tip(a), tip(a), 'planned-swap')]), {
-      outcome: 'blocked',
-      code: noProgressCode,
-      boots: ['boot-1', 'boot-2'],
-      tip: a,
-    });
+    const first = boot(1, ends[0], tip(a), tip(a));
+    const second = boot(2, ends[1], tip(a), tip(a), 'planned-swap');
+    assert.deepEqual(bootLoopDecision([first, second]), { outcome: 'blocked', code: noProgressCode, boots: [first, second], tip: a });
   }
   // A branch that never existed on origin is no publication either.
-  assert.deepEqual(bootLoopDecision([boot(1, 'loss', { state: 'absent' }, { state: 'absent' }), boot(2, 'loss', { state: 'absent' }, { state: 'absent' })]), {
+  const absentFirst = boot(1, 'loss', { state: 'absent' }, { state: 'absent' });
+  const absentSecond = boot(2, 'loss', { state: 'absent' }, { state: 'absent' });
+  assert.deepEqual(bootLoopDecision([absentFirst, absentSecond]), {
     outcome: 'blocked',
     code: noProgressCode,
-    boots: ['boot-1', 'boot-2'],
+    boots: [absentFirst, absentSecond],
     tip: null,
   });
 });
@@ -124,13 +123,9 @@ test('the ledger keeps the boots of the Work in order, one entry per boot, bound
 });
 
 test('two boots that lost contact, with no commit between them, still block the third boot', () => {
-  assert.deepEqual(
-    bootLoopDecision([
-      boot(1, 'loss', tip(a), tip(a), 'start', 'GATE_OBSERVATION_UNAVAILABLE (PRESERVATION_OBSERVATION_FAILED)'),
-      boot(2, 'loss', tip(a), tip(a), 'start', 'SANDBOX_CHANNEL_UNRECOVERABLE'),
-    ]),
-    { outcome: 'blocked', code: noProgressCode, boots: ['boot-1', 'boot-2'], tip: a },
-  );
+  const first = boot(1, 'loss', tip(a), tip(a), 'start', 'GATE_OBSERVATION_UNAVAILABLE (PRESERVATION_OBSERVATION_FAILED)');
+  const second = boot(2, 'loss', tip(a), tip(a), 'start', 'SANDBOX_CHANNEL_UNRECOVERABLE');
+  assert.deepEqual(bootLoopDecision([first, second]), { outcome: 'blocked', code: noProgressCode, boots: [first, second], tip: a });
 });
 
 test('the block names the diagnostic, the two boots and the commit that did not move', () => {
@@ -740,7 +735,10 @@ test('an ordinary end of the boot enters the ledger without reading origin; a lo
     `ledger boot-1 exec-1 start->loss ORIGIN_NOT_READ..c ${at}:SANDBOX_ENVIRONMENT_ENDED`,
   ]);
   const coded = rotationOver({ tip: { kind: 'unavailable', code: 'ORIGIN_NOT_READ_X' } });
-  await coded.rotation.noteEnd('loss', 'PRESERVATION_GATE_REFUSED', 'GATE_OBSERVATION_UNAVAILABLE (PRESERVATION_OBSERVATION_FAILED)');
+  await coded.rotation.noteEnd('loss', {
+    code: 'PRESERVATION_GATE_REFUSED',
+    refusal: { code: 'GATE_OBSERVATION_UNAVAILABLE', observation: 'PRESERVATION_OBSERVATION_FAILED' },
+  });
   assert.deepEqual(coded.log.slice(1), [
     'end swap lost PRESERVATION_GATE_REFUSED',
     `ledger boot-1 exec-1 start->loss ORIGIN_NOT_READ..ORIGIN_NOT_READ_X ${at}:GATE_OBSERVATION_UNAVAILABLE (PRESERVATION_OBSERVATION_FAILED)`,
@@ -919,7 +917,9 @@ test('the owner stop or the interruption of the Execution ends the rechecks at o
 });
 
 test('the end of the boot with confirmed cessation that the ledger blocks ends the Execution without a boot', async () => {
-  const blocked = rotationOver({ ledger: { outcome: 'blocked', code: noProgressCode, boots: ['boot-0', 'boot-1'], tip: a } });
+  const boot0 = boot(0, 'loss', tip(a), tip(a));
+  const boot1 = boot(1, 'loss', tip(a), tip(a));
+  const blocked = rotationOver({ ledger: { outcome: 'blocked', code: noProgressCode, boots: [boot0, boot1], tip: a } });
   const blockedFx = swapOver(blocked).fx;
   assert.deepEqual(await blocked.rotation.swap(yielded, blockedFx), { kind: 'return' });
   assert.deepEqual(blocked.log.slice(-7), [

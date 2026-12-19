@@ -136,14 +136,13 @@ export async function recordBootEnd(session: Session, work_id: string, entry: Bo
     });
     const decision = bootLoopDecision(work.bootLedger);
     if (decision.outcome === 'blocked' && !work.impediments.some(item => item.code === decision.code)) {
-      const boots = work.bootLedger.slice(-2) as [BootLedgerEntry, BootLedgerEntry];
-      work.impediments.push(noProgressImpediment({ boots, tip: decision.tip, branch, workId: work_id }, entry.at));
+      work.impediments.push(noProgressImpediment({ boots: decision.boots, tip: decision.tip, branch, workId: work_id }, entry.at));
       work.history.push({
         at: entry.at,
         event: 'boot-loop-blocked',
         origin: 'controller-dispatch',
         executionId: entry.executionId,
-        detail: `${decision.boots.join(',')}:${decision.tip ?? 'absent'}`,
+        detail: `${decision.boots[0].boot},${decision.boots[1].boot}:${decision.tip ?? 'absent'}`,
       });
     }
     return decision;
