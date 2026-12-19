@@ -1,6 +1,5 @@
 import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context';
 import {
-  credentialStatuses,
   credentialStreak,
   legacyCredentialWaits,
   mergeCredentialWaits,
@@ -17,15 +16,15 @@ import type { Session } from './store.js';
 /** A Harness failure to register in the registry of the Installation: the Execution that met it, its code, the facts it carried and when. */
 export type HarnessFailure = { executionId: string; code: string; quota: HarnessWait | undefined; at: string };
 
-/**
- * Inside a commit: the failure of a credential registered in the Installation, with the deadline the spec's table gives it (the provider's
- * `Retry-After`, the reset it gave, the fixed hour, or the step of the sequence of its credential). Registered once per Execution and
- * credential, whatever the number of times it is told; a wait already registered is never shortened.
- */
 /** The wait of a Harness limit observed at the ISO instant `at`, with the reset the Harness gave read from its instant. */
 export const harnessWaitAt = (code: string, quota: HarnessWait | undefined, at: string) =>
   harnessWaitOf(code, quota, Date.parse(at), quota?.resetsAt ? Date.parse(quota.resetsAt) : Number.NaN);
 
+/**
+ * Inside a commit: the failure of a credential registered in the Installation, with its deadline: the provider's `Retry-After`, the
+ * reset it gave while ahead, the fixed hour, or the step of the sequence of pace of its credential. Registered once per Execution and
+ * credential, whatever the number of times it is told; a wait already registered is never shortened.
+ */
 export function registerHarnessFailure(installation: Installation, failure: HarnessFailure): void {
   const { quota } = failure;
   const reason = waitReasonOf(failure.code, quota?.sdkError);
@@ -74,6 +73,3 @@ export async function readCredentialWaits(session: Session, works: readonly Pick
 export async function pacedStreak(session: Session, works: Parameters<typeof harnessRateStreak>[0], credential: string | null): Promise<number> {
   return Math.max(credentialStreak((await readInstallation(session)).credentialWaits, credential), harnessRateStreak(works, credential));
 }
-
-/** The view of the waiting credentials at `now`, with what the Operator does about each. */
-export const waitingCredentials = (waits: CredentialWaits, now: string) => credentialStatuses(waits, now);

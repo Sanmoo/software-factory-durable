@@ -40,7 +40,7 @@ import {
   type WorkTx,
 } from './work-record.js';
 import { installationIn, type Installation } from './documents.js';
-import { registerHarnessSuccess } from './credential-waits.js';
+import { registerHarnessFailure, registerHarnessSuccess } from './credential-waits.js';
 import { credentialHold, credentialHoldReason } from '../rules/credential-waits.js';
 import { questions } from './questions.js';
 import { pendingScope } from './scope.js';
@@ -193,7 +193,7 @@ const withDefinitionCommit = (execution: ExecutionView, commit: string | undefin
   commit === undefined ? execution : { ...execution, definitionCommit: commit };
 
 /** A credential of this Execution still waiting (quota/credits, or only pace/unavailability) refuses the admission; never anticipated. */
-function credentialWaitReasons(installation: Installation, input: { credentials?: readonly (string | null)[]; now?: number }): string[] {
+function credentialHoldReasons(installation: Installation, input: { credentials?: readonly (string | null)[]; now?: number }): string[] {
   if (!input.credentials) return [];
   const hold = credentialHold(installation.credentialWaits, input.credentials, new Date(input.now ?? Date.now()).toISOString());
   return hold ? [credentialHoldReason(hold)] : [];
@@ -249,7 +249,7 @@ export async function admitExecution(
     const reasons: string[] = [];
     const installation = await installationIn(tx);
     if (installationPaused(installation)) reasons.push('GLOBAL_PAUSE');
-    reasons.push(...credentialWaitReasons(installation, input));
+    reasons.push(...credentialHoldReasons(installation, input));
     const work = await loadWork(tx, input.work_id);
     if (!work || !(await openCurrentWork(work, tx))) return { kind: 'refused' as const, reasons: ['WORK_NOT_CURRENT'] };
     if (!work.queue.pending || activeExecution(work.execution ?? null)) reasons.push('EXECUTION_ALREADY_ACTIVE');
@@ -1119,6 +1119,7 @@ export function applyConfirmedCessation(
   end.cessation = 'confirmed';
   write(execution, { kind: 'cessation-confirmed' }, at, occupancy);
   registerSuccessOf(options.installation, end, at);
+  registerCancelledWait(options.installation, work, execution, end, at);
   // A Question wait occupies no Slot: the Work returns to its SAME category/position; its impediment (until answered) still blocks.
   // A timeout keeps the same position too, blocked by its EXECUTION_TIMEOUT impediment until an explicit decision.
   if (end.outcome === 'question' || end.outcome === 'timeout') work.queue = { ...work.queue, pending: true };
@@ -1161,6 +1162,18 @@ export function applyConfirmedCessation(
 /** An Execution that went through without a limit of its credentials starts their sequences of rate limits over; the waits running stay. */
 function registerSuccessOf(installation: Installation | undefined, end: NonNullable<ExecutionView['end']>, at: string) {
   if (installation && end.credentials && !isHarnessWait(end.code)) registerHarnessSuccess(installation, end.credentials, at);
+}
+
+/** The wait of a credential is the Installation's, not the Work's: a limit that ended the Execution of a Work already cancelled is registered all the same. */
+function registerCancelledWait(
+  installation: Installation | undefined,
+  work: WorkRecord,
+  execution: ExecutionView,
+  end: NonNullable<ExecutionView['end']>,
+  at: string,
+) {
+  if (!installation || !work.cancellation || end.outcome !== 'failure' || !isHarnessWait(end.code)) return;
+  registerHarnessFailure(installation, { executionId: execution.executionId, code: end.code!, quota: end.quota ?? execution.held?.quota, at });
 }
 
 /** A failed end that comes back by itself after a wait: a transient failure as ONE operational recovery, or the Harness wait at its end. */

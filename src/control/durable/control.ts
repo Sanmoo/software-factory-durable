@@ -275,11 +275,11 @@ const triggers = new WeakMap<
 >();
 /** Opens a correction of a Work (charged once at its confirmed start); `refused` while an Execution is active or the Work is not current. */
 type HarnessWaitHold = ReturnType<typeof credentialHold>;
-/** The dispatch reason of a Harness wait: a used-up quota, or a rate limit of the provider. */
-const harnessWaitReason = credentialHoldReason;
 /** The Harness wait a held Work shows: its code, until when, and whose credential. */
 const quotaWaitView = (reasons: string[], quota: HarnessWaitHold) =>
-  quota && reasons.includes(harnessWaitReason(quota)) ? { quotaWait: { code: quota.code, until: quota.notBefore, credential: quota.credential ?? null } } : {};
+  quota && reasons.includes(credentialHoldReason(quota))
+    ? { quotaWait: { code: quota.code, until: quota.notBefore, credential: quota.credential ?? null } }
+    : {};
 
 export async function requestCorrection(control: Control, work_id: string, reason: string): Promise<string> {
   return triggers.get(control)?.correction(work_id, reason) ?? 'refused';
@@ -646,7 +646,7 @@ export async function openControl(input: {
     ...(recovery?.cachePreparing.includes(work.repository.repositoryId) ? ['CACHE_RECONCILIATION_REQUIRED'] : []),
     ...(backoffRunning(work, calendar.now()) ? ['RECOVERY_BACKOFF'] : []),
     ...(bootDeferralRunning(work, calendar.now()) ? ['BOOT_CAPACITY_WAIT'] : []),
-    ...(quota ? [harnessWaitReason(quota)] : []),
+    ...(quota ? [credentialHoldReason(quota)] : []),
   ];
   const configuredRepository = (repository: string) => options.access?.repositories.find(scope => scope.repository.toLowerCase() === repository.toLowerCase());
   /** The Base a Work may stack over: under the repository's `stackedPullRequests` and GitHub's native stacks there, whatever its tracker. */

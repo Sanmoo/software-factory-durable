@@ -109,7 +109,7 @@ export function createDispatcher(deps: {
   controllerRunId?: string;
   /** The wait of the credentials this definition's Builder and Reviewers use, at this instant (the Installation's and the Works' own). */
   credentialHold?(works: readonly WorkRecord[]): Promise<CredentialHold | null>;
-  /** Ticket 26: boot facts of this run and the persisted recovery wait, blocking a Work's start beyond its durable impediments, and the Harness
+  /** Boot facts of this run and the persisted recovery wait, blocking a Work's start beyond its durable impediments, and the Harness
    * wait of a credential the Builder or a Reviewer uses (the `hold`). */
   runBlockers?(work: WorkRecord, hold: CredentialHold | null): string[];
   /** The adapters whose inventory is unknown this run; admission never reserves their Slots. */

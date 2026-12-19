@@ -51,7 +51,7 @@ export type CredentialRecord = {
 };
 export type CredentialWaits = Record<string, CredentialRecord>;
 
-/** One failure of a credential, with the deadline the spec's table gives it (`streak`: the failures of pace in a row right before it). */
+/** One failure of a credential, with its deadline: a reset ahead, the fixed hour, or a step of pace (`streak`: the failures of pace in a row right before it). */
 export type CredentialWaitObservation = {
   credential: string | null;
   reason: CredentialWaitReason;

@@ -16,7 +16,7 @@ import {
 } from '../../src/control/rules/credential-waits.js';
 import { harnessWaitOf } from '../../src/control/rules/recovery.js';
 
-// The day of the examples: A runs out at 12h, and the instants of the spec's table are hours of it.
+// The day of the examples: A runs out at 12h, and the instants of the deadlines are hours of it.
 const at = (hour: number, minute = 0) => `2026-12-04T${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}:00.000Z`;
 const hourMs = (hour: number, minute = 0) => Date.parse(at(hour, minute));
 const A = 'credentials/a.json';
@@ -39,7 +39,7 @@ const observation = (
 const observed = (...list: CredentialWaitObservation[]) =>
   list.reduce<CredentialWaits | undefined>((waits, item) => observeCredentialWait(waits, item), undefined);
 
-test("the deadline of each signal follows the spec's table: a reset ahead, the fixed hour without one or with a past one, the steps of pace", () => {
+test("the deadline of each signal: a reset ahead, the fixed hour without one or with a past one, the steps of pace", () => {
   const now = hourMs(12);
   const wait = (code: string, quota: Parameters<typeof harnessWaitOf>[1], sdkError?: 'overloaded') => {
     const { notBeforeMs, waitSeconds, source } = harnessWaitOf(code, quota, now, quota?.resetsAt ? Date.parse(quota.resetsAt) : Number.NaN);
