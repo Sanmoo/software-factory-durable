@@ -431,7 +431,7 @@ export async function runTier(options: RunOptions, steps: Steps): Promise<Outcom
         summary.fullEditedLeftOut = lanePlan.fullEditedLeftOut;
         shared = await steps.runDirectory();
         const run: FileRun = { shared: shared.path, ...(budgetMs === undefined ? {} : { deadline: started + budgetMs }) };
-        // The unit files and those of test/control share a process per batch, one unit of the parallel lane each, placed by the sum of
+        // The files of each batch group (batchGroupOf) share a process per batch, one unit of the parallel lane each, placed by the sum of
         // their files' last times.
         const batchPlan = planBatches(lanePlan.parallel, batchGroupOf(levelOf, manifest, sources), lanePlan.concurrency, timings);
         const testUnits = (pass: Pass) =>

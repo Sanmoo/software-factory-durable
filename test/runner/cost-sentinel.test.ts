@@ -77,6 +77,35 @@ test('a batch of test files costs its files plus what a batch of its group took 
   assert.match(judgeCanonicalChanges({ ...unit, batchOverheadMs: { unit: 30_000 } }).section[1]!, /control rule: 210\.0 s of 180 s/);
 });
 
+test('a batch of the files of test/workers costs its files plus what a batch of the workers group took tonight beyond them', () => {
+  const rename = (file: string) => file.replace(/^test\/([abc])\./, 'test/workers/$1.');
+  const base = nightInput(80_000);
+  const workers = {
+    ...base,
+    graph: { edges: new Map([...graph.edges].map(([file, imports]) => [rename(file), imports])), unresolved: [] },
+    tests: base.tests.map(rename),
+    measured: Object.fromEntries(Object.entries(base.measured).map(([file, ms]) => [rename(file), ms])),
+  };
+  // b and c (60 s and 40 s) share a workers batch beside a (100 s); with 80 s of static stage, 180 s, and 210 s with the batch's 30 s overhead.
+  assert.match(judgeCanonicalChanges(workers).section[1]!, /control rule: 180\.0 s of 180 s/);
+  assert.match(judgeCanonicalChanges({ ...workers, batchOverheadMs: { workers: 30_000 } }).section[1]!, /control rule: 210\.0 s of 180 s/);
+});
+
+test('a batch of the entrypoints group costs its files plus what a batch of that group took tonight beyond them', () => {
+  const moved = (file: string) => file.replace(/^test\//, 'test/entrypoints/');
+  const base = nightInput(80_000);
+  const input = {
+    ...base,
+    graph: { ...graph, edges: new Map([...graph.edges].map(([from, to]) => [moved(from), to])) },
+    tests: base.tests.map(moved),
+    measured: Object.fromEntries(Object.entries(base.measured).map(([file, ms]) => [moved(file), ms])),
+  };
+  // Integration files of test/entrypoints: b and c (60 s and 40 s) share a batch beside a (100 s), and the batch adds the group's 30 s.
+  assert.match(judgeCanonicalChanges(input).section[1]!, /control rule: 180\.0 s of 180 s/);
+  assert.match(judgeCanonicalChanges({ ...input, batchOverheadMs: { entrypoints: 30_000 } }).section[1]!, /control rule: 210\.0 s of 180 s/);
+  assert.match(judgeCanonicalChanges({ ...input, batchOverheadMs: { control: 30_000 } }).section[1]!, /control rule: 180\.0 s of 180 s/);
+});
+
 test('a canonical change the policy does not judge is reported over its limit but never fails', () => {
   const guideOnly = fixturePolicy({
     checks: [...fixturePolicy().checks, { ...sentinel, canonicalChanges: [{ name: 'guide', files: ['docs/guide.md'], limitSeconds: 0.2, judged: false }] }],
