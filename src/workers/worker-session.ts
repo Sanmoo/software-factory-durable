@@ -47,6 +47,7 @@ import {
   defaultWorkerThinkingLevel,
   effectDescriptionLimit,
   effectTextWithheld,
+  modelProfileField,
   type InterruptionCause,
   type WorkerThinkingLevel,
 } from '../contracts/index.js';
@@ -682,7 +683,7 @@ export async function executeSession(options: Options, invocation: Invocation, r
           model: {
             providerId: profile.providerId,
             modelId: profile.modelId,
-            ...(profile.modelProfile === undefined ? {} : { modelProfile: profile.modelProfile }),
+            ...modelProfileField(profile),
           },
           profile: { id: profile.id, modelBudget: invocation.modelBudget ?? null },
           host: observer.summary(invocation.review.required),

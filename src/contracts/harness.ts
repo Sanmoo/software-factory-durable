@@ -37,6 +37,9 @@ export type ConfiguredModel = {
   thinkingLevel?: WorkerThinkingLevel | undefined;
   credentialFile?: string | undefined;
 };
+/** The name of the Model profile a role was configured from, as the field of a record: nothing when no definition named it. */
+export const modelProfileField = (profile: { modelProfile?: string | undefined }): { modelProfile?: string } =>
+  profile.modelProfile === undefined ? {} : { modelProfile: profile.modelProfile };
 /** What the release pins for the Pi: its SDK profile and its single model. The release owns these values and passes them in. */
 export type PinnedPi = {
   sdkProfileId: string;
