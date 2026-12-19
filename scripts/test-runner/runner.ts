@@ -165,7 +165,6 @@ async function batch(
     clearTimeout(timer);
   }
   const byFile = new Map(outcome.results.map(result => [result.file, result]));
-  const unattributed = !outcome.ok && outcome.completed && outcome.results.every(result => result.ok);
   const missing = (file: string): FileResult => {
     if (outcome.completed) return { file, ms: 0, ok: true, counts: emptyCounts() };
     const failure = signal.aborted
@@ -177,10 +176,13 @@ async function batch(
   };
   // The process's output says why it ended (a crash, an error after a case ended); a failing case is in its own file's output.
   if (!outcome.ok && outcome.output) steps.log(outcome.output.trimEnd());
-  return files.map(file => {
-    const result = byFile.get(file) ?? missing(file);
-    return unattributed ? { ...result, ok: false, failure: `${file}: the process of its batch failed with no failing case (see its output)` } : result;
-  });
+  // A case node:test reports under a module that is no file of the batch (a helper that declares it) belongs to no file: its output is logged.
+  for (const result of outcome.results) if (!files.includes(result.file) && !result.ok && result.output) steps.log(result.output.trimEnd());
+  const results = files.map(file => byFile.get(file) ?? missing(file));
+  const unattributed = !outcome.ok && outcome.completed && results.every(result => result.ok);
+  return unattributed
+    ? results.map(result => ({ ...result, ok: false, failure: `${result.file}: the process of its batch failed with no failing case (see its output)` }))
+    : results;
 }
 
 const seconds = (ms: number) => (ms / 1000).toFixed(1);
