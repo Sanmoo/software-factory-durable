@@ -10,6 +10,7 @@ import type { ChannelReport, CheckpointOutcome, LostSessionRead, LostSessionRequ
 import { executionClock } from './budget-doubles.js';
 import { app, checkpointCommit, executionDoubles, humanPush, pushAs, type Activation, type GuestWorkspace, type Script } from './publication-doubles.js';
 import { untilHolds } from '../runner/budget.js';
+import { unconfirmedBoot } from '../../src/control/durable/recovery.js';
 
 // Final review of the v2 Lambda work, must-fix 1 (V2-10, V2-14, V2-17), flow level: real Control + Pi Durable + temporary SQLite.
 // Doubled: GitHub, both clocks, a Sandbox that declares NO persistent disk, Workers and credentials. Every way CONTROL itself ends a boot
@@ -394,6 +395,77 @@ test('a loss whose live end was recorded before its stop did not confirm cessati
     JSON.stringify(work.history.filter(item => item.event === 'boot-ended')),
   );
   assert.equal(work.losses?.length, 1, 'the loss the live path recorded is kept, never duplicated');
+});
+
+test('a boot whose channel could not be recovered and whose stop did not confirm cessation enters the ledger with SANDBOX_CHANNEL_UNRECOVERABLE when reconciled', async t => {
+  const h = await harness(t, { channel: channelLostOnTheFirstBoot() });
+  h.stops.push('unconfirmed');
+  h.queue.push(
+    { kind: 'implement', head: main, failure: 'WORKER_CHANNEL_CLOSED', during: () => void Object.assign(h.guest, { head: null }) },
+    { kind: 'hang', head: main },
+  );
+  await h.settle(
+    'failed boot with unconfirmed cessation',
+    value => value?.execution?.end?.code === 'SANDBOX_CHANNEL_UNRECOVERABLE' && value.execution.end.cessation === 'unconfirmed',
+  );
+  let work = (await h.work())!;
+  const failed = work.execution!;
+  // The live path recorded the channel loss with the check refusal in its reason, but the incomplete stop kept the boot out of the ledger.
+  assert.deepEqual(work.bootLedger ?? [], []);
+  const liveReason = work.losses?.[0]?.reason ?? '';
+  assert.ok(liveReason.includes('GATE_OBSERVATION_UNAVAILABLE') && liveReason.includes('PRESERVATION_OBSERVATION_FAILED'), liveReason);
+  await h.halt();
+  await h.open();
+  await h.settle('reconciled and released', value => h.executions(value).find(item => item.executionId === failed.executionId)?.slot.held === false);
+  work = (await h.work())!;
+  assert.deepEqual(
+    work.bootLedger?.map(item => [item.boot, item.end, item.cause]),
+    [[failed.dispatch.boot, 'loss', 'SANDBOX_CHANNEL_UNRECOVERABLE']],
+  );
+  assert.equal(work.losses?.length, 1, 'the channel loss recorded live is kept, never duplicated');
+});
+
+test('the reconciliation owes a ledger entry only to a boot the ledger lacks, never rewriting one already recorded', () => {
+  const execution = {
+    executionId: 'e1',
+    dispatch: { phase: 'started', boot: 'boot-1', environment: 'env-1' },
+    start: { receiptId: 'r' },
+    preservationGate: { occasion: 'boot-end', attempts: [{ at: 't', outcome: 'refused', code: 'GATE_OBSERVATION_UNAVAILABLE' }] },
+    bootEndCheck: {
+      at: 't',
+      boot: 'boot-1',
+      outcome: 'unpublished',
+      reason: 'the live check refused',
+      cause: 'GATE_OBSERVATION_UNAVAILABLE (PRESERVATION_OBSERVATION_FAILED)',
+    },
+  } as unknown as ExecutionView;
+  const work = (losses: unknown[], bootLedger?: unknown[]) =>
+    ({ preservation: null, losses, ...(bootLedger ? { bootLedger } : {}) }) as unknown as Parameters<typeof unconfirmedBoot>[1];
+  const loss = { executionId: 'e1', boot: 'boot-1' };
+  const entry = { boot: 'boot-1', executionId: 'e1', begin: 'start', end: 'loss', startTip: { state: 'absent' }, endTip: { state: 'absent' }, at: 't' };
+  // A gate-loss boot already recorded with its ledger entry: the reconciliation leaves its refusal cause alone.
+  assert.equal(unconfirmedBoot(true, work([loss], [entry]), execution), null);
+  // The live path recorded the loss but its stop did not confirm the cessation: only the ledger entry is missing.
+  assert.deepEqual(unconfirmedBoot(true, work([loss]), execution), {
+    boot: 'boot-1',
+    environment: 'env-1',
+    checked: 'the live check refused',
+    cause: 'GATE_OBSERVATION_UNAVAILABLE (PRESERVATION_OBSERVATION_FAILED)',
+    lossRecorded: true,
+  });
+  // No loss and an unavailable check: the reconciliation records both the loss and its ledger entry.
+  assert.deepEqual(unconfirmedBoot(true, work([]), execution), {
+    boot: 'boot-1',
+    environment: 'env-1',
+    checked: 'the live check refused',
+    cause: 'GATE_OBSERVATION_UNAVAILABLE (PRESERVATION_OBSERVATION_FAILED)',
+    lossRecorded: false,
+  });
+  // No loss and a published check: nothing the reconciliation owes.
+  assert.equal(
+    unconfirmedBoot(true, work([]), { ...execution, bootEndCheck: { at: 't', boot: 'boot-1', outcome: 'published', reason: null } } as ExecutionView),
+    null,
+  );
 });
 
 /** The Builder fails at once with `code`, leaving what the guest of the test holds as the workspace and nothing committed on top of the base. */

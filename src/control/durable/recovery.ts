@@ -15,6 +15,7 @@ import { recordNotesOf } from './builder-notes.js';
 import { readOriginTip } from './origin-read.js';
 import { recordBootEnd } from './boot-swap.js';
 import { lossCause } from '../rules/boot-rotation.js';
+import { channelUnrecoverableCode } from '../rules/channel-report.js';
 import type { BuilderNotesObservation, QuestionObservation } from '../../workers/index.js';
 import { blockedRequestReference, harnessOf } from '../../contracts/index.js';
 import { classifyOverrun, overrunNotExcludedImpediment, timeoutImpediment } from '../rules/budget.js';
@@ -80,18 +81,24 @@ export type RecoveryDeps = {
   access?: Pick<AccessDependencies, 'repositories' | 'repository'>;
 };
 
+/** Whether the Work records the loss of this boot. */
+const lossRecordedOf = (work: Pick<WorkRecord, 'losses'>, execution: ExecutionView, boot: string) =>
+  work.losses?.some(item => item.executionId === execution.executionId && item.boot === boot) ?? false;
+/** Whether the Work's boot ledger already holds this boot. */
+const bootInLedger = (work: Pick<WorkRecord, 'bootLedger'>, boot: string) => (work.bootLedger ?? []).some(item => item.boot === boot);
+/** Whether the preservation gate accepted the boot of this Execution: the reconciliation owes it no loss. */
+function preservedBoot(work: Pick<WorkRecord, 'preservation'>, execution: ExecutionView, boot: string): boolean {
+  const preserved = work.preservation;
+  return preserved?.boot === boot && preserved.executionId === execution.executionId && execution.preservationGate?.attempts.at(-1)?.outcome === 'accepted';
+}
+
 /**
  * The boot of an interrupted Execution (ADR 0011: every boot starts from the branch), when a Builder may have worked in it and no
  * preservation gate confirmed that boot. The reconciliation ends such a boot without being able to inspect it, so whatever it held beyond
- * `origin` is a loss. Null otherwise (the Execution names no adapter, or one no longer configured; no activation was requested; the gate
- * accepted there).
+ * `origin` is a loss. A loss the live path recorded whose boot has no ledger entry only awaits that entry. Null otherwise (the Execution
+ * names no adapter, or one no longer configured; no activation was requested; the gate accepted there; or the boot is already in the
+ * ledger).
  */
-/** Whether the Work already records the loss of this boot while the boot still awaits its entry in the ledger. */
-function recordedLossOf(work: Pick<WorkRecord, 'losses' | 'bootLedger'>, execution: ExecutionView, boot: string): boolean {
-  const recorded = work.losses?.some(item => item.executionId === execution.executionId && item.boot === boot) ?? false;
-  return recorded && !(work.bootLedger ?? []).some(item => item.boot === boot);
-}
-
 export function unconfirmedBoot(
   /** Whether the Sandbox of the Execution's adapter can be asked; when it cannot, what its boot held is never claimed lost. */
   recorded: boolean,
@@ -104,19 +111,16 @@ export function unconfirmedBoot(
   checked: string | null;
   /** The cause the live check recorded for that loss, when it refused: the refusal code with its observation code. */
   cause: string | null;
-  /** The Work already records this loss: the live stop could not confirm its cessation, and only the ledger entry is missing. */
+  /** The Work already records the loss of this boot; only its ledger entry is missing. */
   lossRecorded: boolean;
 } | null {
   const boot = execution.dispatch.boot;
   if (!recorded || !boot || (['reserved', 'prepared', 'booted'].includes(execution.dispatch.phase) && !execution.start)) return null;
-  const preserved =
-    work.preservation?.boot === boot &&
-    work.preservation.executionId === execution.executionId &&
-    execution.preservationGate?.attempts.at(-1)?.outcome === 'accepted';
-  if (preserved) return null;
-  // The controller that ended (or tried to end) this boot checked it first, while it was alive: its finding stands.
+  if (preservedBoot(work, execution, boot)) return null;
   const check = execution.bootEndCheck?.boot === boot ? execution.bootEndCheck : null;
-  const lossRecorded = recordedLossOf(work, execution, boot);
+  const lossRecorded = lossRecordedOf(work, execution, boot);
+  if (lossRecorded && bootInLedger(work, boot)) return null;
+  // The controller that ended (or tried to end) this boot checked it first, while it was alive: its finding stands.
   if (!lossRecorded && check && check.outcome !== 'unpublished') return null;
   return { boot, environment: execution.dispatch.environment, checked: check?.reason ?? null, cause: checkCause(check), lossRecorded };
 }
@@ -622,11 +626,20 @@ async function notesOf(deps: Omit<RecoveryDeps, 'live'>, work: WorkRecord, cease
 /** The cause the live check recorded of its refusal, when it made one. */
 const checkCause = (check: ExecutionView['bootEndCheck'] | null) => check?.cause ?? null;
 
-/** The cause a reconciled loss records: the refusal the live check recorded, else the code the boot ended with once its Execution settled. */
-function reconciledLossCause(work: WorkRecord | null | undefined, execution: ExecutionView, recorded: string | null): string {
-  if (recorded) return recorded;
+/** The code the reconciled Execution ended with, once settled: the recorded end, else the snapshot's. */
+function settledEndCode(work: WorkRecord | null | undefined, execution: ExecutionView): string | null | undefined {
   const settled = work?.execution;
-  const code = settled?.executionId === execution.executionId ? settled.end?.code : execution.end?.code;
+  return settled?.executionId === execution.executionId ? settled.end?.code : execution.end?.code;
+}
+
+/**
+ * The cause a reconciled loss records: an unrecoverable channel names itself; else the refusal the live check recorded, else the code the
+ * boot ended with once its Execution settled.
+ */
+function reconciledLossCause(work: WorkRecord | null | undefined, execution: ExecutionView, recorded: string | null): string {
+  const code = settledEndCode(work, execution);
+  if (code === channelUnrecoverableCode) return channelUnrecoverableCode;
+  if (recorded) return recorded;
   return lossCause({ code: code ?? 'CONTROLLER_CRASH' });
 }
 
@@ -664,10 +677,10 @@ async function reconcileLoss(
 }
 
 /**
- * Final review, must-fix 1 (V2-10, V2-14, V2-17): the loss of a boot the reconciliation ended without inspecting it, recorded from what
- * Control knows (the Work branch tip and the marker refs by its own reads of `origin`, the last gate-confirmed commit), and the boot in
- * the Work's ledger. A loss the live path recorded while its stop was unconfirmed only awaits the ledger entry here. An Execution that
- * proved never to have started has no end and records nothing.
+ * The loss of a boot the reconciliation ended without inspecting it, recorded from what Control knows (the Work branch tip and the marker
+ * refs by its own reads of `origin`, the last gate-confirmed commit), and the boot in the Work's ledger. A loss the live path recorded
+ * whose boot has no ledger entry only awaits that entry here. An Execution that proved never to have started has no end and records
+ * nothing.
  */
 async function recordReconciledLoss(
   deps: Omit<RecoveryDeps, 'live'>,
