@@ -15,6 +15,8 @@ import {
   harnessQuotaWait,
   harnessRateStreak,
   harnessRateWait,
+  harnessRetryAfterMaxSeconds,
+  harnessRetryAfterWait,
   interruptionRecoveryPrompt,
   interruptionResumptionPrompt,
   interruptionSettlement,
@@ -947,6 +949,7 @@ test('the Harness quota of a reviewer is never retried; the round names the role
   const credentialOf = (role: string) => `credentials/${role}.json`;
   const stop = roundStopOf([round(clean, quota('2026-12-04T19:00:00.000Z'))], false, credentialOf);
   assert.deepEqual([stop?.[0], stop?.[2]], ['WORKER_HARNESS_QUOTA_LIMIT', { resetsAt: '2026-12-04T19:00:00.000Z', credential: 'credentials/spec.json' }]);
+  assert.match(stop![1], /redone by itself after 2026-12-04T19:00:00\.000Z, charging nothing/);
   const refused = { state: 'ended', opinion: { conclusion: 'failure', code: 'WORKER_CREDENTIAL_REFUSED' } };
   assert.equal(roundStopOf([round(refused, quota())], false, credentialOf)?.[0], 'REVIEWER_CREDENTIAL_REFUSED');
   assert.equal(roundStopOf([round(clean, clean)], false, credentialOf), null);
@@ -964,6 +967,31 @@ test('the Harness quota of a reviewer is never retried; the round names the role
   assert.deepEqual([rateStop?.[0], rateStop?.[2]], ['WORKER_HARNESS_RATE_LIMIT', { resetsAt: null, credential: 'credentials/standards.json' }]);
   assert.match(rateStop![1], /rate limit of credentials\/standards\.json held it; .* redone by itself after the rate wait, charging nothing/);
   assert.equal(heldRoundStop(held('WORKER_HARNESS_RATE_LIMIT'), 'e')?.waiting, 'the rate wait');
+  // The wait its provider asked for comes with the stop and is what the round waits for, before the reset it gave.
+  const asked = (code: string, retryAfterSeconds: number, quotaResetsAt?: string) => ({
+    state: 'ended',
+    opinion: { conclusion: 'failure', code, retryAfterSeconds, ...(quotaResetsAt ? { quotaResetsAt } : {}) },
+    cessation: 'completion-observed',
+    attempt: 1,
+  });
+  assert.deepEqual(harnessLimitedReview([round(clean, asked('WORKER_HARNESS_QUOTA_LIMIT', 120, '2026-12-04T19:00:00.000Z'))]), {
+    role: 'spec',
+    code: 'WORKER_HARNESS_QUOTA_LIMIT',
+    resetsAt: '2026-12-04T19:00:00.000Z',
+    retryAfterSeconds: 120,
+  });
+  const askedStop = roundStopOf([round(clean, asked('WORKER_HARNESS_RATE_LIMIT', 90))], false, credentialOf);
+  assert.deepEqual(
+    [askedStop?.[0], askedStop?.[2]],
+    ['WORKER_HARNESS_RATE_LIMIT', { resetsAt: null, credential: 'credentials/spec.json', retryAfterSeconds: 90 }],
+  );
+  assert.match(askedStop![1], /redone by itself after the wait its provider asked for, charging nothing/);
+  const bothStop = roundStopOf([round(clean, asked('WORKER_HARNESS_QUOTA_LIMIT', 30, '2026-12-04T19:00:00.000Z'))], false, credentialOf);
+  assert.deepEqual(
+    [bothStop?.[0], bothStop?.[2]],
+    ['WORKER_HARNESS_QUOTA_LIMIT', { resetsAt: '2026-12-04T19:00:00.000Z', credential: 'credentials/spec.json', retryAfterSeconds: 30 }],
+  );
+  assert.match(bothStop![1], /redone by itself after the wait its provider asked for, charging nothing/, 'the wait asked for wins over the reset');
 });
 
 test('a review round does not launch a reviewer whose credential waits for its Harness quota: the Work waits for that reset too', () => {
@@ -1027,6 +1055,20 @@ test('a rate limit waits 60, 120, 240, 480 and 960 s by its place in the run, th
     [60, 120, 240, 480, 960, 3600, 3600],
   );
   assert.equal(harnessRateWait(0, atMs).notBeforeMs, Date.parse('2026-12-14T18:01:00.000Z'));
+});
+
+test("the wait a provider's Retry-After asks for is at least a second and cut at seven days, whatever it asks", () => {
+  const atMs = Date.parse('2026-12-14T18:00:00.000Z');
+  assert.equal(harnessRetryAfterMaxSeconds, 7 * 24 * 3600);
+  assert.deepEqual(harnessRetryAfterWait(45, atMs), { notBeforeMs: Date.parse('2026-12-14T18:00:45.000Z'), waitSeconds: 45 });
+  assert.deepEqual(harnessRetryAfterWait(1.2, atMs), { notBeforeMs: atMs + 2000, waitSeconds: 2 }, 'a fraction rounds up');
+  for (const short of [0, 0.1, -5]) assert.deepEqual(harnessRetryAfterWait(short, atMs), { notBeforeMs: atMs + 1000, waitSeconds: 1 }, String(short));
+  for (const long of [harnessRetryAfterMaxSeconds + 1, 30 * 86400])
+    assert.deepEqual(
+      harnessRetryAfterWait(long, atMs),
+      { notBeforeMs: atMs + harnessRetryAfterMaxSeconds * 1000, waitSeconds: harnessRetryAfterMaxSeconds },
+      String(long),
+    );
 });
 
 test('the run of rate limits of a credential comes from the Executions every Work recorded, and an end without a 429 starts it over', () => {

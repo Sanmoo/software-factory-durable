@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import type { RevocationResult } from '../../contracts/index.js';
+import { retryAfterSeconds, type RevocationResult } from '../../contracts/index.js';
 
 // The pure reading of GitHub's answers: a `gh api --include` response (status, rate limit, payload, pagination) and an issued
 // installation grant. No request and no state: the caller applies the rate window and registers the secrets.
@@ -85,20 +85,12 @@ function resetWait(headers: Map<string, string>, now: number) {
   return reset && /^\d+$/.test(reset) ? Math.max(1, Number(reset) - Math.floor(now / 1000)) : undefined;
 }
 
-/** Retry-After as delta-seconds or an HTTP-date (RFC 9110 §10.2.3); undefined when absent or neither. */
-function retryAfter(retry: string | undefined, now: number) {
-  if (retry === undefined) return undefined;
-  if (/^\d+$/.test(retry)) return Number(retry);
-  const date = Date.parse(retry);
-  return Number.isFinite(date) ? Math.ceil((date - now) / 1000) : undefined;
-}
-
 /** The wait a rate-limited response imposes (429, or 403 with Retry-After or an exhausted quota); undefined for any other response.
  * Retry-After, else the reset, else 60 s; always within [1 s, 1 day]. */
 function rateLimitWait(status: number, headers: Map<string, string>, now: number) {
   const retry = headers.get('retry-after');
   if (status !== 429 && !(status === 403 && (retry !== undefined || headers.get('x-ratelimit-remaining') === '0'))) return undefined;
-  return Math.min(Math.max(retryAfter(retry, now) ?? resetWait(headers, now) ?? 60, 1), 86400);
+  return Math.min(Math.max(retryAfterSeconds(retry, now) ?? resetWait(headers, now) ?? 60, 1), 86400);
 }
 
 /** The failure a status that is not a rate limit carries (also gh failing on a REST 200); undefined for a success. */

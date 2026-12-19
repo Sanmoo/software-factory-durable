@@ -22,6 +22,7 @@ import {
   interruptionCauseField,
   mcpCallsSchema,
   overageSchema,
+  retryAfterSecondsSchema,
   reviewContextResultSchema,
   reviewContextWriteSchema,
   reviewContextWriteTimeoutMs,
@@ -188,14 +189,21 @@ function builderInterruptedCode(result: {
   if (result.providerUnavailable) return 'WORKER_PROVIDER_UNAVAILABLE';
   return result.limitExceeded ? limitCodes[result.limitExceeded] : 'WORKER_INTERRUPTED';
 }
-/** The failure of an own interrupted Builder keeps its code and carries the cause its worker knew, if any, and the quota's reset. */
+/** The failure of an own interrupted Builder keeps its code and carries the cause its worker knew, if any, the quota's reset and the wait the
+ * provider asked for with a quota or rate limit. */
 function builderInterrupted(
-  result: Parameters<typeof builderInterruptedCode>[0] & { cause?: InterruptionCause | undefined; quotaResetsAt?: string | undefined },
+  result: Parameters<typeof builderInterruptedCode>[0] & {
+    cause?: InterruptionCause | undefined;
+    quotaResetsAt?: string | undefined;
+    retryAfterSeconds?: number | undefined;
+  },
 ) {
+  const limited = result.harnessFailure === 'quota-limit' || result.harnessFailure === 'rate-limit';
   return {
     code: builderInterruptedCode(result),
     ...(result.cause ? { cause: result.cause } : {}),
     ...(result.harnessFailure === 'quota-limit' && result.quotaResetsAt ? { quotaResetsAt: result.quotaResetsAt } : {}),
+    ...(limited && result.retryAfterSeconds !== undefined ? { retryAfterSeconds: result.retryAfterSeconds } : {}),
   };
 }
 /** The MCP calls per server an own Builder's result reported, and whether it ran in paid overage, whatever the result is (none for any other). */
@@ -243,6 +251,7 @@ const completedSchema = z.discriminatedUnion('status', [
     session: z.record(z.string(), z.json()).optional(),
     sessionAbsent: z.literal(true).optional(),
     quotaResetsAt: z.iso.datetime().optional(),
+    retryAfterSeconds: retryAfterSecondsSchema,
     mcpCalls: mcpCallsSchema.optional(),
     overage: overageSchema,
   }),
@@ -490,6 +499,7 @@ function superviseWorker(
             providerUnavailable: z.literal(true).optional(),
             harnessFailure: z.enum(harnessFailures).optional(),
             quotaResetsAt: z.iso.datetime().optional(),
+            retryAfterSeconds: retryAfterSecondsSchema,
             limitExceeded: z.enum(['tool-bytes', 'context', 'provider-bytes']).optional(),
             cause: interruptionCauseField,
             mcpCalls: mcpCallsSchema.optional(),

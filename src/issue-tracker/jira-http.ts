@@ -1,4 +1,5 @@
 import https from 'node:https';
+import { retryAfterSeconds } from '../contracts/index.js';
 
 /**
  * One closed REST v3 request of the Jira adapter. `path` is always `/rest/api/3/...` built by the adapter; the host transport supplies the
@@ -85,9 +86,8 @@ function httpsSend(exchange: JiraHttpExchange): Promise<JiraHttpResult> {
 
 /** Seconds to wait from `Retry-After` (delta seconds or HTTP date), bounded; absent or unreadable = a conservative default. */
 function retryAfter(value: string | undefined, now: Date): number {
-  if (value === undefined) return defaultWaitSeconds;
-  const seconds = /^\d{1,10}$/.test(value.trim()) ? Number(value.trim()) : Math.ceil((Date.parse(value) - now.getTime()) / 1000);
-  if (!Number.isFinite(seconds)) return defaultWaitSeconds;
+  const seconds = retryAfterSeconds(value, now.getTime());
+  if (seconds === undefined) return defaultWaitSeconds;
   return Math.min(maxWaitSeconds, Math.max(1, seconds));
 }
 

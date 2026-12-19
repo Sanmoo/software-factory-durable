@@ -861,8 +861,15 @@ const deliveredBy = (work: WorkRecord, executionId: string) =>
   (work.scopeUpdates ?? []).filter(update => update.state === 'delivered' && update.executionId === executionId);
 /** The Harness credentials an Execution used (absent: none known): its Builder's and, once it reviewed, its Reviewers'. */
 export type EndCredentials = { builder: string | null; reviewers: (string | null)[] };
-type HarnessFacts = { overage?: true | undefined; quotaResetsAt?: string | undefined; credential?: string | undefined; rateStreak?: number | undefined };
-/** What the Builder's Harness said at the end: paid overage, and for a quota or rate limit its reset, the Builder's credential and its run. */
+type HarnessFacts = {
+  overage?: true | undefined;
+  quotaResetsAt?: string | undefined;
+  retryAfterSeconds?: number | undefined;
+  credential?: string | undefined;
+  rateStreak?: number | undefined;
+};
+/** What the Builder's Harness said at the end: paid overage, and for a quota or rate limit its reset, the wait its provider asked for, the
+ * Builder's credential and its run. */
 const harnessEnd = (code: string | null, facts: HarnessFacts) => ({
   ...(facts.overage ? { overage: facts.overage } : {}),
   ...(isHarnessWait(code)
@@ -871,6 +878,7 @@ const harnessEnd = (code: string | null, facts: HarnessFacts) => ({
           resetsAt: facts.quotaResetsAt ?? null,
           credential: facts.credential ?? null,
           ...(facts.rateStreak !== undefined ? { streak: facts.rateStreak } : {}),
+          ...(facts.retryAfterSeconds !== undefined ? { retryAfterSeconds: facts.retryAfterSeconds } : {}),
         },
       }
     : {}),

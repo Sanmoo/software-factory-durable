@@ -9,6 +9,7 @@ import {
   invocationSession,
   mcpCallsSchema,
   overageSchema,
+  retryAfterSecondsSchema,
   readPreservedSession,
   reviewContextWriteSchema,
   reviewContextWriteTimeoutMs,
@@ -154,11 +155,20 @@ import type { SessionObservation, WorkerSessionRef } from './session-ref.js';
  * How an activation ended. A failure's `cause`: what an own interrupted Builder's worker knew of its interruption; absent when unknown. Its
  * `session`: the session it left, when observed; `sessionAbsent`: its worker ended before the session file existed. Neither: unknown.
  * `mcpCalls`: calls per MCP server of a Builder with active MCP Profiles, as its worker counted them (names and counts only). `overage`: a
- * request of the Builder's Harness ran in the subscription's paid overage. A quota failure's `quotaResetsAt`: the reset the Harness gave.
+ * request of the Builder's Harness ran in the subscription's paid overage. A quota failure's `quotaResetsAt`: the reset the Harness gave. A quota or rate failure's
+ * `retryAfterSeconds`: the wait its provider asked for (`Retry-After`).
  */
 export type WorkerCompletion = (
   | { status: 'success'; receipt: { workId: string; id: string }; opinion?: ReviewOpinion; session?: WorkerSessionRef }
-  | { status: 'failure'; code: string; cause?: InterruptionCause; session?: WorkerSessionRef; sessionAbsent?: true; quotaResetsAt?: string }
+  | {
+      status: 'failure';
+      code: string;
+      cause?: InterruptionCause;
+      session?: WorkerSessionRef;
+      sessionAbsent?: true;
+      quotaResetsAt?: string;
+      retryAfterSeconds?: number;
+    }
   | { status: 'question'; receipt: { workId: string; id: string }; question: WorkerQuestion & { acknowledged: boolean }; session?: WorkerSessionRef }
   /** v2 ticket 09 (V2-13): the Builder yielded at a call boundary after a `boot-swap` directive; nothing of its work is concluded.
    * `sessionRefusal` (#789): why its owner did not observe the session it preserved, when it did not. */
@@ -193,13 +203,13 @@ function launchWithTicket(request: { data: WorkerLaunch }, ticket: TicketCapture
 /** The MCP sources of a launch, only when there are any (the launch payload is JSON: no undefined field). */
 const presentMcp = (invocation: Pick<Invocation, 'mcp'>) => (invocation.mcp ? { mcp: invocation.mcp } : {});
 const reference = z.strictObject({ workId: z.string(), id: z.uuid() });
-/** The completion says something only a Builder has: a preserved session, or its MCP calls. */
+/** The completion says something only a Builder has: a preserved session, its MCP calls, overage or the wait its provider asked for. */
 const saysBuilderFacts = (completion: z.infer<typeof completionSchema>) =>
   Boolean(
     completion.session ||
     completion.mcpCalls ||
     completion.overage ||
-    (completion.status === 'failure' && (completion.sessionAbsent || completion.quotaResetsAt)),
+    (completion.status === 'failure' && (completion.sessionAbsent || completion.quotaResetsAt || completion.retryAfterSeconds !== undefined)),
   );
 const startSchema = z.strictObject({ receipt: reference, invocation: z.strictObject({ executionId: z.string(), invocationId: z.string() }) });
 type Started = z.infer<typeof startSchema> & { harness: Harness; profile: StartProfile };
@@ -225,6 +235,7 @@ const completionSchema = z.discriminatedUnion('status', [
     session: sessionRefSchema.optional(),
     sessionAbsent: z.literal(true).optional(),
     quotaResetsAt: z.iso.datetime().optional(),
+    retryAfterSeconds: retryAfterSecondsSchema,
     mcpCalls,
     overage,
   }),
