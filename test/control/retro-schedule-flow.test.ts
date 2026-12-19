@@ -244,3 +244,15 @@ test('a Work whose details the retention cleaned before its Retro starts is not 
   assert.deepEqual([done.works, done.passed], [[], 0], 'the cleaned Work is not eligible and is handed to no Retro');
   assert.equal(w.bodies.length, 0, 'no Retrospector was launched for a cleaned Work');
 });
+
+test('a Host without the Retro prerequisites launches no Retro and refuses the manual command while the configuration stays valid', async t => {
+  const w = await retroWorld(t, { works: [difficult(1)], script: [], hostAvailable: false });
+  await w.poll();
+  await w.poll();
+  assert.deepEqual(await w.retros(), [], 'no Retro is registered while the Host lacks its prerequisites');
+  assert.equal((await w.status()).retro, undefined, 'no repository shows a Retro while the Host cannot run it');
+  const refused = await w.control().accept({ request_id: 'req-host-missing', operation: 'retro-run', repository: 'acme/project', origin: 'local-cli' });
+  assert.deepEqual(refused, { kind: 'refused', code: 'RETRO_NOT_ENABLED' });
+  // Works are still served as before: the installation's access and poller are untouched.
+  assert.equal((await w.status()).paused, false);
+});

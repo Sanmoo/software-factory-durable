@@ -13,8 +13,14 @@ import {
   type SandboxAdapter,
 } from '../sandbox/index.js';
 import type { Diagnostic } from '../contracts/index.js';
-import type { RetroIssueSource, RetroRepositoryOutput } from '../control/index.js';
-import { parseInstallationConfiguration, retroRetentionErrors, type FactoryDefinition, type TicketSourceConfiguration } from './configuration-schema.js';
+import type { RetroIssueSource, RetroOptions, RetroRepositoryOutput } from '../control/index.js';
+import {
+  parseInstallationConfiguration,
+  retroRetentionErrors,
+  type FactoryDefinition,
+  type RetroConfiguration,
+  type TicketSourceConfiguration,
+} from './configuration-schema.js';
 import { tolerantDocument } from './configuration-document.js';
 import {
   repositoryFactoryDefinition,
@@ -43,25 +49,116 @@ export {
  * for it and the Host lacks a prerequisite of the Investigation Environment (the Sandbox module probes the Host), `on` otherwise.
  */
 export type TriageAvailability = { status: 'off' } | { status: 'on' } | { status: 'unavailable'; missing: InvestigationPrerequisite[] };
-/** `sources`: how many Ticket sources carry a `triage` block. The Host is probed only when one does. */
-async function triageAvailability(sources: number, probe: InvestigationHostProbe): Promise<TriageAvailability> {
-  if (sources === 0) return { status: 'off' };
+/** Whether the Retro can run on this Host: `off` without its block, `unavailable` when it asks for the Investigation Environment and the
+ * Host lacks a prerequisite (then no Retro is launched), `on` otherwise. */
+export type RetroAvailability = TriageAvailability;
+/** `asked`: whether anything asks the Host for the Investigation Environment. The Host is probed only when something does. */
+async function investigationAvailability(asked: boolean, probe: InvestigationHostProbe): Promise<TriageAvailability> {
+  if (!asked) return { status: 'off' };
   const missing = await probe();
   return missing.length === 0 ? { status: 'on' } : { status: 'unavailable', missing };
+}
+/** `sources`: how many Ticket sources carry a `triage` block. The Host is probed only when one does. */
+const triageAvailability = (sources: number, probe: InvestigationHostProbe) => investigationAvailability(sources > 0, probe);
+/** The diagnostic of one block that asks the Host for the Investigation Environment: ok when the Host has it, blocked naming what is missing. */
+function prerequisitesDiagnostic(
+  block: 'triage' | 'retro',
+  availability: Exclude<TriageAvailability, { status: 'off' }>,
+  text: { ok: string; blocked: (missing: string) => string; nextStep: string },
+): Diagnostic {
+  const on = availability.status === 'on';
+  return {
+    id: `${block}:prerequisites`,
+    status: on ? 'ok' : 'blocked',
+    message: on ? text.ok : text.blocked(availability.missing.join(', ')),
+    nextStep: text.nextStep,
+  };
 }
 /** The installation diagnostic of a configured Triage (none while it is off: nothing was asked of the Host). */
 function triageDiagnostics(availability: TriageAvailability): Diagnostic[] {
   if (availability.status === 'off') return [];
-  const on = availability.status === 'on';
   return [
-    {
-      id: 'triage:prerequisites',
-      status: on ? 'ok' : 'blocked',
-      message: on
-        ? 'The Host has what the Investigation Environment needs (Linux, bwrap, unprivileged namespaces, user systemd, git, rg).'
-        : `Triage is off in every Ticket source: the Host lacks ${availability.missing.join(', ')}. Works are admitted as without the triage block.`,
+    prerequisitesDiagnostic('triage', availability, {
+      ok: 'The Host has what the Investigation Environment needs (Linux, bwrap, unprivileged namespaces, user systemd, git, rg).',
+      blocked: missing => `Triage is off in every Ticket source: the Host lacks ${missing}. Works are admitted as without the triage block.`,
       nextStep: 'Administrator provides the named Host prerequisite, or the operator removes the `triage` block; nothing is installed or repaired.',
-    },
+    }),
+  ];
+}
+/** The Retro's own Host check: blocked, naming what the Host lacks, while the configuration stays valid and nothing is launched. */
+function retroPrerequisitesDiagnostic(availability: Exclude<RetroAvailability, { status: 'off' }>): Diagnostic {
+  return prerequisitesDiagnostic('retro', availability, {
+    ok: "The Host has what the Retro's Investigation Environment needs (Linux, bwrap, unprivileged namespaces, user systemd, git, rg).",
+    blocked: missing => `No Retro runs: the Host lacks ${missing}. The configuration stays valid; Works and Triage run as before.`,
+    nextStep:
+      availability.status === 'on'
+        ? 'None.'
+        : 'Administrator provides the named Host prerequisite, or the operator removes the `retro` block; nothing is installed or repaired.',
+  });
+}
+/** What one available repository output publishes: the label and Triage request label of a GitHub issue, or the project, type, component and labels of a Jira Card. */
+function describeRepositoryOutput(output: RetroRepositoryOutput): string {
+  return output.tracker === 'github'
+    ? `GitHub issue in ${output.repository}, with the labels ${output.retroLabel} and ${output.triageRequestLabel}`
+    : `Jira Card in project ${output.projectId} (${output.siteId}), type ${output.issueTypeId}, component ${output.componentId}, labels ${output.retroLabel} and ${output.triageRequestLabel}`;
+}
+/** The next step of a repository output unavailable for its reason: what to configure, or the switch that turns it off. */
+function repositoryOutputNextStep(state: Extract<RetroRepositoryOutputState, { status: 'unavailable' }>, repository: string, factory: boolean): string {
+  const fix =
+    state.reason === 'jira-without-issue-type'
+      ? `Set retro.issueTypeId in the Jira source to a Card type of project ${state.projectId} (\`factory doctor --authenticated\` lists them), or set retro.repository to false.`
+      : `Add a \`triage\` block to a Ticket source of ${repository} (on a Host that can run the Investigation Environment), or set retro.repository to false.`;
+  return factory ? fix : `${fix} Or turn retro.factory on if ${repository} should have a Retro.`;
+}
+/** One served repository's check: the available repository output, or why there is none, or that the repository has no Retro. */
+function retroRepositoryDiagnostic(
+  effective: { retro?: { repository: boolean; factory: boolean } | undefined; triage: TriageAvailability; ticketSources: readonly TicketSourceConfiguration[] },
+  availability: Exclude<RetroAvailability, { status: 'off' }>,
+  repository: string,
+): Diagnostic {
+  const id = `retro:repository:${repository}`;
+  const factory = effective.retro?.factory ?? true;
+  const state = retroRepositoryOutputState(effective, repository);
+  if (state.status === 'disabled' && !factory)
+    return { id, status: 'ok', message: 'No Retro: retro.repository and retro.factory are both off.', nextStep: 'None.' };
+  // A Host without the Investigation Environment prerequisites launches no Retro: no output runs, whatever the switches say.
+  if (availability.status === 'unavailable')
+    return {
+      id,
+      status: 'blocked',
+      message: `No Retro: the Host lacks ${availability.missing.join(', ')}; no Retro is launched.`,
+      nextStep: 'Administrator provides the named Host prerequisite; nothing is installed or repaired.',
+    };
+  if (state.status === 'available')
+    return { id, status: 'ok', message: `Repository output is available: ${describeRepositoryOutput(state.output)}.`, nextStep: 'None.' };
+  if (state.status === 'disabled')
+    return { id, status: 'ok', message: 'Repository output is off (retro.repository is false); the factory output is on.', nextStep: 'None.' };
+  const reason =
+    state.reason === 'jira-without-issue-type'
+      ? `the Jira source of ${repository} has no retro.issueTypeId`
+      : `no Ticket source of ${repository} with Triage on`;
+  const nextStep = repositoryOutputNextStep(state, repository, factory);
+  return factory
+    ? { id, status: 'unverified', message: `Repository output is unavailable: ${reason}. The factory output is on, so the Retro still runs.`, nextStep }
+    : { id, status: 'unverified', message: `No Retro: the repository output is unavailable (${reason}) and retro.factory is off.`, nextStep };
+}
+/**
+ * The Retro checks of a valid configuration: none without the `retro` block; with it, the Host prerequisites in their own check and one
+ * repository-output check per served repository. An unavailable output is a warning that never blocks; only a Host prerequisite blocks.
+ */
+function retroDiagnostics(
+  effective: {
+    retro?: RetroConfiguration | undefined;
+    repositories: readonly { repository: string }[];
+    triage: TriageAvailability;
+    ticketSources: readonly TicketSourceConfiguration[];
+  },
+  availability: RetroAvailability,
+): Diagnostic[] {
+  if (!effective.retro || availability.status === 'off') return [];
+  return [
+    retroPrerequisitesDiagnostic(availability),
+    ...effective.repositories.map(repository => retroRepositoryDiagnostic(effective, availability, repository.repository)),
   ];
 }
 /**
@@ -118,6 +215,57 @@ export function retroRepositoryOutputs(effective: {
       });
   }
   return [...outputs.values()];
+}
+
+/** Why a served repository has no repository output when `retro.repository` is on: no Ticket source with Triage on, or a Jira source without `issueTypeId`. */
+type RetroRepositoryOutputReason = 'no-triage-source' | 'jira-without-issue-type';
+/** The repository output of one served repository, as the doctor reports it. */
+type RetroRepositoryOutputState =
+  | { status: 'available'; output: RetroRepositoryOutput }
+  | { status: 'disabled' }
+  | { status: 'unavailable'; reason: RetroRepositoryOutputReason; projectId?: string };
+/** Whether a Ticket source serves the repository: a GitHub source names it, a Jira source routes a component to it. */
+const sourceServes = (source: TicketSourceConfiguration, repository: string): boolean => {
+  const lower = repository.toLowerCase();
+  return source.tracker === 'github' ? source.repository.toLowerCase() === lower : source.routes.some(route => route.repository.toLowerCase() === lower);
+};
+/**
+ * The repository output of one served repository: off when `retro.repository` is false, the available output, or why there is none: no
+ * Ticket source of the repository with Triage on, or a Jira source with Triage on but without `retro.issueTypeId`.
+ */
+function retroRepositoryOutputState(
+  effective: { retro?: { repository: boolean } | undefined; triage: TriageAvailability; ticketSources: readonly TicketSourceConfiguration[] },
+  repository: string,
+): RetroRepositoryOutputState {
+  if (!effective.retro?.repository) return { status: 'disabled' };
+  const output = retroRepositoryOutputs(effective).find(item => item.repository.toLowerCase() === repository.toLowerCase());
+  if (output) return { status: 'available', output };
+  const on = new Set<unknown>(triageSources(effective));
+  const withTriage = effective.ticketSources.filter(source => sourceServes(source, repository) && on.has(source));
+  const jira = withTriage.find((source): source is Extract<TicketSourceConfiguration, { tracker: 'jira' }> => source.tracker === 'jira');
+  return jira ? { status: 'unavailable', reason: 'jira-without-issue-type', projectId: jira.projectId } : { status: 'unavailable', reason: 'no-triage-source' };
+}
+
+/**
+ * What Control needs to register a Retro of a valid configuration: absent without the block; with it, the block, the served repositories, the
+ * available repository outputs, the memory sources and whether the Host can run the Investigation Environment. A Host without the
+ * prerequisites launches no Retro.
+ */
+export function retroControlOptions(effective: {
+  retro?: RetroConfiguration | undefined;
+  repositories: readonly { repository: string }[];
+  triage: TriageAvailability;
+  retroHost: RetroAvailability;
+  ticketSources: readonly TicketSourceConfiguration[];
+}): RetroOptions | undefined {
+  if (!effective.retro) return undefined;
+  return {
+    settings: effective.retro,
+    repositories: effective.repositories.map(item => item.repository),
+    repositoryOutputs: retroRepositoryOutputs(effective),
+    issueSources: retroIssueSources(effective),
+    hostAvailable: effective.retroHost.status === 'on',
+  };
 }
 
 /**
@@ -363,8 +511,10 @@ export async function readConfiguration<Composed = undefined>(
   // The adapters the Sandbox selects, read before the definition: the composition of a definition runs over them.
   const selection = selectSandboxAdapters(input);
   const installation = installationConfiguration(parsed, selection);
-  // The Host's Triage prerequisites, probed once and asked for each definition read here.
+  // The Host's Investigation Environment prerequisites, probed once and asked for each definition read here (Triage and the Retro).
   const probe = triageHost ?? createInvestigationHostProbe();
+  let probed: Promise<InvestigationPrerequisite[]> | undefined;
+  const probeHost: InvestigationHostProbe = () => (probed ??= probe());
   const {
     definition,
     report,
@@ -374,7 +524,7 @@ export async function readConfiguration<Composed = undefined>(
     readTip: factoryDefinitionTip,
     readOnly,
     compose: composeFactoryDefinition,
-    probe,
+    probe: probeHost,
   });
   const { checks, versions, errors } = await validateSandboxes(input, selection, composeSandbox);
   // The adapters the list names and the Sandbox's profile of each: a list it refuses refuses the reading.
@@ -394,9 +544,12 @@ export async function readConfiguration<Composed = undefined>(
   const effective = definitionOver(installation, definition.effective);
   // A `triage` block only turns on where the Host can run the Investigation Environment; the diagnostic says what is missing. The
   // composition of the definition in force already decided it when this Controller composes one.
-  const triage = decided ?? (await triageOfDefinition(effective, probe));
+  const triage = decided ?? (await triageOfDefinition(effective, probeHost));
+  // The Retro asks the same Host prerequisites as Triage, in a check of its own: missing one keeps the configuration valid and launches
+  // no Retro, and the check names what is missing.
+  const retroHost = await investigationAvailability(effective.retro !== undefined, probeHost);
   return {
-    checks: [...checks, ...triageDiagnostics(triage)],
+    checks: [...checks, ...triageDiagnostics(triage), ...retroDiagnostics({ ...effective, triage }, retroHost)],
     versions,
     definition: report,
     composition,
@@ -407,6 +560,7 @@ export async function readConfiguration<Composed = undefined>(
         ...effective,
         recoveryBackoffSeconds: [5, 15, 45],
         triage,
+        retroHost,
       },
     },
   };

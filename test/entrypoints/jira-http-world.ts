@@ -45,7 +45,13 @@ const textOf = (body: unknown) =>
     .map(block => (block.content ?? []).map(node => node.text ?? '').join(''))
     .join('\n');
 
-export function jiraHttpWorld(cards: HttpCard[]) {
+/** The project's Card types the create metadata lists (the IDs the operator sets in `retro.issueTypeId`). */
+const defaultCardTypes = [
+  { id: '10101', name: 'Task' },
+  { id: '10102', name: 'Bug' },
+];
+/** `cardTypes`: the project's Card types for the create metadata; `deniedPermissions`: permission keys `mypermissions` answers without. */
+export function jiraHttpWorld(cards: HttpCard[], options: { cardTypes?: { id: string; name: string }[]; deniedPermissions?: string[] } = {}) {
   const exchanges: JiraHttpExchange[] = [];
   const unexpected: string[] = [];
   const comments: Record<string, HttpComment[]> = {};
@@ -170,7 +176,17 @@ export function jiraHttpWorld(cards: HttpCard[]) {
     if (exchange.method === 'GET' && path === '/rest/api/3/issueLinkType') return json({ issueLinkTypes: [blocksType] });
     if (exchange.method === 'GET' && path === '/rest/api/3/myself') return json({ accountId: 'acc-factory' });
     if (exchange.method === 'GET' && path === '/rest/api/3/mypermissions' && url.searchParams.get('projectId') === '10010') {
-      return json({ permissions: Object.fromEntries((url.searchParams.get('permissions') ?? '').split(',').map(key => [key, { key, havePermission: true }])) });
+      const denied = new Set(options.deniedPermissions ?? []);
+      return json({
+        permissions: Object.fromEntries((url.searchParams.get('permissions') ?? '').split(',').map(key => [key, { key, havePermission: !denied.has(key) }])),
+      });
+    }
+    const issueTypesPath = /^\/rest\/api\/3\/issue\/createmeta\/([^/]+)\/issuetypes$/.exec(path);
+    if (exchange.method === 'GET' && issueTypesPath) {
+      const all = options.cardTypes ?? defaultCardTypes;
+      const startAt = Number(url.searchParams.get('startAt') ?? 0);
+      const maxResults = Number(url.searchParams.get('maxResults') ?? 50);
+      return json({ issueTypes: all.slice(startAt, startAt + maxResults), startAt, maxResults, total: all.length });
     }
     const issue = /^\/rest\/api\/3\/issue\/(\d+)(\/comment|\/remotelink|\/changelog)?$/.exec(path);
     const card = issue ? find(issue[1]!) : undefined;

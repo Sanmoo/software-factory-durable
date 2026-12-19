@@ -179,6 +179,9 @@ export type TicketSource =
       routes: { componentId: string; repository: string }[];
       /** The operator's blocking meaning of custom or ambiguous link types, by link type ID (spec §3.2); the same on every source of a site. */
       linkTypes?: { id: string; blocks: 'inward' | 'outward' | 'none' }[];
+      /** Present when the Factory definition has the `retro` block: the authenticated doctor checks creating issues and lists the project's
+       * Card types; `issueTypeId` is the source's configured `retro.issueTypeId` (null: none yet). */
+      retro?: { issueTypeId: string | null };
     };
 /**
  * The `triage` block of a source, with its four label names (the `ready-for-agent` role is always the admission
@@ -4608,6 +4611,8 @@ export type RetroOptions = {
   repositoryOutputs?: readonly RetroRepositoryOutput[];
   /** The Ticket source of each repository with a Retro label: where the memory reads the Retro issues or Cards of earlier Retros. */
   issueSources?: readonly RetroIssueSource[];
+  /** Whether the Host has what the Retro's Investigation Environment needs; false launches no Retro and refuses `retro run` (absent: true). */
+  hostAvailable?: boolean;
 };
 export type TriageClock = { now(): number; sleep(ms: number, signal: AbortSignal): Promise<void> };
 export type TriageRequestsView = {

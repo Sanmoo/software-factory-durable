@@ -124,6 +124,7 @@ test('config.yaml schema 5 with factory.yaml gives the effective configuration a
       ],
       recoveryBackoffSeconds: [5, 15, 45],
       triage: { status: 'off' },
+      retroHost: { status: 'off' },
     },
   });
 });

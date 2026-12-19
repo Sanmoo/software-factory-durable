@@ -46,6 +46,7 @@ import {
   recordRetroCessation,
   retroActiveFor,
   retroAvailableOutputs,
+  retroHostAvailable,
   scheduleFactsOf,
   startQueuedRetro,
   recordRetroInvocation,
@@ -707,7 +708,8 @@ export function createRetroInvestigations(deps: {
    * none investigating or publishing and no attempt holding capacity, the first queued Retro starts. A paused installation starts none.
    */
   async function startNext(retros: readonly RetroRecord[]) {
-    if (await deps.paused()) return;
+    // Without the Host prerequisites nothing is launched: a queued Retro waits, as under a pause, until the Host can run it.
+    if (!retroHostAvailable(deps.options) || (await deps.paused())) return;
     if (retros.some(retro => retro.state === 'investigating')) return launchPending(retros);
     if (retros.some(retro => retro.state === 'publishing')) return;
     if (capacityHeld(await readRetroDocuments(session))) return;

@@ -55,6 +55,24 @@ ticketSources:
     routes:
       - {componentId: '10022', repository: acme/project}
 `;
+/** The same installation with the Retro on: `models.retro`, the `retro` block and a Jira source that creates Cards of `issueTypeId`. */
+const withJiraRetro = (issueTypeId: string) => `schemaVersion: 4
+${header.replace('  triager: {provider: example, model: triager-model}', '  triager: {provider: example, model: triager-model}\n  retro: {provider: example, model: retro-model}')}  - {repository: acme/tickets, base: main, installationId: 2, workflows: false, label: ready-for-agent}
+ticketSources:
+  - {tracker: github, repository: acme/tickets, discover: true}
+  - tracker: jira
+    discover: true
+    siteId: site-A
+    url: ${jiraOrigin}
+    email: fabrica@example.org
+    tokenFile: credentials/jira-token
+    projectId: '10010'
+    label: factory-ready
+    routes:
+      - {componentId: '10022', repository: acme/project}
+    retro: {issueTypeId: '${issueTypeId}'}
+retro: {}
+`;
 /** An issue of acme/tickets, the GitHub source beside the Jira one. */
 const tracked = (number: number, overrides: Parameters<typeof remoteIssue>[1] = {}) =>
   remoteIssue(number, {
@@ -104,7 +122,10 @@ const publishGitHub = (number: number) => (remote: Remote, activation: Activatio
   remote.pulls[number] = [...(remote.pulls[number] ?? []), ownPull(workId, branch, head, { body })];
 };
 
-async function harness(t: { after(fn: () => Promise<void>): void }, options: { remote: Remote; cards: HttpCard[]; scripts: Script[] }) {
+async function harness(
+  t: { after(fn: () => Promise<void>): void },
+  options: { remote: Remote; cards: HttpCard[]; scripts: Script[]; worldOptions?: Parameters<typeof jiraHttpWorld>[1] },
+) {
   const root = await mkdtemp(join(tmpdir(), 'factory-jira-coexistence-'));
   await chmod(root, 0o700);
   await mkdir(join(root, 'credentials'), { mode: 0o700 });
@@ -113,7 +134,7 @@ async function harness(t: { after(fn: () => Promise<void>): void }, options: { r
   await restoreToken();
   const { remote } = options;
   const github = githubDoubles(remote);
-  const world = jiraHttpWorld(options.cards);
+  const world = jiraHttpWorld(options.cards, options.worldOptions);
   const githubBoundary = unreachableGitHub();
   const execution = executionDoubles(remote, options.scripts);
   // The calendar of the Control's waits (a refused comment's), which a test moves past a wait instead of sleeping through it.
@@ -482,6 +503,51 @@ test('factory doctor diagnoses the Jira account beside GitHub: permissions as fa
     'the diagnosis only reads',
   );
   assert.doesNotMatch(JSON.stringify(await h.doctor()), /SENTINEL/);
+});
+
+test('factory doctor with Retro on diagnoses the Jira account: Create issues, the project Card types with their IDs, and an unknown issueTypeId', async t => {
+  const h = await harness(t, { remote: { pulls: {}, issues: [] }, cards: [], scripts: [] });
+  await h.start(withJiraRetro('10101'));
+  const granted = (await h.doctor()).jiraResults!;
+  assert.deepEqual(
+    granted.map(item => [item.siteId, item.projectId, item.status, item.code]),
+    [['site-A', '10010', 'ok', 'JIRA_ACCESS_OK']],
+  );
+  assert.deepEqual(granted[0]!.facts, {
+    projectRead: 'granted',
+    commentCreate: 'granted',
+    remoteLinks: 'granted',
+    issueCreate: 'granted',
+    commentAudience: 'unverified',
+    blockerVisibility: 'unverified',
+  });
+  assert.deepEqual(granted[0]!.issueTypes, [
+    { id: '10101', name: 'Task' },
+    { id: '10102', name: 'Bug' },
+  ]);
+  assert.deepEqual(granted[0]!.retro, { issueTypeId: '10101', known: true });
+  assert.doesNotMatch(JSON.stringify(await h.doctor()), /SENTINEL/);
+
+  const unknown = await harness(t, { remote: { pulls: {}, issues: [] }, cards: [], scripts: [] });
+  await unknown.start(withJiraRetro('99999'));
+  const accused = (await unknown.doctor()).jiraResults![0]!;
+  assert.deepEqual([accused.status, accused.code], ['blocked', 'JIRA_ISSUE_TYPE_UNKNOWN']);
+  assert.deepEqual(accused.retro, { issueTypeId: '99999', known: false });
+  assert.deepEqual(
+    accused.issueTypes?.map(item => item.id),
+    ['10101', '10102'],
+  );
+  assert.match(accused.nextStep, /99999.*10101 \(Task\), 10102 \(Bug\)/);
+  assert.doesNotMatch(JSON.stringify(accused), /SENTINEL/);
+
+  const denied = await harness(t, { remote: { pulls: {}, issues: [] }, cards: [], scripts: [], worldOptions: { deniedPermissions: ['CREATE_ISSUES'] } });
+  await denied.start(withJiraRetro('10101'));
+  const missing = (await denied.doctor()).jiraResults![0]!;
+  assert.deepEqual([missing.status, missing.code], ['blocked', 'JIRA_PERMISSION_MISSING']);
+  assert.equal(missing.facts?.issueCreate, 'missing');
+  assert.match(missing.nextStep, /"Create issues"/);
+  assert.equal(missing.issueTypes, undefined);
+  assert.doesNotMatch(JSON.stringify(missing), /SENTINEL/);
 });
 
 test("an exact /factory cancel on the Card cancels only that Card's Work, with its reply on the Card; the GitHub Work of the same number is untouched", async t => {
