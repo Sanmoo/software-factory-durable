@@ -136,11 +136,7 @@ test('`models.retro` accepts Claude Code under the same rules of provider, model
       'models.retro',
     ],
     ['{provider: anthropic, model: claude-sonnet-5-5, credentialFile: credentials/claude-code.json}', 'HARNESS_PROVIDER_MISMATCH', 'models.retro'],
-    [
-      '{provider: anthropic, model: claude/../x, harness: claude-code, credentialFile: credentials/claude-code.json}',
-      'CONFIGURATION_INVALID',
-      'models.retro',
-    ],
+    ['{provider: anthropic, model: claude/../x, harness: claude-code, credentialFile: credentials/claude-code.json}', 'CONFIGURATION_INVALID', 'models.retro'],
     [
       '{provider: anthropic, model: claude-sonnet-5-5, harness: claude-code, credentialFile: credentials/other.json}',
       'HARNESS_CREDENTIAL_FILE',
