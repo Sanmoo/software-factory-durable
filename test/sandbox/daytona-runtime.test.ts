@@ -58,6 +58,9 @@ async function installation(t: TestContext, wrap: (service: DaytonaServiceFactor
   assert.equal(prepared.status, 'success', JSON.stringify(prepared));
   const environment = (prepared as { environment: EnvironmentRef }).environment;
   const reconcile = () => reconcileRuntime({ adapter: 'daytona', root, configuration, daytonaService: service, daytonaBootClock: clock });
+  /** The periodic probe of an Unconfirmed start: the same adapter reconciliation port, in probe mode. */
+  const probe = (workIds: readonly string[] = [workId]) =>
+    reconcileRuntime({ adapter: 'daytona', root, configuration, daytonaService: service, daytonaBootClock: clock, probe: { workIds } });
   const cleanup = (input: { image?: string; confirm: boolean }) =>
     cleanupImages({ adapter: 'daytona', root, configuration, daytonaService: service, ...input });
   /** A Sandbox created in the organization outside any boot record of this host. */
@@ -80,7 +83,7 @@ async function installation(t: TestContext, wrap: (service: DaytonaServiceFactor
     const names = await readdir(directory).catch(() => [] as string[]);
     return Promise.all(names.map(async name => JSON.parse(await readFile(join(directory, name), 'utf8')) as Record<string, unknown>));
   };
-  return { root, fake, sandbox, environment, reconcile, cleanup, plant, records, start: () => sandbox.start({ environment, configuration, checkout }) };
+  return { root, fake, sandbox, environment, reconcile, probe, cleanup, plant, records, start: () => sandbox.start({ environment, configuration, checkout }) };
 }
 const stateOf = (fake: ReturnType<typeof daytonaAccountFake>, id: string) => fake.account.sandboxes.find(item => item.id === id)!.state;
 
@@ -171,6 +174,112 @@ test('a start whose answer never came leaves its Sandbox running with nobody: th
   assert.equal(stateOf(fake, survivor), 'destroyed');
   const record = await sandbox.bootRecord({ environment, boot });
   assert.deepEqual([record?.phase, record?.end?.code], ['ended', 'SANDBOX_START_UNCONFIRMED']);
+});
+
+test('a probe closes an unanswered start only when the inventory proves nothing of the installation running or unverifiable, and deletes nothing', async t => {
+  let lose = false;
+  const { fake, sandbox, environment, probe, records, start } = await installation(t, service => input => {
+    const inner = service(input);
+    return {
+      ...inner,
+      createSandbox: async request => {
+        const created = await inner.createSandbox(request);
+        return lose ? { ok: false, failure: { kind: 'unreachable', detail: 'socket hang up' } } : created;
+      },
+    };
+  });
+  lose = true;
+  const started = await start();
+  assert.deepEqual([started.status, (started as { code: string }).code], ['indeterminate', 'SANDBOX_START_UNCONFIRMED']);
+  fake.advance(10);
+  fake.calls.length = 0;
+  const boot = (started as { boot: BootRef }).boot;
+  const survivor = fake.account.sandboxes.find(item => item.labels['software-factory-boot'] === boot)!.id;
+  // A Sandbox of the installation is still running with no record holding it: the probe leaves the start open and deletes nothing.
+  const running = await probe();
+  assert.deepEqual(running, { status: 'probed', at: new Date(fake.account.clock.now).toISOString(), proven: false, closed: [] });
+  assert.equal(stateOf(fake, survivor), 'started');
+  assert.equal(fake.calls.filter(call => call.operation === 'deleteSandbox').length, 0, 'the probe never deletes a Sandbox');
+  assert.equal((await sandbox.bootRecord({ environment, boot }))?.phase, 'requested');
+
+  // Nothing of the installation is left running: the same decision closes the unanswered start, and still nothing is deleted or recorded.
+  fake.deleteFromOutside(survivor);
+  const closed = await probe();
+  assert.deepEqual(closed, {
+    status: 'probed',
+    at: new Date(fake.account.clock.now).toISOString(),
+    proven: true,
+    closed: [{ environment, boot, workId }],
+  });
+  assert.equal(fake.calls.filter(call => call.operation === 'deleteSandbox').length, 0);
+  const record = await sandbox.bootRecord({ environment, boot });
+  assert.deepEqual([record?.phase, record?.end?.code], ['ended', 'SANDBOX_START_UNCONFIRMED']);
+  assert.deepEqual(await records(), []);
+});
+
+test('a probe that cannot verify an installation Sandbox, or cannot search the organization, never closes the start', async t => {
+  let unreadable = '';
+  let refuseCreate = false;
+  const { fake, sandbox, environment, probe, plant, start } = await installation(t, service => input => {
+    const inner = service(input);
+    return {
+      ...inner,
+      createSandbox: async request => (refuseCreate ? { ok: false, failure: { kind: 'unreachable', detail: 'socket hang up' } } : inner.createSandbox(request)),
+      sandbox: async id => (id === unreadable ? { ok: false, failure: { kind: 'unknown', detail: 'HTTP 500' } } : inner.sandbox(id)),
+    };
+  });
+  refuseCreate = true;
+  const started = await start();
+  assert.deepEqual([started.status, (started as { code: string }).code], ['indeterminate', 'SANDBOX_START_UNCONFIRMED']);
+  fake.advance(10);
+  fake.calls.length = 0;
+  const boot = (started as { boot: BootRef }).boot;
+  unreadable = await plant({ [installationTagKey]: 'acme' });
+  fake.advance(10);
+  const unverified = await probe();
+  assert.deepEqual(unverified, { status: 'probed', at: new Date(fake.account.clock.now).toISOString(), proven: false, closed: [] });
+  assert.equal(stateOf(fake, unreadable), 'started');
+  assert.equal((await sandbox.bootRecord({ environment, boot }))?.phase, 'requested');
+
+  fake.account.reachable = false;
+  const unavailable = await probe();
+  assert.deepEqual(unavailable, { status: 'unavailable', code: 'SANDBOX_INVENTORY_UNAVAILABLE', detail: 'unreachable: connect ECONNREFUSED' });
+  assert.equal((await sandbox.bootRecord({ environment, boot }))?.phase, 'requested');
+});
+
+test('a probe leaves a Sandbox of another installation and a Sandbox it holds untouched while proving and closing the unknown start', async t => {
+  let refuseCreate = false;
+  const { fake, environment, probe, plant, start } = await installation(t, service => input => {
+    const inner = service(input);
+    return {
+      ...inner,
+      createSandbox: async request => (refuseCreate ? { ok: false, failure: { kind: 'unreachable', detail: 'socket hang up' } } : inner.createSandbox(request)),
+    };
+  });
+  refuseCreate = true;
+  const started = await start();
+  assert.deepEqual([started.status, (started as { code: string }).code], ['indeterminate', 'SANDBOX_START_UNCONFIRMED']);
+  fake.advance(10);
+  const boot = (started as { boot: BootRef }).boot;
+  const other = await plant({ [installationTagKey]: 'acme-2', [workTagKey]: 'theirs' });
+  const foreign = await plant({});
+  fake.advance(10);
+  fake.calls.length = 0;
+  const closed = await probe();
+  assert.deepEqual(closed, {
+    status: 'probed',
+    at: new Date(fake.account.clock.now).toISOString(),
+    proven: true,
+    closed: [{ environment, boot, workId }],
+  });
+  assert.deepEqual(
+    [other, foreign].map(id => stateOf(fake, id)),
+    ['started', 'started'],
+  );
+  assert.equal(
+    fake.calls.some(call => call.operation === 'deleteSandbox'),
+    false,
+  );
 });
 
 test('image cleanup never deletes an image a Work records or a boot runs from, deletes it with the confirmation once removable, and ignores other installations', async t => {

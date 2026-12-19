@@ -181,6 +181,14 @@ test("after a SIGKILL of the controller with a boot in progress, the next owner 
     ['GetMicrovm', 1, [[survivor.microvmId, workId, 'listed']]],
   );
 
+  // The composed execution ports expose the adapter reconciliation in probe mode: with nothing of the installation running
+  // unaccounted it proves the absence and touches nothing (another installation's MicroVM is never read or named).
+  const mutationsBeforeProbe = next.fake.mutations.length;
+  const probed = await next.ports.reconcile?.({ adapter: 'lambda', workIds: [] });
+  assert.equal(probed?.status, 'probed');
+  if (probed?.status === 'probed') assert.deepEqual([typeof probed.at, probed.proven, probed.closed], ['string', true, []]);
+  assert.equal(next.fake.mutations.length, mutationsBeforeProbe, 'the probe never terminates anything');
+
   // The other installation's MicroVM was never touched, read or named.
   assert.equal(next.fake.account.microvms.find(microvm => microvm.microvmId === other.microvmId)!.state, 'RUNNING');
   assert.equal(

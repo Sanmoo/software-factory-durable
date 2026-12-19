@@ -131,6 +131,8 @@ export function recoveryDoubles(
     startRefusal?: () => { status: 'failure' | 'indeterminate'; code: string; detail?: string } | undefined;
     /** Ticket 24: the Builder script chosen by the activation itself (e.g. per Work); `undefined` falls back to the ordered `scripts`. */
     script?: (invocation: Invocation) => RecoveryScript | undefined;
+    /** The Sandbox module's reconciliation port in probe mode, for the periodic probe of an Unconfirmed start (absent: none). */
+    reconcile?: AdapterExecutionPorts['reconcile'];
   },
 ) {
   const prompts: { executionId: string; phaseId: string; prompt: string }[] = [];
@@ -244,6 +246,7 @@ export function recoveryDoubles(
   const preserveNote = (invocation: Invocation, script: Extract<RecoveryScript, { kind: 'note-preserved' }>) => tracked(preserveNoteNow(invocation, script));
   const ports: AdapterExecutionPorts = {
     calendar: { now: () => Date.now() + readHost(dir).calendarOffsetMs },
+    ...(options.reconcile ? { reconcile: options.reconcile } : {}),
     ...(options.reviews ? { reviews: { reviewer: { modelBudget: 'reviewer-v1' as const, imageSourceMaxBytes: 5242880 } } } : {}),
     ...(options.review28
       ? {

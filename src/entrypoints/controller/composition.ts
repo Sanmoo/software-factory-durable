@@ -57,6 +57,7 @@ import {
   type LambdaServiceFactory,
   type ObservationTimer,
   type BootWorkerLauncher,
+  type RuntimeProbe,
 } from '../../sandbox/index.js';
 import { realpath } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -203,6 +204,34 @@ async function retiredActivity(root: string, configured: readonly string[]) {
     if (environments.length) return { code: 'SANDBOX_ADAPTER_RETIRED_ACTIVE' as const, adapter, environments };
   }
   return undefined;
+}
+
+/** What stands under each adapter, as `reconcileRuntime` takes it: the same options of the inventory. */
+const inventoryOptions = (input: Pick<ProductionInput, 'lambda' | 'daytona' | 'lizard'>) => ({
+  ...adapterOptions('lambda', input.lambda ?? {}),
+  ...adapterOptions('daytona', input.daytona ?? {}),
+  ...adapterOptions('lizard', input.lizard ?? {}),
+});
+
+/**
+ * The adapter's reconciliation port in probe mode, for the periodic probe of an Unconfirmed start: the same `reconcileRuntime` of the
+ * controller start, with the adapter's configured profile and the services composed under it. Its probe mode closes unanswered starts
+ * only when the inventory proves the absence, and never terminates or removes a Sandbox.
+ */
+async function reconcileRuntimeProbe(
+  input: ProductionInput,
+  adapter: (typeof sandboxAdapters)[number],
+  configuration: unknown,
+  workIds: readonly string[],
+): Promise<RuntimeProbe> {
+  const reconciled = await reconcileRuntime({
+    adapter,
+    root: input.root,
+    configuration,
+    probe: { workIds },
+    ...inventoryOptions(input),
+  });
+  return reconciled.status === 'probed' || reconciled.status === 'unavailable' ? reconciled : { status: 'not-applicable' };
 }
 
 /** What stands under each adapter's inventory, under the prefix the Sandbox takes (`lambdaService`, `lizardBootClock`): one table names the
@@ -705,6 +734,13 @@ export async function composeProductionExecution(input: ProductionInput): Promis
     },
     credentials: createBuilderCredentials({ github: input.github, repositories: input.effective.repositories }),
     ...quotaCredentials(input),
+    // The adapter reconciliation port, in probe mode, for the periodic probe of an Unconfirmed start.
+    reconcile: ({ adapter, workIds }) => {
+      const found = adapters.find(item => item.selected.adapter === adapter);
+      return found
+        ? reconcileRuntimeProbe(input, found.selected.adapter, found.entry.configuration, workIds)
+        : Promise.resolve({ status: 'not-applicable' as const });
+    },
     // No `deadlineMs` policy: the worker gets no clock from production. `modelBudget` bounds requests/tools/bytes only.
     // Per-repository correction/recovery limits and the `timeoutSeconds` (4 h when the repository declares none) reach Control with the
     // configured repositories.

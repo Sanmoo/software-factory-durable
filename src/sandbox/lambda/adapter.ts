@@ -9,6 +9,7 @@ import { cleanupInstallationImages, type ImageCleanupResult } from './image-clea
 import { prepareLambdaImage, type LambdaImageWait } from './image.js';
 import { lambdaLaunch, lambdaMachine } from './machine.js';
 import { reconcileLambdaInstallation, type LambdaRuntimeReconciliation } from './reconciliation.js';
+import type { RuntimeProbeResult } from '../boot/life.js';
 import type { LambdaServiceFactory } from './service.js';
 import { createSshTransport, lambdaIngress } from './ssh-transport.js';
 import type { GuestTransport } from './transport.js';
@@ -61,16 +62,19 @@ export async function reconcileLambdaRuntime({
   configuration,
   lambdaService = createLambdaCliService,
   lambdaBootClock = defaultBootClock,
+  probe,
 }: {
   root: string;
   configuration: unknown;
   lambdaService?: LambdaServiceFactory;
   lambdaBootClock?: BootClock;
-}): Promise<LambdaRuntimeReconciliation | { status: 'not-applicable' }> {
+  /** The periodic probe of an Unconfirmed start: closes only the given Works' unanswered starts, and terminates nothing. */
+  probe?: { workIds: readonly string[] };
+}): Promise<LambdaRuntimeReconciliation | RuntimeProbeResult | { status: 'not-applicable' }> {
   const { profile } = selectAdapterProfile(configuration, 'lambda');
   if (!profile) return { status: 'not-applicable' };
   try {
-    return await reconcileLambdaInstallation({ root, service: lambdaService, clock: lambdaBootClock }, profile);
+    return await reconcileLambdaInstallation({ root, service: lambdaService, clock: lambdaBootClock }, profile, probe);
   } catch {
     return { status: 'unavailable', code: 'MICROVM_INVENTORY_UNAVAILABLE', detail: 'the inventory could not be completed or recorded' };
   }

@@ -1,9 +1,15 @@
 import { randomUUID } from 'node:crypto';
 import { mkdir, realpath, rename, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import type { BootRef } from '../lifecycle.js';
-import type { EnvironmentRef } from '../prepare.js';
-import { closeUnansweredStart, listBoots, listBootEnvironments, type BootClock, type LambdaBootRecord } from '../boot/life.js';
+import {
+  closeUnansweredStarts,
+  inventoryProvesAbsence,
+  listBoots,
+  listBootEnvironments,
+  type BootClock,
+  type LambdaBootRecord,
+  type RuntimeProbeResult,
+} from '../boot/life.js';
 import { terminateAndConfirm } from './cessation.js';
 import { installationTagKey, workTagKey } from './installation.js';
 import type { LambdaProfile } from './profile.js';
@@ -102,7 +108,9 @@ const describe = (failure: LambdaServiceFailure) => [failure.kind, failure.actio
 export async function reconcileLambdaInstallation(
   dependencies: { root: string; service: LambdaServiceFactory; clock: BootClock },
   profile: LambdaProfile,
-): Promise<LambdaRuntimeReconciliation> {
+  /** The periodic probe of an Unconfirmed start: only those Works' unanswered starts may be closed, and nothing is terminated. */
+  probe?: { workIds: readonly string[] },
+): Promise<LambdaRuntimeReconciliation | RuntimeProbeResult> {
   const { root, clock } = dependencies;
   const unavailable = (detail: string): LambdaRuntimeReconciliation => ({ status: 'unavailable', code: 'MICROVM_INVENTORY_UNAVAILABLE', detail });
   const service = dependencies.service({ awsProfile: profile.awsProfile, region: profile.region });
@@ -125,6 +133,18 @@ export async function reconcileLambdaInstallation(
   }
   const planned = planLambdaReconciliation({ installation: profile.installation, microvms: listed.value, images, records });
   const at = new Date(clock.now()).toISOString();
+  if (probe) {
+    // The probe never terminates or removes anything: an own MicroVM no record holds (an orphan) and one the inventory cannot
+    // attribute stay exactly as found; a MicroVM an open boot record holds is another boot's, accounted for. Nothing closed otherwise.
+    const facts = { running: planned.orphans.length, unverifiable: planned.unverifiable.length };
+    const closed = await closeUnansweredStarts({ root, clock }, records, 'lambda', 'MICROVM_START_UNCONFIRMED', facts, probe.workIds);
+    return {
+      status: 'probed',
+      at,
+      proven: inventoryProvesAbsence(facts),
+      closed: closed.filter(item => item.closed).map(({ environment, boot, workId }) => ({ environment, boot, workId })),
+    };
+  }
   const unknown = planned.unverifiable.map(microvmId => `lambda/microvm/${microvmId}`);
   const microvms: {
     microvmId: string;
@@ -146,11 +166,12 @@ export async function reconcileLambdaInstallation(
     })),
     ...planned.unverifiable.map(microvmId => ({ microvmId, workId: null, action: 'unverifiable' as const, cessation: 'not-requested' as const })),
   ];
-  let allEnded = planned.unverifiable.length === 0;
+  // What could still be an Unconfirmed start: the unverifiable resources and the unaccounted ones whose end was not confirmed.
+  let running = 0;
   for (const orphan of planned.orphans) {
     const cessation = await terminateAndConfirm(service, orphan.microvmId, clock);
     if (!cessation.confirmed) {
-      allEnded = false;
+      running++;
       unknown.push(`lambda/microvm/${orphan.microvmId}`);
     }
     // What is recorded about the end is what GetMicrovm answered (V2-34).
@@ -169,18 +190,13 @@ export async function reconcileLambdaInstallation(
         : {}),
     });
   }
-  const boots: { environment: string; boot: string; workId: string; action: 'closed' | 'left-open' }[] = [];
-  for (const start of planned.unansweredStarts) {
-    const closed =
-      allEnded &&
-      (await closeUnansweredStart(
-        dependencies,
-        { environment: start.environment as EnvironmentRef, boot: start.boot as BootRef },
-        'lambda',
-        'MICROVM_START_UNCONFIRMED',
-      ).catch(() => false));
-    boots.push({ ...start, action: closed ? 'closed' : 'left-open' });
-  }
+  // The same decision the periodic probe calls: close unanswered starts only when nothing of the installation is left running
+  // unaccounted and nothing is unverifiable.
+  const bootRecords = await closeUnansweredStarts(dependencies, records, 'lambda', 'MICROVM_START_UNCONFIRMED', {
+    running,
+    unverifiable: planned.unverifiable.length,
+  });
+  const boots = bootRecords.map(({ environment, boot, workId, closed }) => ({ environment, boot, workId, action: closed ? 'closed' : 'left-open' }));
   // An inventory that found nothing of the installation running and nothing open leaves no record: there is nothing to account for.
   if (microvms.length > 0 || boots.length > 0) {
     const directory = join(await realpath(root), 'lambda', 'reconciliations');

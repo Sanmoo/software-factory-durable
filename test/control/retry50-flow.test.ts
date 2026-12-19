@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { untilHolds } from '../runner/budget.js';
 import { openControl } from './flow-storage.js';
-import type { Control, ControlInput, HistoryView, ListView, ShowView, WorkView } from '../../src/control/types.js';
+import type { AdapterExecutionPorts, Control, ControlInput, ControlStatus, HistoryView, ListView, ShowView, WorkView } from '../../src/control/types.js';
 import { githubDoubles, manualClock, remoteIssue, scope, type Remote } from './doubles.js';
 import { recoveryDoubles, workerWritesSettled } from './recovery-doubles.js';
 
@@ -14,7 +14,17 @@ import { recoveryDoubles, workerWritesSettled } from './recovery-doubles.js';
 // host, Builder, credentials, GitHub. Not evidence of a VM, of host memory, of a disk or of a model.
 type Refusal = { status: 'failure' | 'indeterminate'; code: string; detail?: string };
 
-async function harness(t: { after(fn: () => Promise<void>): void }, refusals: { prepare?: Refusal[]; start?: Refusal[] }) {
+async function harness(
+  t: { after(fn: () => Promise<void>): void },
+  refusals: {
+    prepare?: Refusal[];
+    start?: Refusal[];
+    /** The Sandbox reconciliation port, for the periodic probe of an Unconfirmed start. */
+    reconcile?: AdapterExecutionPorts['reconcile'];
+    /** The host runtime inventory the owner is opened with (`empty` by default). */
+    inventory?: 'empty' | 'unknown';
+  },
+) {
   const dir = await mkdtemp(join(tmpdir(), 'factory-retry50-flow-'));
   const world: Remote = { pulls: {}, issues: [remoteIssue(3)] };
   const github = githubDoubles(world);
@@ -24,13 +34,14 @@ async function harness(t: { after(fn: () => Promise<void>): void }, refusals: { 
     world,
     prepareRefusal: () => prepare.shift(),
     startRefusal: () => start.shift(),
+    ...(refusals.reconcile ? { reconcile: refusals.reconcile } : {}),
   });
   let current!: { control: Control; stop: AbortController; running: Promise<unknown>; time: ReturnType<typeof manualClock> };
-  async function open() {
+  async function open(inventory: 'empty' | 'unknown' = refusals.inventory ?? 'empty') {
     const time = manualClock();
     const control: Control = await openControl({
       storagePath: join(dir, 'control.sqlite'),
-      runtimeInventory: 'empty',
+      runtimeInventory: inventory,
       execution: doubles.ports,
       access: {
         tracker: github.tracker,
@@ -44,11 +55,14 @@ async function harness(t: { after(fn: () => Promise<void>): void }, refusals: { 
     current = { control, stop, running: control.run(stop.signal), time };
     await time.sleeping();
   }
-  /** Stops the owner (as a controller restart of the pilot) and opens a new one on the same storage: boot reconciliation runs. */
-  async function restart() {
+  async function halt() {
     current.stop.abort();
     await current.running;
-    await open();
+  }
+  /** Stops the owner (as a controller restart of the pilot) and opens a new one on the same storage: boot reconciliation runs. */
+  async function restart(inventory?: 'empty' | 'unknown') {
+    await halt();
+    await open(inventory);
   }
   await open();
   // `after` hooks run in the order they were added: the directory goes only once the controller writing in it has stopped.
@@ -62,9 +76,15 @@ async function harness(t: { after(fn: () => Promise<void>): void }, refusals: { 
     inspect: (query: Parameters<Control['inspect']>[0]) => current.control.inspect(query),
     accept: (input: ControlInput) => current.control.accept(input),
   };
-  const time = { isSleeping: () => current.time.isSleeping(), advance: () => current.time.advance() };
+  const time = {
+    isSleeping: () => current.time.isSleeping(),
+    advance: () => current.time.advance(),
+    sleeping: () => current.time.sleeping(),
+    monotonic: () => current.time.clock.monotonic(),
+  };
   const work = async () => ((await control.inspect({ kind: 'list' })) as ListView).works.find(item => item.ticket.number === 3) as WorkView;
   const show = async (work_id: string) => (await control.inspect({ kind: 'show', work_id })) as Extract<ShowView, { kind: 'work' }>;
+  const status = async () => (await control.inspect({ kind: 'status' })) as ControlStatus;
   const until = (predicate: () => Promise<boolean> | boolean, label: string) =>
     untilHolds(
       label,
@@ -82,7 +102,18 @@ async function harness(t: { after(fn: () => Promise<void>): void }, refusals: { 
     await until(async () => (await work())?.impediments.some(item => item.code === 'RECOVERY_BLOCKED') ?? false, 'blocked');
     return work();
   };
-  return { control, doubles, work, show, until, accept, retry, blocked, restart };
+  return { control, doubles, work, show, status, until, accept, retry, blocked, halt, restart, time };
+}
+/** Advances the manual poller clock by one 60 s cycle, waiting until the controller sleeps again (the cycle's passes finished). */
+async function advanceCycle(h: Awaited<ReturnType<typeof harness>>) {
+  await h.time.sleeping();
+  h.time.advance();
+  await h.time.sleeping();
+}
+
+/** Advances cycles until the poller clock reaches `targetMs`, so a probe due on it has run. */
+async function advanceUntil(h: Awaited<ReturnType<typeof harness>>, targetMs: number) {
+  while (h.time.monotonic() < targetMs) await advanceCycle(h);
 }
 const outcome = (receipt: unknown) => {
   const value = receipt as { outcome?: string; reason?: string | null };
@@ -428,4 +459,212 @@ test('a start the restart cannot close keeps the Hold and the Slot', async t => 
   assert.equal(work.execution!.blockedStart ?? null, null, 'no refused-start block without the proof');
   assert.ok(work.impediments.some(item => item.code === 'RECOVERY_CESSATION_UNCONFIRMED'));
   assert.deepEqual([work.pendingRecovery, work.budget!.recoveries.consumed], [null, 0]);
+});
+
+/** A Reconciliation port answer closing the unanswered start of every requested Work, as the adapter's probe does when nothing runs. */
+const closures = (input: { workIds: readonly string[] }) => ({
+  status: 'probed' as const,
+  at: new Date().toISOString(),
+  proven: true,
+  closed: input.workIds.map(workId => ({ environment: 'env-1', boot: 'boot-1', workId })),
+});
+/** `closed`: whether the adapter's probe proved the absence (the sandbox observe confirms the stopped record only after it). */
+const observeAfterProbe = (h: Awaited<ReturnType<typeof harness>>, closed: () => boolean) => {
+  h.doubles.sandbox.observe = async () =>
+    closed() ? { condition: 'stopped', cessationConfirmed: true } : { condition: 'indeterminate', cessationConfirmed: false };
+};
+
+test('the periodic probe frees the Slot of an Unconfirmed start proven absent, without restart or resume, behind the capacity wait', async t => {
+  const calls: { adapter: string; workIds: readonly string[] }[] = [];
+  let closed = false;
+  const h = await harness(t, {
+    start: [{ status: 'indeterminate', code: 'SANDBOX_START_UNCONFIRMED' }],
+    reconcile: async input => {
+      calls.push(input);
+      closed = true;
+      return closures(input);
+    },
+  });
+  observeAfterProbe(h, () => closed);
+  await h.until(async () => (await h.work())?.execution?.state === 'held', 'held with its Slot');
+  let work = await h.work();
+  const heldExecutionId = work.execution!.executionId;
+  assert.deepEqual([work.execution!.held?.code, work.execution!.slot.held, work.bootDeferral ?? null], ['START_SANDBOX_START_UNCONFIRMED', true, null]);
+  await advanceUntil(h, 240_000);
+  assert.equal(calls.length, 0, 'no inventory call before the 5 min probe');
+  assert.equal((await h.work()).execution!.state, 'held', 'the Hold stays until the probe');
+  await advanceUntil(h, 300_000);
+  assert.equal(calls.length, 1, 'the probe ran at 5 min');
+  assert.deepEqual(calls[0], { adapter: 'sandbox', workIds: [work.work_id] });
+  work = await h.work();
+  const released = work.execution!;
+  assert.equal(released.executionId, heldExecutionId, 'the same held Execution settled, without a controller restart');
+  assert.deepEqual([released.state, released.slot.held, released.held?.code], ['released', false, 'START_SANDBOX_START_UNCONFIRMED']);
+  assert.deepEqual(
+    [work.bootDeferral?.code, work.bootDeferral?.waitSeconds, work.bootDeferral?.attempt, work.bootDeferral?.unconfirmedStarts, work.queue.pending],
+    ['START_SANDBOX_START_UNCONFIRMED', 15, 0, 1, true],
+    'back to the queue behind the capacity wait, nothing charged and no recovery requested',
+  );
+  assert.deepEqual(
+    [work.pendingRecovery, work.budget!.recoveries.consumed, work.budget!.corrections.consumed, h.doubles.calls('activate').length],
+    [null, 0, 0, 0],
+  );
+  assert.equal(
+    work.impediments.some(item => item.code === 'RECOVERY_BLOCKED'),
+    false,
+  );
+  assert.equal(released.blockedStart ?? null, null);
+  assert.deepEqual(
+    released.recovery!.map(item => [item.trigger, item.decision, item.cessation.result, item.code]),
+    [['probe', 'requeued', 'confirmed', 'START_SANDBOX_START_UNCONFIRMED']],
+  );
+  const probed = work.history.filter(item => item.event === 'unconfirmed-start-probed');
+  assert.equal(probed.length, 1, 'the history records the probe that proved the absence');
+  assert.ok(probed[0]!.detail.includes('START_SANDBOX_START_UNCONFIRMED') && probed[0]!.detail.includes('nothing charged'), probed[0]!.detail);
+  assert.ok(work.history.some(item => item.event === 'execution-reconciled' && item.executionId === heldExecutionId));
+  assert.equal((await h.status()).slots.held, 0, 'the Slot is free');
+  assert.equal(h.doubles.calls('stop').length, 0, 'the probe stopped nothing: it proved the absence and only observed');
+  h.doubles.jumpCalendar(20_000);
+  await h.until(async () => (await h.work()).execution?.end?.outcome === 'completed', 'the boot retried after the capacity wait');
+  work = await h.work();
+  assert.deepEqual([h.doubles.calls('activate').length, work.bootDeferral, work.budget!.recoveries.consumed], [1, null, 0], 'one boot, nothing charged');
+  assert.equal(calls.length, 1, 'no inventory call again without an Unconfirmed start Hold');
+});
+
+test('a probe whose adapter does not answer leaves the Hold intact and tries again on the next probe', async t => {
+  const calls: { adapter: string; workIds: readonly string[] }[] = [];
+  let closed = false;
+  const answers: ('throw' | 'unavailable' | 'probed')[] = ['throw', 'unavailable', 'probed'];
+  const h = await harness(t, {
+    start: [{ status: 'indeterminate', code: 'SANDBOX_START_UNCONFIRMED' }],
+    reconcile: async input => {
+      calls.push(input);
+      const answer = answers.shift();
+      if (answer === 'throw') throw new Error('SANDBOX_INVENTORY_UNAVAILABLE');
+      if (answer === 'unavailable') return { status: 'unavailable', code: 'SANDBOX_INVENTORY_UNAVAILABLE', detail: 'unreachable' };
+      closed = true;
+      return closures(input);
+    },
+  });
+  observeAfterProbe(h, () => closed);
+  await h.until(async () => (await h.work())?.execution?.state === 'held', 'held with its Slot');
+  const heldExecutionId = (await h.work()).execution!.executionId;
+  await advanceUntil(h, 300_000);
+  assert.equal(calls.length, 1);
+  let work = await h.work();
+  assert.deepEqual(
+    [work.execution!.state, work.execution!.slot.held, work.bootDeferral ?? null],
+    ['held', true, null],
+    'the adapter threw: the Hold is intact',
+  );
+  assert.equal(
+    work.history.some(item => item.event === 'unconfirmed-start-probed'),
+    false,
+  );
+  await advanceUntil(h, 600_000);
+  assert.equal(calls.length, 2);
+  work = await h.work();
+  assert.deepEqual([work.execution!.state, work.execution!.slot.held], ['held', true], 'the adapter unavailable: the Hold is intact');
+  await advanceUntil(h, 900_000);
+  assert.equal(calls.length, 3);
+  work = await h.work();
+  assert.equal(work.execution!.executionId, heldExecutionId, 'still the same held Execution');
+  assert.deepEqual([work.execution!.state, work.execution!.slot.held, work.bootDeferral?.unconfirmedStarts], ['released', false, 1]);
+  assert.deepEqual(
+    work.execution!.recovery!.map(item => [item.trigger, item.decision]),
+    [['probe', 'requeued']],
+  );
+});
+
+test('without an Unconfirmed start Hold no inventory call is ever made', async t => {
+  const calls: { adapter: string; workIds: readonly string[] }[] = [];
+  const h = await harness(t, {
+    // An indeterminate refusal that is NOT an Unconfirmed start (its code does not end in START_UNCONFIRMED): its Hold waits for a restart.
+    start: [{ status: 'indeterminate', code: 'BOOT_OPERATIONAL_STATE_UNCONFIRMED' }],
+    reconcile: async input => {
+      calls.push(input);
+      return closures(input);
+    },
+  });
+  await h.until(async () => (await h.work())?.execution?.state === 'held', 'a Hold of another code');
+  const held = (await h.work()).execution!;
+  assert.equal(held.held?.code, 'START_BOOT_OPERATIONAL_STATE_UNCONFIRMED');
+  await advanceUntil(h, 900_000);
+  assert.equal(calls.length, 0, 'no probe inventory without an Unconfirmed start Hold');
+  assert.deepEqual([(await h.work()).execution!.state, held.slot.held], ['held', true]);
+});
+
+test('a probe that proves the absence does not open a closed dispatch barrier, and frees the Slot and puts the Work on the capacity wait', async t => {
+  const calls: { adapter: string; workIds: readonly string[] }[] = [];
+  let closed = false;
+  const h = await harness(t, {
+    start: [{ status: 'indeterminate', code: 'SANDBOX_START_UNCONFIRMED' }],
+    reconcile: async input => {
+      calls.push(input);
+      closed = true;
+      return closures(input);
+    },
+  });
+  observeAfterProbe(h, () => closed);
+  await h.until(async () => (await h.work())?.execution?.state === 'held', 'held with its Slot');
+  await h.halt();
+  // A new owner on the same storage whose host inventory is UNKNOWN: the boot reconciliation does not run and dispatch stays closed.
+  await h.restart('unknown');
+  const before = await h.status();
+  assert.deepEqual([before.dispatch, before.dispatchReason], ['closed', 'RECONCILIATION_REQUIRED']);
+  await advanceUntil(h, 300_000);
+  assert.equal(calls.length, 1, 'the probe runs with the controller up whatever the dispatch barrier');
+  const work = await h.work();
+  assert.deepEqual([work.execution!.state, work.execution!.slot.held, work.bootDeferral?.unconfirmedStarts], ['released', false, 1]);
+  const after = await h.status();
+  assert.deepEqual([after.dispatch, after.dispatchReason], ['closed', 'RECONCILIATION_REQUIRED'], 'the probe never opens the dispatch barrier');
+  assert.equal(after.slots.held, 0);
+});
+
+test('the third Unconfirmed start proved absent by the probe blocks with RECOVERY_BLOCKED and the explicit retry, as the restart does', async t => {
+  const refusal: Refusal = { status: 'indeterminate', code: 'SANDBOX_START_UNCONFIRMED' };
+  const calls: { adapter: string; workIds: readonly string[] }[] = [];
+  let closed = false;
+  const h = await harness(t, {
+    start: [refusal, refusal, refusal],
+    reconcile: async input => {
+      calls.push(input);
+      closed = true;
+      return closures(input);
+    },
+  });
+  observeAfterProbe(h, () => closed);
+  const settle = async (n: number, waitSeconds: number) => {
+    await h.until(async () => (await h.work())?.execution?.state === 'held', `Hold ${n}`);
+    await advanceUntil(h, 300_000 * n);
+    assert.equal(calls.length, n);
+    const work = await h.work();
+    assert.deepEqual(
+      [work.bootDeferral?.code, work.bootDeferral?.waitSeconds, work.bootDeferral?.unconfirmedStarts],
+      ['START_SANDBOX_START_UNCONFIRMED', waitSeconds, n],
+    );
+    assert.equal(
+      work.impediments.some(item => item.code === 'RECOVERY_BLOCKED'),
+      false,
+    );
+    h.doubles.jumpCalendar((waitSeconds + 5) * 1000);
+  };
+  await settle(1, 15);
+  await settle(2, 60);
+  await h.until(async () => (await h.work())?.execution?.state === 'held', 'Hold 3');
+  await advanceUntil(h, 900_000);
+  assert.equal(calls.length, 3);
+  const blocked = await h.work();
+  assert.deepEqual(
+    [blocked.execution!.state, blocked.execution!.slot.held, blocked.execution!.held?.code],
+    ['released', false, 'START_SANDBOX_START_UNCONFIRMED'],
+  );
+  assert.deepEqual(
+    [blocked.execution!.blockedStart?.code, blocked.execution!.blockedStart?.cessation, blocked.execution!.blockedStart?.retry],
+    ['START_SANDBOX_START_UNCONFIRMED', 'confirmed', null],
+  );
+  const impediment = blocked.impediments.find(item => item.code === 'RECOVERY_BLOCKED')!;
+  assert.ok(impediment.nextStep.includes(`factory resume ${blocked.work_id} --retry-blocked-start START_SANDBOX_START_UNCONFIRMED`), impediment.nextStep);
+  assert.deepEqual([blocked.pendingRecovery, blocked.budget!.recoveries.consumed, h.doubles.calls('activate').length], [null, 0, 0]);
+  assert.equal(blocked.history.filter(item => item.event === 'unconfirmed-start-probed').length, 3);
 });

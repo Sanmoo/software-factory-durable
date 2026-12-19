@@ -13,6 +13,7 @@ import { createDaytonaSdkService } from './sdk-service.js';
 import type { DaytonaServiceFactory } from './service.js';
 import { cleanupDaytonaInstallationImages } from './image-cleanup.js';
 import { reconcileDaytonaInstallation, type DaytonaRuntimeReconciliation } from './reconciliation.js';
+import type { RuntimeProbeResult } from '../boot/life.js';
 import { daytonaEnvironmentUsage, daytonaImageBuilds } from './usage.js';
 import { validateDaytonaInstallation } from './validate.js';
 import type { ImageCleanupResult } from '../lambda/image-cleanup.js';
@@ -45,16 +46,19 @@ export async function reconcileDaytonaRuntime({
   configuration,
   daytonaService = createDaytonaSdkService,
   daytonaBootClock = defaultBootClock,
+  probe,
 }: {
   root: string;
   configuration: unknown;
   daytonaService?: DaytonaServiceFactory;
   daytonaBootClock?: BootClock;
-}): Promise<DaytonaRuntimeReconciliation | { status: 'not-applicable' }> {
+  /** The periodic probe of an Unconfirmed start: closes only the given Works' unanswered starts, and deletes nothing. */
+  probe?: { workIds: readonly string[] };
+}): Promise<DaytonaRuntimeReconciliation | RuntimeProbeResult | { status: 'not-applicable' }> {
   const { profile } = selectAdapterProfile(configuration, 'daytona');
   if (!profile) return { status: 'not-applicable' };
   try {
-    return await reconcileDaytonaInstallation({ root, service: daytonaService, clock: daytonaBootClock }, profile);
+    return await reconcileDaytonaInstallation({ root, service: daytonaService, clock: daytonaBootClock }, profile, probe);
   } catch {
     return { status: 'unavailable', code: 'SANDBOX_INVENTORY_UNAVAILABLE', detail: 'the inventory could not be completed or recorded' };
   }

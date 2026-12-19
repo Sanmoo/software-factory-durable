@@ -2,9 +2,17 @@ import { randomUUID } from 'node:crypto';
 import { mkdir, realpath, rename, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { DaytonaBootRecord } from '../boot/records.js';
-import type { BootRef } from '../lifecycle.js';
-import type { EnvironmentRef } from '../prepare.js';
-import { closeUnansweredStart, bootWaits, listBoots, listBootEnvironments, type BootClock, type BootDependencies } from '../boot/life.js';
+import {
+  bootWaits,
+  closeUnansweredStarts,
+  listBoots,
+  listBootEnvironments,
+  probeUnansweredStarts,
+  unansweredStartOutcomes,
+  type BootClock,
+  type InventoryAbsenceFacts,
+  type RuntimeProbeResult,
+} from '../boot/life.js';
 import { installationTagKey, workTagKey } from '../lambda/installation.js';
 import { bootLabelKey } from '../boot/records.js';
 import type { DaytonaProfile } from './profile.js';
@@ -53,7 +61,9 @@ type SandboxEntry = {
 export async function reconcileDaytonaInstallation(
   dependencies: { root: string; service: DaytonaServiceFactory; clock: BootClock },
   profile: DaytonaProfile,
-): Promise<DaytonaRuntimeReconciliation> {
+  /** The periodic probe of an Unconfirmed start: only those Works' unanswered starts may be closed, and nothing is deleted. */
+  probe?: { workIds: readonly string[] },
+): Promise<DaytonaRuntimeReconciliation | RuntimeProbeResult> {
   const { root, clock } = dependencies;
   const unavailable = (detail: string): DaytonaRuntimeReconciliation => ({ status: 'unavailable', code: 'SANDBOX_INVENTORY_UNAVAILABLE', detail });
   const apiKey = await readApiKey(root, profile.apiKeyFile);
@@ -64,19 +74,19 @@ export async function reconcileDaytonaInstallation(
   const open = await openRecords(root).catch(() => null);
   if (!open) return unavailable('a boot record of this installation is unreadable');
   const at = new Date(clock.now()).toISOString();
-  const held = new Map<string, { environment: string; workId: string }>();
-  const sandboxes: SandboxEntry[] = [];
-  for (const { id } of found.value) {
-    const entry = await settleSandbox(service, id, { installation: profile.installation, open, clock });
-    if (!entry) continue;
-    sandboxes.push(entry);
-    const holder = entry.action === 'listed' ? open.find(record => record.sandboxId === id) : undefined;
-    if (holder) held.set(holder.environment, { environment: holder.environment, workId: holder.workId });
+  if (probe) {
+    const facts = await probeFacts(service, found.value, open, profile.installation);
+    return probeUnansweredStarts(dependencies, open, 'daytona', 'SANDBOX_START_UNCONFIRMED', facts, probe.workIds, at);
   }
-  const unknown = sandboxes
-    .filter(entry => entry.action === 'unverifiable' || entry.cessation === 'unconfirmed')
-    .map(entry => `daytona/sandbox/${entry.sandboxId}`);
-  const boots = await closeUnansweredStarts(dependencies, open, unknown.length === 0);
+  const { held, sandboxes } = await settleFoundSandboxes(service, found.value, open, profile.installation, clock);
+  const unknown = unknownSandboxEntries(sandboxes);
+  // The same decision the periodic probe calls: close unanswered starts only when nothing of the installation is left running
+  // unaccounted and nothing is unverifiable.
+  const closed = await closeUnansweredStarts(dependencies, open, 'daytona', 'SANDBOX_START_UNCONFIRMED', {
+    running: sandboxes.filter(entry => entry.action === 'deleted' && entry.cessation === 'unconfirmed').length,
+    unverifiable: sandboxes.filter(entry => entry.action === 'unverifiable').length,
+  });
+  const boots = unansweredStartOutcomes(closed);
   if (sandboxes.length > 0 || boots.length > 0)
     await recordRound(root, {
       version: 1,
@@ -90,6 +100,50 @@ export async function reconcileDaytonaInstallation(
   return { status: 'reconciled', at, environments: [...held.values()], unknown };
 }
 
+/**
+ * What the probe's inventory found: the probe never deletes or stops a Sandbox, so an own Sandbox no open boot record holds is an
+ * unaccounted running resource and one that cannot be read directly is unverifiable; a Sandbox a record holds belongs to its boot.
+ */
+async function probeFacts(
+  service: DaytonaService,
+  found: readonly { id: string }[],
+  open: readonly DaytonaBootRecord[],
+  installation: string,
+): Promise<InventoryAbsenceFacts> {
+  let running = 0,
+    unverifiable = 0;
+  for (const { id } of found) {
+    const read = await service.sandbox(id);
+    if (!read.ok) {
+      if (read.failure.kind !== 'not-found') unverifiable++;
+      continue;
+    }
+    const sandbox = read.value;
+    if (sandbox.labels[installationTagKey] !== installation || sandbox.state === 'destroyed') continue;
+    if (!open.some(record => record.sandboxId === id)) running++;
+  }
+  return { running, unverifiable };
+}
+
+async function settleFoundSandboxes(
+  service: DaytonaService,
+  found: readonly { id: string }[],
+  open: readonly DaytonaBootRecord[],
+  installation: string,
+  clock: BootClock,
+) {
+  const held = new Map<string, { environment: string; workId: string }>();
+  const sandboxes: SandboxEntry[] = [];
+  for (const { id } of found) {
+    const entry = await settleSandbox(service, id, { installation, open, clock });
+    if (!entry) continue;
+    sandboxes.push(entry);
+    const holder = entry.action === 'listed' ? open.find(record => record.sandboxId === id) : undefined;
+    if (holder) held.set(holder.environment, { environment: holder.environment, workId: holder.workId });
+  }
+  return { held, sandboxes };
+}
+
 /** The boot records of the installation's Daytona environments that have not ended. An unreadable record throws. */
 async function openRecords(root: string): Promise<DaytonaBootRecord[]> {
   const records: DaytonaBootRecord[] = [];
@@ -97,11 +151,14 @@ async function openRecords(root: string): Promise<DaytonaBootRecord[]> {
   return records.filter(record => record.phase !== 'ended');
 }
 
+const unknownSandboxEntries = (sandboxes: readonly SandboxEntry[]) =>
+  sandboxes.filter(entry => entry.action === 'unverifiable' || entry.cessation === 'unconfirmed').map(entry => `daytona/sandbox/${entry.sandboxId}`);
+
 /** What the direct read of one Sandbox found decides: nothing (gone, another installation's), listed, deleted or unverifiable. */
 async function settleSandbox(
   service: DaytonaService,
   id: string,
-  { installation, open, clock }: { installation: string; open: DaytonaBootRecord[]; clock: BootClock },
+  { installation, open, clock }: { installation: string; open: readonly DaytonaBootRecord[]; clock: BootClock },
 ): Promise<SandboxEntry | null> {
   const read = await service.sandbox(id);
   if (!read.ok) return read.failure.kind === 'not-found' ? null : { sandboxId: id, workId: null, action: 'unverifiable', cessation: 'not-requested' };
@@ -119,17 +176,6 @@ async function settleSandbox(
     cessation: confirmed ? 'confirmed' : 'unconfirmed',
     state: sandbox.state,
   };
-}
-
-/** Closes the starts that never recorded a Sandbox id, only when nothing found was left running or unverifiable. */
-async function closeUnansweredStarts(dependencies: Pick<BootDependencies, 'root' | 'clock'>, open: DaytonaBootRecord[], allEnded: boolean) {
-  const boots: { environment: string; boot: string; workId: string; action: 'closed' | 'left-open' }[] = [];
-  for (const record of open.filter(item => item.phase === 'requested' && !item.sandboxId)) {
-    const ref = { environment: record.environment as EnvironmentRef, boot: record.boot as BootRef };
-    const closed = allEnded && (await closeUnansweredStart(dependencies, ref, 'daytona', 'SANDBOX_START_UNCONFIRMED').catch(() => false));
-    boots.push({ environment: record.environment, boot: record.boot, workId: record.workId, action: closed ? 'closed' : 'left-open' });
-  }
-  return boots;
 }
 
 async function recordRound(root: string, body: { at: string } & Record<string, unknown>) {

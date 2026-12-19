@@ -69,6 +69,7 @@ export { lambdaBootSize, type LambdaProfile } from './lambda/profile.js';
 // v2 ticket 04: a boot under the Lambda adapter (RunMicrovm, channel, clone in the guest; observe and stop by the service) and the seam
 // to the guest: SSH over WebSocket in production (`createSshTransport`), an in-process guest in tests (`lambdaTransport`).
 import type { BootObservation } from './boot/life.js';
+export type { RuntimeProbe, RuntimeProbeResult, UnansweredStart } from './boot/life.js';
 export type { ObservationTimer } from './boot/life.js';
 // The role tools over a boot (`boot/tools.ts`): the host binds each invocation to a role on the boot.
 export type { BootEnvironmentEnd } from './boot/tools.js';
@@ -204,6 +205,9 @@ export async function retiredAdapterActivity(root: string, adapter: SandboxAdapt
 /**
  * The adapter's part of the controller start, for the process that has just taken exclusive ownership of the installation and has
  * started no boot yet (for Lambda, `reconcileLambdaRuntime`). `unavailable` means the adapter's inventory is UNKNOWN (never empty).
+ * `probe` asks the same reconciliation in its probe mode for the periodic probe of an Unconfirmed start: it closes the given Works'
+ * unanswered starts only when the inventory proves nothing of the installation running unaccounted or unverifiable, and never stops or
+ * removes a Sandbox.
  */
 export async function reconcileRuntime({
   adapter,

@@ -12,6 +12,7 @@ import { lizardIngress, lizardLaunch, lizardMachine } from './boot.js';
 import { prepareLizardImage, type LizardImageWait } from './image.js';
 import { cleanupLizardInstallationImages } from './image-cleanup.js';
 import { reconcileLizardInstallation, type LizardRuntimeReconciliation } from './reconciliation.js';
+import type { RuntimeProbeResult } from '../boot/life.js';
 import { lizardEnvironmentUsage, lizardImageBuilds } from './usage.js';
 import { createLizardSdkService } from './sdk-service.js';
 import type { LizardServiceFactory } from './service.js';
@@ -46,16 +47,19 @@ export async function reconcileLizardRuntime({
   configuration,
   lizardService = createLizardSdkService,
   lizardBootClock = defaultBootClock,
+  probe,
 }: {
   root: string;
   configuration: unknown;
   lizardService?: LizardServiceFactory;
   lizardBootClock?: BootClock;
-}): Promise<LizardRuntimeReconciliation | { status: 'not-applicable' }> {
+  /** The periodic probe of an Unconfirmed start: closes only the given Works' unanswered starts, and deletes nothing. */
+  probe?: { workIds: readonly string[] };
+}): Promise<LizardRuntimeReconciliation | RuntimeProbeResult | { status: 'not-applicable' }> {
   const { profile } = selectAdapterProfile(configuration, 'lizard');
   if (!profile) return { status: 'not-applicable' };
   try {
-    return await reconcileLizardInstallation({ root, service: lizardService, clock: lizardBootClock }, profile);
+    return await reconcileLizardInstallation({ root, service: lizardService, clock: lizardBootClock }, profile, probe);
   } catch {
     return { status: 'unavailable', code: 'SANDBOX_INVENTORY_UNAVAILABLE', detail: 'the inventory could not be completed or recorded' };
   }
