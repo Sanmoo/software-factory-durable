@@ -1845,8 +1845,18 @@ export type RepairReason = {
    * `BASE_UPDATE_REQUIRED`: a Stacked Work's Base is ready at a head that is not an ancestor of the Work's (subject: the Base's branch).
    * `BASE_MERGED`: the Base a Work is published over was Delivered, before its own pull request existed or with that pull request only
    * retargeted to the trunk by GitHub, not rebased (subject: the trunk; base tip: the Base's merge commit).
+   * `STACK_TRUNK_UPDATE_REQUIRED`: the bottom of a stack whose Work above is in `STACK_OWN_TRUNK_CONFLICT` must be rebased onto the trunk
+   * tip read in its checks, so the `BASE_UPDATE_REQUIRED` cascade brings the trunk up to the Work above and its rebase resolves the
+   * conflict (subject: the trunk; base tip: the trunk tip).
    */
-  code: 'MERGE_CONFLICT' | 'REQUIRED_CHECK_FAILED' | 'STRICT_UPDATE_REQUIRED' | 'BASE_UPDATE_REQUIRED' | 'BASE_MERGED' | HumanFeedbackCode;
+  code:
+    | 'MERGE_CONFLICT'
+    | 'REQUIRED_CHECK_FAILED'
+    | 'STRICT_UPDATE_REQUIRED'
+    | 'BASE_UPDATE_REQUIRED'
+    | 'BASE_MERGED'
+    | 'STACK_TRUNK_UPDATE_REQUIRED'
+    | HumanFeedbackCode;
   subject: string | null;
   headSha: string;
   baseTip: string | null;
@@ -2069,9 +2079,19 @@ export type StackTrunkConflict = { code: 'STACK_TRUNK_CONFLICT'; baseHead: strin
 /**
  * `STACK_OWN_TRUNK_CONFLICT`: the Stacked Work's pull request conflicts on GitHub while its head (`head`) already contains its open Base's
  * head (`baseHead`), and the Base is clean at its current head (the conflict is the pull request's own). It counts as a merge conflict in
- * readiness and is no Repair against the Base. Not an Impediment. `since`: when first seen at these two heads.
+ * readiness and is no Repair against the Base. Not an Impediment. `since`: when first seen at these two heads. `bottomBranch`: the branch
+ * of the bottom Work of the stack (absent on records written before #1234). `bottomUpdatedTo`: the trunk tip the bottom was already
+ * updated to for this head (`null` or absent: none yet), which keeps at most one update per head of the Work above.
  */
-export type StackOwnTrunkConflict = { code: 'STACK_OWN_TRUNK_CONFLICT'; baseHead: string; head: string; since: string; nextStep: string };
+export type StackOwnTrunkConflict = {
+  code: 'STACK_OWN_TRUNK_CONFLICT';
+  baseHead: string;
+  head: string;
+  since: string;
+  nextStep: string;
+  bottomBranch?: string;
+  bottomUpdatedTo?: string | null;
+};
 /** The state of a Stacked Work whose pull request conflicts only with the trunk, by the Base's fact at its current head. */
 export type StackConflict = StackTrunkConflict | StackOwnTrunkConflict;
 /**
@@ -2516,6 +2536,12 @@ export type WorkView = {
     ancestry?: StackAncestry | null;
     trunkConflict?: StackConflict | null;
   } | null;
+  /**
+   * The bottom of a Stacked Work's stack: the latest comparison of the trunk tip read in its own checks with its head (`contained` when the
+   * tip is an ancestor of the head), used to decide whether a `STACK_TRUNK_UPDATE_REQUIRED` Repair still has somewhere to go. Absent or
+   * null: not compared yet, or the Work is not the bottom of a stack.
+   */
+  trunkAncestry?: StackAncestry | null;
   /** The stop of this Stacked Work behind its `STACK_STOPPED` Impediment; absent or null: it is not stopped. */
   stackStop?: StackStop | null;
   /**

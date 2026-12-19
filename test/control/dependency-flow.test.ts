@@ -1536,6 +1536,259 @@ test('a conflict only with the trunk over a Base whose mergeability at its curre
   assert.equal(work.readiness?.flag.observed, 'draft');
 });
 
+test('a Stacked Work in STACK_OWN_TRUNK_CONFLICT over a clean Base gets STACK_TRUNK_UPDATE_REQUIRED at the bottom, free, naming the bottom branch', async t => {
+  const { h, ids, remote } = await trunkConflictPair(t, { base: 'clean', configured: { correctionLimit: 0 } });
+  for (let round = 0; round < 6 && !(await correctionOf(h, ids[1]!)); round++) await h.cycle();
+  const bottom = await showOf(h, ids[1]!);
+  const top = await showOf(h, ids[2]!);
+  assert.deepEqual(
+    bottom.correction?.reasons?.map(item => [item.code, item.subject, item.headSha, item.baseTip, item.evidence]),
+    [['STACK_TRUNK_UPDATE_REQUIRED', 'main', 'd'.repeat(40), 'b'.repeat(40), [`stack-top-work:${ids[2]}`, `stack-top-head:${divergedHead}`]]],
+    'the bottom is updated onto the trunk tip read in its checks, naming the Work above',
+  );
+  assert.match(bottom.correction?.nextStep ?? '', /bottom of the stack onto the current trunk tip.*not charged to the corrections budget/);
+  assert.equal(bottom.budget?.corrections.consumed ?? 0, 0, 'no correction spent');
+  assert.equal(bottom.queue.pending, true, 'the free correction waits for its Execution');
+  assert.ok(!bottom.impediments.some(item => item.code === 'CORRECTION_LIMIT_REACHED'), 'no exhaustion block');
+  assert.deepEqual(bottom.trunkAncestry, { baseHead: 'b'.repeat(40), head: 'd'.repeat(40), contained: false, at: bottom.trunkAncestry?.at });
+  assert.equal(top.correction, null, 'no Repair at the Work above');
+  assert.equal(top.stack?.trunkConflict?.code, 'STACK_OWN_TRUNK_CONFLICT');
+  assert.equal(top.stack?.trunkConflict?.code === 'STACK_OWN_TRUNK_CONFLICT' && top.stack.trunkConflict.bottomBranch, 'factory/1-a');
+  assert.equal(top.stack?.trunkConflict?.code === 'STACK_OWN_TRUNK_CONFLICT' && top.stack.trunkConflict.bottomUpdatedTo, 'b'.repeat(40));
+  assert.match(top.stack?.trunkConflict?.nextStep ?? '', /updates the bottom factory\/1-a of the stack with the trunk and repairs in cascade/);
+  const [notice] = ownTrunkConflictNotices(remote, 8);
+  assert.match(notice?.body ?? '', /updates the bottom `factory\/1-a` of the stack with the trunk and repairs in cascade/);
+});
+
+test('the trunk update Repair at the bottom moves the stack in cascade until the pull request above has no conflict', async t => {
+  const newBottomHead = '7'.repeat(40);
+  const topRepairedHead = '8'.repeat(40);
+  const trunkTip = 'b'.repeat(40);
+  const { h, ids, remote } = await trunkConflictPair(t, { base: 'clean', configured: { correctionLimit: 0 } });
+  for (let round = 0; round < 6 && !(await correctionOf(h, ids[1]!)); round++) await h.cycle();
+  assert.deepEqual(
+    (await correctionOf(h, ids[1]!))?.reasons?.map(item => [item.code, item.subject, item.baseTip]),
+    [['STACK_TRUNK_UPDATE_REQUIRED', 'main', trunkTip]],
+    'the bottom Repair opens without spending a correction',
+  );
+  assert.equal((await showOf(h, ids[1]!)).budget?.corrections.consumed ?? 0, 0);
+  // The bottom Repair publishes its rebased head, which contains the trunk tip; the Base above is ready at that new head.
+  await h.stop();
+  const opened = await openStore(h.storagePath);
+  await seedReady(opened.session, ids[1]!, work => {
+    const repaired = readyPublication(work.work_id, { headSha: newBottomHead });
+    Object.assign(work, {
+      previousExecutions: [...work.previousExecutions, work.execution],
+      execution: basisExecution('bottom-repaired', newBottomHead),
+      publication: { ...repaired, basisExecutionId: 'bottom-repaired', verified: { ...repaired.verified!, executionId: 'bottom-repaired' } },
+      correction: null,
+      questions: [],
+    });
+    Object.assign(work.publication!, { branch: 'factory/1-a', base: 'main' });
+    Object.assign(work.publication!.pullRequest!, { pullRequestId: 9007, nodeId: 'PR_node7', number: 7, headRef: 'factory/1-a', base: 'main' });
+    work.branch = 'factory/1-a';
+    work.execution!.request.base = 'main';
+  });
+  await opened.close();
+  remote.graph = { ...remote.graph, [newBottomHead]: [trunkTip], [topRepairedHead]: [newBottomHead] };
+  const bottomPull = observedOf(remote, 7);
+  bottomPull.pullRequest = { ...bottomPull.pullRequest, headSha: newBottomHead };
+  if (bottomPull.recheck.state === 'complete') bottomPull.recheck = { ...bottomPull.recheck, value: { ...bottomPull.recheck.value, headSha: newBottomHead } };
+  await (await h.start()).time.sleeping();
+  for (let round = 0; round < 12 && !(await correctionOf(h, ids[2]!)); round++) await h.cycle();
+  assert.deepEqual(
+    (await correctionOf(h, ids[2]!))?.reasons
+      ?.filter(item => item.code === 'BASE_UPDATE_REQUIRED')
+      .map(item => [item.code, item.subject, item.headSha, item.baseTip]),
+    [['BASE_UPDATE_REQUIRED', 'factory/1-a', divergedHead, newBottomHead]],
+    'the existing BASE_UPDATE_REQUIRED cascade brings the trunk to the pull request above',
+  );
+  assert.equal((await showOf(h, ids[2]!)).stack?.trunkConflict ?? null, null, 'the own conflict state ends when the Base moves');
+  // The Work above is rebased onto the Base new head: its pull request stops conflicting and is ready for human review.
+  await h.stop();
+  const second = await openStore(h.storagePath);
+  await seedReady(second.session, ids[2]!, work => {
+    const repaired = readyPublication(work.work_id, { headSha: topRepairedHead });
+    Object.assign(work, {
+      previousExecutions: [...work.previousExecutions, work.execution],
+      execution: basisExecution('top-repaired', topRepairedHead),
+      publication: { ...repaired, basisExecutionId: 'top-repaired', verified: { ...repaired.verified!, executionId: 'top-repaired' } },
+      correction: null,
+      questions: [],
+    });
+    Object.assign(work.publication!, { branch: 'factory/2-b', base: 'factory/1-a' });
+    Object.assign(work.publication!.pullRequest!, { pullRequestId: 9008, nodeId: 'PR_node8', number: 8, headRef: 'factory/2-b', base: 'factory/1-a' });
+    work.branch = 'factory/2-b';
+    work.execution!.request.base = 'factory/1-a';
+  });
+  await second.close();
+  const topPull = observedOf(remote, 8);
+  topPull.pullRequest = { ...topPull.pullRequest, headSha: topRepairedHead, mergeable: true, rebaseable: true };
+  topPull.baseTip = { state: 'complete', value: newBottomHead };
+  topPull.final = { ...topPull.final, baseTip: topPull.baseTip };
+  if (topPull.recheck.state === 'complete') topPull.recheck = { ...topPull.recheck, value: { ...topPull.recheck.value, headSha: topRepairedHead } };
+  await (await h.start()).time.sleeping();
+  for (let round = 0; round < 12 && (await showOf(h, ids[2]!)).readiness?.internal !== 'ready'; round++) await h.cycle();
+  const top = await showOf(h, ids[2]!);
+  assert.equal(observedOf(remote, 8).pullRequest.mergeable, true, 'the pull request above no longer conflicts');
+  assert.deepEqual([top.stack?.trunkConflict ?? null, top.correction ?? null], [null, null]);
+  assert.equal(top.readiness?.internal, 'ready', 'the Work above is ready for human review again');
+});
+
+test('in a stack of three with the middle clean, the trunk update Repair goes to the bottom, not the middle', async t => {
+  const midHead = 'c'.repeat(40);
+  const topOwnHead = 'e'.repeat(40);
+  const { h, ids } = await publishedPair(t, {
+    top: 'published',
+    heads: { 2: midHead, 3: topOwnHead },
+    configured: { correctionLimit: 0 },
+    execution: remote => {
+      remote.graph = { [topOwnHead]: [midHead], [midHead]: ['d'.repeat(40)] };
+      conflicting(remote, 9);
+      return executionDoubles(remote, []).ports;
+    },
+  });
+  await joined(h, [2, 3]);
+  for (let round = 0; round < 6 && !(await correctionOf(h, ids[1]!)); round++) await h.cycle();
+  const bottom = await showOf(h, ids[1]!);
+  const middle = await showOf(h, ids[2]!);
+  const top = await showOf(h, ids[3]!);
+  assert.deepEqual(
+    bottom.correction?.reasons?.map(item => [item.code, item.subject, item.headSha, item.baseTip, item.evidence]),
+    [['STACK_TRUNK_UPDATE_REQUIRED', 'main', 'd'.repeat(40), 'b'.repeat(40), [`stack-top-work:${ids[3]}`, `stack-top-head:${topOwnHead}`]]],
+    'the Repair goes to the bottom, naming the Work above',
+  );
+  assert.equal(middle.correction, null, 'the middle Work is not the target');
+  assert.equal(top.correction, null, 'the Work above gets no Repair against the Base');
+  assert.equal(top.stack?.trunkConflict?.code, 'STACK_OWN_TRUNK_CONFLICT');
+  assert.equal(top.stack?.trunkConflict?.code === 'STACK_OWN_TRUNK_CONFLICT' && top.stack.trunkConflict.bottomBranch, 'factory/1-a');
+  assert.match(top.stack?.trunkConflict?.nextStep ?? '', /updates the bottom factory\/1-a of the stack with the trunk and repairs in cascade/);
+  assert.doesNotMatch(top.stack?.trunkConflict?.nextStep ?? '', /updates the bottom factory\/2-b/);
+});
+
+test('a Work below the own conflict not ready holds the trunk update Repair of the bottom until it is ready', async t => {
+  const midHead = 'c'.repeat(40);
+  const topOwnHead = 'e'.repeat(40);
+  let shared: Remote | undefined;
+  const { h, ids } = await publishedPair(t, {
+    top: 'published',
+    heads: { 2: midHead, 3: topOwnHead },
+    configured: { correctionLimit: 0 },
+    execution: remote => {
+      shared = remote;
+      remote.graph = { [topOwnHead]: [midHead], [midHead]: ['d'.repeat(40)] };
+      conflicting(remote, 9);
+      failing(remote, 8);
+      return executionDoubles(remote, []).ports;
+    },
+  });
+  await joined(h, [2, 3]);
+  for (let round = 0; round < 4; round++) await h.cycle();
+  assert.equal(await correctionOf(h, ids[1]!), null, 'no trunk update while the middle Work is not ready');
+  assert.deepEqual(
+    (await correctionOf(h, ids[2]!))?.reasons?.map(item => item.code),
+    ['REQUIRED_CHECK_FAILED'],
+    'the middle Work holds its own failure',
+  );
+  const mid = observedOf(shared!, 8);
+  if (mid.checkRuns.state === 'complete') for (const run of mid.checkRuns.value) Object.assign(run, { status: 'completed', conclusion: 'success' });
+  for (let round = 0; round < 16 && (await correctionOf(h, ids[1]!))?.reasons?.[0]?.code !== 'STACK_TRUNK_UPDATE_REQUIRED'; round++) await h.cycle();
+  assert.deepEqual(
+    (await correctionOf(h, ids[1]!))?.reasons?.map(item => [item.code, item.subject, item.baseTip]),
+    [['STACK_TRUNK_UPDATE_REQUIRED', 'main', 'b'.repeat(40)]],
+    'once the middle Work is ready, the trunk update follows',
+  );
+});
+
+test('a Work below the own conflict not settled holds the trunk update Repair of the bottom until it settles', async t => {
+  const midHead = 'c'.repeat(40);
+  const topOwnHead = 'e'.repeat(40);
+  let shared: Remote | undefined;
+  const { h, ids } = await publishedPair(t, {
+    top: 'published',
+    heads: { 2: midHead, 3: topOwnHead },
+    configured: { correctionLimit: 0 },
+    execution: remote => {
+      shared = remote;
+      remote.graph = { [topOwnHead]: [midHead], [midHead]: ['d'.repeat(40)] };
+      return executionDoubles(remote, []).ports;
+    },
+  });
+  await joined(h, [2, 3]);
+  await h.stop();
+  const opened = await openStore(h.storagePath);
+  await opened.session.commit(async tx => {
+    const middle = (await tx.doc(works, ids[2]!, null)).work!;
+    middle.queue = { ...middle.queue, pending: true };
+  }, BACKGROUND_CONTEXT);
+  await opened.close();
+  conflicting(shared!, 9);
+  await (await h.start()).time.sleeping();
+  for (let round = 0; round < 5; round++) await h.cycle();
+  assert.equal((await showOf(h, ids[3]!)).stack?.trunkConflict?.code, 'STACK_OWN_TRUNK_CONFLICT');
+  assert.equal(await correctionOf(h, ids[1]!), null, 'no trunk update while the middle Work is not settled');
+  await h.stop();
+  const reopened = await openStore(h.storagePath);
+  await reopened.session.commit(async tx => {
+    const middle = (await tx.doc(works, ids[2]!, null)).work!;
+    middle.queue = { ...middle.queue, pending: false };
+  }, BACKGROUND_CONTEXT);
+  await reopened.close();
+  await (await h.start()).time.sleeping();
+  for (let round = 0; round < 8 && !(await correctionOf(h, ids[1]!)); round++) await h.cycle();
+  assert.deepEqual(
+    (await correctionOf(h, ids[1]!))?.reasons?.map(item => [item.code, item.subject]),
+    [['STACK_TRUNK_UPDATE_REQUIRED', 'main']],
+    'once the middle Work is settled, the trunk update follows',
+  );
+});
+
+test('a bottom that already contains the trunk tip gets no trunk update Repair', async t => {
+  let shared: Remote | undefined;
+  const { h, ids } = await publishedPair(t, {
+    heads: { 2: divergedHead },
+    configured: { correctionLimit: 0 },
+    execution: remote => {
+      shared = remote;
+      remote.graph = { [divergedHead]: ['d'.repeat(40)], ['d'.repeat(40)]: ['b'.repeat(40)] };
+      conflicting(remote, 8);
+      return executionDoubles(remote, []).ports;
+    },
+  });
+  await joined(h, [2]);
+  for (let round = 0; round < 6; round++) await h.cycle();
+  assert.equal(await correctionOf(h, ids[1]!), null, 'nothing to update onto the trunk');
+  const bottom = await showOf(h, ids[1]!);
+  assert.deepEqual(bottom.trunkAncestry, { baseHead: 'b'.repeat(40), head: 'd'.repeat(40), contained: true, at: bottom.trunkAncestry?.at });
+  const top = await showOf(h, ids[2]!);
+  assert.equal(top.stack?.trunkConflict?.code, 'STACK_OWN_TRUNK_CONFLICT');
+  assert.equal(top.stack?.trunkConflict?.code === 'STACK_OWN_TRUNK_CONFLICT' && (top.stack.trunkConflict.bottomUpdatedTo ?? null), null);
+  assert.ok(shared);
+});
+
+test('the same head of the Work above does not trigger a second trunk update of the bottom', async t => {
+  const { h, ids } = await trunkConflictPair(t, { base: 'clean', configured: { correctionLimit: 0 } });
+  for (let round = 0; round < 6 && !(await correctionOf(h, ids[1]!)); round++) await h.cycle();
+  const before = await showOf(h, ids[2]!);
+  assert.equal(before.stack?.trunkConflict?.code === 'STACK_OWN_TRUNK_CONFLICT' && before.stack.trunkConflict.bottomUpdatedTo, 'b'.repeat(40));
+  await h.stop();
+  const opened = await openStore(h.storagePath);
+  await seedReady(opened.session, ids[1]!, work => {
+    work.correction = null;
+    work.questions = [];
+    Object.assign(work.publication!, { branch: 'factory/1-a' });
+    Object.assign(work.publication!.pullRequest!, { pullRequestId: 9007, nodeId: 'PR_node7', number: 7, headRef: 'factory/1-a', base: 'main' });
+    work.branch = 'factory/1-a';
+  });
+  await opened.close();
+  await (await h.start()).time.sleeping();
+  for (let round = 0; round < 6; round++) await h.cycle();
+  assert.equal(await correctionOf(h, ids[1]!), null, 'the head above already triggered its one update');
+  const top = await showOf(h, ids[2]!);
+  assert.equal(top.stack?.trunkConflict?.code, 'STACK_OWN_TRUNK_CONFLICT');
+  assert.equal(top.stack?.trunkConflict?.code === 'STACK_OWN_TRUNK_CONFLICT' && top.stack.trunkConflict.bottomUpdatedTo, 'b'.repeat(40));
+});
+
 test('STACK_OWN_TRUNK_CONFLICT ends when the pull request stops conflicting', async t => {
   const { h, ids, remote } = await trunkConflictPair(t, { base: 'clean' });
   assert.equal((await showOf(h, ids[2]!)).stack?.trunkConflict?.code, 'STACK_OWN_TRUNK_CONFLICT');
@@ -1576,7 +1829,7 @@ test('a Stacked Work in STACK_OWN_TRUNK_CONFLICT gets one Notice on its pull req
   const [notice] = ownTrunkConflictNotices(remote, 8);
   assert.match(notice!.body, /conflict is its own/);
   assert.match(notice!.body, /pull request #7 \(#1\)/);
-  assert.match(notice!.body, /BASE_MERGED Repair/);
+  assert.match(notice!.body, /updates the bottom `factory\/1-a` of the stack with the trunk and repairs in cascade/);
   assert.equal(ownTrunkConflictNotices(remote, 2).length, 0, 'nothing on the Ticket');
   for (let round = 0; round < 3; round++) await h.cycle();
   assert.equal(ownTrunkConflictNotices(remote, 8).length, 1, 'told once per head');

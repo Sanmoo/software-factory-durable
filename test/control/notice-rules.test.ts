@@ -609,9 +609,16 @@ test('a Stacked Work in STACK_TRUNK_CONFLICT is told on its pull request, once p
   assert.deepEqual(noticesDue(work({ stack, ...jira })), [notice]);
 });
 
-test("a Stacked Work in STACK_OWN_TRUNK_CONFLICT is told on its pull request, once per head, that the conflict is its own and the Base's merge resolves it", () => {
+test('a Stacked Work in STACK_OWN_TRUNK_CONFLICT is told on its pull request, once per head, that the conflict is its own and the Factory updates the bottom with the trunk', () => {
   const ownHead = 'e'.repeat(40);
-  const conflict = { code: 'STACK_OWN_TRUNK_CONFLICT' as const, baseHead: 'd'.repeat(40), head: ownHead, since: at, nextStep: '' };
+  const conflict = {
+    code: 'STACK_OWN_TRUNK_CONFLICT' as const,
+    baseHead: 'd'.repeat(40),
+    head: ownHead,
+    since: at,
+    nextStep: '',
+    bottomBranch: 'factory/1-a',
+  };
   const stack = { base: 'w-base', ticket: '#1', basePullRequest: 7, trunkConflict: conflict };
   const [notice, ...rest] = noticesDue(work({ stack }));
   assert.deepEqual(rest, []);
@@ -627,8 +634,9 @@ test("a Stacked Work in STACK_OWN_TRUNK_CONFLICT is told on its pull request, on
       'GitHub shows this pull request as conflicting, and the conflict is its own: the pull request already contains the head of its Base, ' +
         'pull request #7 (#1), and the Base does not conflict with the trunk.',
       '',
-      'Nobody needs to resolve it by hand: the Software Factory resolves it when the Base is merged, through the BASE_MERGED Repair. ' +
-        'Until then this pull request is not Ready for human review, and GitHub keeps it from being merged while the conflict lasts.',
+      'Nobody needs to resolve it by hand: the Software Factory updates the bottom `factory/1-a` of the stack with the trunk and repairs in ' +
+        'cascade until this pull request stops conflicting. Until then it is not Ready for human review, and GitHub keeps it from being ' +
+        'merged while the conflict lasts.',
     ].join('\n'),
   );
   // Told once per head of the pull request: the same head is not told again, another head is.

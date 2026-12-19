@@ -1,4 +1,4 @@
-import type { RepairReason, StackAncestry, StackConflict } from '../types.js';
+import type { RepairReason, StackAncestry, StackConflict, StackOwnTrunkConflict, StackTrunkConflict } from '../types.js';
 
 // Pure rules of the rebase of a Stacked Work when its Base changes: the Base ready for human review at a head that is not an ancestor of
 // the Stacked Work's head. GitHub does not say it in the pull request nor in the stack, so the Factory compares the two heads itself. A
@@ -96,31 +96,100 @@ export const trunkConflictClass = (conflict: BaseConflict): 'inherited' | 'own' 
  * when the conflict is its own over a clean Base, or null when the Base's fact is unknown or the conflict is not only with the trunk.
  * `previous` keeps its `since` at the same two heads.
  */
-export function stackTrunkConflict(work: ConflictingWork, base: BaseHead | null, now: string, previous?: StackConflict | null): StackConflict | null {
+export function stackTrunkConflict(
+  work: ConflictingWork,
+  base: BaseHead | null,
+  now: string,
+  previous?: StackConflict | null,
+  bottomBranch?: string | null,
+): StackConflict | null {
   const query = trunkOnlyConflict(work, base);
   if (!query || !base) return null;
   const kind = trunkConflictClass(base.conflict);
   if (kind === 'unknown') return null;
-  const since = previous?.baseHead === query.baseHead && previous.head === query.head ? previous.since : now;
-  if (kind === 'inherited')
-    return {
-      code: 'STACK_TRUNK_CONFLICT',
-      ...query,
-      since,
-      nextStep:
-        `The pull request conflicts only with the trunk: it already contains the head of its Base, and GitHub computes the conflict of a ` +
-        `stacked pull request against the trunk. The Factory resolves it after the Base ${base.branch} is merged; nothing to do meanwhile.`,
-    };
+  const since = conflictSince(query, previous, now);
+  return kind === 'inherited' ? inheritedConflict(query, base, since) : ownConflict(query, base, since, previous, bottomBranch);
+}
+
+const sameConflictHeads = (previous: StackConflict | null | undefined, query: { baseHead: string; head: string }) =>
+  previous?.baseHead === query.baseHead && previous.head === query.head;
+const conflictSince = (query: { baseHead: string; head: string }, previous: StackConflict | null | undefined, now: string) =>
+  sameConflictHeads(previous, query) ? previous!.since : now;
+
+function inheritedConflict(query: { baseHead: string; head: string }, base: BaseHead, since: string): StackTrunkConflict {
+  return {
+    code: 'STACK_TRUNK_CONFLICT',
+    ...query,
+    since,
+    nextStep:
+      `The pull request conflicts only with the trunk: it already contains the head of its Base, and GitHub computes the conflict of a ` +
+      `stacked pull request against the trunk. The Factory resolves it after the Base ${base.branch} is merged; nothing to do meanwhile.`,
+  };
+}
+
+function ownConflict(
+  query: { baseHead: string; head: string },
+  base: BaseHead,
+  since: string,
+  previous: StackConflict | null | undefined,
+  bottomBranch: string | null | undefined,
+): StackOwnTrunkConflict {
+  const carried = previous?.code === 'STACK_OWN_TRUNK_CONFLICT' && sameConflictHeads(previous, query) ? previous : undefined;
+  const bottom = bottomBranch ?? carried?.bottomBranch ?? base.branch;
+  const updatedTo = carried?.bottomUpdatedTo;
   return {
     code: 'STACK_OWN_TRUNK_CONFLICT',
     ...query,
     since,
     nextStep:
       `The pull request conflicts with the trunk on its own: it already contains the head of its Base, and the Base ${base.branch} does not ` +
-      `conflict with the trunk. The Factory resolves it when the Base ${base.branch} is merged, through the BASE_MERGED Repair; nothing to do ` +
-      `meanwhile.`,
+      `conflict with the trunk. The Factory updates the bottom ${bottom} of the stack with the trunk and repairs in cascade until the ` +
+      `conflict is resolved here; if the Base ${base.branch} is merged first, the BASE_MERGED Repair resolves it; nothing to do meanwhile.`,
+    bottomBranch: bottom,
+    ...(updatedTo ? { bottomUpdatedTo: updatedTo } : {}),
   };
 }
+
+/** A Work below the one in `STACK_OWN_TRUNK_CONFLICT` on its stack: at its published head, ready for human review and settled. */
+export type StackBelow = { work_id: string; ready: boolean; settled: boolean };
+/** What decides the `STACK_TRUNK_UPDATE_REQUIRED` Repair at the bottom of a stack, from the Works' recorded facts. */
+export type StackTrunkUpdateFacts = {
+  /** The Stacked Work in `STACK_OWN_TRUNK_CONFLICT` above the bottom. */
+  top: { work_id: string; conflict: StackOwnTrunkConflict };
+  /** Every Work from the bottom up to just below `top`, bottom first. */
+  below: readonly StackBelow[];
+  /** The bottom Work: its published head, the trunk tip read in its checks and the comparison of that tip with its head. */
+  bottom: { head: string; trunkTip: string | null; ancestry: StackAncestry | null | undefined };
+  /** The trunk branch (the repository's base branch). */
+  trunk: string;
+};
+/**
+ * The Repair reason that rebases the bottom of the stack onto the trunk tip, so that the `BASE_UPDATE_REQUIRED` cascade takes the trunk up
+ * to the Work above and its rebase resolves the conflict: null unless that Work is in `STACK_OWN_TRUNK_CONFLICT`, every Work below it down
+ * to the bottom is ready for human review and settled, the bottom head does not contain the trunk tip read in its checks, and that head of
+ * the Work above has not triggered an update yet.
+ */
+export function stackTrunkUpdateReason(facts: StackTrunkUpdateFacts): RepairReason | null {
+  const { top, below, bottom } = facts;
+  const conflict = top.conflict;
+  if (conflict.code !== 'STACK_OWN_TRUNK_CONFLICT' || conflict.bottomUpdatedTo) return null;
+  if (!below.length || !below.every(item => item.ready && item.settled)) return null;
+  const tip = bottom.trunkTip;
+  if (!tip || !bottom.head) return null;
+  if (containsBaseHead(bottom.ancestry, { baseHead: tip, head: bottom.head })) return null;
+  if (!answeredNotContained(bottom.ancestry, { baseHead: tip, head: bottom.head })) return null;
+  return {
+    code: 'STACK_TRUNK_UPDATE_REQUIRED',
+    subject: facts.trunk,
+    headSha: bottom.head,
+    baseTip: tip,
+    observedAt: bottom.ancestry!.at,
+    evidence: [`stack-top-work:${top.work_id}`, `stack-top-head:${conflict.head}`],
+  };
+}
+/** The recorded comparison answers these two heads and does not contain the first in the second. */
+const answeredNotContained = (ancestry: StackAncestry | null | undefined, query: { baseHead: string; head: string }) =>
+  ancestryAnswers(ancestry, query) && ancestry!.contained === false;
 
 /** Whether the recorded comparison answers the query (same two heads). */
 export const ancestryAnswers = (ancestry: StackAncestry | null | undefined, query: { baseHead: string; head: string }) =>

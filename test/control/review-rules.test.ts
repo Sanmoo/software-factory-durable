@@ -889,6 +889,7 @@ test('a base update Repair stands on the verified reviewed round of the Executio
   const repair = (code: string) => ({ request: { repair: { reasons: [{ code }] } } }) as unknown as ExecutionView;
   assert.equal(rebaseBasis(work, repair('BASE_UPDATE_REQUIRED')), reviewed);
   assert.equal(rebaseBasis(work, repair('BASE_MERGED')), reviewed, 'so does the Repair onto the trunk after the delivery of the Base');
+  assert.equal(rebaseBasis(work, repair('STACK_TRUNK_UPDATE_REQUIRED')), reviewed, 'so does the trunk update of the stack bottom');
   assert.equal(rebaseBasis(work, repair('MERGE_CONFLICT')), null, 'a conflict Repair is reviewed');
   assert.equal(
     rebaseBasis({ publication: work.publication, previousExecutions: [], execution: basis as unknown as ExecutionView }, repair('BASE_MERGED')),

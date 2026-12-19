@@ -13,6 +13,8 @@ const describe: Record<RepairReason['code'], string> = {
   STRICT_UPDATE_REQUIRED: 'a strict required-checks rule requires your branch to be up to date with the current base',
   BASE_UPDATE_REQUIRED: 'the Base below your pull request in the stack is ready for human review at a head that is not an ancestor of yours',
   BASE_MERGED: 'the Base your Work was stacked over was merged into the trunk without your branch being rebased onto it, and its branch may be gone',
+  STACK_TRUNK_UPDATE_REQUIRED:
+    'the bottom of the stack must be rebased onto the current trunk tip, so the stacked Work above it is rebased onto the trunk in cascade and resolves its own conflict with the trunk',
   HUMAN_CHANGES_REQUESTED: 'a developer submitted a review requesting changes (detailed below)',
   EXPLICIT_REPAIR: 'a person explicitly requested this repair (detailed below)',
 };

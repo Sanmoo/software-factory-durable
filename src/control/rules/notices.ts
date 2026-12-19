@@ -419,7 +419,7 @@ function rebaseRequiredNotice(work: NoticeFacts): DueNotice[] {
   return [{ key, code, owner: 'developer', body, onPullRequest: true }];
 }
 
-type StackNoticeFacts = Pick<NonNullable<NoticeFacts['stack']>, 'base' | 'ticket' | 'basePullRequest'>;
+type StackNoticeFacts = Pick<NonNullable<NoticeFacts['stack']>, 'base' | 'ticket' | 'basePullRequest' | 'trunkConflict'>;
 /** The Notice body of `STACK_TRUNK_CONFLICT`: inherited from the Base, it waits for that Base's merge. */
 function inheritedTrunkConflictBody(stack: StackNoticeFacts): string {
   const base = `pull request #${stack.basePullRequest}`;
@@ -433,17 +433,22 @@ function inheritedTrunkConflictBody(stack: StackNoticeFacts): string {
       'reviewed; GitHub keeps it from being merged while the conflict lasts.',
   ].join('\n');
 }
-/** The Notice body of `STACK_OWN_TRUNK_CONFLICT`: the conflict is the pull request's own and the Base's merge resolves it. */
+/**
+ * The Notice body of `STACK_OWN_TRUNK_CONFLICT`: the conflict is the pull request's own; the Factory updates the bottom of the stack with
+ * the trunk and repairs in cascade until the conflict is resolved.
+ */
 function ownTrunkConflictBody(stack: StackNoticeFacts): string {
   const base = `pull request #${stack.basePullRequest}`;
+  const branch = stack.trunkConflict?.code === 'STACK_OWN_TRUNK_CONFLICT' ? stack.trunkConflict.bottomBranch : undefined;
+  const bottom = branch ? `the bottom ${quoted(branch)} of the stack` : 'the bottom of the stack';
   return [
     '**Software Factory notice**',
     '',
     `GitHub shows this pull request as conflicting, and the conflict is its own: the pull request already contains the head of its Base, ` +
       `${base}${stack.ticket ? ` (${stack.ticket})` : ''}, and the Base does not conflict with the trunk.`,
     '',
-    'Nobody needs to resolve it by hand: the Software Factory resolves it when the Base is merged, through the BASE_MERGED Repair. ' +
-      'Until then this pull request is not Ready for human review, and GitHub keeps it from being merged while the conflict lasts.',
+    `Nobody needs to resolve it by hand: the Software Factory updates ${bottom} with the trunk and repairs in cascade until this pull request ` +
+      'stops conflicting. Until then it is not Ready for human review, and GitHub keeps it from being merged while the conflict lasts.',
   ].join('\n');
 }
 /**

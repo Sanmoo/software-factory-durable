@@ -150,6 +150,16 @@ export async function loadWork(tx: Tx, work_id: string): Promise<WorkRecord | nu
 }
 
 /**
+ * Changes a Work inside an open commit that spans more than one Work: the caller already holds the commit and its own predicate; returns
+ * false when the Work does not exist. A change on one Work alone goes through `guardedChange`.
+ */
+export async function changeWork(tx: Tx, work_id: string, change: (work: WorkRecord) => boolean | void): Promise<boolean> {
+  const document = await tx.doc(works, work_id, null);
+  if (!document.work) return false;
+  return change(document.work) !== false;
+}
+
+/**
  * The guarded change on one Work: in one commit, loads the Work and applies `change` only when it exists and `predicate` holds; otherwise
  * returns `'stale'` and writes nothing.
  */

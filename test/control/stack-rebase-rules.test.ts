@@ -5,6 +5,7 @@ import {
   stackRebaseQuery,
   stackRebaseReason,
   stackTrunkConflict,
+  stackTrunkUpdateReason,
   trunkConflictQuery,
   trunkOnlyConflict,
   type BaseHead,
@@ -124,15 +125,68 @@ test("a trunk conflict over a clean Base is the pull request's own (STACK_OWN_TR
   assert.equal(
     found!.nextStep,
     'The pull request conflicts with the trunk on its own: it already contains the head of its Base, and the Base factory/1-a does not ' +
-      'conflict with the trunk. The Factory resolves it when the Base factory/1-a is merged, through the BASE_MERGED Repair; nothing to do ' +
-      'meanwhile.',
+      'conflict with the trunk. The Factory updates the bottom factory/1-a of the stack with the trunk and repairs in cascade until the ' +
+      'conflict is resolved here; if the Base factory/1-a is merged first, the BASE_MERGED Repair resolves it; nothing to do meanwhile.',
   );
+  assert.equal(found?.code === 'STACK_OWN_TRUNK_CONFLICT' && found.bottomBranch, 'factory/1-a');
+  // The bottom of the stack is named by its own branch, even when it is not the Work's immediate Base; the same heads keep the trunk tip
+  // the bottom was already updated to, and another head starts without it.
+  const three = stackTrunkConflict(conflicting(contained), own, later, found, 'factory/0-z');
+  assert.match(three?.code === 'STACK_OWN_TRUNK_CONFLICT' ? three.nextStep : '', /updates the bottom factory\/0-z of the stack/);
+  const updated = { ...found!, bottomUpdatedTo: '7'.repeat(40) };
+  const carried = stackTrunkConflict(conflicting(contained), own, later, updated);
+  assert.equal(carried?.code === 'STACK_OWN_TRUNK_CONFLICT' && carried.bottomUpdatedTo, '7'.repeat(40), 'the same head keeps its update');
+  const otherHead = '6'.repeat(40);
+  const moved = {
+    ...conflicting(contained, otherHead),
+    stack: { base: 'w-base', ancestry: { ...contained, head: otherHead } },
+    publication: { ...conflicting(contained).publication!, linkedHeads: [head, otherHead], pullRequest: { headSha: otherHead } },
+  };
+  const nextHead = stackTrunkConflict(moved, own, later, updated);
+  assert.equal(nextHead?.code === 'STACK_OWN_TRUNK_CONFLICT' && (nextHead.bottomUpdatedTo ?? null), null, 'another head has no update yet');
   assert.equal(stackTrunkConflict(conflicting(contained), own, later, found)?.since, at, 'still the same heads');
   const inherited = stackTrunkConflict(conflicting(contained), base(), later, found);
   assert.deepEqual([inherited?.code, inherited?.since], ['STACK_TRUNK_CONFLICT', at], 'the Base started conflicting: another state, same heads');
   const again = stackTrunkConflict(conflicting(contained), own, later, inherited);
   assert.deepEqual([again?.code, again?.since], ['STACK_OWN_TRUNK_CONFLICT', at], 'the Base was cleaned: back to the own conflict, same heads');
   assert.equal(stackTrunkConflict(conflicting(contained), base({ conflict: 'unknown' }), at), null, 'an unknown Base fact decides no state');
+});
+
+test('the own trunk conflict over a clean Base opens STACK_TRUNK_UPDATE_REQUIRED at the bottom once, when everything below is ready and settled', () => {
+  const trunkTip = '7'.repeat(40);
+  const bottomHead = '8'.repeat(40);
+  const ownBase = base({ conflict: 'none' });
+  const conflict = stackTrunkConflict(conflicting(contained), ownBase, at)!;
+  assert.equal(conflict.code, 'STACK_OWN_TRUNK_CONFLICT');
+  const facts = {
+    top: { work_id: 'w-top', conflict: conflict as Extract<typeof conflict, { code: 'STACK_OWN_TRUNK_CONFLICT' }> },
+    below: [
+      { work_id: 'w-bottom', ready: true, settled: true },
+      { work_id: 'w-middle', ready: true, settled: true },
+    ],
+    bottom: { head: bottomHead, trunkTip, ancestry: { baseHead: trunkTip, head: bottomHead, contained: false, at } },
+    trunk: 'main',
+  };
+  assert.deepEqual(stackTrunkUpdateReason(facts), {
+    code: 'STACK_TRUNK_UPDATE_REQUIRED',
+    subject: 'main',
+    headSha: bottomHead,
+    baseTip: trunkTip,
+    observedAt: at,
+    evidence: ['stack-top-work:w-top', `stack-top-head:${head}`],
+  });
+  const cases: [string, Parameters<typeof stackTrunkUpdateReason>[0]][] = [
+    ['the top head already triggered an update', { ...facts, top: { ...facts.top, conflict: { ...facts.top.conflict, bottomUpdatedTo: trunkTip } } }],
+    ['no Work below', { ...facts, below: [] }],
+    ['a Work below not ready', { ...facts, below: [{ work_id: 'w-bottom', ready: false, settled: true }] }],
+    ['a Work below not settled', { ...facts, below: [{ work_id: 'w-bottom', ready: true, settled: false }] }],
+    ['the bottom containing the trunk tip', { ...facts, bottom: { ...facts.bottom, head: trunkTip } }],
+    ['a recorded contained comparison', { ...facts, bottom: { ...facts.bottom, ancestry: { ...facts.bottom.ancestry!, contained: true } } }],
+    ['no comparison recorded', { ...facts, bottom: { ...facts.bottom, ancestry: null } }],
+    ['a comparison of other heads', { ...facts, bottom: { ...facts.bottom, ancestry: { ...facts.bottom.ancestry!, baseHead: '9'.repeat(40) } } }],
+    ['no trunk tip read', { ...facts, bottom: { ...facts.bottom, trunkTip: null } }],
+  ];
+  for (const [label, changed] of cases) assert.equal(stackTrunkUpdateReason(changed), null, label);
 });
 
 test('a trunk-only conflict is a conflict at a linked head that contains the open Base head, whatever the Base fact', () => {
@@ -187,11 +241,11 @@ test("a retargeted Work joins the stack's top once its head contains the top's h
   for (const [label, stack, below, own, expected] of cases) assert.deepEqual(retargetedJoin(stack, below, own), expected, label);
 });
 
-const reason = (code: 'BASE_UPDATE_REQUIRED' | 'MERGE_CONFLICT') => ({
+const reason = (code: 'BASE_UPDATE_REQUIRED' | 'MERGE_CONFLICT' | 'STACK_TRUNK_UPDATE_REQUIRED') => ({
   code,
-  subject: code === 'MERGE_CONFLICT' ? 'factory/1-a' : 'factory/9-z',
+  subject: code === 'MERGE_CONFLICT' ? 'factory/1-a' : code === 'STACK_TRUNK_UPDATE_REQUIRED' ? 'main' : 'factory/9-z',
   headSha: head,
-  baseTip: code === 'MERGE_CONFLICT' ? '7'.repeat(40) : baseHead,
+  baseTip: code === 'MERGE_CONFLICT' ? '7'.repeat(40) : code === 'STACK_TRUNK_UPDATE_REQUIRED' ? '6'.repeat(40) : baseHead,
   observedAt: at,
   evidence: [],
 });
@@ -228,6 +282,33 @@ test('a correction of base updates only is free: it reserves no corrections budg
   assert.deepEqual(chargeDecision(budget, { kind: 'correction', correctionId: 'c', consumed: false, free: true }), { kind: 'free', correctionId: 'c' });
   assert.equal(chargeDecision(budget, { kind: 'correction', correctionId: 'c', consumed: false }).kind, 'exhausted');
   assert.match(correctionNextStep([reason('BASE_UPDATE_REQUIRED')], budget.corrections), /not charged to the corrections budget/);
+});
+
+test('the trunk update of the stack bottom is free, rebases the bottom onto the trunk tip named and says so', () => {
+  const update = reason('STACK_TRUNK_UPDATE_REQUIRED');
+  assert.equal(freeCorrection([update]), true);
+  assert.equal(
+    freeCorrection([update, { code: 'BASE_MERGED' as const, subject: 'main', headSha: head, baseTip: '4'.repeat(40), observedAt: at, evidence: [] }]),
+    true,
+  );
+  assert.equal(freeCorrection([update, reason('MERGE_CONFLICT')]), false);
+  assert.deepEqual(updateTarget([update], '8'.repeat(40)), { tip: '6'.repeat(40), branch: 'main', ancestors: ['6'.repeat(40)] });
+  assert.deepEqual(
+    updateTarget([reason('MERGE_CONFLICT'), update], '8'.repeat(40)),
+    { tip: '6'.repeat(40), branch: 'main', ancestors: ['6'.repeat(40)] },
+    'onto the trunk tip it recorded, never the newer one read at the start',
+  );
+  assert.equal(updateStrategy([update], 'merge'), 'rebase', 'the bottom is rebased onto the trunk');
+  const section = repairSection({ correctionId: 'c', base: 'main', branch: 'factory/1-a', checkout: '/w', reasons: [update] }).join('\n');
+  assert.match(section, /git -C \/w fetch origin main and check that git -C \/w merge-base --is-ancestor <tip> FETCH_HEAD succeeds for 6{40}\./);
+  assert.match(section, /rebase every commit of your branch onto 6{40}/);
+  assert.match(
+    section,
+    /1\. STACK_TRUNK_UPDATE_REQUIRED \(main\): the bottom of the stack must be rebased onto the current trunk tip, so the stacked Work above it is rebased onto the trunk in cascade/,
+  );
+  const budget = initialBudget({ correctionLimit: 0 }, 'acme/project', at);
+  assert.match(correctionNextStep([update], budget.corrections), /bottom of the stack onto the current trunk tip.*not charged to the corrections budget/);
+  assert.ok(!correctionNextStep([update], budget.corrections).includes("Base's new head"));
 });
 
 const mergeCommit = '4'.repeat(40);

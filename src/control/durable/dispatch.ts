@@ -378,7 +378,9 @@ export function createDispatcher(deps: {
     if (
       fresh0.kind === 'none' &&
       !fresh0.certain &&
-      (work.correction?.reasons ?? []).some(item => !isHumanReason(item) && item.code !== 'BASE_UPDATE_REQUIRED' && item.code !== 'BASE_MERGED')
+      (work.correction?.reasons ?? []).some(
+        item => !isHumanReason(item) && item.code !== 'BASE_UPDATE_REQUIRED' && item.code !== 'BASE_MERGED' && item.code !== 'STACK_TRUNK_UPDATE_REQUIRED',
+      )
     )
       return { kind: 'repair-not-revalidated', reasons: fresh0.why };
     // With the Works' records: a Repair onto the trunk the reasons join is decided from the delivery of the Base.
@@ -574,6 +576,8 @@ export function createDispatcher(deps: {
       ...workingMcp({ policies: { mcp: configuredScope?.mcp }, publication }),
     };
   }
+  /** The Work's own branch, kept by a Repair of its pull request; generated on the first admission. */
+  const executionBranch = (work: WorkRecord) => work.branch ?? workBranchName(work.ticket, work.work_id);
   async function dispatchOne(tried: Set<string>, pass: string): Promise<boolean> {
     const works = await deps.readWorks();
     // Ticket 22 (spec §4.3): repairs before normal Works, FIFO in each category, no preemption of a running activity.
@@ -765,7 +769,7 @@ export function createDispatcher(deps: {
         ticket: work.ticket.url,
         repository: work.repository.repository,
         base: startBranch(work),
-        branch: workBranchName(work.ticket, work.work_id),
+        branch: executionBranch(work),
         policies,
         ...reviewerBudget,
         ...ticketText.request,
