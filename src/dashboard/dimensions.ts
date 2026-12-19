@@ -40,18 +40,18 @@ function stackingLabel(work: ListWorkSummary, base: string | null): string | nul
   return `pending · não empilhou: ${reason.readCode ? `${reason.code} (${reason.readCode})` : reason.code}`;
 }
 
-const trunkConflict = (nextStep: string, base: string | null): Dimension => ({
+const trunkConflict = (conflict: { code: string; nextStep: string }, base: string | null): Dimension => ({
   name: 'Dependência',
-  value: `empilhado sobre ${base ?? 'a Base'} · STACK_TRUNK_CONFLICT`,
+  value: `empilhado sobre ${base ?? 'a Base'} · ${conflict.code}`,
   neutral: false,
-  note: nextStep,
+  note: conflict.nextStep,
 });
 
 function dependency(work: ListWorkSummary): Dimension {
   const conclusion = work.dependencies.latest?.conclusion;
   // The Base registered on the stack (the Work right below, maybe not the Dependency), else the one it started over.
   const base = work.stack?.ticket ?? startedOver(work);
-  if (work.stack?.trunkConflict) return trunkConflict(work.stack.trunkConflict.nextStep, base);
+  if (work.stack?.trunkConflict) return trunkConflict(work.stack.trunkConflict, base);
   const stacking = conclusion === 'pending' ? stackingLabel(work, base) : null;
   if (stacking) return { name: 'Dependência', value: stacking, neutral: false, note: null };
   return { name: 'Dependência', value: conclusion ?? 'não avaliada', neutral: conclusion !== 'pending' && conclusion !== 'inconclusive', note: null };

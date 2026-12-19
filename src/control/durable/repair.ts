@@ -19,7 +19,15 @@ import { humanReasons, isHumanReason, refusedOwnRepair, undeliveredHuman } from 
 import { reviewIncompleteStepOf } from '../rules/recovery.js';
 import { ownPullRequestOf } from '../rules/delivery.js';
 import { readyForHumanReview } from '../rules/readiness.js';
-import { ancestryAnswers, stackRebaseQuery, stackRebaseReason, stackTrunkConflict, trunkConflictQuery, type BaseHead } from '../rules/stack-rebase.js';
+import {
+  ancestryAnswers,
+  stackRebaseQuery,
+  stackRebaseReason,
+  stackTrunkConflict,
+  trunkConflictQuery,
+  trunkOnlyConflict,
+  type BaseHead,
+} from '../rules/stack-rebase.js';
 import { baseMergedReason, baseMergedTarget } from '../rules/base-merge.js';
 import { executionsOf } from '../rules/executions.js';
 import type { CodeRepository } from '../../code-repository/index.js';
@@ -237,14 +245,16 @@ export async function observeRepair(
  * Base it is published over was Delivered (found in `listing`), the rebase onto the trunk, which every other reason joins.
  */
 function observedTriggers(work: WorkRecord, base: WorkRecord | null, listing: readonly WorkRecord[], now: string): TriggerOutcome {
+  const below = baseHeadOf(base);
   const checked = trunkConflictOut(
     work,
     repairTriggers({ checks: work.checks?.latest ?? null, publication: work.publication, readiness: work.readiness ?? null }),
+    below,
   );
   const merged = baseMergedReason({ ...work, executions: executionsOf(work) }, listing, now);
   // Any other reason goes with it onto the trunk; the rebase onto the merge commit is what resolves a conflict there.
   if (merged) return { kind: 'triggers', reasons: [merged, ...(checked.kind === 'triggers' ? withoutConflict(checked.reasons) : [])] };
-  const stacked = stackRebaseReason(work, baseHeadOf(base));
+  const stacked = stackRebaseReason(work, below);
   if (stacked.kind === 'triggers') return { kind: 'triggers', reasons: [...(checked.kind === 'triggers' ? checked.reasons : []), stacked.reason] };
   return stacked.kind === 'unknown' && checked.kind === 'none' ? { kind: 'none', certain: false, why: ['BASE_ANCESTRY_NOT_READ'] } : checked;
 }
@@ -258,11 +268,16 @@ function refreshTrunkConflict(work: WorkRecord, base: WorkRecord | null, now: st
   if (trunkConflict || work.stack.trunkConflict) work.stack.trunkConflict = trunkConflict;
 }
 
-/** A conflict only with the trunk is no repair: it waits for the Base's merge, and without other reasons nothing remains, certainly. */
-function trunkConflictOut(work: WorkRecord, checked: TriggerOutcome): TriggerOutcome {
-  if (!work.stack?.trunkConflict || checked.kind !== 'triggers') return checked;
+/**
+ * A conflict only with the trunk is no Repair, whatever the Base's fact (inherited, own or unknown): without other reasons nothing remains,
+ * certainly. Repairs of checks and human review still apply.
+ */
+function trunkConflictOut(work: WorkRecord, checked: TriggerOutcome, base: BaseHead | null): TriggerOutcome {
+  if (checked.kind !== 'triggers' || !trunkOnlyConflict(work, base)) return checked;
   const reasons = withoutConflict(checked.reasons);
-  return reasons.length ? { kind: 'triggers', reasons } : { kind: 'none', certain: true, why: ['STACK_TRUNK_CONFLICT'] };
+  const conflict = work.stack ? work.stack.trunkConflict : null;
+  const code = conflict ? conflict.code : 'STACK_TRUNK_CONFLICT_UNKNOWN';
+  return reasons.length ? { kind: 'triggers', reasons } : { kind: 'none', certain: true, why: [code] };
 }
 
 /**
@@ -291,6 +306,11 @@ function noteWaiting(work: WorkRecord, now: string) {
   else if (!waiting && feedback.waiting) feedback.waiting = null;
 }
 
+/** The Base's fact at its current head: its latest checks evaluation speaks only for the head of its pull request. */
+const baseConflictAt = (base: WorkRecord, head: string) => {
+  const latest = base.checks?.latest;
+  return latest && latest.pullRequest.headSha === head ? latest.conflict : ('unknown' as const);
+};
 /**
  * The Base of a Stacked Work as the stack rebase rule sees it: open, with its published pull request; null otherwise. Settled with no
  * correction or activity of its own under way (its head is not about to change), and ready when also ready for human review at that head:
@@ -300,7 +320,14 @@ export function baseHeadOf(base: WorkRecord | null | undefined): BaseHead | null
   const pull = base?.result === 'open' && base.publication?.state === 'published' ? base.publication.pullRequest : null;
   if (!base || !pull) return null;
   const settled = settledOf(base);
-  return { work_id: base.work_id, settled, ready: settled && readyAt(base, pull.headSha), branch: pull.headRef, head: pull.headSha };
+  return {
+    work_id: base.work_id,
+    settled,
+    ready: settled && readyAt(base, pull.headSha),
+    branch: pull.headRef,
+    head: pull.headSha,
+    conflict: baseConflictAt(base, pull.headSha),
+  };
 }
 /** Nothing of the Work's own under way: no correction, no pending queue entry, no active Execution. */
 export const settledOf = (base: WorkRecord) => !base.correction && !base.queue.pending && !activeExecution(base.execution ?? null);

@@ -118,16 +118,37 @@ test('AC1: every unmet condition is an independent reason; resolving one never h
   assert.ok(codes(unsettled).includes('confirmed:ACTIVITY_UNSETTLED:seeded-execution'));
 });
 
-test("a conflict only with the trunk of a Stacked Work, at the head of the checks and the Base's current head, does not count; otherwise it does", () => {
-  const baseHead = 'd'.repeat(40);
-  const trunkConflict = (at: string) => ({ code: 'STACK_TRUNK_CONFLICT' as const, baseHead, head: at, since: at, nextStep: 'x' });
+test('a conflict only with the trunk of a Stacked Work is classified by the Base fact: inherited does not count, own counts, unknown is uncertain', () => {
+  const baseHead = '6'.repeat(40);
+  const contained = { baseHead, head, contained: true, at };
+  const stack = { base: 'w-base', ancestry: contained };
+  const baseOf = (conflict: 'none' | 'conflict' | 'unknown', change: { head?: string; branch?: string; work_id?: string } = {}) => ({
+    work_id: change.work_id ?? 'w-base',
+    branch: change.branch ?? 'main',
+    head: change.head ?? baseHead,
+    conflict,
+  });
   const conflicting = checksOf({ mergeable: false });
   const evaluated = (facts: Partial<ReadinessFacts>) => codes(evaluate({ checks: conflicting, facts }));
-  assert.deepEqual(evaluated({ baseHead, stack: { trunkConflict: trunkConflict(head) } }), []);
-  assert.deepEqual(evaluated({ baseHead, stack: { trunkConflict: trunkConflict('9'.repeat(40)) } }), ['confirmed:MERGE_CONFLICT']);
-  assert.deepEqual(evaluated({ baseHead, stack: { trunkConflict: null } }), ['confirmed:MERGE_CONFLICT']);
-  assert.deepEqual(evaluated({ baseHead: '6'.repeat(40), stack: { trunkConflict: trunkConflict(head) } }), ['confirmed:MERGE_CONFLICT'], 'the Base moved');
-  assert.deepEqual(evaluated({ baseHead: null, stack: { trunkConflict: trunkConflict(head) } }), ['confirmed:MERGE_CONFLICT'], 'no open Base');
+  assert.deepEqual(evaluated({ base: baseOf('conflict'), stack }), [], 'inherited: the Base also conflicts, so the conflict does not count');
+  assert.deepEqual(evaluated({ base: baseOf('none'), stack }), ['confirmed:MERGE_CONFLICT'], 'own: the Base is clean, so the conflict counts');
+  assert.deepEqual(evaluated({ base: baseOf('unknown'), stack }), ['uncertain:MERGEABILITY_UNKNOWN'], 'an unknown Base fact is uncertain');
+  assert.deepEqual(evaluated({ base: baseOf('conflict', { head: '9'.repeat(40) }), stack }), ['confirmed:MERGE_CONFLICT'], 'the Base moved');
+  assert.deepEqual(evaluated({ base: baseOf('conflict'), stack: { base: 'w-base', ancestry: null } }), ['confirmed:MERGE_CONFLICT'], 'no comparison');
+  assert.deepEqual(
+    evaluated({ base: baseOf('conflict'), stack: { base: 'w-base', ancestry: { ...contained, contained: false } } }),
+    ['confirmed:MERGE_CONFLICT'],
+    'the head does not contain the Base',
+  );
+  assert.deepEqual(evaluated({ base: baseOf('conflict', { work_id: 'w-other' }), stack }), ['confirmed:MERGE_CONFLICT'], 'another Base below');
+  assert.deepEqual(evaluated({ base: baseOf('conflict', { branch: 'factory/1-a' }), stack }), ['confirmed:MERGE_CONFLICT'], 'another base branch');
+  assert.deepEqual(evaluated({ base: null, stack }), ['confirmed:MERGE_CONFLICT'], 'no open Base');
+  assert.deepEqual(
+    evaluated({ base: { ...baseOf('conflict'), head }, stack: { base: 'w-base', ancestry: null } }),
+    [],
+    'the Base head itself, no comparison needed',
+  );
+  assert.deepEqual(evaluated({ base: baseOf('conflict'), stack: undefined }), ['confirmed:MERGE_CONFLICT'], 'not a Stacked Work');
 });
 
 test('AC7 no borrowed green: checks of another head, another PR, an unverified basis or a non-published PR never make it ready', () => {

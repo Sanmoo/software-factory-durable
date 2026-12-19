@@ -419,18 +419,11 @@ function rebaseRequiredNotice(work: NoticeFacts): DueNotice[] {
   return [{ key, code, owner: 'developer', body, onPullRequest: true }];
 }
 
-/**
- * The Notice of a Stacked Work in `STACK_TRUNK_CONFLICT`, on its pull request where GitHub shows the conflict: nobody resolves it by hand.
- * Not an Impediment; told once per Base, however its heads move while it waits for that Base's merge.
- */
-function trunkConflictNotice(work: NoticeFacts): DueNotice[] {
-  const stack = work.stack;
-  if (!stack?.trunkConflict) return [];
-  const code = 'STACK_TRUNK_CONFLICT';
-  const key = `${code}:${stack.base}`;
-  if (work.told.includes(key)) return [];
+type StackNoticeFacts = Pick<NonNullable<NoticeFacts['stack']>, 'base' | 'ticket' | 'basePullRequest'>;
+/** The Notice body of `STACK_TRUNK_CONFLICT`: inherited from the Base, it waits for that Base's merge. */
+function inheritedTrunkConflictBody(stack: StackNoticeFacts): string {
   const base = `pull request #${stack.basePullRequest}`;
-  const body = [
+  return [
     '**Software Factory notice**',
     '',
     `GitHub shows this pull request as conflicting, but the conflict is only with the trunk: the pull request already contains the head of its ` +
@@ -439,6 +432,34 @@ function trunkConflictNotice(work: NoticeFacts): DueNotice[] {
     `Nobody needs to resolve it by hand: the Software Factory resolves it after ${base} is merged. Meanwhile this pull request can be ` +
       'reviewed; GitHub keeps it from being merged while the conflict lasts.',
   ].join('\n');
+}
+/** The Notice body of `STACK_OWN_TRUNK_CONFLICT`: the conflict is the pull request's own and the Base's merge resolves it. */
+function ownTrunkConflictBody(stack: StackNoticeFacts): string {
+  const base = `pull request #${stack.basePullRequest}`;
+  return [
+    '**Software Factory notice**',
+    '',
+    `GitHub shows this pull request as conflicting, and the conflict is its own: the pull request already contains the head of its Base, ` +
+      `${base}${stack.ticket ? ` (${stack.ticket})` : ''}, and the Base does not conflict with the trunk.`,
+    '',
+    'Nobody needs to resolve it by hand: the Software Factory resolves it when the Base is merged, through the BASE_MERGED Repair. ' +
+      'Until then this pull request is not Ready for human review, and GitHub keeps it from being merged while the conflict lasts.',
+  ].join('\n');
+}
+/**
+ * The Notice of a Stacked Work whose conflict is only with the trunk, on its pull request where GitHub shows the conflict: nobody resolves
+ * it by hand. Not an Impediment: `STACK_TRUNK_CONFLICT` is told once per Base, and `STACK_OWN_TRUNK_CONFLICT` once per head of the pull
+ * request.
+ */
+function trunkConflictNotice(work: NoticeFacts): DueNotice[] {
+  const stack = work.stack;
+  if (!stack) return [];
+  const conflict = stack.trunkConflict;
+  if (!conflict) return [];
+  const code = conflict.code;
+  const key = code === 'STACK_TRUNK_CONFLICT' ? `${code}:${stack.base}` : `${code}:${conflict.head}`;
+  if (work.told.includes(key)) return [];
+  const body = code === 'STACK_TRUNK_CONFLICT' ? inheritedTrunkConflictBody(stack) : ownTrunkConflictBody(stack);
   return [{ key, code, owner: 'none', body, onPullRequest: true }];
 }
 

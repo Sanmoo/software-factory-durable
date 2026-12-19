@@ -227,6 +227,9 @@ test('a Stacked Work shows the Base it is stacked over in the Dependency dimensi
     conflicting.text,
     /<dt>Dependência<\/dt>\s*<dd><b>empilhado sobre #5 · STACK_TRUNK_CONFLICT<\/b> <small>Resolved after the Base is merged\.<\/small>/,
   );
+  const ownTrunkConflict = { ...trunkConflict, code: 'STACK_OWN_TRUNK_CONFLICT' as const, nextStep: 'The conflict is its own.' };
+  const own = await rendered('/works/w-1', { show: { ...above, work: { ...above.work, stack: { ...above.work.stack, trunkConflict: ownTrunkConflict } } } });
+  assert.match(own.text, /<dt>Dependência<\/dt>\s*<dd><b>empilhado sobre #5 · STACK_OWN_TRUNK_CONFLICT<\/b> <small>The conflict is its own\.<\/small>/);
   const card = structuredClone(stacked);
   Object.assign(card.work.dependencies.latest.stackedOn, { label: 'PAG-6' });
   const jira = await rendered('/works/w-1', { show: card });

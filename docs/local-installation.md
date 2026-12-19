@@ -1331,25 +1331,38 @@ rebase sobe um nível de cada vez.
 Numa stack nativa, o GitHub calcula o conflito do PR de cima contra o tronco: quando o tronco anda, o PR do Trabalho
 empilhado fica `CONFLICTING` mesmo que a branch dele já contenha o head da Base. Se o PR conflita e o head dele contém o
 head atual da Base aberta (a mesma leitura `compare`, feita também com a Base fora de Pronta), o conflito é só com o
-tronco: a fábrica não abre Reparo `MERGE_CONFLICT` contra a Base, não gasta correção e espera o merge da Base. O `show`
-(`stack.trunkConflict`) e o Painel mostram o estado `STACK_TRUNK_CONFLICT`, com a explicação de que a fábrica resolve o
-conflito depois do merge da Base. Um Aviso no PR do Trabalho (também para Cards do Jira) explica o mesmo a quem
-revisa, uma vez por Base; se o estado some antes do envio, o Aviso é retirado. Não é um Bloqueio: um Reparo de check ou
-de review continua admitido, sem o conflito.
+tronco e é classificado pelo fato da Base no head atual dela: a avaliação de checks mais recente da Base, no head do PR
+dela, com conflito `none` (limpa) ou `conflict` (em conflito); qualquer outro caso é desconhecido. Em nenhum dos três
+casos a fábrica abre Reparo `MERGE_CONFLICT` no Trabalho de cima contra a branch da Base. Não é um Bloqueio: um Reparo de
+check ou de review continua admitido, sem o conflito.
+Herdado o conflito, porque a Base está em conflito no head atual dela, inclusive quando ela própria está em
+`STACK_TRUNK_CONFLICT`: a fábrica não gasta correção e espera o merge da Base. O `show` (`stack.trunkConflict`) e o
+Painel mostram o estado `STACK_TRUNK_CONFLICT`, com a explicação de que a fábrica resolve o conflito depois do merge da
+Base. Um Aviso no PR do Trabalho (também para Cards do Jira) explica o mesmo a quem revisa, uma vez por Base; se o
+estado some antes do envio, o Aviso é retirado.
+Próprio o conflito, porque a avaliação da Base no head atual confirma que ela não tem conflito: o `show` e o Painel
+mostram o estado `STACK_OWN_TRUNK_CONFLICT`, com o `nextStep`, e um Aviso sai no PR do Trabalho, uma vez por head do PR,
+sem ato de ninguém. O conflito conta como `MERGE_CONFLICT` na Prontidão: o Trabalho não fica Pronto e o PR não sai de
+rascunho por isso; até a atualização da pilha com o tronco, o `nextStep` e o Aviso dizem que o conflito é do próprio PR e
+que o merge da Base o resolve pelo Reparo `BASE_MERGED`.
+Desconhecida a mesclabilidade da Base no head atual, a Prontidão do Trabalho de cima fica `MERGEABILITY_UNKNOWN` e
+nenhum Reparo começa.
 Um conflito que não é só com o tronco abre o Reparo `MERGE_CONFLICT` contra a Base: as regras e os checks obrigatórios
 continuam lidos do tronco, mas a ponta gravada no Reparo é a da branch da Base. O Builder rebaseia sobre ela e os Revisores
 revisam contra ela, sem ver os commits da pilha como se fossem do Ticket. Um Reparo de conflito ou de regra strict retomado
 depois de uma Pergunta respondida relê o PR e vai para a ponta atual da base, com os conflitos adiados enquanto a Pergunta
 esperava: só ela precisa seguir ancestral da base buscada, só ela aparece na evidência mostrada ao Builder, e a revisão usa essa
 mesma ponta. Se o PR não puder ser lido, a retomada espera o ciclo seguinte.
-Esse conflito não conta na Prontidão: com o resto atendido, o Trabalho fica Pronto para revisão humana, e o próprio GitHub
-continua barrando o merge do PR enquanto o conflito existir. Assim, ele serve de Base para quem empilha acima, e quando fica
-Pronto num head que o Trabalho de cima não contém, este recebe o Reparo `BASE_UPDATE_REQUIRED` de sempre.
-Um Trabalho que tinha parado em `REPAIR_EVENT_ALREADY_TREATED` por esse conflito é reclassificado na avaliação seguinte.
-O estado some quando o PR deixa de conflitar, quando o head da Base muda ou quando a Base é entregue. Sem a leitura da
-ancestralidade, ou com a Base num head que o Trabalho não contém, o conflito segue para o Reparo `MERGE_CONFLICT` de
-sempre. Se a própria Base conflita com o tronco, ela recebe o seu `MERGE_CONFLICT`, e o Trabalho de cima segue pelo
-rebase sobre o novo head dela, acima.
+O conflito herdado não conta na Prontidão: com o resto atendido, o Trabalho fica Pronto para revisão humana, e o próprio
+GitHub continua barrando o merge do PR enquanto o conflito existir. Assim, ele serve de Base para quem empilha acima, e
+quando fica Pronto num head que o Trabalho de cima não contém, este recebe o Reparo `BASE_UPDATE_REQUIRED` de sempre.
+Um Trabalho que tinha parado em `REPAIR_EVENT_ALREADY_TREATED` por esse conflito é reclassificado na avaliação seguinte,
+e um Trabalho hoje Pronto em `STACK_TRUNK_CONFLICT` com a Base limpa passa a `STACK_OWN_TRUNK_CONFLICT` na próxima
+avaliação, sem migração.
+O estado do conflito some quando o PR deixa de conflitar, quando o head da Base muda ou quando a Base é entregue. Sem a
+leitura da ancestralidade, ou com a Base num head que o Trabalho não contém, o conflito segue para o Reparo
+`MERGE_CONFLICT` de sempre. Se a própria Base conflita com o tronco, ela recebe o seu `MERGE_CONFLICT`, e o Trabalho de
+cima segue pelo rebase sobre o novo head dela, acima.
 Cards do Jira seguem as mesmas regras: um Card ligado por "is blocked by" e fora de Done é Dependência, e conta como
 Trabalho da fábrica quando tem um Trabalho dela no mesmo repositório de destino. Um Card cujas Dependências pendentes são
 todas assim, com a Base Pronta, é admitido já empilhado; nos demais casos ele espera, sem Trabalho, como antes. O Painel nomeia a Base pela chave

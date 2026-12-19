@@ -6,6 +6,7 @@ import {
   stackRebaseReason,
   stackTrunkConflict,
   trunkConflictQuery,
+  trunkOnlyConflict,
   type BaseHead,
 } from '../../src/control/rules/stack-rebase.js';
 import type { StackAncestry } from '../../src/control/types.js';
@@ -43,6 +44,7 @@ const base = (change: Partial<BaseHead> = {}): BaseHead => ({
   ready: true,
   branch: 'factory/1-a',
   head: baseHead,
+  conflict: 'conflict',
   ...change,
 });
 const notContained = { baseHead, head, contained: false, at };
@@ -112,6 +114,35 @@ test('a conflicting pull request that contains its open Base head is a trunk con
   );
   assert.equal(stackTrunkConflict(conflicting(null), base({ head }), at)?.code, 'STACK_TRUNK_CONFLICT', 'the Base head itself, no comparison needed');
   assert.equal(stackTrunkConflict({ ...conflicting(contained), stack: null }, base(), at), null, 'a Work that is not on a stack has no trunk conflict');
+});
+
+test("a trunk conflict over a clean Base is the pull request's own (STACK_OWN_TRUNK_CONFLICT), with its heads, since and next step", () => {
+  const later = '2026-12-05T10:00:00.000Z';
+  const own = base({ conflict: 'none' });
+  const found = stackTrunkConflict(conflicting(contained), own, at);
+  assert.deepEqual(found && [found.code, found.baseHead, found.head, found.since], ['STACK_OWN_TRUNK_CONFLICT', baseHead, head, at]);
+  assert.equal(
+    found!.nextStep,
+    'The pull request conflicts with the trunk on its own: it already contains the head of its Base, and the Base factory/1-a does not ' +
+      'conflict with the trunk. The Factory resolves it when the Base factory/1-a is merged, through the BASE_MERGED Repair; nothing to do ' +
+      'meanwhile.',
+  );
+  assert.equal(stackTrunkConflict(conflicting(contained), own, later, found)?.since, at, 'still the same heads');
+  const inherited = stackTrunkConflict(conflicting(contained), base(), later, found);
+  assert.deepEqual([inherited?.code, inherited?.since], ['STACK_TRUNK_CONFLICT', at], 'the Base started conflicting: another state, same heads');
+  const again = stackTrunkConflict(conflicting(contained), own, later, inherited);
+  assert.deepEqual([again?.code, again?.since], ['STACK_OWN_TRUNK_CONFLICT', at], 'the Base was cleaned: back to the own conflict, same heads');
+  assert.equal(stackTrunkConflict(conflicting(contained), base({ conflict: 'unknown' }), at), null, 'an unknown Base fact decides no state');
+});
+
+test('a trunk-only conflict is a conflict at a linked head that contains the open Base head, whatever the Base fact', () => {
+  assert.deepEqual(trunkOnlyConflict(conflicting(contained), base({ conflict: 'none' })), { baseHead, head });
+  assert.deepEqual(trunkOnlyConflict(conflicting(contained), base({ conflict: 'unknown' })), { baseHead, head });
+  assert.deepEqual(trunkOnlyConflict(conflicting(null), base({ head })), { baseHead: head, head }, 'the Base head itself, no comparison needed');
+  assert.equal(trunkOnlyConflict(conflicting(null), base()), null, 'the comparison is not recorded');
+  assert.equal(trunkOnlyConflict(conflicting(contained, head, 'none'), base()), null, 'no conflict');
+  assert.equal(trunkOnlyConflict(conflicting(contained), null), null, 'no open Base');
+  assert.equal(trunkOnlyConflict({ ...conflicting(contained), stack: null }, base()), null, 'a Work that is not on a stack has no trunk conflict');
 });
 
 test('no trunk conflict without a recorded contained comparison of the current heads, nor without a conflict at the linked head', () => {
