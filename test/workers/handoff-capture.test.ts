@@ -5,14 +5,9 @@ import { mkdir, mkdtemp, readFile, rm, writeFile, unlink } from 'node:fs/promise
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import {
-  handoffBranchRefusal,
-  handoffCaptureProgram,
-  handoffCommand,
-  handoffFailureDetailSchema,
-  handoffSummarySchema,
-  parseHandoffSummary,
-} from '../../src/workers/handoff.js';
+import { handoffBranchRefusal, handoffFailureDetailSchema, handoffSummarySchema, parseHandoffSummary } from '../../src/workers/handoff.js';
+import { handoffCommand } from '../../src/workers/handoff-program.js';
+import { handoffCaptureProgram, reviewerReadLineBytes } from './long-line-patch.fixture.js';
 import { captureHandoff } from '../../src/workers/builder-handoff.js';
 
 // The capture program is GUEST code (constant, Factory-owned, run by the Host through the Builder's own binding). This test runs the same
@@ -181,14 +176,14 @@ test('AC1: a round directory is never overwritten and invalid inputs are refused
       stdio: 'pipe',
     }),
   );
-  const command = handoffCommand(2, f.base);
+  const command = handoffCommand(2, f.base, reviewerReadLineBytes);
   assert.ok(command.length < 16384, 'fits the Builder Bash command bound');
   assert.match(
     command,
     /^exec \/usr\/bin\/python3 -I -S - \/workspace\/checkout \/artifacts 2 [0-9a-f]{40} \/workspace\/checkout \/artifacts <<'FACTORY_HANDOFF_EOF'\n/,
   );
-  assert.throws(() => handoffCommand(0, f.base));
-  assert.throws(() => handoffCommand(1, 'main'));
+  assert.throws(() => handoffCommand(0, f.base, reviewerReadLineBytes));
+  assert.throws(() => handoffCommand(1, 'main', reviewerReadLineBytes));
 });
 
 test('real-run fix 1: the capture works on a checkout git sees as owned by someone else (guest root over the FUSE uid), without system/global config', async t => {
@@ -241,7 +236,7 @@ test('real-run fix 2: every failure writes one machine code line to stderr, and 
       };
     },
   };
-  assert.deepEqual(await captureHandoff(context, sandbox, 1, f.base, new AbortController().signal), {
+  assert.deepEqual(await captureHandoff(context, sandbox, 1, f.base, reviewerReadLineBytes, new AbortController().signal), {
     round: 1,
     status: 'failure',
     code: 'HANDOFF_CAPTURE_FAILED',
@@ -281,8 +276,8 @@ test('ticket 21: with `preserve` the capture reports whether the authorized remo
     /status 2|exit/i,
     'probe mode never takes a preserve argument',
   );
-  assert.match(handoffCommand(1, f.base, human), new RegExp(` capture ${human} <<'FACTORY_HANDOFF_EOF'`));
-  assert.throws(() => handoffCommand(1, f.base, 'not-a-commit'), /HANDOFF_INPUT_INVALID/);
+  assert.match(handoffCommand(1, f.base, reviewerReadLineBytes, human), new RegExp(` capture ${human} <<'FACTORY_HANDOFF_EOF'`));
+  assert.throws(() => handoffCommand(1, f.base, reviewerReadLineBytes, 'not-a-commit'), /HANDOFF_INPUT_INVALID/);
   const summary = JSON.stringify(kept);
   assert.throws(() => parseHandoffSummary(summary, 1, f.base), /HANDOFF_CAPTURE_INVALID/, 'an unrequested ancestry answer is refused');
   assert.throws(() => parseHandoffSummary(summary, 1, f.base, '9'.repeat(40)), /HANDOFF_CAPTURE_INVALID/, 'an answer about another commit is refused');
@@ -436,6 +431,7 @@ test('a refused summary tells the capture which field failed and with which prob
       },
       1,
       f.base,
+      reviewerReadLineBytes,
       new AbortController().signal,
     );
   assert.deepEqual(await captured({ ...summary, counts: { ...summary.counts, entries: 1_000_001 } }), {

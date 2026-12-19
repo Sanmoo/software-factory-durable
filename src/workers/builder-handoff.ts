@@ -5,7 +5,8 @@ import type { ToolDefinition } from '#factory-pi';
 import { reviewContextPath, reviewContextPathPattern, type HandoffDeclarations, type ProposalHandoff } from '../contracts/index.js';
 import type { reviewContextWriteSchema } from '../platform/host/index.js';
 import type { ToolContext, ToolProjection } from '../sandbox/index.js';
-import { handoffBranchRefusal, handoffCommand, parseHandoffSummary, summaryRefusalDetail } from './handoff.js';
+import { handoffBranchRefusal, parseHandoffSummary, summaryRefusalDetail } from './handoff.js';
+import { handoffCommand } from './handoff-program.js';
 import { declaredHandoff, declarationsMaxBytes, declarationsSchema, type Declarations } from './declarations.js';
 
 /**
@@ -231,13 +232,24 @@ export async function reviewRound(round: {
   context: ToolContext;
   sandbox: ToolProjection;
   handoff: { baseCommit: string; branch: string; preserve?: string | undefined };
+  /** The most bytes of a line the Reviewer's read shows: the capture breaks the patch lines longer than that. */
+  readLineBytes: number;
   signal: AbortSignal;
   onHandoff: (event: HandoffEvent) => Promise<BuilderDirective>;
 }): Promise<BuilderDirective | null> {
   const { gate, closing, handoff, signal } = round;
   const number = closing ?? gate.round();
   const raw = closing === null ? gate.declarations() : undefined;
-  const captured = await captureHandoff(round.context, round.sandbox, number, handoff.baseCommit, signal, handoff.preserve, handoff.branch);
+  const captured = await captureHandoff(
+    round.context,
+    round.sandbox,
+    number,
+    handoff.baseCommit,
+    round.readLineBytes,
+    signal,
+    handoff.preserve,
+    handoff.branch,
+  );
   if (captured.status === 'captured') {
     const refusal = handoffBranchRefusal(handoff.branch, captured.summary, closing !== null);
     if (refusal) {
@@ -267,6 +279,7 @@ export async function captureHandoff(
   sandbox: ToolProjection,
   round: number,
   baseCommit: string,
+  lineBytes: number,
   signal: AbortSignal,
   preserve?: string,
   branch?: string,
@@ -276,7 +289,7 @@ export async function captureHandoff(
   try {
     const result = await sandbox.executeTool(
       context,
-      { name: 'bash', command: handoffCommand(round, baseCommit, preserve, branch), timeout: 300, callId: `handoff-${randomUUID()}` },
+      { name: 'bash', command: handoffCommand(round, baseCommit, lineBytes, preserve, branch), timeout: 300, callId: `handoff-${randomUUID()}` },
       data => {
         bytes += data.length;
         if (bytes <= 65536) chunks.push(Buffer.from(data));
