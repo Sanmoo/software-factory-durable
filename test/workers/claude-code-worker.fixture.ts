@@ -106,7 +106,9 @@ function holdDecoyEnvironment(t: TestContext) {
     if (--held.count > 0) return;
     if (decoyHeld === held) decoyHeld = undefined;
     const { root } = await held.decoy;
-    process.env = { ...launcherEnvironment };
+    // In place: a plain object in process.env would stop reaching the real environment that os.tmpdir() and child processes read.
+    for (const key of Object.keys(process.env)) if (!(key in launcherEnvironment)) delete process.env[key];
+    Object.assign(process.env, launcherEnvironment);
     await rm(root, { recursive: true, force: true });
   });
   return held.decoy;
