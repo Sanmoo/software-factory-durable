@@ -8,6 +8,7 @@ import {
   rebaseBasis,
   deliveryPrompt,
   exemptionPrompt,
+  inheritedRounds,
   lastReviewed,
   mergeCommitCapture,
   planReviews,
@@ -187,6 +188,8 @@ export function createReviewRound(deps: {
           incorporatedChanges: await incorporatedChangesOf(work.work_id, execution),
           developerRequests: await developerRequestsOf(work.work_id),
           gates: event.declarations?.gates ?? [],
+          treatments: event.declarations?.treatments ?? [],
+          rounds: [...inheritedRounds(execution, work.previousExecutions ?? []), ...prior],
         });
         ownerStop.check();
         return scope.wait(ports.workers.writeReviewContext(handle.worker, { round, attempt, content }));
