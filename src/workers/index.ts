@@ -56,7 +56,15 @@ export type { ReviewerProfile, Invocation } from './worker-start.js';
 /** The Harness module: each Harness's adapter, and the module that picks the adapter of a profile. */
 export * as harness from './harness/index.js';
 export type { BuilderDirective, HandoffEvent, ReviewContextWrite } from './builder-handoff.js';
-export { claudeCodeEnvironment, claudeCodeExecutable, endSurvivingClaudeCode, saveClaudeCodeCredential, type ClaudeCodeCredential } from './claude-code.js';
+export {
+  claudeCodeEnvironment,
+  claudeCodeExecutable,
+  mcpOutputTokens,
+  mcpResultChars,
+  endSurvivingClaudeCode,
+  saveClaudeCodeCredential,
+  type ClaudeCodeCredential,
+} from './claude-code.js';
 export { saveOpencodeGoCredential } from './opencode-go.js';
 export { productionSkillPack, skillPack, skillPackContinues, type SkillPackId } from './skill-pack.js';
 import { skillPackContinues, skillPackGuestFiles } from './skill-pack.js';

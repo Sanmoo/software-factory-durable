@@ -232,18 +232,21 @@ export type FailedRead = { path: string; code: string; offset?: number };
 // The native SDK read refusal for a window starting after the last line (pi-coding-agent core/tools/read.js).
 const pastEndMessage = /^Offset \d+ is beyond end of file \(\d+ lines? total\)$/;
 export function createReadObserver(options: { bash?: boolean } = {}) {
-  // Per path, the disjoint line ranges [from, to) read so far, sorted; `to` is Infinity for a window that reached the end of the file.
-  const reads = new Map<string, [number, number][]>();
-  const full = (path: string) => reads.get(path)?.[0]?.[0] === 1 && reads.get(path)?.[0]?.[1] === Infinity;
-  const cover = (path: string, from: number, to: number) => {
-    if (to <= from) return;
+  // Each window a read showed, as the lines [from, to) of its path; `to` is Infinity for a window that reached the end of the file. A window
+  // the Harness then kept from the model is taken back out, so what covers a path is only what the model received.
+  const windows: { path: string; from: number; to: number; limited: boolean }[] = [];
+  const ranges = (path: string) => {
     const merged: [number, number][] = [];
-    for (const range of [...(reads.get(path) ?? []), [from, to] as [number, number]].sort((a, b) => a[0] - b[0])) {
+    for (const window of windows.filter(item => item.path === path).sort((a, b) => a.from - b.from)) {
       const last = merged.at(-1);
-      if (last && range[0] <= last[1]) last[1] = Math.max(last[1], range[1]);
-      else merged.push([...range]);
+      if (last && window.from <= last[1]) last[1] = Math.max(last[1], window.to);
+      else merged.push([window.from, window.to]);
     }
-    reads.set(path, merged);
+    return merged;
+  };
+  const full = (path: string) => ranges(path)[0]?.[0] === 1 && ranges(path)[0]?.[1] === Infinity;
+  const cover = (path: string, from: number, to: number, limited: boolean) => {
+    if (to > from) windows.push({ path, from, to, limited });
   };
   const failures: FailedRead[] = [];
   const pastEnd: FailedRead[] = [];
@@ -296,15 +299,27 @@ export function createReadObserver(options: { bash?: boolean } = {}) {
       }
       const offset = typeof input.offset === 'number' && input.offset > 0 ? input.offset : 1;
       const truncation = (outcome.details as { truncation?: { truncated?: boolean; outputLines?: number } } | undefined)?.truncation;
-      if (truncation?.truncated === true) cover(path, offset, offset + (truncation.outputLines ?? 0));
-      else if (input.limit === undefined) cover(path, offset, Infinity);
+      if (truncation?.truncated === true) cover(path, offset, offset + (truncation.outputLines ?? 0), input.limit !== undefined);
+      else if (input.limit === undefined) cover(path, offset, Infinity, false);
       else {
         // A limited read reached the end when the file ENDED inside the window — the SDK then returns it without
         // truncation and without its "[N more lines in file. Use offset=X to continue.]" notice; with the notice, the window covers up to X.
         const text = ('content' in outcome ? (outcome.content ?? []) : []).map(block => block.text ?? '').join('');
         const more = /\n\[\d+ more lines in file\. Use offset=(\d+) to continue\.\]$/.exec(text);
-        cover(path, offset, more ? Number(more[1]) : Infinity);
+        cover(path, offset, more ? Number(more[1]) : Infinity, true);
       }
+    },
+    /**
+     * A read whose result the Harness kept from the model: what it showed is no coverage, and the read is a failed one. The call is the
+     * arguments the reviewer gave, as the Harness relayed them.
+     */
+    withhold(args: unknown) {
+      const input = (args ?? {}) as { path?: unknown; offset?: unknown; limit?: unknown };
+      const path = normalize(input.path);
+      const offset = typeof input.offset === 'number' && input.offset > 0 ? input.offset : 1;
+      const at = windows.findLastIndex(item => item.path === path && item.from === offset && item.limited === (input.limit !== undefined));
+      if (at >= 0) windows.splice(at, 1);
+      if (!outsideReadScope(path) && failures.length < 50) failures.push({ path: path.slice(0, 1024), code: 'READ_RESULT_WITHHELD', ...offsetOf(input) });
     },
     summary(required: readonly string[]) {
       const unread = pastEnd.filter(item => !full(item.path));

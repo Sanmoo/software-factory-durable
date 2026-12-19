@@ -194,3 +194,22 @@ test('an opinion whose only failed reads are outside the checkout stays clean; a
     'a required input never read is still incomplete, whatever failed outside',
   );
 });
+
+test('a window the Harness kept from the model covers nothing and is a failed read, whatever order the windows were read in', () => {
+  const patch = '/artifacts/review/r1/committed.patch';
+  const observer = createReadObserver();
+  observer.observe({ path: patch, offset: 1, limit: 2 }, text('line 1\nline 2\n\n[3 more lines in file. Use offset=3 to continue.]'));
+  observer.observe({ path: patch, offset: 3 }, text('line 3\nline 4\nline 5'));
+  assert.deepEqual(observer.summary([patch]).requiredNotFullyRead, []);
+  observer.withhold({ path: patch, offset: 3 });
+  assert.deepEqual(observer.summary([patch]), {
+    reads: 2,
+    failedReads: [{ path: patch, code: 'READ_RESULT_WITHHELD', offset: 3 }],
+    requiredNotFullyRead: [patch],
+  });
+  observer.observe({ path: patch, offset: 3 }, text('line 3\nline 4\nline 5'));
+  assert.deepEqual(observer.summary([patch]).requiredNotFullyRead, [], 'the window delivered on a second try covers it');
+  const outside = createReadObserver();
+  outside.withhold({ path: '/sdks/lib/box_shadow.dart' });
+  assert.deepEqual(outside.summary([]).failedReads, [], 'a result kept from the model outside the checkout is an answer, as any failed read there');
+});
