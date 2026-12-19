@@ -150,7 +150,7 @@ function balanceOf(request: TriageRequest, facts: TriageViewFacts): Pick<TriageS
   const limits = limitsOf(request, facts);
   const attempts = attemptsOf(request);
   const account = investigationBalance(limits ?? { attempts: 0, investigationMs: 0 }, attempts, openMsOf(request, facts));
-  const blocked = request.state === 'queued' ? (request.block ?? null) : null;
+  const blocked = isBlockedTriage(request) ? (request.block ?? null) : null;
   const waiting = request.state === 'queued' && !blocked && facts.hold ? investigationWait(facts.hold) : null;
   return {
     attempts: { made: account.attemptsMade, charged: account.attemptsCharged, total: limits?.attempts ?? null },

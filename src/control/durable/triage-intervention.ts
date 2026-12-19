@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { triageAttemptPattern, triageReferencePattern } from '../../contracts/index.js';
 import type { InvestigationRecord, InvestigationStop } from '../../sandbox/index.js';
 import type { ControlInput, TriageAttempt, TriageInterventionReceipt, TriageRequest } from '../types.js';
-import { holdsTriageCapacity, isTerminalTriageState, triageAttemptsExhausted, triageBalance, triageTimeExhausted } from '../rules/triage.js';
+import { holdsTriageCapacity, isBlockedTriage, isTerminalTriageState, triageAttemptsExhausted, triageBalance, triageTimeExhausted } from '../rules/triage.js';
 import { exhaustedAxis } from '../rules/investigation.js';
 import { cancelledByOperator, receiptEffects, releaseObservation } from '../rules/triage-intervention.js';
 import { resolveTriageRequest } from '../rules/triage-operator.js';
@@ -237,15 +237,12 @@ export function createTriageInterventions(deps: {
     return result;
   }
 
-  /** A request blocked by the cause the Operator fixes: `queued`, with its block on the record. */
-  const blockedRequest = (request: TriageRequest | null | undefined): request is TriageRequest & { block: NonNullable<TriageRequest['block']> } =>
-    request?.state === 'queued' && Boolean(request.block);
   /** Why a request does not resume, from its state (null: it is blocked and may). */
   function resumeRefusal(request: TriageRequest | null | undefined): string | null {
     if (!request) return 'TRIAGE_REQUEST_NOT_FOUND';
     if (isTerminalTriageState(request.state)) return 'TRIAGE_REQUEST_ALREADY_ENDED';
     if (request.state === 'publishing') return 'TRIAGE_PUBLISHING_IN_PROGRESS';
-    return blockedRequest(request) ? null : 'TRIAGE_NOT_BLOCKED';
+    return isBlockedTriage(request) ? null : 'TRIAGE_NOT_BLOCKED';
   }
   /** Why the authorization of the Ticket does not let a blocked request resume (null: it does); a Ticket that moved took the request with it. */
   async function authorizationRefusal(request: TriageRequest | undefined): Promise<string | null> {
