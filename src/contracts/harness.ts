@@ -116,11 +116,11 @@ export function chooseHarness<P extends PinnedPi>(
   pi: P,
   role?: string,
 ): { status: 'chosen'; profile: HarnessChoice<P> } | ({ status: 'refused' } & HarnessRefusal) {
-  const chosen = chooseProfile(configured, pi, role);
+  const chosen = chooseRuntimeProfile(configured, pi, role);
   if (chosen.status === 'refused' || configured.modelProfile === undefined) return chosen;
   return { status: 'chosen', profile: { ...chosen.profile, modelProfile: configured.modelProfile } };
 }
-function chooseProfile<P extends PinnedPi>(
+function chooseRuntimeProfile<P extends PinnedPi>(
   configured: ConfiguredModel,
   pi: P,
   role?: string,
