@@ -69,10 +69,9 @@ const onWork = <T>(session: Session, work_id: string, nodeId: string, change: (w
     allOf(openCurrentWork, work => readinessTarget(work)?.nodeId === nodeId),
     change,
   );
-/** The current head of a Stacked Work's open Base pull request, for its conflict only with the trunk. */
-const baseHeadIn = (base: WorkRecord | null | undefined) => baseHeadOf(base)?.head ?? null;
+/** The open Base of a Stacked Work, with its head and its conflict fact at that head. */
 const baseOf = (work: WorkRecord, listing: readonly WorkRecord[]) => listing.find(item => item.work_id === work.stack?.base);
-const committedBaseHead = async (tx: Tx, work: WorkRecord) => (work.stack ? baseHeadIn(await loadWork(tx, work.stack.base)) : null);
+const committedBase = async (tx: Tx, work: WorkRecord) => (work.stack ? baseHeadOf(await loadWork(tx, work.stack.base)) : null);
 /** GitHub's message of a conversion that was not applied, as the history shows it: one line, credentials masked, at most 300 characters. */
 const messageDetail = (effect: ReadinessEffect) => {
   const message = effect.state === 'not-applied' ? effect.attempt?.message : undefined;
@@ -173,7 +172,7 @@ export async function intendConversion(
     const local = evaluateReadiness({
       at: new Date().toISOString(),
       source: 'recheck',
-      facts: { ...work, current: true, baseHead: await committedBaseHead(tx, work) },
+      facts: { ...work, current: true, base: await committedBase(tx, work) },
       checks: view.latest.basis.headSha === work.checks?.latest.pullRequest.headSha ? (work.checks?.latest ?? null) : null,
       installation: 'settled',
       dependencyAttempt: null,
@@ -539,7 +538,7 @@ export function createReadinessDesk(deps: ReadinessDeskOptions) {
           await observe(work.readiness.effect);
           continue;
         }
-        const facts = { ...work, current: true, baseHead: baseHeadIn(baseOf(work, listing)) };
+        const facts = { ...work, current: true, base: baseHeadOf(baseOf(work, listing)) };
         const recorded = evaluateReadiness({
           at: new Date().toISOString(),
           source: 'recorded',
@@ -581,7 +580,7 @@ export function createReadinessDesk(deps: ReadinessDeskOptions) {
         const rechecked = evaluateReadiness({
           at: new Date().toISOString(),
           source: 'recheck',
-          facts: { ...fresh, current: true, baseHead: baseHeadIn(baseOf(fresh, reread)) },
+          facts: { ...fresh, current: true, base: baseHeadOf(baseOf(fresh, reread)) },
           checks,
           installation: deps.installation(),
           dependencyAttempt: dependenciesRead ? dependencyAttempt : 'not-read',

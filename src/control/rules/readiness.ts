@@ -1,6 +1,5 @@
 import type {
   ChecksEvaluation,
-  StackTrunkConflict,
   DependencyState,
   ExecutionView,
   GateLabelState,
@@ -12,8 +11,10 @@ import type {
   ReadinessReason,
   ReadinessView,
   ScopeUpdateView,
+  StackAncestry,
 } from '../types.js';
 import { mergeStep } from './checks.js';
+import { containsBaseHead, trunkConflictClass, type BaseHead } from './stack-rebase.js';
 import { gateNotPassedLabelWanted, publicationStep, publishableContent, reviewedHeadOf } from './publication.js';
 import { startable } from './dependencies.js';
 import { gateNotPassedLabel } from '../../contracts/index.js';
@@ -34,10 +35,10 @@ export type ReadinessFacts = {
   correction: { consumed: boolean } | null;
   pendingRecovery: unknown;
   scopeUpdates?: Pick<ScopeUpdateView, 'state'>[] | undefined;
-  /** A Stacked Work's conflict only with the trunk (`STACK_TRUNK_CONFLICT`): it waits for the Base's merge and is no readiness conflict. */
-  stack?: { trunkConflict?: StackTrunkConflict | null | undefined } | null | undefined;
-  /** The current head of a Stacked Work's open Base pull request: the trunk conflict counts again once the Base moved from it. */
-  baseHead?: string | null | undefined;
+  /** A Stacked Work: the Base below it and the latest comparison of that Base's head with its own head. */
+  stack?: { base?: string | undefined; ancestry?: StackAncestry | null | undefined } | null | undefined;
+  /** The open Base of a Stacked Work with its fact at the current head of its pull request: the trunk conflict's classification. */
+  base?: Pick<BaseHead, 'work_id' | 'branch' | 'head' | 'conflict'> | null | undefined;
 };
 
 const limitationsNote = 'Human review/approval is a human stage: it is never read as a blocker and never performed by the Factory; merge is human only.';
@@ -100,16 +101,44 @@ const unsettled = (execution: ExecutionView | null) =>
 
 /** The Dependencies as readiness sees them: a Stacked Work may be ready while its Base is open (GitHub keeps its merge behind the Base's). */
 const dependencyStanding = (latest: Parameters<typeof startable>[0] | null) => (latest && startable(latest) ? 'satisfied' : (latest?.conclusion ?? null));
+/** The checks read a linked head of the Work's published pull request, opened over the branch of the Base below it. */
+function overLinkedBase(checks: ChecksEvaluation, facts: ReadinessFacts): boolean {
+  const { publication, base, result } = facts;
+  const head = checks.pullRequest.headSha;
+  if (result !== 'open' || !publication || !base || !head) return false;
+  const pull = publication.pullRequest;
+  if (!pull) return false;
+  const linked = publication.linkedHeads ?? [];
+  return [
+    publication.state === 'published',
+    pull.headSha === head,
+    linked.includes(head),
+    publication.base === base.branch,
+    facts.stack?.base === base.work_id,
+  ].every(Boolean);
+}
 /**
- * Absence of conflict must be CONFIRMED (tri-state): unknown mergeability is uncertain, never a pass and never a repair trigger. GitHub keeps
- * the merge behind a Stacked Work's conflict only with the trunk, which counts only when recorded at the head these checks read and at
- * the Base's current head.
+ * The heads of a conflict only with the trunk, as readiness sees it: the checks read a linked head of a Stacked Work over its open Base,
+ * and that head already contains the Base's current head (the same head or the recorded comparison); null otherwise.
+ */
+function conflictOnlyWithTrunk(checks: ChecksEvaluation, facts: ReadinessFacts): { head: string; base: NonNullable<ReadinessFacts['base']> } | null {
+  const base = facts.base;
+  const head = checks.pullRequest.headSha;
+  if (!base || !head || !overLinkedBase(checks, facts)) return null;
+  return containsBaseHead(facts.stack?.ancestry, { baseHead: base.head, head }) ? { head, base } : null;
+}
+/**
+ * Absence of conflict must be CONFIRMED (tri-state): unknown mergeability is uncertain, never a pass and never a repair trigger. A conflict
+ * only with the trunk (the head these checks read already contains the Base's head) is classified by the Base's fact at its current head:
+ * inherited (the Base also conflicts) does not count, own (the Base is clean) counts as a conflict, and an unknown Base fact is uncertain.
  */
 function conflictReason(checks: ChecksEvaluation, read: boolean, facts: ReadinessFacts): 'MERGE_CONFLICT' | 'MERGEABILITY_UNKNOWN' | null {
   if (!read || checks.conflict === 'unknown') return 'MERGEABILITY_UNKNOWN';
   if (checks.conflict === 'none') return null;
-  const trunkConflict = facts.stack?.trunkConflict;
-  return trunkConflict?.head === checks.pullRequest.headSha && trunkConflict.baseHead === facts.baseHead ? null : 'MERGE_CONFLICT';
+  const trunk = conflictOnlyWithTrunk(checks, facts);
+  if (!trunk) return 'MERGE_CONFLICT';
+  const kind = trunkConflictClass(trunk.base.conflict);
+  return kind === 'inherited' ? null : kind === 'own' ? 'MERGE_CONFLICT' : 'MERGEABILITY_UNKNOWN';
 }
 /** The decision a set of reasons gives: any confirmed reason blocks, an uncertain one leaves it unknown, none at all is ready. */
 const decisionOf = (reasons: readonly ReadinessReason[]): ReadinessEvaluation['decision'] =>

@@ -2049,10 +2049,19 @@ export type RepairUpdate = 'rebase' | 'merge';
 export type StackAncestry = { baseHead: string; head: string; contained: boolean; at: string };
 /**
  * `STACK_TRUNK_CONFLICT`: the Stacked Work's pull request conflicts on GitHub while its head (`head`) already contains its open Base's head
- * (`baseHead`). In a native stack GitHub computes that conflict against the trunk: no Repair against the Base resolves it, so the Factory
- * waits for the Base's merge. Not an Impediment. `since`: when first seen at these two heads.
+ * (`baseHead`), and the Base itself conflicts at its current head (the conflict is inherited). In a native stack GitHub computes that
+ * conflict against the trunk: no Repair against the Base resolves it, so the Factory waits for the Base's merge. Not an Impediment.
+ * `since`: when first seen at these two heads.
  */
 export type StackTrunkConflict = { code: 'STACK_TRUNK_CONFLICT'; baseHead: string; head: string; since: string; nextStep: string };
+/**
+ * `STACK_OWN_TRUNK_CONFLICT`: the Stacked Work's pull request conflicts on GitHub while its head (`head`) already contains its open Base's
+ * head (`baseHead`), and the Base is clean at its current head (the conflict is the pull request's own). It counts as a merge conflict in
+ * readiness and is no Repair against the Base. Not an Impediment. `since`: when first seen at these two heads.
+ */
+export type StackOwnTrunkConflict = { code: 'STACK_OWN_TRUNK_CONFLICT'; baseHead: string; head: string; since: string; nextStep: string };
+/** The state of a Stacked Work whose pull request conflicts only with the trunk, by the Base's fact at its current head. */
+export type StackConflict = StackTrunkConflict | StackOwnTrunkConflict;
 /**
  * The wait of a Work whose publication targets the branch of a Delivered Base whose merge commit was not read yet: the wait code `status`
  * shows, which Base it is and the branch it was merged from, since when, and the next step (the Factory reads that merge again by itself).
@@ -2483,7 +2492,8 @@ export type WorkView = {
    * work_id (the Work right below, maybe not its Dependency); `ticket`: the Base's Ticket as shown (`#n` or a Jira key); `stack`: the stack's
    * number on GitHub, null while the pull request, retargeted to the stack's top, waits to contain that top's head before it joins.
    * `ancestry`: the latest comparison of the Base's head with this Work's head (rebase onto the Base when it changes). `trunkConflict`: its
-   * pull request conflicts only with the trunk (absent or null: it does not, or that is not known).
+   * pull request conflicts only with the trunk: `STACK_TRUNK_CONFLICT` when inherited from the Base, `STACK_OWN_TRUNK_CONFLICT` when the
+   * conflict is its own (absent or null: it does not, or that is not known).
    */
   stack?: {
     base: string;
@@ -2492,7 +2502,7 @@ export type WorkView = {
     stack: number | null;
     at: string;
     ancestry?: StackAncestry | null;
-    trunkConflict?: StackTrunkConflict | null;
+    trunkConflict?: StackConflict | null;
   } | null;
   /** The stop of this Stacked Work behind its `STACK_STOPPED` Impediment; absent or null: it is not stopped. */
   stackStop?: StackStop | null;

@@ -609,6 +609,38 @@ test('a Stacked Work in STACK_TRUNK_CONFLICT is told on its pull request, once p
   assert.deepEqual(noticesDue(work({ stack, ...jira })), [notice]);
 });
 
+test("a Stacked Work in STACK_OWN_TRUNK_CONFLICT is told on its pull request, once per head, that the conflict is its own and the Base's merge resolves it", () => {
+  const ownHead = 'e'.repeat(40);
+  const conflict = { code: 'STACK_OWN_TRUNK_CONFLICT' as const, baseHead: 'd'.repeat(40), head: ownHead, since: at, nextStep: '' };
+  const stack = { base: 'w-base', ticket: '#1', basePullRequest: 7, trunkConflict: conflict };
+  const [notice, ...rest] = noticesDue(work({ stack }));
+  assert.deepEqual(rest, []);
+  assert.deepEqual(
+    [notice!.key, notice!.code, notice!.owner, notice!.onPullRequest],
+    [`STACK_OWN_TRUNK_CONFLICT:${ownHead}`, 'STACK_OWN_TRUNK_CONFLICT', 'none', true],
+  );
+  assert.equal(
+    notice!.body,
+    [
+      '**Software Factory notice**',
+      '',
+      'GitHub shows this pull request as conflicting, and the conflict is its own: the pull request already contains the head of its Base, ' +
+        'pull request #7 (#1), and the Base does not conflict with the trunk.',
+      '',
+      'Nobody needs to resolve it by hand: the Software Factory resolves it when the Base is merged, through the BASE_MERGED Repair. ' +
+        'Until then this pull request is not Ready for human review, and GitHub keeps it from being merged while the conflict lasts.',
+    ].join('\n'),
+  );
+  // Told once per head of the pull request: the same head is not told again, another head is.
+  assert.deepEqual(noticesDue(work({ stack, told: [notice!.key] })), []);
+  const moved = noticesDue(work({ stack: { ...stack, trunkConflict: { ...conflict, head: 'f'.repeat(40) } }, told: [notice!.key] }));
+  assert.deepEqual([moved.length, moved[0]!.key], [1, `STACK_OWN_TRUNK_CONFLICT:${'f'.repeat(40)}`]);
+  assert.deepEqual(noticesDue(work({ result: 'closed-unmerged', stack })), []);
+  // A Base that names no Ticket is told the same, without the parenthesis.
+  const withoutTicket = { base: stack.base, basePullRequest: stack.basePullRequest, trunkConflict: conflict };
+  assert.match(noticesDue(work({ stack: withoutTicket }))[0]!.body, /its Base, pull request #7, and the Base does not conflict/);
+});
+
 test('a pull request that conflicts with its base in a repository that accepts only rebase, with a commit someone else pushed, tells the developer to rebase, once per head', () => {
   const head = 'e'.repeat(40);
   const human = '1'.repeat(40);

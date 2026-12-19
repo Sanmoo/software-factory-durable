@@ -1,13 +1,14 @@
 # 0021. Um conflito só com o tronco num Trabalho empilhado espera o merge da Base e não impede a Prontidão
 
-Status: aceita (spec de #661, 2026-12-09; implementada em #702, #703, #704, #705 e #706; emendada por #1124).
+Status: aceita (spec de #661, 2026-12-09; implementada em #702, #703, #704, #705 e #706; emendada por #1124 e #1214).
 
 **Contexto.** Numa stack nativa (ADR 0009), o GitHub calcula o conflito do PR de cima contra o tronco. Quando o tronco anda, o PR de um Trabalho empilhado fica `CONFLICTING` mesmo que a branch dele já contenha a ponta da Base. A fábrica abria então um Reparo `MERGE_CONFLICT` contra a branch da Base, que não mudava nada, gastava uma correção e deixava o Trabalho parado em `REPAIR_EVENT_ALREADY_TREATED`. Fora de Pronto, ele também não servia de Base para quem empilha acima, e a pilha inteira parava. E quando a Base era mergeada sem que o GitHub conseguisse rebasear o PR de cima, o conflito real com o tronco não tinha saída: o Reparo mirava a branch da Base, já apagada.
 
 **Decisão.** Com a Base aberta, um conflito só com o tronco espera o merge da Base.
 
 - Quando o PR empilhado está `CONFLICTING` e o head dele já contém o head atual da Base, a fábrica não abre Reparo, não gasta correção e não bloqueia o Trabalho. O estado `STACK_TRUNK_CONFLICT` aparece no `show` e no Painel; não é um Impediment.
-- Na Prontidão, esse conflito não conta: com o resto atendido, o Trabalho fica Pronto para revisão humana, serve de Base para quem empilha acima e dispara a cascata `BASE_UPDATE_REQUIRED`. O GitHub continua barrando o merge do PR de cima enquanto o conflito existir. Qualquer outro conflito continua impedindo a Prontidão.
+- Um conflito só com o tronco é **herdado** quando a Base está em conflito no head atual dela, inclusive em `STACK_TRUNK_CONFLICT`; só esse espera o merge da Base. Quando a avaliação da Base no head atual confirma que ela não tem conflito, o conflito é **próprio** do PR de cima (`STACK_OWN_TRUNK_CONFLICT`): conta como `MERGE_CONFLICT` na Prontidão. Com a mesclabilidade da Base desconhecida, a Prontidão de cima fica `unknown` e nenhum Reparo começa.
+- Na Prontidão, o conflito herdado não conta: com o resto atendido, o Trabalho fica Pronto para revisão humana, serve de Base para quem empilha acima e dispara a cascata `BASE_UPDATE_REQUIRED`. O GitHub continua barrando o merge do PR de cima enquanto o conflito existir. Qualquer outro conflito continua impedindo a Prontidão.
 - Depois do merge da Base, o `BASE_MERGED` passa a valer também para um Trabalho com PR: com a Base Entregue, `merge_commit_sha` informado, o PR aberto com base no tronco, `automatic_base_change_succeeded` sem troca de base por pessoa depois dele e o head igual ao registrado, a fábrica rebaseia os commits do Trabalho sobre o commit do merge e resolve o conflito. Como os outros Reparos de movimento da pilha, ele é isento do orçamento de correções.
 - O PR também é adotado quando o head novo é um push da própria fábrica: com a Base Entregue, `merge_commit_sha` informado, o PR aberto com base no tronco, `automatic_base_change_succeeded` sem troca de base por pessoa depois dele, o head reconhecido como da fábrica pela mesma regra da Descoberta e o head mergeado da Base contido nele. É o caso de uma Execução do Trabalho empilhado que estava em curso durante o merge da Base e fez push sobre a branch dela. A Execução não é interrompida nem impedida de fazer push: a fábrica só percebe a entrega minutos depois do merge, e qualquer proteção no momento da entrega deixaria passar o push feito nesse intervalo. O Reparo `BASE_MERGED` leva os commits do Trabalho para o commit do merge, como no retarget sem rebase.
 
@@ -20,7 +21,7 @@ Status: aceita (spec de #661, 2026-12-09; implementada em #702, #703, #704, #705
 
 **Consequências.**
 
-- Um Trabalho empilhado pode ficar Pronto com o PR `CONFLICTING`; o `show` e o Painel explicam que a fábrica resolve o conflito depois do merge da Base.
+- Um Trabalho empilhado pode ficar Pronto com o PR `CONFLICTING` só quando o conflito é herdado da Base; o `show` e o Painel explicam que a fábrica resolve o conflito depois do merge da Base.
 - O estado deixa de valer quando o PR não conflita mais, quando o head da Base muda ou quando a Base é entregue.
 - Sem migração: um Trabalho já parado em `REPAIR_EVENT_ALREADY_TREATED` por esse conflito é reclassificado na próxima avaliação.
 - Uma adoção recusada deixa os motivos no history do Trabalho. Um Trabalho já parado em `BASE_TARGET_CHANGED` por um push próprio sobre a Base entregue é reclassificado na próxima avaliação, sem migração.

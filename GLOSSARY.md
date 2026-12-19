@@ -136,7 +136,7 @@ A fábrica não admite um Ticket com a label de admissão enquanto um PR que nã
 PR de um Work do qual nenhuma pessoa precisa olhar ainda; sai de rascunho quando o Work fica Pronto para revisão humana. Uma Validação que não passou não mantém o PR em rascunho. Não é um Impediment. Volta para rascunho quando o Work recebe uma Correção, também quando foi uma pessoa que o marcou como pronto, porque o Reparo só publica num PR em rascunho.
 
 **Ready for human review** (Pronto para revisão humana):
-Work cujo PR saiu de rascunho, com reviews dos agentes concluídos, o conteúdo final revisado, integrável por um método de merge que o repositório aceita e sem Impediment conhecido; as Validações são a declaração do Builder e não impedem nada, e uma Validação que não passou aparece como rótulo no PR. Num Stacked Work que já contém a sua Base, um conflito só com o tronco não conta.
+Work cujo PR saiu de rascunho, com reviews dos agentes concluídos, o conteúdo final revisado, integrável por um método de merge que o repositório aceita e sem Impediment conhecido; as Validações são a declaração do Builder e não impedem nada, e uma Validação que não passou aparece como rótulo no PR. Num Stacked Work que já contém a sua Base, um conflito só com o tronco herdado da Base, que também está em conflito, não conta; o conflito próprio, com a Base limpa, conta.
 
 **Delivered** (Entregue):
 Work cujo merge foi confirmado no GitHub.
