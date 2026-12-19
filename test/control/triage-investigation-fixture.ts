@@ -38,7 +38,7 @@ import { jiraDoubles, type JiraRemote } from './jira-doubles.js';
  * The fetch of the platform, taken when this module loads, before any test runs. A world restores it, never the fetch it found: with two
  * worlds in one test, the after hooks run in the order they were added, and restoring the found fetch left the first world's double.
  */
-const platformFetch = globalThis.fetch;
+export const platformFetch = globalThis.fetch;
 
 export const repositoryCanary = 'ghs_' + 'TRIAGErepositoryCANARY';
 type ModelAnswer = { name: string; arguments: unknown }[] | string | typeof hang | typeof unavailable;
