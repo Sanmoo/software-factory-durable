@@ -54,10 +54,14 @@ const jiraAccessUnavailableReason = 'The installation composed no Jira access to
 type RetroIssueTracker = AccessDependencies['tracker'] & Required<Pick<AccessDependencies['tracker'], 'findRetroIssue' | 'createRetroIssue'>>;
 type GitHubTarget = Extract<RetroRepositoryOutput, { tracker: 'github' }>;
 type JiraTarget = Extract<RetroRepositoryOutput, { tracker: 'jira' }>;
-/** What a pass needs to write the pending Candidates of one tracker: the target, its configured scope, the client and the cited Works. */
-type Publication =
-  | { kind: 'github'; target: GitHubTarget; scope: ConfiguredRepository; tracker: RetroIssueTracker; works: ReadonlyMap<string, WorkRecord> }
-  | { kind: 'jira'; target: JiraTarget; scope: JiraTrackerScope; tracker: JiraOriginTracker; works: ReadonlyMap<string, WorkRecord> };
+/** Where one repository output can write: the tracker, its target and configured scope. */
+type PublicationAccess =
+  | { kind: 'github'; target: GitHubTarget; scope: ConfiguredRepository; tracker: RetroIssueTracker }
+  | { kind: 'jira'; target: JiraTarget; scope: JiraTrackerScope; tracker: JiraOriginTracker };
+/** What a pass needs to write the pending Candidates of one tracker: where it can write and the cited Works. */
+type Publication = PublicationAccess & { works: ReadonlyMap<string, WorkRecord> };
+/** What one marker search answered, normalized for both trackers. */
+type SearchOutcome<Ref> = { kind: 'observed'; items: readonly Ref[] } | { kind: 'unavailable'; code: string; waitSeconds?: number | undefined };
 /** What stopped a pass: the code and, for a rate limit, the tracker's wait in seconds. */
 type Held = { held: string; waitSeconds?: number | undefined };
 /** The outcome of one Candidate of the pass: the next one, or what stopped the pass. */
@@ -111,36 +115,25 @@ export function createRetroPublications(deps: {
     });
   }
 
-  /** The GitHub publication of one Retro, or null after recording why its pending Candidates stay not published. */
-  async function githubPublication(
-    retro: RetroRecord,
-    pending: readonly RetroCandidateView[],
-    target: GitHubTarget,
-    works: Publication['works'],
-  ): Promise<Publication | null> {
+  /** The GitHub access of one repository output, or why the installation cannot publish its issues. */
+  function githubAccess(target: GitHubTarget): PublicationAccess | { reason: string } {
     const scope = deps.access?.repositories.find(item => same(item.repository, target.repository));
     const tracker = deps.access?.tracker;
-    if (!scope || !tracker?.findRetroIssue || !tracker.createRetroIssue) {
-      await notPublished(retro.retro_id, pending, retroPublicationUnavailable.access, accessUnavailableReason);
-      return null;
-    }
-    return { kind: 'github', target, scope, tracker: tracker as RetroIssueTracker, works };
+    if (!scope || !tracker?.findRetroIssue || !tracker.createRetroIssue) return { reason: accessUnavailableReason };
+    return { kind: 'github', target, scope, tracker: tracker as RetroIssueTracker };
   }
 
-  /** The Jira publication of one Retro, or null after recording why its pending Candidates stay not published. */
-  async function jiraPublication(
-    retro: RetroRecord,
-    pending: readonly RetroCandidateView[],
-    target: JiraTarget,
-    works: Publication['works'],
-  ): Promise<Publication | null> {
+  /** The Jira access of one repository output, or why the installation cannot publish its Cards. */
+  function jiraAccess(target: JiraTarget): PublicationAccess | { reason: string } {
     const tracker = deps.access?.trackers?.jira;
-    if (!tracker?.findRetroCard || !tracker.createRetroCard) {
-      await notPublished(retro.retro_id, pending, retroPublicationUnavailable.access, jiraAccessUnavailableReason);
-      return null;
-    }
+    if (!tracker?.findRetroCard || !tracker.createRetroCard) return { reason: jiraAccessUnavailableReason };
     const scope: JiraTrackerScope = { tracker: 'jira', siteId: target.siteId, url: target.url, projectId: target.projectId, label: target.retroLabel };
-    return { kind: 'jira', target, scope, tracker, works };
+    return { kind: 'jira', target, scope, tracker };
+  }
+
+  /** Where one repository output can write, or the reason the configured access cannot publish its Candidates. */
+  function publicationAccess(target: RetroRepositoryOutput): PublicationAccess | { reason: string } {
+    return target.tracker === 'github' ? githubAccess(target) : jiraAccess(target);
   }
 
   /** Where the publication can write, or null after recording why its pending Candidates stay not published. */
@@ -150,32 +143,47 @@ export function createRetroPublications(deps: {
       await notPublished(retro.retro_id, pending, retroPublicationUnavailable.output, outputUnavailableReason);
       return null;
     }
+    const access = publicationAccess(target);
+    if ('reason' in access) {
+      await notPublished(retro.retro_id, pending, retroPublicationUnavailable.access, access.reason);
+      return null;
+    }
     const works = new Map((await readWorks(session)).map(work => [work.work_id, work]));
-    return target.tracker === 'github' ? githubPublication(retro, pending, target, works) : jiraPublication(retro, pending, target, works);
+    return { ...access, works };
   }
 
   /**
-   * The issue the Candidate already has, found by its marker: the lowest-numbered match when a duplicate exists, a hold when the search
-   * did not conclude, `create` when none exists.
+   * Reads one marker search into the item the Candidate already has: the lowest-numbered match when a duplicate exists, a hold when
+   * the search did not conclude, `create` when none exists.
    */
-  async function existingIssue(publication: Extract<Publication, { kind: 'github' }>, candidate: RetroCandidateView): Promise<Existing<RetroIssueRef>> {
-    const found = await publication.tracker.findRetroIssue(publication.scope, publication.target.retroLabel, candidate.candidate_id).catch(() => null);
+  async function existingItem<Ref>(search: () => Promise<SearchOutcome<Ref>>, idOf: (ref: Ref) => number): Promise<Existing<Ref>> {
+    const found = await search().catch(() => null);
     if (!found) return { held: retroPublicationUnavailable.search };
     if (found.kind !== 'observed') return { held: found.code, waitSeconds: found.waitSeconds };
-    if (!found.issues.length) return 'create';
-    return { kind: 'found', ref: [...found.issues].sort((a, b) => a.number - b.number)[0]! };
+    if (!found.items.length) return 'create';
+    return { kind: 'found', ref: [...found.items].sort((a, b) => idOf(a) - idOf(b))[0]! };
   }
 
-  /**
-   * The Card the Candidate already has, found by its marker: the lowest-numbered match when a duplicate exists, a hold when the search
-   * did not conclude, `create` when none exists.
-   */
-  async function existingCard(publication: Extract<Publication, { kind: 'jira' }>, candidate: RetroCandidateView): Promise<Existing<JiraTicketRef>> {
-    const found = await publication.tracker.findRetroCard(publication.scope, candidate.candidate_id).catch(() => null);
-    if (!found) return { held: retroPublicationUnavailable.search };
-    if (found.kind !== 'observed') return { held: found.code, waitSeconds: found.waitSeconds };
-    if (!found.cards.length) return 'create';
-    return { kind: 'found', ref: [...found.cards].sort((a, b) => Number(a.issueId) - Number(b.issueId))[0]! };
+  /** The issue the Candidate already has on GitHub, found by its marker. */
+  function existingIssue(publication: Extract<Publication, { kind: 'github' }>, candidate: RetroCandidateView): Promise<Existing<RetroIssueRef>> {
+    return existingItem(
+      async () => {
+        const found = await publication.tracker.findRetroIssue(publication.scope, publication.target.retroLabel, candidate.candidate_id);
+        return found.kind === 'observed' ? { kind: 'observed', items: found.issues } : found;
+      },
+      issue => issue.number,
+    );
+  }
+
+  /** The Card the Candidate already has on Jira, found by its marker. */
+  function existingCard(publication: Extract<Publication, { kind: 'jira' }>, candidate: RetroCandidateView): Promise<Existing<JiraTicketRef>> {
+    return existingItem(
+      async () => {
+        const found = await publication.tracker.findRetroCard(publication.scope, candidate.candidate_id);
+        return found.kind === 'observed' ? { kind: 'observed', items: found.cards } : found;
+      },
+      card => Number(card.issueId),
+    );
   }
 
   const githubPublished = (issue: RetroIssueRef): RetroCandidatePublication => ({
