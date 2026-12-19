@@ -22,20 +22,26 @@ export type HarnessFailure = { executionId: string; code: string; quota: Harness
  * `Retry-After`, the reset it gave, the fixed hour, or the step of the sequence of its credential). Registered once per Execution and
  * credential, whatever the number of times it is told; a wait already registered is never shortened.
  */
+/** The wait of a Harness limit observed at the ISO instant `at`, with the reset the Harness gave read from its instant. */
+export const harnessWaitAt = (code: string, quota: HarnessWait | undefined, at: string) =>
+  harnessWaitOf(code, quota, Date.parse(at), quota?.resetsAt ? Date.parse(quota.resetsAt) : Number.NaN);
+
 export function registerHarnessFailure(installation: Installation, failure: HarnessFailure): void {
-  const reason = waitReasonOf(failure.code, failure.quota?.sdkError);
+  const { quota } = failure;
+  const reason = waitReasonOf(failure.code, quota?.sdkError);
   // A stop that only reads the wait of a credential already waiting is no failure of it.
-  if (!reason || failure.quota?.existing) return;
-  const { notBeforeMs, waitSeconds, source } = harnessWaitOf(failure.code, failure.quota, Date.parse(failure.at));
+  if (!reason || quota?.existing) return;
+  const credential = quota?.credential ?? null;
+  const { notBeforeMs, waitSeconds, source } = harnessWaitAt(failure.code, quota, failure.at);
   installation.credentialWaits = observeCredentialWait(installation.credentialWaits, {
-    credential: failure.quota?.credential ?? null,
+    credential,
     reason,
     at: failure.at,
     notBefore: new Date(notBeforeMs).toISOString(),
     waitSeconds,
     source,
     executionId: failure.executionId,
-    streak: failure.quota?.streak ?? credentialStreak(installation.credentialWaits, failure.quota?.credential ?? null),
+    streak: quota?.streak ?? credentialStreak(installation.credentialWaits, credential),
   });
 }
 

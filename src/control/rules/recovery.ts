@@ -160,20 +160,17 @@ export type HarnessWaitSource = 'retry-after' | 'usage-reset' | 'rate-backoff' |
  * The wait of a Harness limit at `atMs` and where its deadline came from: the provider's `Retry-After` (bounded), else the reset the
  * usage endpoint gave, else the fixed interval (quota) or the rate wait of its run (fixed interval once its run outgrows the schedule).
  */
-export function harnessWaitOf(code: string, quota: HarnessWait | undefined, atMs: number) {
+export function harnessWaitOf(code: string, quota: HarnessWait | undefined, atMs: number, resetsAtMs: number) {
   if (quota?.retryAfterSeconds !== undefined) return { ...harnessRetryAfterWait(quota.retryAfterSeconds, atMs), source: 'retry-after' as const };
-  const reset = resetAhead(quota, atMs);
+  const reset = resetAhead(resetsAtMs, atMs);
   if (reset !== null) return { ...harnessQuotaWait(reset, atMs), source: 'usage-reset' as const };
   const streak = quota?.streak ?? 0;
   if (code !== harnessRateCode) return { ...harnessQuotaWait(null, atMs), source: 'fixed-interval' as const };
   const source = streak < harnessRateWaitsSeconds.length ? ('rate-backoff' as const) : ('fixed-interval' as const);
   return { ...harnessRateWait(streak, atMs), source };
 }
-/** The reset the Harness gave, when it is still ahead of `atMs`; else null. */
-function resetAhead(quota: HarnessWait | undefined, atMs: number) {
-  const reset = quota?.resetsAt ? Date.parse(quota.resetsAt) : Number.NaN;
-  return Number.isFinite(reset) && reset > atMs ? reset : null;
-}
+/** The reset the Harness gave (`resetsAtMs`, read from its ISO instant), when it is still ahead of `atMs`; else null. */
+const resetAhead = (resetsAtMs: number, atMs: number) => (Number.isFinite(resetsAtMs) && resetsAtMs > atMs ? resetsAtMs : null);
 type RecordedExecution = Pick<ExecutionView, 'end' | 'held'>;
 /** The limit an Execution recorded: at its end (the review round's hold keeps the facts), else at its hold. */
 const recordedLimit = ({ end, held }: RecordedExecution) =>

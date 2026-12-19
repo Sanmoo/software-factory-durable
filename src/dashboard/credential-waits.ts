@@ -31,8 +31,8 @@ export function credentialWaits(status: ControlStatus): Html | null {
   if (!waiting?.length) return null;
   return html`<h2>Credenciais em espera</h2>
     <p class="note">
-      A espera é da credencial, pela identidade dela, e vale para o Builder e para os Revisores que a usam. Nenhuma sessão saudável é interrompida, e a
-      chamada que volta ao fim da espera é a do despacho normal.
+      A espera é da credencial, pela identidade dela, e vale para o Builder e para os Revisores que a usam. Nenhuma sessão saudável é interrompida, e a chamada
+      que volta ao fim da espera é a do despacho normal.
     </p>
     <ul>
       ${waiting.map(row)}

@@ -4,9 +4,7 @@ import {
   bootCapacityWait,
   harnessCreditsCode,
   harnessRateCode,
-  harnessRateWaitsSeconds,
   harnessRetryAfterMaxSeconds,
-  harnessWaitOf,
   isHarnessWait,
   type HarnessWaitSource,
   recoveryBackoff,
@@ -15,7 +13,7 @@ import {
 import type { WorkRecord } from './work-record.js';
 import type { HarnessWait } from '../types.js';
 import type { Installation } from './documents.js';
-import { registerHarnessFailure } from './credential-waits.js';
+import { harnessWaitAt, registerHarnessFailure } from './credential-waits.js';
 
 /**
  * Inside a commit (ticket 26, spec §4.4): an interrupted Execution whose failure is a transient operational one returns the Work to its SAME
@@ -216,7 +214,7 @@ export function applyHarnessWait(
   const credential = input.quota?.credential ?? null;
   const rate = input.code === harnessRateCode;
   const streak = rate ? (input.quota?.streak ?? 0) : 0;
-  const { notBeforeMs, waitSeconds, source } = harnessWaitOf(input.code, input.quota, Date.parse(input.at));
+  const { notBeforeMs, waitSeconds, source } = harnessWaitAt(input.code, input.quota, input.at);
   const notBefore = new Date(notBeforeMs).toISOString();
   work.bootDeferral = { code: input.code, executionId: input.executionId, requestedAt: input.at, notBefore, waitSeconds, attempt: streak, credential };
   const why = harnessWaitWhy(source, input.quota, waitSeconds, streak);

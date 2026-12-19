@@ -28,7 +28,8 @@ export function waitReasonOf(code: string, sdkError?: SdkError): CredentialWaitR
   return sdkError === 'overloaded' ? 'unavailable' : 'rate';
 }
 /** The code the Work-level views name for a reason (a rate wait and an unavailability are both the provider's rate wait). */
-export const codeOfWaitReason = (reason: CredentialWaitReason) => (reason === 'quota' ? harnessQuotaCode : reason === 'credits' ? harnessCreditsCode : harnessRateCode);
+export const codeOfWaitReason = (reason: CredentialWaitReason) =>
+  reason === 'quota' ? harnessQuotaCode : reason === 'credits' ? harnessCreditsCode : harnessRateCode;
 
 /** One wait of a credential: why, since when, until when, and the Execution whose failure it records. */
 export type CredentialWait = {
@@ -171,7 +172,13 @@ export function credentialStatus(waits: CredentialWaits | undefined, key: string
   const last = current.at(-1);
   if (!last) return null;
   const exhausted = current.filter(wait => isExhausting(wait.reason));
-  return { credential: key, state: exhausted.length ? 'exhausted' : 'pace', until: last.notBefore, exhaustedUntil: exhausted.at(-1)?.notBefore ?? null, waits: current };
+  return {
+    credential: key,
+    state: exhausted.length ? 'exhausted' : 'pace',
+    until: last.notBefore,
+    exhaustedUntil: exhausted.at(-1)?.notBefore ?? null,
+    waits: current,
+  };
 }
 /** Every credential waiting at `now`, by key. */
 export const credentialStatuses = (waits: CredentialWaits | undefined, now: string): CredentialStatus[] =>
@@ -180,7 +187,8 @@ export const credentialStatuses = (waits: CredentialWaits | undefined, now: stri
     .flatMap(key => credentialStatus(waits, key, now) ?? []);
 
 /** Whether the registry key `key` is the credential `identity` (a wait recorded with no credential, before the OAuth login had one, is the login's). */
-const holds = (key: string, identity: string | null) => key === credentialKey(identity) || (key === unnamedCredential && Boolean(identity?.startsWith(loginCredentialPrefix)));
+const holds = (key: string, identity: string | null) =>
+  key === credentialKey(identity) || (key === unnamedCredential && Boolean(identity?.startsWith(loginCredentialPrefix)));
 
 /** The wait that holds a role: its credential, until when, why, and whether that credential is without quota or credits meanwhile. */
 export type CredentialHold = {

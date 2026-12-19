@@ -88,7 +88,15 @@ import {
   type SkillPackId,
 } from '../../workers/index.js';
 import { createBuilderCredentials, createRepositoryFetchCredentials, type GitHubAccess } from '../../platform/github/index.js';
-import { chooseHarness, loginCredential, opencodeGoModel, runtimeProfileOf, type ConfiguredModel, type GitHubScope, type WorkerThinkingLevel } from '../../contracts/index.js';
+import {
+  chooseHarness,
+  loginCredential,
+  opencodeGoModel,
+  runtimeProfileOf,
+  type ConfiguredModel,
+  type GitHubScope,
+  type WorkerThinkingLevel,
+} from '../../contracts/index.js';
 import { factorySkillPackIds } from '../../contracts/skill-pack.js';
 import { latestContinuationPack, piModelsAccepted, productionBuilderPrompt, productionProfile } from '../release.js';
 

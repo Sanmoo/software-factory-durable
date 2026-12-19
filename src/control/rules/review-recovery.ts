@@ -8,7 +8,15 @@ import {
   type SdkError,
   type UsageQueryResult,
 } from '../../contracts/index.js';
-import type { AdapterExecutionPorts, CarriedOpinionView, ExecutionView, HarnessWait, ReviewerFailure, ReviewerView, ReviewRoundView, WorkView } from '../types.js';
+import type {
+  AdapterExecutionPorts,
+  CarriedOpinionView,
+  ExecutionView,
+  HarnessWait,
+  ReviewerFailure,
+  ReviewerView,
+  ReviewRoundView,
+} from '../types.js';
 import { isGitHubWait } from './github-wait.js';
 import {
   credentialRenewal,

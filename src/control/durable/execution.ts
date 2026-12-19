@@ -192,6 +192,13 @@ export const activeExecution = (execution: ExecutionView | null) =>
 const withDefinitionCommit = (execution: ExecutionView, commit: string | undefined): ExecutionView =>
   commit === undefined ? execution : { ...execution, definitionCommit: commit };
 
+/** A credential of this Execution still waiting (quota/credits, or only pace/unavailability) refuses the admission; never anticipated. */
+function credentialWaitReasons(installation: Installation, input: { credentials?: readonly (string | null)[]; now?: number }): string[] {
+  if (!input.credentials) return [];
+  const hold = credentialHold(installation.credentialWaits, input.credentials, new Date(input.now ?? Date.now()).toISOString());
+  return hold ? [credentialHoldReason(hold)] : [];
+}
+
 /**
  * "Admitir Execução": in ONE commit, the Work is still open, pending and the Ticket's current cycle; the global pause is off; it has no
  * impediment; the native dependency evaluation is the one produced by THIS dispatch attempt and is satisfied; a Slot is free. Writes the
@@ -242,8 +249,7 @@ export async function admitExecution(
     const reasons: string[] = [];
     const installation = await installationIn(tx);
     if (installationPaused(installation)) reasons.push('GLOBAL_PAUSE');
-    const hold = input.credentials ? credentialHold(installation.credentialWaits, input.credentials, new Date(input.now ?? Date.now()).toISOString()) : null;
-    if (hold) reasons.push(credentialHoldReason(hold));
+    reasons.push(...credentialWaitReasons(installation, input));
     const work = await loadWork(tx, input.work_id);
     if (!work || !(await openCurrentWork(work, tx))) return { kind: 'refused' as const, reasons: ['WORK_NOT_CURRENT'] };
     if (!work.queue.pending || activeExecution(work.execution ?? null)) reasons.push('EXECUTION_ALREADY_ACTIVE');
@@ -1112,8 +1118,7 @@ export function applyConfirmedCessation(
   const end = execution.end!;
   end.cessation = 'confirmed';
   write(execution, { kind: 'cessation-confirmed' }, at, occupancy);
-  // An Execution that went through without a limit of its credentials starts their sequences of rate limits over; the waits running stay.
-  if (options.installation && end.credentials && !isHarnessWait(end.code)) registerHarnessSuccess(options.installation, end.credentials, at);
+  registerSuccessOf(options.installation, end, at);
   // A Question wait occupies no Slot: the Work returns to its SAME category/position; its impediment (until answered) still blocks.
   // A timeout keeps the same position too, blocked by its EXECUTION_TIMEOUT impediment until an explicit decision.
   if (end.outcome === 'question' || end.outcome === 'timeout') work.queue = { ...work.queue, pending: true };
@@ -1151,6 +1156,11 @@ export function applyConfirmedCessation(
   history(work, 'slot-released', executionId);
   settleCancelled(work, at);
   return answered;
+}
+
+/** An Execution that went through without a limit of its credentials starts their sequences of rate limits over; the waits running stay. */
+function registerSuccessOf(installation: Installation | undefined, end: NonNullable<ExecutionView['end']>, at: string) {
+  if (installation && end.credentials && !isHarnessWait(end.code)) registerHarnessSuccess(installation, end.credentials, at);
 }
 
 /** A failed end that comes back by itself after a wait: a transient failure as ONE operational recovery, or the Harness wait at its end. */

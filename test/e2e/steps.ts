@@ -1740,7 +1740,10 @@ Then(
     const waiting = (await this.status()).credentialWaits ?? [];
     assert.equal(waiting.length, 1, JSON.stringify(waiting));
     const [wait] = waiting;
-    assert.deepEqual([wait!.state, wait!.until, wait!.exhaustedUntil, wait!.waits.map(item => [item.reason, item.until])], ['exhausted', reset, reset, [['quota', reset]]]);
+    assert.deepEqual(
+      [wait!.state, wait!.until, wait!.exhaustedUntil, wait!.waits.map(item => [item.reason, item.until])],
+      ['exhausted', reset, reset, [['quota', reset]]],
+    );
     assert.match(wait!.credential, /^credentials\/[\w.-]+$/, 'a identidade da credencial é a referência dela, nunca um valor');
     assert.match(wait!.nextAction, /ends by itself at/);
     assert.doesNotMatch(JSON.stringify(waiting), /token|secret|sk-/i);

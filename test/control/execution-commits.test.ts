@@ -1037,5 +1037,9 @@ test('the admission commit refuses a credential that waits, allocates no Slot, a
     reasons: ['HARNESS_QUOTA_WAIT'],
   });
   assert.equal(await heldSlots(session, ['test']), 0);
-  assert.equal((await admission(['credentials/builder.json', 'credentials/free.json'], '2026-12-04T13:00:00.000Z')).kind, 'reserved', 'a free credential stays available');
+  assert.equal(
+    (await admission(['credentials/builder.json', 'credentials/free.json'], '2026-12-04T13:00:00.000Z')).kind,
+    'reserved',
+    'a free credential stays available',
+  );
 });

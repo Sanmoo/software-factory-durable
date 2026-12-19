@@ -165,8 +165,7 @@ export function createReviewRound(deps: {
       return streaksBefore.get(credential)!;
     };
     const hold = async (code: string, nextStep: string, quota?: HarnessWait) => {
-      const counted =
-        code === harnessRateCode && quota && quota.streak === undefined ? { ...quota, streak: await streakBefore(quota.credential) } : quota;
+      const counted = code === harnessRateCode && quota && quota.streak === undefined ? { ...quota, streak: await streakBefore(quota.credential) } : quota;
       await holdExecution(code, nextStep, counted);
       return false;
     };

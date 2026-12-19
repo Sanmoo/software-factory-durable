@@ -338,7 +338,10 @@ const quotaWait = {
 };
 
 test('the credentials that wait show their identity, what they are without, each reason with its deadline and what to do, in their own section', async () => {
-  const { text } = await rendered(() => list([blocked]), waiting([quotaWait, { ...quotaWait, credential: 'login:openai', state: 'pace', waits: [quotaWait.waits[1]] }]));
+  const { text } = await rendered(
+    () => list([blocked]),
+    waiting([quotaWait, { ...quotaWait, credential: 'login:openai', state: 'pace', waits: [quotaWait.waits[1]] }]),
+  );
   const section = text.split('<h2>Credenciais em espera</h2>')[1]!.split('<h2>')[0]!;
   for (const shown of [
     'credentials/claude-code.json',

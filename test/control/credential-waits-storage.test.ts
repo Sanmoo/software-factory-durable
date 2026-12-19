@@ -51,11 +51,27 @@ test('a Harness wait a Work recorded before the registry still holds its credent
   });
   assert.equal(admitted.kind, 'admitted');
   // The record an earlier release wrote: the wait on the Work, nothing in the Installation.
-  await guardedChange(session(), admitted.work_id, () => true, work => {
-    work.bootDeferral = { code: 'WORKER_HARNESS_QUOTA_LIMIT', executionId: 'e-0', requestedAt: at(12), notBefore: at(14), waitSeconds: 7200, attempt: 0, credential: A };
-  });
+  await guardedChange(
+    session(),
+    admitted.work_id,
+    () => true,
+    work => {
+      work.bootDeferral = {
+        code: 'WORKER_HARNESS_QUOTA_LIMIT',
+        executionId: 'e-0',
+        requestedAt: at(12),
+        notBefore: at(14),
+        waitSeconds: 7200,
+        attempt: 0,
+        credential: A,
+      };
+    },
+  );
   const waits = await readCredentialWaits(session(), await readWorks(session()));
-  assert.deepEqual(credentialStatuses(waits, at(13)).map(item => [item.credential, item.state, item.until, item.waits[0]!.source]), [[A, 'exhausted', at(14), 'legacy']]);
+  assert.deepEqual(
+    credentialStatuses(waits, at(13)).map(item => [item.credential, item.state, item.until, item.waits[0]!.source]),
+    [[A, 'exhausted', at(14), 'legacy']],
+  );
   assert.equal(credentialHold(waits, ['credentials/other.json', A], at(13))?.notBefore, at(14));
   assert.equal(credentialHold(waits, [A], at(14)), null, 'the deadline came');
   assert.equal((await readInstallation(session())).credentialWaits, undefined, 'reading writes nothing');

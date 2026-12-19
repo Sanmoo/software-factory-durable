@@ -14,7 +14,7 @@ import {
   type CredentialWaitObservation,
   type CredentialWaits,
 } from '../../src/control/rules/credential-waits.js';
-import { harnessWaitOf } from '../../src/control/rules/recovery.js';
+import { harnessWaitAt } from '../../src/control/durable/credential-waits.js';
 
 // The day of the examples: A runs out at 12h, and the instants of the spec's table are hours of it.
 const at = (hour: number, minute = 0) => `2026-12-04T${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}:00.000Z`;
@@ -36,18 +36,27 @@ const observation = (
   streak: 0,
   ...extra,
 });
-const observed = (...list: CredentialWaitObservation[]) => list.reduce<CredentialWaits | undefined>((waits, item) => observeCredentialWait(waits, item), undefined);
+const observed = (...list: CredentialWaitObservation[]) =>
+  list.reduce<CredentialWaits | undefined>((waits, item) => observeCredentialWait(waits, item), undefined);
 
 test("the deadline of each signal follows the spec's table: a reset ahead, the fixed hour without one or with a past one, the steps of pace", () => {
   const now = hourMs(12);
-  const wait = (code: string, quota: Parameters<typeof harnessWaitOf>[1], sdkError?: 'overloaded') => {
-    const { notBeforeMs, waitSeconds, source } = harnessWaitOf(code, quota, now);
+  const wait = (code: string, quota: Parameters<typeof harnessWaitAt>[1], sdkError?: 'overloaded') => {
+    const { notBeforeMs, waitSeconds, source } = harnessWaitAt(code, quota, new Date(now).toISOString());
     return { reason: waitReasonOf(code, sdkError), until: new Date(notBeforeMs).toISOString(), waitSeconds, source };
   };
   const quota = 'WORKER_HARNESS_QUOTA_LIMIT';
-  assert.deepEqual(wait(quota, { resetsAt: at(14), credential: A }), { reason: 'quota', until: at(14), waitSeconds: 7200, source: 'usage-reset' }, 'a future reset');
+  assert.deepEqual(
+    wait(quota, { resetsAt: at(14), credential: A }),
+    { reason: 'quota', until: at(14), waitSeconds: 7200, source: 'usage-reset' },
+    'a future reset',
+  );
   assert.deepEqual(wait(quota, { resetsAt: null, credential: A }), { reason: 'quota', until: at(13), waitSeconds: 3600, source: 'fixed-interval' }, 'no reset');
-  assert.deepEqual(wait(quota, { resetsAt: at(11), credential: A }), { reason: 'quota', until: at(13), waitSeconds: 3600, source: 'fixed-interval' }, 'a past reset');
+  assert.deepEqual(
+    wait(quota, { resetsAt: at(11), credential: A }),
+    { reason: 'quota', until: at(13), waitSeconds: 3600, source: 'fixed-interval' },
+    'a past reset',
+  );
   assert.deepEqual(wait(quota, { resetsAt: at(12), credential: A }).until, at(13), 'a reset right now is not ahead');
   assert.deepEqual(wait('WORKER_HARNESS_CREDITS_EXHAUSTED', { resetsAt: null, credential: A }), {
     reason: 'credits',
@@ -76,7 +85,10 @@ test('a credential keeps one deadline per reason, in any order they arrive: quot
       'both observations are registered',
     );
     const early = credentialStatus(waits, A, at(13));
-    assert.deepEqual([early?.state, early?.until, early?.exhaustedUntil, early?.waits.map(wait => wait.reason)], ['exhausted', at(15), at(14), ['quota', 'unavailable']]);
+    assert.deepEqual(
+      [early?.state, early?.until, early?.exhaustedUntil, early?.waits.map(wait => wait.reason)],
+      ['exhausted', at(15), at(14), ['quota', 'unavailable']],
+    );
     // Between 14h and 15h A is only waiting for its provider: it is held, and a switch is not authorized.
     const late = credentialStatus(waits, A, at(14, 30));
     assert.deepEqual([late?.state, late?.until, late?.exhaustedUntil, late?.waits.map(wait => wait.reason)], ['pace', at(15), null, ['unavailable']]);
@@ -85,10 +97,16 @@ test('a credential keeps one deadline per reason, in any order they arrive: quot
     assert.equal(credentialHold(waits, [A], at(14, 30))?.reason, 'unavailable');
   }
   // The inverse overlap: unavailability until 14h, quota until 15h. A stays without quota to the end.
-  for (const waits of [observed(observation('unavailable', at(14)), observation('quota', at(15))), observed(observation('quota', at(15)), observation('unavailable', at(14)))]) {
+  for (const waits of [
+    observed(observation('unavailable', at(14)), observation('quota', at(15))),
+    observed(observation('quota', at(15)), observation('unavailable', at(14))),
+  ]) {
     const middle = credentialStatus(waits, A, at(14, 30));
     assert.deepEqual([middle?.state, middle?.until, middle?.exhaustedUntil], ['exhausted', at(15), at(15)]);
-    assert.deepEqual(credentialStatus(waits, A, at(13))?.waits.map(wait => wait.reason), ['unavailable', 'quota']);
+    assert.deepEqual(
+      credentialStatus(waits, A, at(13))?.waits.map(wait => wait.reason),
+      ['unavailable', 'quota'],
+    );
     assert.equal(credentialStatus(waits, A, at(15)), null);
   }
 });
@@ -147,7 +165,11 @@ test('the credentials wait independently: B keeps its own deadline, a free crede
       [B, at(15)],
     ],
   );
-  assert.deepEqual(credentialStatuses(waits, at(14)).map(status => status.credential), [B], 'at 14h only A returns');
+  assert.deepEqual(
+    credentialStatuses(waits, at(14)).map(status => status.credential),
+    [B],
+    'at 14h only A returns',
+  );
   assert.equal(credentialHold(waits, ['credentials/free.json'], at(13)), null, 'a credential that never waited is free');
   assert.equal(credentialHold(waits, ['credentials/free.json', B], at(13))?.credential, B, 'one wait among the credentials of a role holds it');
   assert.equal(credentialHold(waits, [A, B], at(13))?.notBefore, at(15), 'the Builder and both Reviewers: the latest end holds them');
@@ -180,7 +202,10 @@ test('what the Operator does about a waiting credential names its identity and i
   const waits = observed(observation('quota', at(14)), observation('credits', at(15)));
   const status = credentialStatus(waits, A, at(13))!;
   assert.equal(status.state, 'exhausted');
-  assert.match(credentialNextAction(status), /^Restore the credit balance of credentials\/a\.json with its provider; the Factory tries it again after 2026-12-04T15:00:00\.000Z, with no test call\.$/);
+  assert.match(
+    credentialNextAction(status),
+    /^Restore the credit balance of credentials\/a\.json with its provider; the Factory tries it again after 2026-12-04T15:00:00\.000Z, with no test call\.$/,
+  );
   const pace = credentialStatus(observed(observation('rate', at(13))), A, at(12, 30))!;
   assert.match(credentialNextAction(pace), /^Nothing to do: the wait of credentials\/a\.json \(rate\) ends by itself at 2026-12-04T13:00:00\.000Z/);
 });

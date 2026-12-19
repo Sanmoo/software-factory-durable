@@ -99,7 +99,7 @@ import { dispatchBlockers, selectNext, type StackDependencies } from '../rules/d
 import { budgetCounters, costCeilingView, durationView, executionTimeoutSeconds, maxGrantAmount } from '../rules/budget.js';
 import { grantBudget, openCorrection, requestOperationalRecovery } from './budget.js';
 import { reconcileBoot, unsettled } from './recovery.js';
-import { dispatchGate, harnessRateCode } from '../rules/recovery.js';
+import { dispatchGate } from '../rules/recovery.js';
 import { credentialHold, credentialHoldReason, credentialNextAction, credentialStatuses } from '../rules/credential-waits.js';
 import { readCredentialWaits } from './credential-waits.js';
 import { executionCredentials } from '../rules/review-recovery.js';
@@ -629,7 +629,13 @@ export async function openControl(input: {
             state: status.state,
             until: status.until,
             exhaustedUntil: status.exhaustedUntil,
-            waits: status.waits.map(wait => ({ reason: wait.reason, observedAt: wait.observedAt, until: wait.notBefore, waitSeconds: wait.waitSeconds, source: wait.source })),
+            waits: status.waits.map(wait => ({
+              reason: wait.reason,
+              observedAt: wait.observedAt,
+              until: wait.notBefore,
+              waitSeconds: wait.waitSeconds,
+              source: wait.source,
+            })),
             nextAction: credentialNextAction(status),
           })),
         }

@@ -107,10 +107,10 @@ export function createDispatcher(deps: {
   questionRecorded?(): void;
   /** Identity of this controller process: origin of the monotonic elapsed values it records. */
   controllerRunId?: string;
-  /** Ticket 26: boot facts of this run and the persisted recovery wait, blocking a Work's start beyond its durable impediments, and the Harness
-   * wait of a credential the Builder or a Reviewer uses. */
   /** The wait of the credentials this definition's Builder and Reviewers use, at this instant (the Installation's and the Works' own). */
   credentialHold?(works: readonly WorkRecord[]): Promise<CredentialHold | null>;
+  /** Ticket 26: boot facts of this run and the persisted recovery wait, blocking a Work's start beyond its durable impediments, and the Harness
+   * wait of a credential the Builder or a Reviewer uses (the `hold`). */
   runBlockers?(work: WorkRecord, hold: CredentialHold | null): string[];
   /** The adapters whose inventory is unknown this run; admission never reserves their Slots. */
   unavailableAdapters?: readonly string[];
@@ -578,9 +578,10 @@ export function createDispatcher(deps: {
       ...workingMcp({ policies: { mcp: configuredScope?.mcp }, publication }),
     };
   }
+  const credentialHoldOf = async (works: readonly WorkRecord[]) => (await deps.credentialHold?.(works)) ?? null;
   async function dispatchOne(tried: Set<string>, pass: string): Promise<boolean> {
     const works = await deps.readWorks();
-    const hold = (await deps.credentialHold?.(works)) ?? null;
+    const hold = await credentialHoldOf(works);
     // Ticket 22 (spec §4.3): repairs before normal Works, FIFO in each category, no preemption of a running activity.
     const candidates = queueOrder(
       works.filter(work => work.result === 'open' && work.queue.pending && !handles.has(work.work_id) && !tried.has(work.work_id)),

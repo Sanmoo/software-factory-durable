@@ -1418,7 +1418,10 @@ test('two reviewers that exhaust A and B in the same round leave two waits, each
   // Only the wait of the reviewer that stopped the round is the Work's own; the other is the credential's, whoever its Work is.
   assert.equal(work.bootDeferral?.credential, 'credentials/a.json');
   const status = (await h.control.inspect({ kind: 'status' })) as ControlStatus;
-  assert.deepEqual(status.credentialWaits![1]!.waits.map(item => [item.reason, item.until, item.source]), [['quota', bUntil, 'usage-reset']]);
+  assert.deepEqual(
+    status.credentialWaits![1]!.waits.map(item => [item.reason, item.until, item.source]),
+    [['quota', bUntil, 'usage-reset']],
+  );
   // At the deadline of A the Work still waits for B: the latest end of the credentials of the Builder and both Reviewers holds the dispatch.
   h.execution.jumpCalendar(2 * 3600_000 + 1000);
   const shown = await h.control.inspect({ kind: 'show', work_id: work.work_id });
@@ -1426,11 +1429,11 @@ test('two reviewers that exhaust A and B in the same round leave two waits, each
   assert.deepEqual(await credentialWaitsOf(h.control), [['credentials/b.json', 'exhausted', bUntil]]);
   assert.equal(activations(h.execution.kinds).length, 3, 'nothing starts while B waits');
   h.execution.jumpCalendar(3600_000);
-  const after = await h.settle('reviewed again', value => value.execution?.executionId !== work.execution!.executionId && value.execution?.end?.outcome === 'completed');
-  assert.deepEqual(
-    [after.budget!.recoveries.consumed, after.execution!.review!.rounds[0]!.reviewers.standards.opinion?.conclusion],
-    [0, 'clean'],
+  const after = await h.settle(
+    'reviewed again',
+    value => value.execution?.executionId !== work.execution!.executionId && value.execution?.end?.outcome === 'completed',
   );
+  assert.deepEqual([after.budget!.recoveries.consumed, after.execution!.review!.rounds[0]!.reviewers.standards.opinion?.conclusion], [0, 'clean']);
   assert.deepEqual(await credentialWaitsOf(h.control), []);
 });
 
@@ -1449,7 +1452,10 @@ test('a credential the Harness refused to Standards blocks the Work but erases n
     {},
     { remote },
   );
-  const work = await h.settle('credential refused', value => value.execution?.end?.code === 'REVIEWER_CREDENTIAL_REFUSED' && value.execution.slot.held === false);
+  const work = await h.settle(
+    'credential refused',
+    value => value.execution?.end?.code === 'REVIEWER_CREDENTIAL_REFUSED' && value.execution.slot.held === false,
+  );
   assert.deepEqual(
     [work.execution!.end?.code, work.impediments.map(item => item.code), work.pendingRecovery, work.budget!.recoveries.consumed],
     ['REVIEWER_CREDENTIAL_REFUSED', ['RECOVERY_BLOCKED'], null, 0],
