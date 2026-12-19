@@ -50,8 +50,8 @@ export type FactoryDefinitionSource = NonNullable<InstallationConfiguration['def
 export type FactoryDefinitionTip = { kind: 'read'; commit: string; text: string | null } | { kind: 'unread'; code: string };
 export type FactoryDefinitionTipReader = (githubApp: InstallationConfiguration['githubApp'], source: FactoryDefinitionSource) => Promise<FactoryDefinitionTip>;
 /**
- * The Factory definition a repository gives: the source, the commit of the applied copy (null without one) and, when the tip was not applied,
- * the refused tip with its errors or the code of the failed read.
+ * The Factory definition a repository gives: the source, the commit of the definition in force (the applied copy's, null without one) and,
+ * when the tip was refused or not read, the refused tip with its errors or the code of the failed read.
  */
 export type FactoryDefinitionReport = FactoryDefinitionSource & {
   commit: string | null;

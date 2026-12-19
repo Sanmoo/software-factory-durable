@@ -115,7 +115,7 @@ GitHub, com o token de instalação (`contents: read`), sem clone. O repositóri
   para um papel) é recusada como uma inválida, com o commit e o motivo. A composição de tudo o que a Definição da fábrica decide
   é uma função só da definição validada (os perfis de cada papel, as fontes MCP, os escopos de repositório, as Ticket sources e
   o Triager). O `doctor`, o `factory definition validate` e o `factory upgrade` leem a definição só pelo schema e pelas
-  credenciais citadas: a composição decide na partida e no ciclo de polling de um texto novo.
+  credenciais citadas: a composição decide na partida e, no ciclo de polling, só quando o texto é novo.
 - Com o GitHub fora, a fábrica parte da cópia e escreve `FACTORY_DEFINITION_BRANCH_UNREAD` com o motivo.
 - Sem cópia, uma ponta inválida ou ilegível recusa a partida com `CONFIGURATION_INVALID`: os erros da ponta, com o commit,
   ou `FACTORY_DEFINITION_BRANCH_UNREAD`. Antes da primeira partida, o `doctor` mostra `FACTORY_DEFINITION_NOT_APPLIED`.
@@ -123,8 +123,8 @@ GitHub, com o token de instalação (`contents: read`), sem clone. O repositóri
 
 O merge na branch aplica a Factory definition sem comando do Operator, sem pausa e sem reiniciar o controlador. O texto do
 `factory.yaml`, byte a byte, identifica a Factory definition. A cada ciclo de polling, o controlador lê a ponta da branch e, no
-fim do ciclo, uma ponta com um texto do `factory.yaml` diferente do texto em vigor, válido e componível passa a ser a definição em
-vigor e é escrita logo como cópia aplicada: a admissão, o polling das Ticket sources, a Discovery, a leitura de Dependencies e as
+fim do ciclo, uma ponta com um texto do `factory.yaml` novo, válido e componível passa a ser a definição em vigor e é escrita
+logo como cópia aplicada: a admissão, o polling das Ticket sources, a Discovery, a leitura de Dependencies e as
 decisões entre Execuções que vêm depois usam essa definição, e um repositório ou uma Ticket source nova é atendida a partir do
 ciclo seguinte. Um texto novo substitui o anterior do mesmo jeito; um comentário ou espaço em branco mudado no `factory.yaml` já
 é um texto novo.
