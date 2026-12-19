@@ -13,10 +13,12 @@ credencial Jira é aberto.
 
 - Use uma conta Atlassian que consiga, **no projeto configurado**: _Browse projects_ (ler projeto,
   Tickets, vínculos, categoria de status e comentários), _Add comments_ (comentários comuns, sem
-  restrição de visibilidade), _Link issues_ (manter os _remote links_ da Factory) e, quando a
-  instalação tem o bloco `retro:` (a fonte Jira com Retro que cria Cards), _Create issues_ (criar o
-  Card de cada Candidato da Retro no projeto; o `doctor --authenticated` cobra essa permissão e nomeia
-  _"Create issues"_ no próximo passo quando falta). A Factory nunca preenche campo customizado: um
+  restrição de visibilidade), _Link issues_ (manter os _remote links_ da Factory) e, só na fonte
+  Jira que a Retro pode usar como saída de repositório (`retro.repository` ligado, Triagem ligada na
+  fonte e a fonte escolhida para algum repositório que ela atende), _Create issues_ (criar o Card de
+  cada Candidato da Retro no projeto; o `doctor --authenticated` cobra essa permissão dessa fonte e
+  nomeia _"Create issues"_ no próximo passo quando falta). Fonte sem Triagem, ou com
+  `retro.repository: false`, não precisa dela. A Factory nunca preenche campo customizado: um
   campo obrigatório que ela não conhece é uma recusa do Jira, não um convite para ampliar a conta. Nada
   além disso.
 - **Não** é preciso uma conta exclusiva nem informar `accountId`: a Factory reconhece os próprios
@@ -127,7 +129,9 @@ faltando dá `JIRA_PERMISSION_MISSING` com a permissão a pedir ao administrador
 dá `JIRA_CREDENTIAL_UNAVAILABLE`. Qualquer resultado diferente de `ok` sai com exit 3. A Factory nunca
 pede nem amplia acesso por conta própria.
 
-Com o bloco `retro:` na Definição da fábrica, cada fonte Jira é diagnosticada também para a Retro:
+Com o bloco `retro:` na Definição da fábrica, a fonte Jira que a Retro pode usar como saída de repositório
+(`retro.repository` ligado, Triagem ligada na fonte e a fonte escolhida para algum repositório que ela atende;
+as outras não são cobradas) é diagnosticada também para a Retro:
 `facts.issueCreate` traz a permissão _Create issues_ (`CREATE_ISSUES`), exigida para o Card de cada
 Candidato; faltando, o resultado sai bloqueado com `JIRA_PERMISSION_MISSING` e o próximo passo nomeia
 _"Create issues"_ para pedir ao administrador do Jira, sem ler os tipos de Card. Com a permissão, o

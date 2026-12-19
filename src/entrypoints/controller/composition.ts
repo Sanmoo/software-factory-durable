@@ -20,6 +20,7 @@ import {
   type JiraTransport,
 } from '../../issue-tracker/index.js';
 import {
+  retroJiraOutputSources,
   triageSources,
   type McpProfileConfiguration,
   type McpServerConfiguration,
@@ -292,6 +293,8 @@ export function composeProductionAccess(input: {
   // The `triage` block of a source, on only where `triageSources` says so. A block the Host cannot serve stays on the
   // source as not available: its requests are kept and `needs-triage` still suspends admission, but nothing is created or investigated.
   const triageOn = new Set<unknown>(triageSources({ triage: effective.triage, ticketSources: configured }));
+  // Only the Jira source the Retro may publish through is asked for Create issues and lists Card types; no other source ever creates a Card.
+  const retroOutput = retroJiraOutputSources({ retro: effective.retro, triage: effective.triage, ticketSources: configured });
   const triageOf = (source: (typeof configured)[number]) => (source.triage ? { triage: { ...source.triage, available: triageOn.has(source) } } : {});
   const sources: TicketSource[] = configured.map(source =>
     source.tracker === 'github'
@@ -306,7 +309,7 @@ export function composeProductionAccess(input: {
           discover: source.discover,
           routes: source.routes.map(route => ({ componentId: route.componentId, repository: route.repository })),
           linkTypes: source.linkTypes.map(item => ({ id: item.id, blocks: item.blocks })),
-          ...(effective.retro ? { retro: { issueTypeId: source.retro?.issueTypeId ?? null } } : {}),
+          ...(retroOutput.has(source) ? { retro: { issueTypeId: source.retro?.issueTypeId ?? null } } : {}),
         },
   );
   const jiraSources = configured.filter(source => source.tracker === 'jira');
