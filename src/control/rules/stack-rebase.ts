@@ -30,7 +30,7 @@ export function stackRebaseQuery(work: StackedWork, base: BaseHead | null): { ba
   return head && head !== base.head ? { baseHead: base.head, head } : null;
 }
 const moves = (work: StackedWork, base: BaseHead) => (work.stack?.stack === null ? base.settled : base.ready);
-const onBase = (work: StackedWork, base: BaseHead) => work.result === 'open' && base.work_id === work.stack?.base && work.publication?.base === base.branch;
+const onBase = (work: StackedWork, base: BaseRef) => work.result === 'open' && base.work_id === work.stack?.base && work.publication?.base === base.branch;
 /**
  * The top a Work was retargeted to, as the Base it joins right above, once its pull request at `head` contains that top's current head
  * (the same head, or the recorded comparison of these two heads); null before.
@@ -51,10 +51,12 @@ function linkedHead(work: StackedWork): string | null {
   return head && publication!.linkedHeads?.includes(head) ? head : null;
 }
 
+/** The Base as the conflict rules read it: the head of its pull request and the branch it is published over. */
+type BaseRef = Pick<BaseHead, 'work_id' | 'branch' | 'head'>;
 type ConflictCheck = { latest: { conflict: string; pullRequest: { headSha: string | null } } } | null;
 type ConflictingWork = StackedWork & { checks?: ConflictCheck };
 /** The two heads of a Work whose pull request conflicts at a head the Factory linked, over its open Base; null otherwise. */
-function conflictHeads(work: ConflictingWork, base: BaseHead | null): { baseHead: string; head: string } | null {
+function conflictHeads(work: ConflictingWork, base: BaseRef | null): { baseHead: string; head: string } | null {
   const head = linkedHead(work);
   const latest = work.checks?.latest;
   if (!base || !head || !onBase(work, base) || latest?.conflict !== 'conflict' || latest.pullRequest.headSha !== head) return null;
@@ -65,7 +67,7 @@ function conflictHeads(work: ConflictingWork, base: BaseHead | null): { baseHead
  * The two heads to compare for a trunk conflict, whatever the Base's readiness (a Base under its own Repair still has the head the Work may
  * contain); null when the pull request does not conflict over its Base or the heads are the same.
  */
-export function trunkConflictQuery(work: ConflictingWork, base: BaseHead | null): { baseHead: string; head: string } | null {
+export function trunkConflictQuery(work: ConflictingWork, base: BaseRef | null): { baseHead: string; head: string } | null {
   const query = conflictHeads(work, base);
   return query && query.head !== query.baseHead ? query : null;
 }
@@ -79,7 +81,7 @@ export const containsBaseHead = (ancestry: StackAncestry | null | undefined, que
  * contains the Base's current head (the same head, or the recorded contained comparison); null otherwise, including while the comparison is
  * not recorded (the conflict is then repaired as before).
  */
-export function trunkOnlyConflict(work: ConflictingWork, base: BaseHead | null): { baseHead: string; head: string } | null {
+export function trunkOnlyConflict(work: ConflictingWork, base: BaseRef | null): { baseHead: string; head: string } | null {
   const query = conflictHeads(work, base);
   return query && containsBaseHead(work.stack?.ancestry, query) ? query : null;
 }

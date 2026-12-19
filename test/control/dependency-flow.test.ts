@@ -1280,8 +1280,7 @@ const failing = (remote: Remote, number: number) => {
     ],
   };
 };
-/** #2 stacked over #1, its pull request #8 containing #1's head (`contains`) and conflicting on GitHub with the trunk. */
-/** The Base #1's pull request #7 conflicts with the trunk at its head, or its mergeability there is unknown. */
+/** The pull request's mergeability at its head is unknown: its checks evaluation does not say clean nor conflict. */
 const mergeableUnknown = (remote: Remote, number: number) => {
   const pull = observedOf(remote, number);
   pull.pullRequest = { ...pull.pullRequest, mergeable: null, rebaseable: null };
