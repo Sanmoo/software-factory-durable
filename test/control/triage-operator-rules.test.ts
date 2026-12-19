@@ -235,6 +235,7 @@ test('a summary is exactly what the lists show of one request', () => {
     lastEventAt: '2026-03-01T10:06:00.000Z',
     attempts: { made: 2, charged: 2, total: 2 },
     waiting: null,
+    blocked: null,
     investigation: { spentMs: 180_000, remainingMs: 720_000 },
     capacity: 'investigating',
     verdict: { state: 'recorded', link: null },
@@ -518,4 +519,40 @@ test('a cleanup plan lists what goes, what stays, and the exact command that con
     triageCleanupPlan({ planId: 'p2', request_id: 'r1', at, items: [], id: 'r1' }).nextStep,
     'Nothing to remove: no transcript and no Verdict text are kept for this request.',
   );
+});
+
+test('a blocked request is shown as blocked, with the cause, the balance and the command, outside the queue that starts and apart from any wait or Impediment', () => {
+  const block = { code: 'WORKER_MODEL_NOT_FOUND', since: at, attempt: 't1-1-0a1b2c3d', credential: 'credentials/triager.json' };
+  const blocked = request('queued', {
+    block,
+    attempts: [attempt(1, { code: 'WORKER_MODEL_NOT_FOUND', charge: 'exempt' })],
+    limits: { attempts: 2, investigationMs: 15 * 60_000 },
+  });
+  const hold = { credential: 'credentials/triager.json', code: 'WORKER_HARNESS_QUOTA_LIMIT', reason: 'quota' as const, notBefore: at, exhausted: true };
+  const shown = triageSummary(blocked, { ...facts, hold, queue: [] });
+  assert.deepEqual([shown.blocked, shown.waiting, shown.attempts, shown.impediments], [block, null, { made: 1, charged: 0, total: 2 }, []]);
+  assert.match(
+    shown.nextStep,
+    /blocked, not started.*does not know the model.*`factory triage resume 0b9c6a52-3d3e-4c8f-9a51-000000000001`.*alone does not release it/,
+  );
+  assert.match(shown.nextStep, /1 attempt\(s\) made, 0 charged/);
+  assert.equal(
+    triageSummary({ ...blocked, state: 'abandoned', end: { at, code: 'CANCELLED_BY_OPERATOR' } }, facts).blocked,
+    null,
+    'an ended request is blocked no more',
+  );
+  const status = triageStatus([blocked, request('queued', { triage_request_id: 'other', sequence: 2 })], 1, 0, { ...facts, hold: null });
+  assert.deepEqual(
+    [status.queued, status.blocked, status.investigations.map(row => [row.id, row.blocked?.code ?? null])],
+    [
+      2,
+      1,
+      [
+        [blocked.triage_request_id, block.code],
+        ['other', null],
+      ],
+    ],
+  );
+  assert.match(status.nextStep, /1 request\(s\) blocked.*`factory triage resume <id>`/);
+  assert.equal(triageStatus([], null, 0, facts).blocked, 0);
 });

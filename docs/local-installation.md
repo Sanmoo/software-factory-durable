@@ -647,6 +647,43 @@ esquecido, e depois de um reinício do controlador.
   tentativas feitas e cobradas, o tempo gasto e o que resta, os limites fixados, o motivo e o prazo da espera e a previsão da próxima
   ação. A publicação e os limites de pedidos e de ferramentas por sessão não mudam.
 
+- **Credencial recusada ou modelo inexistente.** Quando o provedor recusa a credencial do Triager ou do Retrospector
+  (`WORKER_CREDENTIAL_REFUSED`) ou não conhece o modelo (`WORKER_MODEL_NOT_FOUND`), nenhuma espera resolve e outra sessão seria
+  recusada do mesmo jeito: a investigação fica **bloqueada**. A fábrica grava a causa e a credencial **antes** de pedir a parada do
+  ambiente; o bloqueio não avança a fila de modelos, não cobra a tentativa (ela fica feita e isenta), não se repete sozinho nem
+  ocupa capacidade depois de o ambiente confirmar a parada. Uma queda do controlador entre o diagnóstico e a confirmação mantém a
+  causa gravada e a tentativa sem cobrança. O pedido da Triagem segue `queued` (a Retro, `investigating`), com a identidade, o
+  lugar, o saldo real de tempo e tentativas e, na Retro, a seleção de Trabalhos intactos; ele não é uma publicação pendente nem
+  capacidade retida. Uma Retro bloqueada mantém a vez na fila da instalação, que roda uma Retro por vez. Um registro sem
+  diagnóstico gravado mantém a regra de sempre (modelo inexistente falha a investigação; credencial recusada é uma tentativa
+  cobrada).
+- **Retomar.** Depois de renovar a credencial ou corrigir o modelo na definição, o Operador recoloca o **mesmo** pedido na fila:
+  - `factory triage resume <id|Ticket>` retoma a Triagem bloqueada (pelo identificador do pedido ou pela referência do Ticket);
+  - `factory retro resume <id>` retoma a Retro bloqueada.
+
+  Só retoma o pedido bloqueado por essa causa: um pedido que espera a credencial por cota, créditos ou ritmo, um que já
+  começou outra sessão, um que terminou (`..._ALREADY_ENDED`), uma Triagem já em publicação (`TRIAGE_PUBLISHING_IN_PROGRESS`) e
+  um identificador que não existe (`..._NOT_FOUND`) são recusados com `not-applied`, código de saída 2 e nenhum efeito. A definição
+  em vigor vale na nova tentativa (modelo e credencial), mas aplicar a definição não libera o bloqueio: só o comando libera. A
+  nova tentativa só começa depois de o ambiente confirmar a parada da anterior, usa o saldo que restava e, se o provedor recusar
+  de novo, o pedido volta ao bloqueio sem repetição automática. Os comandos duplicados (mesma identidade) devolvem o recibo
+  gravado, e dois comandos concorrentes de identidades diferentes iniciam uma só tentativa: o segundo vê o pedido já liberado.
+  - Na Triagem, a autorização do Ticket é conferida de novo: sem `needs-triage` (ou com o Ticket fechado ou com um Work), o
+    pedido segue o Ticket como acontece numa espera automática e o comando é recusado com `TRIAGE_AUTHORIZATION_LOST`; um Ticket
+    que não pôde ser lido recusa com `TRIAGE_TICKET_UNREADABLE` e o pedido segue bloqueado.
+  - Na Retro, a definição em vigor precisa ainda pedir a Retro para o repositório: se ela foi desligada ou o repositório saiu da
+    definição durante o bloqueio, a Retro é cancelada, como na espera automática, e o comando é recusado com o motivo
+    (`RETRO_DISABLED_BY_DEFINITION` ou `RETRO_REPOSITORY_REMOVED_BY_DEFINITION`); os Works dela continuam elegíveis.
+  - Cancelar (`factory triage cancel`, `factory retro cancel`) encerra a investigação bloqueada como qualquer outra. Sem
+    tentativas ou tempo restantes, a retomada encerra a investigação com o código do limite que acabou.
+
+  O resultado de uma investigação retomada é registrado uma vez: o Parecer da Triagem, o Relatório e os Candidatos da Retro não
+  se duplicam, porque a tentativa bloqueada nunca produziu resultado.
+
+- **Onde ver o bloqueio.** `factory triage <id>`, `factory retro <id>`, `factory status --json` (`triage.blocked` e
+  `investigations[].blocked`) e o Painel mostram a causa, a credencial, desde quando, as tentativas feitas e cobradas, o tempo
+  gasto e o que resta, e o comando que retoma.
+
 A troca de Perfil quando a cota acaba não faz parte desta entrega: a fábrica só espera e informa.
 
 ## Fontes de Tickets
@@ -860,7 +897,7 @@ retro:
   deixa relatório, não vira Bloqueio de nenhum Work e aparece em `factory retros` e `factory retro <id>` com o código. Os
   Works dela continuam elegíveis para a Retro seguinte. `factory usage` soma o custo de todas as tentativas medidas da Retro.
 - `factory retro run <owner/repo>` põe uma Retro na fila agora, ignorando só o período; `factory retro cancel <id>` encerra uma
-  que não terminou; `factory retros` lista as Retros, em ordem de chegada, e `factory retro <id>` mostra o estado de uma: o repositório, o estado (`queued`, `investigating`,
+  que não terminou; `factory retro resume <id>` retoma a que uma credencial recusada ou um modelo inexistente bloqueou; `factory retros` lista as Retros, em ordem de chegada, e `factory retro <id>` mostra o estado de uma: o repositório, o estado (`queued`, `investigating`,
   `publishing`, `completed` ou `failed`), o início e o código da falha, o custo somado das tentativas, o estado de cada Work entregue, de
   cada Candidato o título, o destino, a categoria, os Works citados e a publicação: o link da issue de cada Candidato
   publicado, `pending` enquanto a issue não sai, ou `not-published` com o código e o motivo (o teto de Tickets, por exemplo), e

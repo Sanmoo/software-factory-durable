@@ -46,6 +46,15 @@ test('`retros` and `retro <id>` are the two views, and only a view of them; `ret
     retro_id: id,
     origin: 'local-cli',
   });
+  const resume = parseRetroCommand(['retro', 'resume', id, '--request-id', 'req-3']);
+  assert.equal(resume?.request.mode, 'accept');
+  assert.equal(resume?.requestId, 'req-3');
+  assert.deepEqual(resume?.request.mode === 'accept' ? resume.request.payload('req-3') : null, {
+    request_id: 'req-3',
+    operation: 'retro-resume',
+    retro_id: id,
+    origin: 'local-cli',
+  });
 });
 
 test('a malformed line is refused as a whole: a missing operand, a bad repository or identity, an unknown or repeated flag', () => {
@@ -60,6 +69,10 @@ test('a malformed line is refused as a whole: a missing operand, a bad repositor
     ['retro', 'cancel'],
     ['retro', 'cancel', 'not-an-identity'],
     ['retro', 'cancel', id, id],
+    ['retro', 'resume'],
+    ['retro', 'resume', 'not-an-identity'],
+    ['retro', 'resume', id, id],
+    ['retro', 'resume', id, '--attempt', 'x'],
     ['retro', 'cancel', id, '--request-id', 'bad identity'],
     ['retros', 'extra'],
     ['retros', '--request-id', 'req-1'],

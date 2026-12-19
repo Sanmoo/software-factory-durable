@@ -357,3 +357,21 @@ test('the next step of retained capacity names the attempt, what the stop answer
       'factory triage release r1 --attempt t1-0 --reason "..."',
   );
 });
+
+test('a request is blocked only by the attempt whose own diagnosis recorded a refused credential or an unknown model; the same code without it keeps its old end', () => {
+  const diagnosed = (code: string) => {
+    const attempt = ended(0, 1, code);
+    return {
+      attempt: 't1-1-aa',
+      diagnosis: { code, at: at(1), credential: 'credentials/triager.json' },
+      end: { ...attempt.end, charge: 'exempt' as const },
+    };
+  };
+  for (const code of ['WORKER_CREDENTIAL_REFUSED', 'WORKER_MODEL_NOT_FOUND'])
+    assert.deepEqual(afterAttemptWithoutVerdict(budget, [diagnosed(code)]), {
+      to: 'queued',
+      block: { code, since: at(1), attempt: 't1-1-aa', credential: 'credentials/triager.json' },
+    });
+  assert.deepEqual(afterAttemptWithoutVerdict(budget, [ended(0, 1, 'WORKER_MODEL_NOT_FOUND')]), { to: 'failed', code: 'WORKER_MODEL_NOT_FOUND' });
+  assert.deepEqual(afterAttemptWithoutVerdict(budget, [ended(0, 1, 'WORKER_CREDENTIAL_REFUSED')]), { to: 'queued' });
+});

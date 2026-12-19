@@ -64,6 +64,13 @@ test('the changes carry their own request identity and the local origin; `cleanu
     plan_id: plan,
     origin: 'local-cli',
   });
+  assert.deepEqual(accepted('triage', 'resume', 'acme/project#7')?.payload('r-6'), {
+    request_id: 'r-6',
+    operation: 'triage-resume',
+    request: 'acme/project#7',
+    origin: 'local-cli',
+  });
+  assert.deepEqual(accepted('triage', 'resume', id)?.payload('r-7'), { request_id: 'r-7', operation: 'triage-resume', request: id, origin: 'local-cli' });
   assert.deepEqual(accepted('triage', 'cancel', 'acme/project#7')?.payload('r-3'), {
     request_id: 'r-3',
     operation: 'triage-cancel',
@@ -115,6 +122,9 @@ test('a malformed command line is refused as a whole', () => {
     ['triage', 'cleanup-confirm', id, 'not-a-plan'],
     ['triage', 'cleanup-confirm', 'not-an-id', plan],
     ['triage', 'cancel', 'not a reference'],
+    ['triage', 'resume'],
+    ['triage', 'resume', 'not a reference'],
+    ['triage', 'resume', id, '--attempt', 't1-1-0a1b2c3d'],
     ['triage', 'release', id, '--reason', 'r'],
     ['triage', 'release', id, '--attempt', 't1-1-0a1b2c3d'],
     ['triage', 'release', id, '--attempt', 't1-1-0a1b2c3d', '--reason', '   '],
