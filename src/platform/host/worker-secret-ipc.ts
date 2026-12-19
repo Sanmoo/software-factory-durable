@@ -3,7 +3,14 @@ import type { EventEmitter } from 'node:events';
 import { z } from 'zod';
 import { workerBootstrapSchema } from './worker-bootstrap.js';
 import { isQuestionMessage, workerQuestionSchema } from './worker-question-ipc.js';
-import { effectDescriptionLimit, reviewContextPathPattern, sdkErrors, type HarnessFailureKind, type InterruptionCause } from '../../contracts/index.js';
+import {
+  effectDescriptionLimit,
+  harnessFailureCodes,
+  reviewContextPathPattern,
+  sdkErrors,
+  type HarnessFailureKind,
+  type InterruptionCause,
+} from '../../contracts/index.js';
 
 // Private technical host/worker seam over the already inherited child channel.
 // Not a tool, reader, WorkAdmission grant, transaction or credential producer.
@@ -62,14 +69,7 @@ export const interruptionCauseSchema = z.discriminatedUnion('kind', [
 ]) as z.ZodType<InterruptionCause>;
 /** Why a Builder or Reviewer session failed in its Harness, a failure repeating at once cannot fix (the quota waits for its reset, the
  * provider's rate limit for its own wait). */
-export const harnessFailures = [
-  'credential-refused',
-  'model-not-found',
-  'quota-limit',
-  'credits-exhausted',
-  'rate-limit',
-  'provider-refused',
-] as const satisfies readonly HarnessFailureKind[];
+export const harnessFailures = Object.keys(harnessFailureCodes) as [HarnessFailureKind, ...HarnessFailureKind[]];
 /** The cause a result may carry, dropped when it does not validate: a malformed cause never fails the result that carries it. */
 export const interruptionCauseField = interruptionCauseSchema.optional().catch(undefined);
 /** Calls per MCP server a Builder with active MCP Profiles made (names and counts only), on every hop to Control. */

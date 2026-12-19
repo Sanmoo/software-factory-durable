@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { remainingMs } from '../runner/budget.js';
 import { modelId } from './claude-code-guest.fixture.js';
-import { triageInProcess, type HarnessTurn } from './claude-code-harness.fixture.js';
+import { investigationFailures as failures, reportedCompletion as reported, triageInProcess } from './claude-code-harness.fixture.js';
 import { cartSource, validVerdict } from './claude-code-triager.fixture.js';
 
 // A Triager's attempt on the Claude Code Harness, by import, with the Harness doubled: its tools in the attempt's shell, the Host's clone and
@@ -104,54 +104,6 @@ test('a binary that ends without announcing a session fails the Triager attempt 
   const run = await triageInProcess(t, [{ announce: null }, call('concluir_triagem', validVerdict)]);
   assert.deepEqual([run.completion, run.harness.requests, run.verdicts], [{ status: 'failure', code: 'TRIAGER_SESSION_FAILED' }, 0, []]);
 });
-
-/** What a failed request of the model does to an attempt: the failure the Harness gives it, with the code the Builder and the Reviewers give the same cause. */
-const resetsAt = Math.floor(Date.now() / 1000) + 7200;
-const failures: { what: string; turns: HarnessTurn[]; completion: Record<string, unknown> }[] = [
-  {
-    what: 'a balance too low',
-    turns: [{ fail: 'billing_error', says: 'Credit balance is too low' }],
-    completion: { status: 'failure', code: 'WORKER_HARNESS_CREDITS_EXHAUSTED' },
-  },
-  {
-    what: 'a request rejected for credits',
-    turns: [{ events: [{ status: 'rejected', errorCode: 'credits_required', resetsAt }], fail: 'rate_limit' }],
-    completion: { status: 'failure', code: 'WORKER_HARNESS_CREDITS_EXHAUSTED' },
-  },
-  { what: 'a quota the subscription rejected', turns: [{ quota: resetsAt }], completion: { status: 'failure', code: 'WORKER_HARNESS_QUOTA_LIMIT' } },
-  {
-    what: 'a final rate_limit the binary did not retry',
-    turns: [{ fail: 'rate_limit' }],
-    completion: { status: 'failure', code: 'WORKER_HARNESS_QUOTA_LIMIT' },
-  },
-  {
-    what: 'a rate_limit the binary retried and gave up on',
-    turns: [{ retries: ['rate_limit'], fail: 'rate_limit' }],
-    completion: { status: 'failure', code: 'WORKER_HARNESS_RATE_LIMIT' },
-  },
-  { what: 'an overloaded provider', turns: [{ fail: 'overloaded' }], completion: { status: 'failure', code: 'WORKER_HARNESS_RATE_LIMIT' } },
-  { what: 'a generic billing_error', turns: [{ fail: 'billing_error' }], completion: { status: 'failure', code: 'WORKER_CREDENTIAL_REFUSED' } },
-  {
-    what: 'an account on hold',
-    turns: [{ fail: 'account_on_hold', says: 'Credit balance is too low' }],
-    completion: { status: 'failure', code: 'WORKER_CREDENTIAL_REFUSED' },
-  },
-  { what: 'a refused credential', turns: [{ retry: 'authentication_failed' }], completion: { status: 'failure', code: 'WORKER_CREDENTIAL_REFUSED' } },
-  { what: 'a model the provider does not know', turns: [{ retry: 'model_not_found' }], completion: { status: 'failure', code: 'WORKER_MODEL_NOT_FOUND' } },
-  { what: 'a final server_error', turns: [{ fail: 'server_error' }], completion: { status: 'interrupted', concluded: false, closedBy: 'provider' } },
-  {
-    what: 'a request the provider refused as invalid',
-    turns: [{ fail: 'invalid_request', says: 'Credit balance is too low' }],
-    completion: { status: 'interrupted', concluded: false, closedBy: null },
-  },
-  {
-    what: 'a paid overage disabled for lack of credits on a request that went through',
-    turns: [{ events: [{ status: 'allowed', overageStatus: 'rejected', overageDisabledReason: 'out_of_credits' }], text: 'No result.' }],
-    completion: { status: 'completed', concluded: false, closedBy: null },
-  },
-];
-/** The completion of an attempt without its transcript and tool tallies. */
-const reported = (completion: Record<string, unknown>) => ({ ...completion, transcript: undefined, toolCalls: undefined, sessionTools: undefined });
 
 test(
   'a failed request of the model ends a Triager attempt on Claude Code with the code of its cause, as the other roles say it',
