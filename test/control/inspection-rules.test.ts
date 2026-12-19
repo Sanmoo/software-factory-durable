@@ -1059,10 +1059,23 @@ test('the freshness of each side read is incomplete when the read says so, and a
   );
 });
 
-test('the phase follows priority: delivered, a cancellation stopping on a held Execution, executing or reviewing, open question, impediment, queue, awaiting human, publication, held, idle', () => {
+test('the phase follows priority: delivered, a cancellation stopping on a held Execution, held, executing or reviewing, open question, impediment, queue, awaiting human, publication, idle', () => {
   const cleanup = (state: string) => ({ state, nextStep: `next-${state}` }) as never;
   const running = (state: string, held: boolean, roundState = 'delivered') =>
     basisExecution('e', { state, slot: { held }, review: { rounds: [{ state: 'delivered' }, { state: roundState }] } });
+  const holding = {
+    execution: basisExecution('e-held', {
+      state: 'held',
+      slot: { held: true, capacity: 1, reservedAt: at, releasedAt: null },
+      end: null,
+      held: { code: 'START_SANDBOX_START_UNCONFIRMED', phase: 'booted', at, nextStep: 'Restart the controller to confirm that the Sandbox did not start.' },
+    }),
+  } as Partial<Work>;
+  const heldPhase = {
+    code: 'held',
+    waitingFor: 'held:START_SANDBOX_START_UNCONFIRMED',
+    nextStep: 'Restart the controller to confirm that the Sandbox did not start.',
+  };
   const blocking = { impediments: [{ code: 'X', scope: 'work', owner: 'operator', nextStep: 'fix' }] } as Partial<Work>;
   const open = [{ questionId: 'q-9', state: 'open' }] as never[];
   const cancelling = {
@@ -1079,7 +1092,7 @@ test('the phase follows priority: delivered, a cancellation stopping on a held E
     readiness: { internal, flag: { observed }, nextStep: 'ready-step' } as never,
   });
   const cases: [Partial<Work>, never[], ReturnType<typeof phaseOf>][] = [
-    [{ result: 'delivered', execution: running('started', true), ...blocking }, open, { code: 'delivered', waitingFor: null, nextStep: null }],
+    [{ result: 'delivered', ...holding, ...blocking }, open, { code: 'delivered', waitingFor: null, nextStep: null }],
     [{ result: 'delivered', cleanup: cleanup('complete') }, [], { code: 'delivered', waitingFor: null, nextStep: null }],
     [
       { ...cancelling, ...blocking },
@@ -1096,6 +1109,19 @@ test('the phase follows priority: delivered, a cancellation stopping on a held E
       { ...cancelling, cancellation: { ...cancelling.cancellation!, state: 'ceased' } },
       [],
       { code: 'held', waitingFor: 'held:REVIEWER_RETRY_LIMIT', nextStep: 'decide' },
+    ],
+    // A Hold that still occupies its Slot is shown above a Question, an Impediment, the queue, the published PR and the publication.
+    [{ ...holding, ...blocking }, open, heldPhase],
+    [{ ...holding, ...watching('not-ready'), queue: { category: 'normal', sequence: 1, pending: true } }, [], heldPhase],
+    [{ ...holding, ...watching('ready'), publication: { state: 'linked', nextStep: 'pub-step' } as never }, [], heldPhase],
+    [
+      {
+        ...holding,
+        delivery: { state: 'watching', observations: [{ outcome: 'merge-unconfirmed' }], nextStep: 'reach-step' } as never,
+        readiness: { internal: 'ready', flag: { observed: 'ready' }, nextStep: 'ready-step' } as never,
+      },
+      [],
+      heldPhase,
     ],
     [
       { result: 'delivered', cleanup: cleanup('waiting') },
@@ -1973,7 +1999,7 @@ test('a Reviewer whose worker died after it started is looked up by its invocati
   assert.deepEqual([unfailed!.unreturned, unfailed!.missing?.code], [undefined, 'SESSION_NOT_RECORDED'], 'a Reviewer that did not fail is not searched');
 });
 
-test('a held Execution occupying its Slot gives the phase held; without the Slot there is no held phase, and cancelling-held and an Impediment keep precedence', () => {
+test('a held Execution occupying its Slot gives the phase held above a Question, an Impediment, the queue, the published PR and the publication; without the Slot there is no held phase, and cancelling-held and delivered keep precedence', () => {
   const heldExecution = (overrides: Record<string, unknown> = {}) =>
     basisExecution('e-held', {
       state: 'held',
@@ -1982,17 +2008,50 @@ test('a held Execution occupying its Slot gives the phase held; without the Slot
       held: { code: 'REVALIDATE_UNEXPECTED_FAILURE', phase: 'booted', at, nextStep: 'The Slot stays occupied until a controller restart.' },
       ...overrides,
     });
-  assert.deepEqual(phaseOf(work({ execution: heldExecution() }), []), {
+  const heldPhase = {
     code: 'held',
     waitingFor: 'held:REVALIDATE_UNEXPECTED_FAILURE',
     nextStep: 'The Slot stays occupied until a controller restart.',
-  });
+  };
+  assert.deepEqual(phaseOf(work({ execution: heldExecution() }), []), heldPhase);
   assert.equal(phaseOf(work({ execution: heldExecution({ slot: { held: false, capacity: 1, reservedAt: at, releasedAt: at } }) }), []).code, 'idle');
   assert.equal(phaseOf(work({ execution: heldExecution({ held: null }) }), []).code, 'idle');
   assert.equal(
     phaseOf(work({ execution: heldExecution(), impediments: [{ code: 'RECOVERY_BLOCKED', scope: 'work', owner: 'operator', nextStep: 'fix' }] }), []).code,
-    'blocked',
+    'held',
+    'the Execution occupying its Slot is no Blocked',
   );
+  assert.equal(
+    phaseOf(work({ execution: heldExecution() }), [{ questionId: 'q-1', state: 'open' } as never]).code,
+    'held',
+    'an open Question does not hide the Hold',
+  );
+  assert.equal(phaseOf(work({ execution: heldExecution(), queue: { category: 'normal', sequence: 1, pending: true } }), []).code, 'held');
+  assert.equal(phaseOf(work({ execution: heldExecution(), publication: { state: 'linked', nextStep: 'pub-step' } as never }), []).code, 'held');
+  assert.deepEqual(
+    phaseOf(
+      work({
+        execution: heldExecution(),
+        delivery: { state: 'watching' } as never,
+        readiness: { internal: 'ready', flag: { observed: 'ready' }, nextStep: 'ready-step' } as never,
+      }),
+      [],
+    ),
+    heldPhase,
+    'a published PR under observation does not show awaiting-human or awaiting-readiness while the Slot is held',
+  );
+  assert.deepEqual(
+    phaseOf(
+      work({
+        execution: heldExecution(),
+        delivery: { state: 'watching', observations: [{ outcome: 'merge-unconfirmed' }], nextStep: 'reach-step' } as never,
+        readiness: { internal: 'not-ready', flag: { observed: 'draft' }, nextStep: 'ready-step' } as never,
+      }),
+      [],
+    ),
+    heldPhase,
+  );
+  assert.equal(phaseOf(work({ result: 'delivered', execution: heldExecution() }), []).code, 'delivered', 'a Delivered Work keeps its phase');
   const cancellation = { request_id: 'c', requestedAt: at, state: 'stopping' as const, ceasedAt: null, executionId: 'e-held', nextStep: 'stop' };
   assert.deepEqual(phaseOf(work({ execution: heldExecution(), cancellation }), []), {
     code: 'cancelling-held',

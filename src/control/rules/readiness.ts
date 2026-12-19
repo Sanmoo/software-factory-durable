@@ -3,6 +3,7 @@ import type {
   DependencyState,
   ExecutionView,
   GateLabelState,
+  HeldExecutionView,
   Impediment,
   PublicationView,
   ReadinessBasis,
@@ -34,6 +35,8 @@ export type ReadinessFacts = {
   queue: { pending: boolean };
   correction: { consumed: boolean } | null;
   pendingRecovery: unknown;
+  /** The Execution with a hold that still occupies its Slot: it replaces a pending Recovery, which cannot run while the Hold holds the Slot. */
+  heldExecution?: Pick<HeldExecutionView, 'executionId' | 'code'> | null | undefined;
   scopeUpdates?: Pick<ScopeUpdateView, 'state'>[] | undefined;
   /** A Stacked Work: the Base below it and the latest comparison of that Base's head with its own head. */
   stack?: { base?: string | undefined; ancestry?: StackAncestry | null | undefined } | null | undefined;
@@ -133,6 +136,22 @@ function conflictReason(checks: ChecksEvaluation, read: boolean, facts: Readines
   const kind = trunkConflictClass(base.conflict);
   return kind === 'inherited' ? null : kind === 'own' ? 'MERGE_CONFLICT' : 'MERGEABILITY_UNKNOWN';
 }
+/**
+ * Concurrency reasons: an unsettled or queued activity may change the content; an installation reconciliation does not exclude a
+ * concurrent writer. A Recovery pending does not run while a Hold occupies the Slot, so the Hold replaces it.
+ */
+function addConcurrency(
+  facts: ReadinessFacts,
+  add: (area: ReadinessReason['area'], certainty: ReadinessReason['certainty'], code: string, subject?: string) => void,
+) {
+  if (unsettled(facts.execution)) add('concurrency', 'confirmed', 'ACTIVITY_UNSETTLED', facts.execution!.executionId);
+  if (facts.queue.pending) add('concurrency', 'confirmed', 'ACTIVITY_PENDING');
+  if (facts.heldExecution) add('concurrency', 'confirmed', 'EXECUTION_HELD');
+  else if (facts.pendingRecovery) add('concurrency', 'confirmed', 'RECOVERY_PENDING');
+  if (facts.correction && !facts.correction.consumed) add('concurrency', 'confirmed', 'CORRECTION_OPEN');
+  if ((facts.scopeUpdates ?? []).some(item => item.state !== 'consumed')) add('concurrency', 'confirmed', 'SCOPE_UPDATE_NOT_CONSUMED');
+}
+
 /** The decision a set of reasons gives: any confirmed reason blocks, an uncertain one leaves it unknown, none at all is ready. */
 const decisionOf = (reasons: readonly ReadinessReason[]): ReadinessEvaluation['decision'] =>
   reasons.some(item => item.certainty === 'confirmed') ? 'not-ready' : reasons.length ? 'unknown' : 'ready';
@@ -219,12 +238,7 @@ export function evaluateReadiness(input: {
   if (input.dependencyAttempt && facts.dependencies.latest?.attemptId !== input.dependencyAttempt) add('dependencies', 'uncertain', 'DEPENDENCIES_NOT_CURRENT');
   if (conclusion === 'pending') add('dependencies', 'confirmed', 'DEPENDENCIES_PENDING');
   else if (conclusion !== 'satisfied') add('dependencies', 'uncertain', 'DEPENDENCIES_NOT_CONFIRMED', conclusion ?? 'not-evaluated');
-  // Concurrency: an unsettled or queued activity may change the content; an installation reconciliation does not exclude a concurrent writer.
-  if (unsettled(facts.execution)) add('concurrency', 'confirmed', 'ACTIVITY_UNSETTLED', facts.execution!.executionId);
-  if (facts.queue.pending) add('concurrency', 'confirmed', 'ACTIVITY_PENDING');
-  if (facts.pendingRecovery) add('concurrency', 'confirmed', 'RECOVERY_PENDING');
-  if (facts.correction && !facts.correction.consumed) add('concurrency', 'confirmed', 'CORRECTION_OPEN');
-  if ((facts.scopeUpdates ?? []).some(item => item.state !== 'consumed')) add('concurrency', 'confirmed', 'SCOPE_UPDATE_NOT_CONSUMED');
+  addConcurrency(facts, add);
   if (input.installation === 'reconciliation-required') add('installation', 'uncertain', 'INSTALLATION_RECONCILIATION_REQUIRED');
   const decision = decisionOf(reasons);
   return {

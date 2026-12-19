@@ -272,22 +272,35 @@ function chainExecution(execution: ExecutionView): ChainExecutionView {
   };
 }
 
-/** The phase decided by the Execution occupying the Slot: a cancellation waiting on a held one, or one executing or reviewing. */
-function occupiedPhase(work: Work): ChainView['phase'] | null {
-  const heldExecution = work.cancellation?.state === 'stopping' ? heldExecutionOf(work) : null;
-  // A cancellation never retries a blocked start (WORK_CANCELLING): only the restart reconciliation confirms this cessation.
-  if (heldExecution)
-    return {
-      code: 'cancelling-held',
-      waitingFor: 'held:' + heldExecution.code,
-      nextStep:
-        `The cancellation waits for the confirmed cessation of Execution ${heldExecution.executionId}, which is held with ${heldExecution.code} ` +
-        `since ${heldExecution.since}; its Slot stays occupied until a controller restart confirms that cessation.`,
-    };
+/** Phase of a cancellation stopping on a held Execution: a cancellation never retries a blocked start, and only the restart reconciliation
+ * confirms the cessation, so its Slot stays occupied until then; null when no cancellation waits on the Hold. */
+function cancellingHeldPhase(work: Work, held: HeldExecutionView): ChainView['phase'] | null {
+  if (work.cancellation?.state !== 'stopping') return null;
+  return {
+    code: 'cancelling-held',
+    waitingFor: 'held:' + held.code,
+    nextStep:
+      `The cancellation waits for the confirmed cessation of Execution ${held.executionId}, which is held with ${held.code} ` +
+      `since ${held.since}; its Slot stays occupied until a controller restart confirms that cessation.`,
+  };
+}
+
+/** Phase of the Execution running while it occupies its Slot: reviewing while a round reviews, executing otherwise; null when none runs. */
+function runningPhase(work: Work): ChainView['phase'] | null {
   const execution = work.execution;
   if (!execution || (execution.state !== 'started' && execution.state !== 'reserved') || !execution.slot.held) return null;
   const reviewing = execution.review?.rounds.some(round => round.state === 'reviewing');
   return { code: reviewing ? 'reviewing' : 'executing', waitingFor: null, nextStep: null };
+}
+
+/** The phase decided by the Execution occupying the Slot: a cancellation waiting on a held one, a held one, or one executing or reviewing. */
+function occupiedPhase(work: Work): ChainView['phase'] | null {
+  const held = heldExecutionOf(work);
+  if (!held) return runningPhase(work);
+  const cancelling = cancellingHeldPhase(work, held);
+  if (cancelling) return cancelling;
+  // A Hold that still occupies its Slot shows the Work as held above every wait or stop it would otherwise show.
+  return { code: 'held', waitingFor: 'held:' + held.code, nextStep: held.nextStep };
 }
 
 /** Phase/wait of a Work already Delivered: its cleanup while it is not complete. */
@@ -325,8 +338,8 @@ function publishedPhase(work: Pick<Work, 'delivery' | 'readiness'>): ChainView['
 }
 
 /**
- * The phase of an open Work with no pending decision of its own: a Delivered Base unread, its queue, the human review or publication, and
- * the held Execution still occupying its Slot (derived, never an Impediment) instead of idle.
+ * The phase of an open Work with no pending decision of its own: a Delivered Base unread, its queue, the human review or publication, or
+ * idle.
  */
 function waitingPhase(work: Work): ChainView['phase'] {
   // A Delivered Base whose merge commit was not read yet: the Work waits for the read that brings it, publishing nothing over that branch.
@@ -336,8 +349,6 @@ function waitingPhase(work: Work): ChainView['phase'] {
   const published = publishedPhase(work);
   if (published) return published;
   if (work.publication) return { code: 'publication-' + work.publication.state, waitingFor: null, nextStep: work.publication.nextStep };
-  const held = heldExecutionOf(work);
-  if (held) return { code: 'held', waitingFor: 'held:' + held.code, nextStep: held.nextStep };
   return { code: 'idle', waitingFor: null, nextStep: null };
 }
 
