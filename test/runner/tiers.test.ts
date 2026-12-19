@@ -274,6 +274,45 @@ test('batch groups: the integration files of test/workers form their own group, 
   ]);
 });
 
+test('batch groups: the integration files of test/entrypoints share processes in their own group; a module mock or an isolated mark runs alone, and a unit file of the folder stays unit', () => {
+  const levelOf = (file: string) => (file.endsWith('-arguments.test.ts') ? 'unit' : 'integration');
+  const manifest = parseManifest(
+    { schemaVersion: 1, files: { 'test/entrypoints/global-cli.test.ts': { isolated: true, reason: 'replaces a global the other files read' } } },
+    () => true,
+  );
+  const sources = new Map([
+    // Written apart, so that the runner does not find a module swap in this file and keep it alone.
+    ['test/entrypoints/swap-cli.test.ts', "import { mock, test } from 'node:test';\nmock." + "module('../../src/entrypoints/cli.js', { namedExports: {} });\n"],
+    ['test/entrypoints/fixture-cli.test.ts', "import { test } from 'node:test';\nimport { world } from './swap.fixture.js';\n"],
+    ['test/entrypoints/swap.fixture.ts', "import { mock } from 'node:test';\nmock." + "module('node:child_process', { namedExports: {} });\n"],
+  ]);
+  const groupOf = batchGroupOf(levelOf, manifest, sources);
+  assert.deepEqual(
+    [
+      'test/entrypoints/plain-cli.test.ts',
+      'test/entrypoints/cli-arguments.test.ts',
+      'test/entrypoints/swap-cli.test.ts',
+      'test/entrypoints/fixture-cli.test.ts',
+      'test/entrypoints/global-cli.test.ts',
+      'test/sandbox/plain.test.ts',
+    ].map(groupOf),
+    ['entrypoints', 'unit', undefined, undefined, undefined, undefined],
+  );
+  const parallel = [
+    'test/entrypoints/a-cli.test.ts',
+    'test/control/b-flow.test.ts',
+    'test/entrypoints/c-cli.test.ts',
+    'test/control/d-flow.test.ts',
+    'test/entrypoints/e-arguments.test.ts',
+    'test/control/f-arguments.test.ts',
+  ];
+  assert.deepEqual(batchFiles(parallel, groupOf, 1, {}).batches, [
+    ['test/entrypoints/a-cli.test.ts', 'test/entrypoints/c-cli.test.ts'],
+    ['test/control/b-flow.test.ts', 'test/control/d-flow.test.ts'],
+    ['test/entrypoints/e-arguments.test.ts', 'test/control/f-arguments.test.ts'],
+  ]);
+});
+
 test('lanes: a full-only file runs only in full (both passes), never in fast or ci, and the report names it', () => {
   const manifest = parseManifest(
     {
