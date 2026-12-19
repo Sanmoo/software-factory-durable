@@ -136,6 +136,33 @@ test('#48: a role runs at its configured reasoning level; the roles without one 
   );
 });
 
+test('a Model profile shared by the roles reaches each role with its name and runs as the direct model of today did', async () => {
+  const shared = { ...model, thinkingLevel: 'high' as const, modelProfile: 'gpt' };
+  const composed = await composeProductionExecution({
+    root: '/installation',
+    effective: { ...effective, models: { builder: shared, standards: shared, spec: shared } },
+    github,
+  });
+  const direct = await composeProductionExecution({
+    root: '/installation',
+    effective: {
+      ...effective,
+      models: { builder: { ...model, thinkingLevel: 'high' }, standards: { ...model, thinkingLevel: 'high' }, spec: { ...model, thinkingLevel: 'high' } },
+    },
+    github,
+  });
+  assert.equal(composed.status, 'composed');
+  assert.equal(direct.status, 'composed');
+  if (composed.status !== 'composed' || direct.status !== 'composed') return;
+  for (const role of ['builder', 'standards', 'spec'] as const) {
+    const profile: { modelProfile?: string } = composed.summary.profiles[role];
+    assert.equal(profile.modelProfile, 'gpt', role);
+    const rest = Object.fromEntries(Object.entries(profile).filter(([key]) => key !== 'modelProfile'));
+    assert.deepEqual(rest, direct.summary.profiles[role], `${role} runs as a direct model`);
+    assert.equal(Object.keys(direct.summary.profiles[role]).includes('modelProfile'), false, 'a model no definition named carries no name');
+  }
+});
+
 test('a Builder on the Claude Code Harness runs its configured model with the installation credential; the Reviewers stay on the Pi', async () => {
   const builder = {
     provider: 'anthropic',

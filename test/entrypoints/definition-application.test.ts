@@ -39,12 +39,15 @@ test(
     const next = '2'.repeat(40);
     // The Factory definition as a repository gives it: a factory.yaml at a commit of its branch, and the composition this Host has of it.
     // The port is the production one, driven through its tip reader and its composer.
-    const definitionText = (model: string) => `schemaVersion: 1
-models:
+    const definitionText = (model: string) => `schemaVersion: 2
+modelProfiles:
   builder: {provider: synthetic, model: ${model}}
-  standards: {provider: synthetic, model: standards-model}
-  spec: {provider: synthetic, model: spec-model}
-  triager: {provider: synthetic, model: triager-model}
+  reviewer: {provider: synthetic, model: reviewer-model}
+models:
+  builder: builder
+  standards: reviewer
+  spec: reviewer
+  triager: reviewer
 repositories: []
 ticketSources: []
 `;

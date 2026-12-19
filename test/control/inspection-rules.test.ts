@@ -266,6 +266,61 @@ test('AC6 usage subjects: one Builder per Execution plus each reviewer attempt t
   assert.equal(chain.observations[1]!.completeness, 'not-evaluated');
 });
 
+test('the chain names the Model profile each role ran under, once for a Profile the roles share, and says nothing of a record that has none', () => {
+  const named = basisExecution('e-1', {
+    end: {
+      at,
+      outcome: 'completed',
+      code: null,
+      cessation: 'confirmed',
+      session: { ref: 's-1', sha256: 'h', sessionId: 's-1', profile: { providerId: 'prov', modelId: 'm-builder', modelProfile: 'shared' } },
+    },
+  });
+  const reviewer = (role: 'standards' | 'spec', model: { providerId: string; modelId: string; modelProfile?: string }) => ({
+    invocationId: `${role}-i`,
+    phaseId: 'p',
+    promptSha256: 'x',
+    state: 'ended' as const,
+    requestedAt: at,
+    receiptId: 'r',
+    endedAt: at,
+    failure: null,
+    cessation: 'completion-observed' as const,
+    input: { required: [], missing: [] },
+    opinion: {
+      version: 1 as const,
+      role,
+      round: 1,
+      attempt: 1,
+      invocationId: `${role}-i`,
+      reference: { workId: 'w', id: `o-${role}` },
+      session: { file: null },
+      model,
+      profile: { id: 'p', modelBudget: null },
+      input: { handoffIndexSha256: 'h', required: [], missing: [] },
+      conclusion: 'clean' as const,
+      code: null,
+      coverage: null,
+      findings: [],
+      limitations: [],
+      hostChecks: { reads: 0, failedReads: [], requiredNotFullyRead: [], downgraded: [] },
+      finalMessageSha256: null,
+      recordedAt: at,
+    },
+  });
+  named.review!.rounds[0]!.reviewers = {
+    standards: reviewer('standards', { providerId: 'prov', modelId: 'm-builder', modelProfile: 'shared' }),
+    // A record written before the Profiles had names: no name, and the inspection still reads it.
+    spec: reviewer('spec', { providerId: 'prov', modelId: 'm-old' }),
+  };
+  const chain = chainOf(work({ execution: named, history }), [], { ageSeconds: () => null, timeoutSeconds: null, lastPolledAt: at });
+  assert.deepEqual(chain.models, [
+    { role: 'builder', provider: 'prov', model: 'm-builder', modelProfile: 'shared', source: 'builder-session' },
+    { role: 'standards', provider: 'prov', model: 'm-builder', modelProfile: 'shared', source: 'opinion' },
+    { role: 'spec', provider: 'prov', model: 'm-old', source: 'opinion' },
+  ]);
+});
+
 test('each review round shows the branch its capture read, or that HEAD was detached', () => {
   const review = (round: number, branch: string | null, summary: boolean = true) => ({
     round,

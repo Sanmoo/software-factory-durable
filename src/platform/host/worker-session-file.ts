@@ -3,7 +3,7 @@ import { constants } from 'node:fs';
 import { lstat, open, realpath } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path';
 import { z } from 'zod';
-import { builderToolNames, harnessOf, runtimeProfileOf, sessionFormats, type Harness, type SessionFormat } from '../../contracts/index.js';
+import { builderToolNames, harnessOf, modelProfileField, runtimeProfileOf, sessionFormats, type Harness, type SessionFormat } from '../../contracts/index.js';
 import { fileName, sessionFileLimits, sessionRefSchema, type HostSessionRef } from './worker-session-ref.js';
 
 /**
@@ -141,7 +141,7 @@ export async function sessionNeverWritten(root: string, sessionsDirectory: strin
 /** The launch a preserved session is observed against: its role, profile and the policies its tool set derives from. */
 type ObservedLaunch = {
   context: { role: string };
-  profile: { id?: string; providerId: string; modelId: string; harness?: Harness | undefined };
+  profile: { id?: string; providerId: string; modelId: string; harness?: Harness | undefined; modelProfile?: string | undefined };
   skillPack?: string | undefined;
   copyOutput?: boolean | undefined;
   editSourceMaxBytes?: number | undefined;
@@ -202,6 +202,7 @@ export async function observePreservedSessionOutcome(
         sdkProfile: runtimeProfileOf(launch.profile),
         providerId: launch.profile.providerId,
         modelId: launch.profile.modelId,
+        ...modelProfileField(launch.profile),
         skillPack: launch.skillPack ?? null,
         tools,
       },

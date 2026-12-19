@@ -14,7 +14,7 @@ import {
 import { configurationDocument, parseFactoryDefinition, parseInstallationConfiguration } from '../../src/entrypoints/configuration-schema.js';
 import { doctor } from '../../src/entrypoints/doctor.js';
 import type { InvestigationHostProbe } from '../../src/sandbox/index.js';
-import { writeCredentialFiles, writeMigratedConfiguration } from './configuration.fixture.js';
+import { migrated, writeCredentialFiles, writeMigratedConfiguration } from './configuration.fixture.js';
 import { runMain } from './cli-main.fixture.js';
 
 // The `retro` block and `models.retro`: the fields, their defaults and the refusals of the Factory definition over the text alone, and the
@@ -40,11 +40,12 @@ function definitionText({
   sources?: string;
   repositories?: string;
 } = {}): string {
-  return `schemaVersion: 1
+  // Written as the schema 4 document it migrates from: each role's model becomes the Profile of the same name.
+  return migrated(`schemaVersion: 4
 models:
 ${roles(retroModel, retroModelEntry ?? '{provider: example, model: retro-model}')}ticketSources:
 ${sources}repositories:
-${repositories}${retro === undefined ? '' : `retro: ${retro}\n`}`;
+${repositories}${retro === undefined ? '' : `retro: ${retro}\n`}`).definition;
 }
 const definitionOf = (options: Parameters<typeof definitionText>[0] = {}) => parseFactoryDefinition(configurationDocument(definitionText(options)));
 function errorsOf(options: Parameters<typeof definitionText>[0]) {
@@ -78,7 +79,7 @@ test('the block alone takes every default, with the reasoning level of the Retro
     investigationMinutes: 60,
     attempts: 2,
   });
-  assert.deepEqual(result.effective.models.retro, { provider: 'example', model: 'retro-model', thinkingLevel: 'max' });
+  assert.deepEqual(result.effective.models.retro, { provider: 'example', model: 'retro-model', thinkingLevel: 'max', modelProfile: 'retro' });
 });
 
 test('the block accepts its fields with their types and refuses a field it does not know', () => {
@@ -126,25 +127,22 @@ test('`models.retro` accepts Claude Code under the same rules of provider, model
       harness: 'claude-code',
       credentialFile: 'credentials/claude-code.json',
       thinkingLevel: 'max',
+      modelProfile: 'retro',
     });
   const refusals: [string, string, string][] = [
     [
       '{provider: openai, model: claude-sonnet-5-5, harness: claude-code, credentialFile: credentials/claude-code.json}',
       'HARNESS_PROVIDER_MISMATCH',
-      'models.retro.provider',
+      'models.retro',
     ],
-    ['{provider: anthropic, model: claude-sonnet-5-5, credentialFile: credentials/claude-code.json}', 'HARNESS_PROVIDER_MISMATCH', 'models.retro.provider'],
-    [
-      '{provider: anthropic, model: claude/../x, harness: claude-code, credentialFile: credentials/claude-code.json}',
-      'CONFIGURATION_INVALID',
-      'models.retro.model',
-    ],
+    ['{provider: anthropic, model: claude-sonnet-5-5, credentialFile: credentials/claude-code.json}', 'HARNESS_PROVIDER_MISMATCH', 'models.retro'],
+    ['{provider: anthropic, model: claude/../x, harness: claude-code, credentialFile: credentials/claude-code.json}', 'CONFIGURATION_INVALID', 'models.retro'],
     [
       '{provider: anthropic, model: claude-sonnet-5-5, harness: claude-code, credentialFile: credentials/other.json}',
       'HARNESS_CREDENTIAL_FILE',
-      'models.retro.credentialFile',
+      'models.retro',
     ],
-    ['{provider: anthropic, model: claude-sonnet-5-5, harness: claude-code}', 'HARNESS_CREDENTIAL_FILE', 'models.retro.credentialFile'],
+    ['{provider: anthropic, model: claude-sonnet-5-5, harness: claude-code}', 'HARNESS_CREDENTIAL_FILE', 'models.retro'],
   ];
   for (const [retroModelEntry, code, path] of refusals) {
     const refused = definitionOf({ retroModel: true, retro: '{}', retroModelEntry });

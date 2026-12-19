@@ -52,3 +52,10 @@ test('a Claude Code session continues only with the same binary version, model, 
   assert.deepEqual(compareSessionProfile(recorded, { ...recorded, tools: ['ask_user', 'bash', 'handoff', 'ticket_note', 'write'] }), ['tools']);
   assert.deepEqual(compareSessionProfile(recorded, { ...recorded, harness: 'pi', sdkProfile: 'sdk' }), ['harness', 'sdkProfile'], 'to the Pi');
 });
+
+test('the name of the Model profile never decides whether a session continues: the same model under another name, or with none, is compatible', () => {
+  const recorded = { harness: 'pi' as const, sdkProfile: 'sdk', providerId: 'openai', modelId: 'gpt-6-luna', skillPack: null, tools: ['bash'] };
+  assert.deepEqual(compareSessionProfile({ ...recorded, modelProfile: 'gpt' }, { ...recorded, modelProfile: 'renamed' }), []);
+  assert.deepEqual(compareSessionProfile({ ...recorded, modelProfile: 'gpt' }, recorded), []);
+  assert.deepEqual(compareSessionProfile(recorded, { ...recorded, modelProfile: 'gpt' }), [], 'a session recorded before the names');
+});

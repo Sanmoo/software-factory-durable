@@ -132,3 +132,19 @@ test('opencode-go runs only deepseek-v4.1-flash, at low, high or max, from crede
     field: 'provider',
   });
 });
+
+test('the Model profile a role was configured from is carried to the profile it launches with, on every Harness; absent, nothing is invented', () => {
+  const named = (configured: Parameters<typeof chooseHarness>[0]) => {
+    const chosen = chooseHarness({ ...configured, modelProfile: 'shared' }, pi);
+    assert.equal(chosen.status, 'chosen');
+    return chosen.status === 'chosen' ? chosen.profile : undefined;
+  };
+  assert.equal(named({ provider: 'openai', model: 'pinned-model' })?.modelProfile, 'shared');
+  assert.equal(named(claudeCode)?.modelProfile, 'shared');
+  const goProfile = { provider: 'opencode-go', model: 'deepseek-v4.1-flash', credentialFile: 'credentials/opencode-go.json' };
+  assert.equal(named(goProfile)?.modelProfile, 'shared');
+  for (const configured of [{ provider: 'openai', model: 'pinned-model' }, claudeCode, goProfile]) {
+    const chosen = chooseHarness(configured, pi);
+    assert.equal(chosen.status === 'chosen' && 'modelProfile' in chosen.profile, false, 'a role configured without a name launches without one');
+  }
+});

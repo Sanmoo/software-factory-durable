@@ -299,7 +299,8 @@ export type ReviewOpinion = {
   reference: { workId: string; id: string };
   /** Ticket 13: `continued` = a later round continued the reviewer's earlier session (copy, same boot); `replaced` = a new session, with why. */
   session: { file: string | null; mode?: 'new' | 'continued' | 'replaced'; from?: string | null; code?: string | null };
-  model: { providerId: string; modelId: string };
+  /** The model the reviewer ran, with the name of the Model profile it was configured from (absent on an opinion recorded before profiles had names). */
+  model: { providerId: string; modelId: string; modelProfile?: string };
   profile: { id: string; modelBudget: string | null };
   input: { handoffIndexSha256: string; required: string[]; missing: string[] };
   conclusion: 'clean' | 'findings' | 'incomplete' | 'failure' | 'cancelled';
@@ -665,6 +666,7 @@ export {
   harnessConfigurationRefusal,
   harnesses,
   harnessOf,
+  modelProfileField,
   opencodeGoCredentialFile,
   opencodeGoModel,
   workerThinkingLevels,

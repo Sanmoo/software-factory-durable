@@ -33,8 +33,8 @@ A configuração fica em dois arquivos na raiz da instalação, lidos na partida
 - `config.yaml`, a **Installation configuration** (`schemaVersion: 5`): o que depende do host, das contas e do custo:
   `githubApp`, `sandboxes`, `dashboard`, `alerts`, `pollingSeconds`, `retentionDays` e, opcional, `definition`
   (ver [Factory definition num repositório](#factory-definition-num-repositório)).
-- `factory.yaml`, a **Factory definition** (`schemaVersion: 1`): o comportamento da fábrica: `models`, `repositories`,
-  `dependencyRepositories`, `ticketSources`, `mcpServers`, `mcpProfiles` e `triager`.
+- `factory.yaml`, a **Factory definition** (`schemaVersion: 2`): o comportamento da fábrica: `modelProfiles`, `models`,
+  `repositories`, `dependencyRepositories`, `ticketSources`, `mcpServers`, `mcpProfiles` e `triager`.
 
 Para aplicar uma mudança em qualquer dos dois, o Operator reinicia a fábrica. A configuração efetiva, em
 `doctor --json` (`configuration.effective`), junta os dois arquivos. Os dois recusam valores com cara de segredo.
@@ -43,7 +43,7 @@ Para aplicar uma mudança em qualquer dos dois, o Operator reinicia a fábrica. 
 - Os erros do `factory.yaml` trazem `file: factory.yaml`, além do código e do caminho; nenhum erro ecoa o valor.
 - Um `factory.yaml` ausente, que não é arquivo regular (um symlink, por exemplo) ou que não é YAML válido é recusado com
   `FACTORY_DEFINITION_UNREADABLE` em `factory.yaml`, e a fábrica não parte.
-- A Factory definition cita arquivos de credencial (`credentialFile` dos models, `tokenFile` das fontes Jira e dos MCP
+- A Factory definition cita arquivos de credencial (`credentialFile` dos Perfis de modelo que algum papel usa, `tokenFile` das fontes Jira e dos MCP
   servers) só pelo caminho `credentials/...`; o arquivo fica na instalação. Um arquivo citado que não existe torna a
   definição inválida, com `CREDENTIAL_FILE_MISSING` no caminho que o cita.
 
@@ -163,8 +163,9 @@ release anterior declara (`rollback:definition`). O upgrade nunca escreve na Fac
 
 O `config.yaml` tem um único schema, `schemaVersion: 5`. Qualquer outro valor, ou a ausência dele, é recusado
 com `CONFIGURATION_SCHEMA_VERSION_NOT_5` em `schemaVersion`; do resto do documento, só a lista `sandboxes` ainda é avaliada.
-O `factory.yaml` tem um único schema, `schemaVersion: 1`; qualquer outro valor é recusado com
-`FACTORY_DEFINITION_SCHEMA_VERSION_NOT_1`. Um `config.yaml` da versão 3 é recusado com a instrução de remover `operators`,
+O `factory.yaml` tem um único schema, `schemaVersion: 2`; qualquer outro valor é recusado com
+`FACTORY_DEFINITION_SCHEMA_VERSION_NOT_2`, e a versão 1 com o diagnóstico da migração (ver
+[Migração de um `factory.yaml` da versão 1](#migração-de-um-factoryyaml-da-versão-1)). Um `config.yaml` da versão 3 é recusado com a instrução de remover `operators`,
 mover os blocos da Factory definition e declarar a versão 5: não há lista de contas autorizadas. No GitHub, responde Perguntas, pede Reparos e abre um Reparo com review pedindo mudanças o desenvolvedor,
 a conta de usuário com associação `OWNER`, `MEMBER` ou `COLLABORATOR` com o repositório. Bots e comentários feitos por Apps
 são recusados com qualquer associação. No Jira, comanda quem pode comentar no Card.
@@ -175,15 +176,53 @@ Um `config.yaml` da versão 4 é recusado com `CONFIGURATION_SCHEMA_VERSION_NOT_
 para o `factory.yaml`. Não existe comando de conversão; a migração é à mão:
 
 1. Parar a fábrica.
-2. Criar `factory.yaml` na raiz da instalação, com modo 0600 e `schemaVersion: 1`.
-3. Mover para ele, sem mudar o conteúdo, os blocos `models`, `repositories`, `dependencyRepositories`, `ticketSources`,
-   `mcpServers`, `mcpProfiles`, `triager` e `retro` que existirem no `config.yaml`.
+2. Criar `factory.yaml` na raiz da instalação, com modo 0600 e `schemaVersion: 2`.
+3. Mover para ele os blocos `models`, `repositories`, `dependencyRepositories`, `ticketSources`, `mcpServers`,
+   `mcpProfiles`, `triager` e `retro` que existirem no `config.yaml`, e converter o `models` na forma da versão 2: cada
+   papel passa a citar um Perfil de modelo declarado em `modelProfiles` (ver a migração do `factory.yaml` abaixo).
 4. Trocar `schemaVersion: 4` por `schemaVersion: 5` no `config.yaml`, que fica com `githubApp`, `sandboxes`, `dashboard`,
    `pollingSeconds` e `retentionDays`.
 5. Rodar `factory doctor` e, com a configuração válida, reiniciar a fábrica.
 
 A configuração efetiva é a mesma da versão 4. Uma release que lê só a versão 4 recusa o `config.yaml` da versão 5: antes de
 um `upgrade rollback` para ela, desfazer a migração.
+
+### Migração de um `factory.yaml` da versão 1
+
+A versão 2 do `factory.yaml` declara cada combinação de Harness, provedor, modelo, nível de raciocínio e credencial uma só vez,
+em `modelProfiles`, e cada papel de `models` cita o Perfil que roda pelo nome. A versão 1 repetia os campos em cada papel e é
+recusada com `FACTORY_DEFINITION_SCHEMA_VERSION_NOT_2`, com uma mensagem que aponta esta migração. Não existe conversão
+automática nem suporte simultâneo às duas versões, e o `config.yaml` não muda (continua `schemaVersion: 5`). A migração é à mão,
+antes do upgrade:
+
+1. Para cada combinação distinta de `provider`, `model`, `harness`, `thinkingLevel` e `credentialFile` do `models` atual,
+   criar um Perfil em `modelProfiles`, com um nome à escolha (letras, dígitos, `_` e `-`, até 64 caracteres, único sem
+   distinguir maiúsculas). Papéis que repetiam a mesma combinação citam o mesmo Perfil.
+2. Trocar cada papel de `models` (`builder`, `standards`, `spec`, `triager` e, com o bloco `retro`, `retro`) pelo nome do Perfil,
+   ou por uma lista de um nome (`[gpt]`), que se comporta como o nome. Cada papel mantém o padrão de raciocínio e a regra de
+   Harness e de credencial de hoje: o `triager` e o `retro` rodam em `max` quando o Perfil não declara `thinkingLevel`, e os
+   outros papéis seguem o padrão da release.
+3. Trocar `schemaVersion: 1` por `schemaVersion: 2`.
+4. Conferir com o `factory definition validate` da release de destino (ver
+   [Validar um `factory.yaml` antes de aplicá-lo](#validar-um-factoryyaml-antes-de-aplicá-lo)). Com a definição num
+   repositório, integrar a nova na branch declarada **antes** do upgrade; a cópia aplicada nunca se edita à mão.
+5. Fazer o `factory upgrade`. A release nova parte da ponta da branch se ela passar na conferência e, se não, da cópia aplicada
+   (que ainda está na versão 1 e é recusada por ela: sem uma ponta válida na versão 2, o upgrade é recusado).
+
+Uma definição recusada nunca troca a definição em vigor nem a cópia aplicada: uma ponta inválida continua indicada com o commit e
+os códigos em `definition.tip`, e uma Execução já iniciada segue com a definição que fixou. Para se recuperar de uma atualização
+recusada, corrija o `factory.yaml` na branch (ou na raiz da instalação), valide-o de novo e aguarde o próximo ciclo de polling.
+
+**Rollback.** A release anterior só lê a versão 1, e não existe migração reversa. Com a definição num repositório, o
+`factory upgrade rollback` confere a versão da cópia aplicada contra o que a release anterior declara (`rollback:definition`) e,
+com a cópia já na versão 2, se recusa sem mudar nada: mantenha a release nova e corrija para a frente, porque a cópia aplicada
+nunca se edita à mão e a release nova não escreve uma definição da versão 1. Com o `factory.yaml` local, não há cópia: antes de
+um rollback, pare a fábrica e devolva o arquivo à versão 1, com os campos do Perfil de volta em cada papel, porque a release
+anterior recusa a versão 2 na partida. O upgrade e o rollback nunca escrevem na Factory definition, na cópia nem na branch.
+
+Os Perfis que a versão 2 aceita hoje são os mesmos modelos de antes, e cada papel resolve **um** Perfil. Uma lista de alternativas
+(`[gpt, sonnet]`) é recusada com `MODEL_QUEUE_UNSUPPORTED`: a fila de modelos de um papel é habilitada por papel nas entregas
+seguintes, e a validação nunca aceita uma alternativa para ignorá-la.
 
 Exemplo sintético estruturalmente completo; não acessa os serviços indicados. O `config.yaml`:
 
@@ -203,15 +242,20 @@ sandboxes: # ordem de preferência para Trabalhos novos
 O `factory.yaml`:
 
 ```yaml
-schemaVersion: 1
-models:
+schemaVersion: 2
+modelProfiles: # cada combinação, uma vez e com um nome à escolha; ver "Perfis de modelo" abaixo
   builder:
     provider: provedor-explicito
     model: modelo-builder
     credentialFile: credentials/model.json # opcional; somente referência, e o arquivo precisa existir
   standards: { provider: provedor-explicito, model: modelo-standards, thinkingLevel: high } # opcional; ver abaixo
   spec: { provider: provedor-explicito, model: modelo-spec }
-  triager: { provider: provedor-explicito, model: modelo-triager } # obrigatório, mesmo sem Triagem; thinkingLevel padrão max
+  triager: { provider: provedor-explicito, model: modelo-triager } # thinkingLevel padrão max
+models: # o Perfil que cada papel roda: um nome, ou uma lista de um nome
+  builder: builder
+  standards: standards
+  spec: spec
+  triager: triager # obrigatório, mesmo sem Triagem
 repositories:
   - repository: owner/repo
     base: main
@@ -226,14 +270,66 @@ o grant de publicação do Builder (o mesmo com que o Checkpoint publica) sai co
 permissão: sem ela, a emissão é recusada com `WORKFLOWS_PERMISSION_MISSING`. Com `false`, nenhum token da fábrica recebe
 `workflows`. Os outros grants (leitura, fetch, diagnóstico, emissões do controlador) nunca recebem `workflows`.
 
-`models.<papel>.thinkingLevel` (opcional) é o nível de raciocínio do modelo naquele papel:
-`low`, `medium`, `high`, `xhigh` ou `max`. Ausente, o papel roda em `max`. Não existe `off`:
+### Perfis de modelo
+
+Um **Perfil de modelo** é uma combinação nomeada de Harness, provedor, modelo, nível de raciocínio e credencial. `modelProfiles`
+é um mapa obrigatório de nomes (letras, dígitos, `_` e `-`, até 64 caracteres, únicos sem distinguir maiúsculas) para os campos
+`provider`, `model`, `harness`, `thinkingLevel` e `credentialFile`, com os mesmos padrões e restrições de sempre. `models`
+tem os papéis `builder`, `standards`, `spec` e `triager`, e `retro` quando o bloco `retro:` existe, e cada papel cita um
+Perfil pelo nome. O mesmo Perfil serve a papéis diferentes. Cada papel mantém as regras dele: um Perfil aceito no Builder
+(o `deepseek-v4.1-flash` do `opencode-go`, por exemplo) é recusado no Triager, com o papel e o motivo.
+
+Um exemplo copiável dos cinco papéis, com um Perfil por papel (todos no modelo da própria release, que não pede arquivo de
+credencial além do login `factory login`); troque `owner/repo`, o `installationId` e o que mais for seu:
+
+```yaml
+schemaVersion: 2
+modelProfiles:
+  builder: { provider: openai, model: gpt-6-luna, thinkingLevel: high }
+  standards: { provider: openai, model: gpt-6-luna }
+  spec: { provider: openai, model: gpt-6-luna }
+  triager: { provider: openai, model: gpt-6-luna }
+  retro: { provider: openai, model: gpt-6-luna }
+models:
+  builder: builder
+  standards: standards
+  spec: spec
+  triager: triager
+  retro: retro # obrigatório só com o bloco retro:
+retro: {}
+repositories:
+  - { repository: owner/repo, base: main, installationId: 456, workflows: false }
+ticketSources:
+  - { tracker: github, repository: owner/repo, discover: true }
+```
+
+Por papel, a validação recusa, indicando o papel e o caminho, nunca o valor escrito (que pode ser um segredo):
+
+- `MODEL_PROFILE_UNKNOWN`: o papel cita um nome que `modelProfiles` não declara. `MODEL_PROFILE_DUPLICATE` e
+  `MODEL_PROFILE_NAME_INVALID`: nomes repetidos ou fora da forma.
+- `MODEL_REFERENCE_INVALID`: o papel traz um objeto com os campos do modelo, uma sobrescrita (`{ profile: gpt, thinkingLevel: low }`)
+  ou qualquer valor que não seja um nome ou uma lista de nomes. Não há herança nem sobrescrita por papel.
+- `MODEL_QUEUE_EMPTY`: lista vazia. `MODEL_QUEUE_DUPLICATE`: o mesmo nome repetido na lista. `MODEL_QUEUE_UNSUPPORTED`: mais de um
+  nome. Uma lista de um nome equivale ao nome; as alternativas ficam para os papéis que as habilitarem.
+- Papel ausente em `models`, ou `models.retro` ausente com o bloco `retro:`: `CONFIGURATION_INVALID` no caminho do papel.
+- `modelProfiles` ausente, campo desconhecido num Perfil ou num papel, e segredo em qualquer campo: `CONFIGURATION_INVALID`.
+- As recusas de Harness e de modelo de sempre (`HARNESS_PROVIDER_MISMATCH`, `HARNESS_MODEL_UNSUPPORTED`,
+  `HARNESS_THINKING_LEVEL_UNSUPPORTED`, `HARNESS_CREDENTIAL_FILE`), no caminho `models.<papel>` do papel que as dispara e com o
+  Perfil e o campo na mensagem. Um Perfil que nenhum papel cita só passa pelas recusas que não dependem do papel, no campo dele.
+
+A CLI (`factory show`, em `chain.models`, com `modelProfile`) e o Painel (a página do Trabalho, "Modelos por papel") mostram o
+nome do Perfil com que cada papel rodou; um registro anterior aos nomes não o tem e continua legível. O `doctor` cita o Perfil
+nas mensagens de `worker-profile:<papel>`. Trocar o nome de um Perfil não torna incompatível uma sessão já preservada: o que
+decide a continuação é o modelo, e não o nome.
+
+`thinkingLevel` (opcional) é o nível de raciocínio que o Perfil dá aos papéis que o usam:
+`low`, `medium`, `high`, `xhigh` ou `max`. Ausente, o papel roda em `max` no Triager e no Retrospector e no padrão da release
+nos outros. Não existe `off`:
 todo papel exige raciocínio, e um valor fora da lista invalida a configuração inteira. Uma sessão
 cujo modelo não aceite o nível pedido é recusada com `WORKER_THINKING_LEVEL_UNSUPPORTED`, sem
 redução silenciosa.
 
-`models.<papel>.harness` (opcional) é o Harness do papel. Ausente, vale `pi`, e uma configuração
-existente continua válida sem edição. `claude-code` é aceito em qualquer papel: ver
+`harness` (opcional) é o Harness do Perfil. Ausente, vale `pi`. `claude-code` é aceito em qualquer papel: ver
 [Claude Code no Builder, nos Revisores, no Triager e no Retrospector](#claude-code-no-builder-nos-revisores-no-triager-e-no-retrospector).
 No Pi, o Builder e os Revisores também aceitam o `deepseek-v4.1-flash` do provedor `opencode-go`, com uma
 API key: ver [OpenCode Go no Builder e nos Revisores](#opencode-go-no-builder-e-nos-revisores).
@@ -389,23 +485,24 @@ no Pi com os Revisores no Claude Code, o inverso, um Revisor em cada Harness, s�
 Code ou os cinco nele são configurações válidas. Sem `harness`, o Triager continua no Pi.
 
 ```yaml
-models:
-  builder:
+modelProfiles:
+  sonnet:
     provider: anthropic
     model: claude-sonnet-5-5 # qualquer id de modelo da Anthropic
     harness: claude-code
     credentialFile: credentials/claude-code.json # obrigatório, e sempre este arquivo
-  standards:
+  haiku:
     provider: anthropic
-    model: claude-haiku-5-5 # cada papel com o seu modelo
+    model: claude-haiku-5-5 # cada Perfil com o seu modelo
     harness: claude-code
     credentialFile: credentials/claude-code.json
-  spec: { provider: openai, model: gpt-6-luna } # este Revisor fica no Pi
-  retro: # o papel do Retrospector, obrigatório só com o bloco `retro:` da Definição
-    provider: anthropic
-    model: claude-haiku-5-5
-    harness: claude-code
-    credentialFile: credentials/claude-code.json
+  gpt: { provider: openai, model: gpt-6-luna } # este Revisor fica no Pi
+models:
+  builder: sonnet
+  standards: haiku
+  spec: gpt
+  retro: haiku # o papel do Retrospector, obrigatório só com o bloco `retro:` da Definição
+  # ... o triager
 ```
 
 Um Revisor no Claude Code tem as mesmas ferramentas que teria no Pi (`read` e `bash` de leitura), o prompt da
@@ -468,8 +565,9 @@ do binário, ou o perfil do Pi), `model` e `credential` (o tipo da credencial). 
 a fábrica só confirmou ao se recuperar, pelo recibo gravado, tem `credential: null`, e um Revisor nessa
 situação tem `profile: null`: o perfil só é conhecido no início ao vivo.
 
-Para trocar o Harness de um papel: parar a fábrica, editar `factory.yaml` e reiniciar. A fábrica nunca
-troca de Harness, de modelo ou de credencial por conta própria.
+Para trocar o Harness de um papel: parar a fábrica, fazer o papel citar outro Perfil (ou mudar o `harness` do Perfil, que vale para
+todos os papéis que o citam) no `factory.yaml` e reiniciar. A fábrica nunca troca de Harness, de modelo ou de credencial por conta
+própria.
 
 ## OpenCode Go no Builder e nos Revisores
 
@@ -479,10 +577,15 @@ modelo da release. Cada papel escolhe o seu provedor: o Builder no `opencode-go`
 `gpt-6-luna` com o login OAuth e o outro no Claude Code é uma configuração válida.
 
 ```yaml
+modelProfiles:
+  deepseek-high: { provider: opencode-go, model: deepseek-v4.1-flash, harness: pi, credentialFile: credentials/opencode-go.json, thinkingLevel: high }
+  deepseek: { provider: opencode-go, model: deepseek-v4.1-flash, credentialFile: credentials/opencode-go.json } # sem nível: max
+  gpt: { provider: openai, model: gpt-6-luna } # este Revisor continua no login OAuth
 models:
-  builder: { provider: opencode-go, model: deepseek-v4.1-flash, harness: pi, credentialFile: credentials/opencode-go.json, thinkingLevel: high }
-  standards: { provider: opencode-go, model: deepseek-v4.1-flash, credentialFile: credentials/opencode-go.json } # sem nível: max
-  spec: { provider: openai, model: gpt-6-luna } # este Revisor continua no login OAuth
+  builder: deepseek-high
+  standards: deepseek
+  spec: gpt
+  # ... o triager, que continua no modelo da release
 ```
 
 - `opencode-go` vai com `harness: pi` (ou sem `harness`). Com `claude-code`, é recusado com `HARNESS_PROVIDER_MISMATCH`.
@@ -707,9 +810,12 @@ A Retro é ligada na Definição da fábrica, com o bloco `retro:` ao lado do `t
 registrada, nem pela agenda nem por comando. O upgrade nunca edita o `config.yaml` nem o `factory.yaml`.
 
 ```yaml
+modelProfiles:
+  # ... os outros Perfis
+  retro: { provider: provedor-explicito, model: modelo-retro }
 models:
   # ... os outros papéis
-  retro: { provider: provedor-explicito, model: modelo-retro } # obrigatório só com o bloco retro:
+  retro: retro # o Perfil do Retrospector; obrigatório só com o bloco retro:
 retro:
   everyDays: 7 # período, em dias inteiros: pelo menos 1 e menor que retentionDays
   repository: true # saída para o repositório atendido
@@ -723,8 +829,8 @@ retro:
 
 - `retro` vale para a instalação inteira; os valores acima são os padrões, e um campo desconhecido invalida a configuração
   (`CONFIGURATION_INVALID` no caminho `retro`).
-- `models.retro` segue a forma dos outros papéis (`provider`, `model`, `thinkingLevel` e `harness`) e é obrigatório só quando
-  o bloco existe: uma Definição que não tem o bloco continua válida sem ele (`CONFIGURATION_INVALID` no caminho
+- `models.retro` cita um Perfil como os outros papéis (com os campos `provider`, `model`, `thinkingLevel` e `harness` dele) e é
+  obrigatório só quando o bloco existe: uma Definição que não tem o bloco continua válida sem ele (`CONFIGURATION_INVALID` no caminho
   `models.retro` quando falta). No Pi, o papel usa o perfil da release; no Claude Code, `models.retro` aceita
   `harness: claude-code` com as mesmas regras de provedor, modelo e credencial dos outros papéis.
 - `retro.environment` tem a forma e os padrões de `triager.environment` (`memoryGiB`, `processes`, `commandSeconds`) e limita o

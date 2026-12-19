@@ -35,8 +35,9 @@ repositories:
   - {repository: owner/project, base: main, installationId: 456, workflows: false}
 ticketSources: []
 `).definition;
-const invalidDefinition = 'schemaVersion: 1\nmodels: {}\n';
+const invalidDefinition = 'schemaVersion: 2\nmodels: {}\n';
 const refused = [
+  { file: 'factory.yaml', code: 'CONFIGURATION_INVALID', path: 'modelProfiles' },
   { file: 'factory.yaml', code: 'CONFIGURATION_INVALID', path: 'models.builder' },
   { file: 'factory.yaml', code: 'CONFIGURATION_INVALID', path: 'models.standards' },
   { file: 'factory.yaml', code: 'CONFIGURATION_INVALID', path: 'models.spec' },
@@ -108,7 +109,32 @@ test('an invalid tip keeps the applied copy, and the start and doctor name the t
   assert.deepEqual((await offline()).definition, started.definition, 'doctor reads the refused tip the start recorded');
   const check = (await doctor()).checks.find(item => item.id === 'factory-definition');
   assert.equal(check?.status, 'unverified');
-  assert.match(check?.message ?? '', new RegExp(`tip ${second} of acme/factory-definition@main .*CONFIGURATION_INVALID models.builder.*applied copy ${first}`));
+  assert.match(check?.message ?? '', new RegExp(`tip ${second} of acme/factory-definition@main .*CONFIGURATION_INVALID modelProfiles.*applied copy ${first}`));
+});
+
+test('a tip still in version 1 is refused with the migration to Model profiles, and the applied copy stays in force', async t => {
+  const version1 = 'schemaVersion: 1\nmodels:\n  builder: {provider: example, model: old-model}\nrepositories: []\nticketSources: []\n';
+  const { gh, root, start } = await installationOf(t, { definitionFiles: { [first]: definition('applied-model'), [second]: version1 } });
+  await start();
+  const inForce = async () => {
+    const { commit, text } = JSON.parse(await readFile(join(root, 'factory.applied.json'), 'utf8')) as { commit: string; text: string };
+    return { commit, text };
+  };
+  const copy = await inForce();
+  await gh.update(world => {
+    world.refs = { main: second };
+  });
+  const started = await start();
+  assert.equal(builderOf(started), 'applied-model');
+  const refusedTip = started.definition && 'tip' in started.definition ? started.definition.tip : undefined;
+  const tip = refusedTip && 'errors' in refusedTip ? refusedTip : undefined;
+  assert.deepEqual(
+    tip?.errors.map(({ code, path }) => ({ code, path })),
+    [{ code: 'FACTORY_DEFINITION_SCHEMA_VERSION_NOT_2', path: 'schemaVersion' }],
+  );
+  assert.match(String(tip?.errors[0]?.message), /modelProfiles.*schemaVersion: 2/);
+  assert.doesNotMatch(JSON.stringify(tip), /old-model/);
+  assert.deepEqual(await inForce(), copy, 'the definition in force and its commit are not replaced by the refused tip');
 });
 
 test('with GitHub out, the start runs the applied copy and says the branch was not read', async t => {

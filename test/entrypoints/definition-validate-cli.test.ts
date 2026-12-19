@@ -51,13 +51,13 @@ test('an invalid factory.yaml exits 2 with the code and path of each error, neve
     code: 'FACTORY_DEFINITION_INVALID',
     file,
     root,
-    errors: [{ file, code: 'CONFIGURATION_INVALID', path: 'models.spec' }],
+    errors: [{ file, code: 'CONFIGURATION_INVALID', path: 'modelProfiles.spec' }],
   });
 
   await writeFile(file, cited);
   const text = await runMain(['definition', 'validate', file, '--root', root]);
   assert.equal(text.code, 2);
-  assert.equal(text.stdout, `FACTORY_DEFINITION_INVALID: ${file}\nCREDENTIAL_FILE_MISSING: ${file} models.builder.credentialFile`);
+  assert.equal(text.stdout, `FACTORY_DEFINITION_INVALID: ${file}\nCREDENTIAL_FILE_MISSING: ${file} modelProfiles.builder.credentialFile`);
   assert.doesNotMatch(json.stdout + text.stdout, /ghp_|credentials\/model\.json/);
 });
 

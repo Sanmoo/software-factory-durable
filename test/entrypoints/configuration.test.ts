@@ -44,12 +44,17 @@ githubApp: {appId: 123, privateKeyFile: credentials/app.pem}
 sandboxes:
   - ${lambdaEntry}
 `;
-const definition = `schemaVersion: 1
-models:
+const definition = `schemaVersion: 2
+modelProfiles:
   builder: {provider: example, model: builder-model}
   standards: {provider: example, model: standards-model}
   spec: {provider: example, model: spec-model}
   triager: {provider: example, model: triager-model}
+models:
+  builder: builder
+  standards: standards
+  spec: spec
+  triager: triager
 ticketSources:
   - {tracker: github, repository: owner/project, discover: true}
 repositories:
@@ -74,11 +79,17 @@ test('config.yaml schema 5 with factory.yaml gives the effective configuration a
       pollingSeconds: 60,
       retentionDays: 30,
       dashboard: { listen: { host: '127.0.0.1', port: 8420 } },
-      models: {
+      modelProfiles: {
         builder: { provider: 'example', model: 'builder-model' },
         standards: { provider: 'example', model: 'standards-model' },
         spec: { provider: 'example', model: 'spec-model' },
-        triager: { provider: 'example', model: 'triager-model', thinkingLevel: 'max' },
+        triager: { provider: 'example', model: 'triager-model' },
+      },
+      models: {
+        builder: { provider: 'example', model: 'builder-model', modelProfile: 'builder' },
+        standards: { provider: 'example', model: 'standards-model', modelProfile: 'standards' },
+        spec: { provider: 'example', model: 'spec-model', modelProfile: 'spec' },
+        triager: { provider: 'example', model: 'triager-model', thinkingLevel: 'max', modelProfile: 'triager' },
       },
       repositories: [
         {
@@ -135,7 +146,7 @@ test('a config.yaml of schema 4 is refused with the blocks that move to factory.
       code: 'CONFIGURATION_SCHEMA_VERSION_NOT_5',
       path: 'schemaVersion',
       message:
-        'Move models, repositories, dependencyRepositories, ticketSources, mcpServers, mcpProfiles, triager and retro to factory.yaml, with schemaVersion: 1, and declare schemaVersion: 5 in config.yaml.',
+        "Move models, repositories, dependencyRepositories, ticketSources, mcpServers, mcpProfiles, triager and retro to factory.yaml, with schemaVersion: 2, declare each role's model as a Profile of modelProfiles that models names (see the installation guide), and declare schemaVersion: 5 in config.yaml.",
     },
   ]);
 });
@@ -163,9 +174,9 @@ test('a missing, unreadable or invalid factory.yaml leaves the configuration inv
     'config.yaml': installation,
     'factory.yaml': definition.replace('provider: example, model: spec-model', 'provider: ghp_SYNTHETIC_SECRET, model: spec-model'),
   });
-  assert.deepEqual(invalid, [{ file: 'factory.yaml', code: 'CONFIGURATION_INVALID', path: 'models.spec.provider' }]);
-  assert.deepEqual(await invalidOf({ 'config.yaml': installation, 'factory.yaml': definition.replace('schemaVersion: 1', 'schemaVersion: 2') }), [
-    { file: 'factory.yaml', code: 'FACTORY_DEFINITION_SCHEMA_VERSION_NOT_1', path: 'schemaVersion' },
+  assert.deepEqual(invalid, [{ file: 'factory.yaml', code: 'CONFIGURATION_INVALID', path: 'modelProfiles.spec.provider' }]);
+  assert.deepEqual(await invalidOf({ 'config.yaml': installation, 'factory.yaml': definition.replace('schemaVersion: 2', 'schemaVersion: 3') }), [
+    { file: 'factory.yaml', code: 'FACTORY_DEFINITION_SCHEMA_VERSION_NOT_2', path: 'schemaVersion' },
   ]);
 });
 
@@ -177,7 +188,7 @@ test('secret values are refused in config.yaml and in factory.yaml', async () =>
   });
   assert.deepEqual(
     [...new Set(errors.map(error => `${'file' in error ? error.file : 'config.yaml'} ${error.code} ${error.path}`))],
-    ['config.yaml CONFIGURATION_INVALID githubApp.privateKeyFile', 'factory.yaml CONFIGURATION_INVALID models.builder.model'],
+    ['config.yaml CONFIGURATION_INVALID githubApp.privateKeyFile', 'factory.yaml CONFIGURATION_INVALID modelProfiles.builder.model'],
   );
   assert.doesNotMatch(JSON.stringify(errors), /ghp_SYNTHETIC_SECRET/);
 });
@@ -187,7 +198,7 @@ test('a credential file the Factory definition cites must exist in the installat
     definition.replace('model: builder-model}', 'model: builder-model, credentialFile: credentials/model.json}') +
     'mcpServers:\n  - {id: docs, url: https://mcp.example.test/, tokenFile: credentials/mcp-token}\n';
   assert.deepEqual(await invalidOf({ 'config.yaml': installation, 'factory.yaml': cited }), [
-    { file: 'factory.yaml', code: 'CREDENTIAL_FILE_MISSING', path: 'models.builder.credentialFile' },
+    { file: 'factory.yaml', code: 'CREDENTIAL_FILE_MISSING', path: 'modelProfiles.builder.credentialFile' },
     { file: 'factory.yaml', code: 'CREDENTIAL_FILE_MISSING', path: 'mcpServers.0.tokenFile' },
   ]);
   const present = await readFiles({ 'config.yaml': installation, 'factory.yaml': cited, 'credentials/model.json': '{}', 'credentials/mcp-token': 'x' });

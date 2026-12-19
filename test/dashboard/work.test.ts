@@ -120,6 +120,11 @@ const show = {
     ],
     questions: [],
     references: [],
+    models: [
+      { role: 'builder', provider: 'openai', model: 'gpt-6-luna', modelProfile: 'gpt', source: 'builder-session' },
+      { role: 'standards', provider: 'openai', model: 'gpt-6-luna', modelProfile: 'gpt', source: 'opinion' },
+      { role: 'spec', provider: 'legacy-provider', model: 'legacy-model', source: 'opinion' },
+    ],
     observations: [],
   },
   omitted: null,
@@ -332,6 +337,16 @@ test('each Execution has its adapter, state, result, duration, reviews, tokens, 
     assert.ok(second.includes(shown), shown);
   for (const link of ['href="/works/w-1/history"', 'href="/works/w-1/logs"', 'href="/works/w-1/usage"']) assert.ok(text.includes(link), link);
   assert.ok(text.includes('Which base?') && text.includes('q-1'), 'the Questions of the Work');
+});
+
+test('the Work shows the Model profile each role ran under, and a record without a name still shows its model', async () => {
+  const { text } = await rendered('/works/w-1', { show });
+  assert.match(text, /builder[^<]*<b>gpt<\/b>[^<]*openai\/gpt-6-luna/);
+  assert.match(text, /standards[^<]*<b>gpt<\/b>[^<]*openai\/gpt-6-luna/);
+  assert.match(text, /spec[^<]*<b>sem nome registrado<\/b>[^<]*legacy-provider\/legacy-model/);
+  const work = show as Extract<ShowView, { kind: 'work' }>;
+  const none = { ...work, chain: { ...work.chain, models: [] } };
+  assert.ok(!(await rendered('/works/w-1', { show: none })).text.includes('Modelos por papel'), 'nothing recorded, nothing shown');
 });
 
 test('each verified Execution shows its declared gates with result and reason, or that no gate was declared', async () => {

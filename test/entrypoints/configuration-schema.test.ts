@@ -55,10 +55,10 @@ test('a complete document takes only the approved defaults and the explicit role
   assert.equal(effective.pollingSeconds, 60);
   assert.equal(effective.retentionDays, 30);
   assert.deepEqual(effective.models, {
-    builder: { provider: 'example', model: 'builder-model' },
-    standards: { provider: 'example', model: 'standards-model' },
-    spec: { provider: 'example', model: 'spec-model' },
-    triager: { provider: 'example', model: 'triager-model', thinkingLevel: 'max' },
+    builder: { provider: 'example', model: 'builder-model', modelProfile: 'builder' },
+    standards: { provider: 'example', model: 'standards-model', modelProfile: 'standards' },
+    spec: { provider: 'example', model: 'spec-model', modelProfile: 'spec' },
+    triager: { provider: 'example', model: 'triager-model', thinkingLevel: 'max', modelProfile: 'triager' },
   });
   assert.deepEqual(effective.repositories, [
     {
@@ -132,15 +132,25 @@ test('a version 3 config.yaml is refused with the instruction to remove operator
       code: 'CONFIGURATION_SCHEMA_VERSION_NOT_5',
       path: 'schemaVersion',
       message:
-        'Remove operators. Move models, repositories, dependencyRepositories, ticketSources, mcpServers, mcpProfiles, triager and retro to factory.yaml, with schemaVersion: 1, and declare schemaVersion: 5 in config.yaml. On GitHub, developers are recognized by their association with the repository (OWNER, MEMBER or COLLABORATOR).',
+        "Remove operators. Move models, repositories, dependencyRepositories, ticketSources, mcpServers, mcpProfiles, triager and retro to factory.yaml, with schemaVersion: 2, declare each role's model as a Profile of modelProfiles that models names (see the installation guide), and declare schemaVersion: 5 in config.yaml. On GitHub, developers are recognized by their association with the repository (OWNER, MEMBER or COLLABORATOR).",
     },
   ]);
   assert.deepEqual(errorsOf(configuration + 'operators: [operator-one]\n'), [{ code: 'CONFIGURATION_INVALID', path: '' }]);
 });
 
-test('any factory.yaml schema version but 1 is refused as such, in place of the other issues', () => {
-  for (const yaml of ['schemaVersion: 2\nmodels: {}\n', 'models: {}\n', 'schemaVersion: 5\ntriager: {capacity: 0}\n'])
-    assert.deepEqual(errorsOfDefinition(yaml), [{ code: 'FACTORY_DEFINITION_SCHEMA_VERSION_NOT_1', path: 'schemaVersion' }], yaml);
+test('any factory.yaml schema version but 2 is refused as such, in place of the other issues', () => {
+  for (const yaml of ['schemaVersion: 3\nmodels: {}\n', 'schemaVersion: 0\nmodels: {}\n', 'models: {}\n', 'schemaVersion: 5\ntriager: {capacity: 0}\n'])
+    assert.deepEqual(errorsOfDefinition(yaml), [{ code: 'FACTORY_DEFINITION_SCHEMA_VERSION_NOT_2', path: 'schemaVersion' }], yaml);
+});
+
+test('a version 1 factory.yaml is refused with the migration to Model profiles, in place of the other issues', () => {
+  const errors = errorsOfDefinition('schemaVersion: 1\nmodels:\n  builder: {provider: example, model: builder-model}\n');
+  assert.deepEqual(
+    errors.map(({ code, path }) => ({ code, path })),
+    [{ code: 'FACTORY_DEFINITION_SCHEMA_VERSION_NOT_2', path: 'schemaVersion' }],
+  );
+  assert.match(errors[0]?.message ?? '', /declare each combination once in modelProfiles.*every role of models name one of them.*schemaVersion: 2/i);
+  assert.doesNotMatch(JSON.stringify(errors), /builder-model/);
 });
 
 test('a document that is not plain YAML is unreadable, and the refusal never carries the offending text', () => {
@@ -246,7 +256,11 @@ test('model credentials are installation file references, never inline values or
   assert.equal(effectiveOf(referenced).models.builder.credentialFile, 'credentials/model.json');
   for (const path of ['/home/operator/.pi/auth.json', '../personal.json', 'ghp_SYNTHETIC_SECRET']) {
     const errors = errorsOf(referenced.replace('credentials/model.json', path));
-    assert.deepEqual(new Set(errors.map(error => `${error.code}:${error.path}`)), new Set(['CONFIGURATION_INVALID:models.builder.credentialFile']), path);
+    assert.deepEqual(
+      new Set(errors.map(error => `${error.code}:${error.path}`)),
+      new Set(['CONFIGURATION_INVALID:modelProfiles.builder.credentialFile']),
+      path,
+    );
   }
 });
 
@@ -430,13 +444,13 @@ test('the installation `triager` block has the spec defaults and accepts each li
 });
 
 test('models.triager defaults thinkingLevel to max; `off` and an absent models.triager are refused', () => {
-  assert.deepEqual(effectiveOf(v4()).models.triager, { provider: 'example', model: 'triager-model', thinkingLevel: 'max' });
+  assert.deepEqual(effectiveOf(v4()).models.triager, { provider: 'example', model: 'triager-model', thinkingLevel: 'max', modelProfile: 'triager' });
   assert.equal(
     effectiveOf(v4({ triager: '  triager: {provider: example, model: triager-model, thinkingLevel: high}\n' })).models.triager?.thinkingLevel,
     'high',
   );
   assert.deepEqual(refusedPaths(v4({ triager: '  triager: {provider: example, model: triager-model, thinkingLevel: off}\n' })), [
-    'CONFIGURATION_INVALID:models.triager.thinkingLevel',
+    'CONFIGURATION_INVALID:modelProfiles.triager.thinkingLevel',
   ]);
   assert.deepEqual(refusedPaths(v4({ triager: '' })), ['CONFIGURATION_INVALID:models.triager']);
 });
@@ -503,6 +517,7 @@ test('each models entry takes `harness`: absent or `pi` is the Pi; `claude-code`
     model: 'claude-any-id',
     harness: 'claude-code',
     credentialFile: 'credentials/claude-code.json',
+    modelProfile: 'builder',
   });
   const onClaudeCode = (roles: string[]) =>
     roles.reduce(
@@ -517,7 +532,7 @@ test('each models entry takes `harness`: absent or `pi` is the Pi; `claude-code`
     for (const role of roles) assert.equal(models[role]!.model, `claude-${role}`, 'each role its own model id');
   }
   assert.deepEqual(errorsOf(configuration.replace('model: spec-model}', 'model: spec-model, harness: codex}')), [
-    { code: 'CONFIGURATION_INVALID', path: 'models.spec.harness' },
+    { code: 'CONFIGURATION_INVALID', path: 'modelProfiles.spec.harness' },
   ]);
 });
 
@@ -529,7 +544,7 @@ test("each role's models entry is refused by the Harness rule, at the field the 
         code,
         path,
       })),
-      [{ code: 'HARNESS_PROVIDER_MISMATCH', path: `models.${role}.provider` }],
+      [{ code: 'HARNESS_PROVIDER_MISMATCH', path: `models.${role}` }],
     );
   const [refused] = errorsOf(configuration.replace('{provider: example, model: builder-model}', '{provider: anthropic, model: claude-any-id}'));
   assert.match(refused?.message ?? '', /anthropic goes with the Harness claude-code/);
@@ -544,6 +559,7 @@ test('the Builder and the Reviewers take opencode-go with deepseek-v4.1-flash on
       harness: 'pi',
       credentialFile: 'credentials/opencode-go.json',
       thinkingLevel: 'high',
+      modelProfile: role,
     });
   const mixed = effectiveOf(
     configuration
@@ -560,24 +576,24 @@ test('an opencode-go entry with another model, level or credential file, or on t
       'builder',
       opencodeGo.replace('deepseek-v4.1-flash', 'kimi-k3'),
       'HARNESS_MODEL_UNSUPPORTED',
-      'models.builder.model',
+      'models.builder',
       /runs only the model deepseek-v4\.1-flash/,
     ],
-    ['triager', opencodeGo, 'HARNESS_MODEL_UNSUPPORTED', 'models.triager.model', /for builder, standards, spec/],
-    ['spec', opencodeGo.replace('high', 'medium'), 'HARNESS_THINKING_LEVEL_UNSUPPORTED', 'models.spec.thinkingLevel', /only the thinkingLevel low, high, max/],
-    ['standards', opencodeGo.replace('high', 'xhigh'), 'HARNESS_THINKING_LEVEL_UNSUPPORTED', 'models.standards.thinkingLevel', /low, high, max/],
+    ['triager', opencodeGo, 'HARNESS_MODEL_UNSUPPORTED', 'models.triager', /for builder, standards, spec/],
+    ['spec', opencodeGo.replace('high', 'medium'), 'HARNESS_THINKING_LEVEL_UNSUPPORTED', 'models.spec', /only the thinkingLevel low, high, max/],
+    ['standards', opencodeGo.replace('high', 'xhigh'), 'HARNESS_THINKING_LEVEL_UNSUPPORTED', 'models.standards', /low, high, max/],
     [
       'builder',
       opencodeGo.replace('opencode-go.json', 'go-key.json'),
       'HARNESS_CREDENTIAL_FILE',
-      'models.builder.credentialFile',
+      'models.builder',
       /reads credentials\/opencode-go\.json, the file factory login --provider opencode-go writes/,
     ],
     [
       'builder',
       opencodeGo.replace('harness: pi', 'harness: claude-code'),
       'HARNESS_PROVIDER_MISMATCH',
-      'models.builder.provider',
+      'models.builder',
       /opencode-go goes with the Harness pi/,
     ],
   ];
@@ -595,7 +611,7 @@ test('an opencode-go entry with another model, level or credential file, or on t
 test('an OpenCode API key written in the configuration is refused as a secret, never echoed', () => {
   const key = 'oc_' + 'sk_' + 'SYNTHETIC0123456789';
   const errors = errorsOf(configuration.replace('{provider: example, model: builder-model}', `{provider: example, model: ${key}}`));
-  assert.deepEqual(errors, [{ code: 'CONFIGURATION_INVALID', path: 'models.builder.model' }]);
+  assert.deepEqual(errors, [{ code: 'CONFIGURATION_INVALID', path: 'modelProfiles.builder.model' }]);
   assert.doesNotMatch(JSON.stringify(errors), /SYNTHETIC/);
 });
 
@@ -613,7 +629,7 @@ test('config.yaml may name the repository of the Factory definition: its branch 
       errorsOf(configuration + yaml).some(error => error.path.startsWith('definition')),
       name,
     );
-  assert.deepEqual(errorsOfDefinition(`schemaVersion: 1\n${block}`)[0], {
+  assert.deepEqual(errorsOfDefinition(`schemaVersion: 2\n${block}`)[0], {
     code: 'CONFIGURATION_BLOCK_MISPLACED',
     path: 'definition',
     message: 'definition belongs in config.yaml.',
@@ -634,7 +650,7 @@ test('config.yaml may declare the alert webhook as a credential file, and only u
       errorsOf(configuration + yaml).some(error => error.path.startsWith('alerts')),
       name,
     );
-  assert.deepEqual(errorsOfDefinition(`schemaVersion: 1\n${block}`)[0], {
+  assert.deepEqual(errorsOfDefinition(`schemaVersion: 2\n${block}`)[0], {
     code: 'CONFIGURATION_BLOCK_MISPLACED',
     path: 'alerts',
     message: 'alerts belongs in config.yaml.',

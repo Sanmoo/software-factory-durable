@@ -86,13 +86,14 @@ const positive = z.number().int().positive().safe();
 // A credential is cited only by its path under credentials/: the value stays in the installation, never in the configuration.
 const credentialPath = /^credentials\/[a-zA-Z0-9_-][a-zA-Z0-9_.-]*$/;
 const credentialFile = text.regex(credentialPath);
-// `thinkingLevel` is the role's reasoning level; absent, the role runs at the release default (the maximum). There is no `off`.
-const model = z.strictObject({
+// A Model profile: `thinkingLevel` is the reasoning level of the roles that use it; absent, the role runs at its default (the release's
+// maximum). There is no `off`.
+const modelProfile = z.strictObject({
   provider: text,
   model: text,
   credentialFile: credentialFile.optional(),
   thinkingLevel: z.enum(workerThinkingLevels).optional(),
-  // The role's Harness; absent, the Pi. `claude-code` runs any role, with the provider `anthropic` and any model id.
+  // The Profile's Harness; absent, the Pi. `claude-code` runs any role, with the provider `anthropic` and any model id.
   harness: z.enum(harnesses).optional(),
 });
 const identifier = text.regex(/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/);
@@ -164,9 +165,10 @@ const dependencyRepository = z.strictObject({
  */
 export const configurationSchemaVersion = 5;
 /** The one factory.yaml schema version this release reads, declared in the release manifest (metadata.formats.factoryDefinition) and compared by `upgrade rollback`. */
-export const factoryDefinitionSchemaVersion = 1;
+export const factoryDefinitionSchemaVersion = 2;
 /** The top-level blocks of the Factory definition (factory.yaml), besides its schemaVersion. */
 export const factoryDefinitionBlocks = [
+  'modelProfiles',
   'models',
   'repositories',
   'dependencyRepositories',
@@ -296,10 +298,27 @@ function oneTrackerIssues(value: { ticketSources: TicketSourceConfiguration[] },
 }
 
 const byId = (values: { id: string }[]) => unique(values.map(value => value.id));
-/** The `triager` role: configured like the others, with the reasoning level made explicit (default: the maximum; there is no `off`). */
-const triagerModel = model.extend({ thinkingLevel: z.enum(workerThinkingLevels).default(defaultWorkerThinkingLevel) });
-/** The `retro` role: the same form and the same explicit reasoning level as the Triager; required only when the `retro` block exists. */
-const retroModel = model.extend({ thinkingLevel: z.enum(workerThinkingLevels).default(defaultWorkerThinkingLevel) });
+/** The roles `models` configures, each by the Model profile it names; `retro` is configured only by an installation that turned the Retro on. */
+const modelRoles = ['builder', 'standards', 'spec', 'triager', 'retro'] as const;
+type ModelRole = (typeof modelRoles)[number];
+/** The roles that run at the explicit maximum reasoning level when their Profile declares none; the others take the release default. */
+const explicitThinkingLevelRoles: readonly ModelRole[] = ['triager', 'retro'];
+/** The name of a Model profile, the one `modelProfiles` declares and a role of `models` cites. */
+const profileName = identifier;
+type ModelProfileConfiguration = z.infer<typeof modelProfile>;
+/** What a role runs: the fields of the Profile it names, with that name, and the reasoning level the role defaults to. */
+type ConfiguredRoleModel = ModelProfileConfiguration & { modelProfile: string };
+/**
+ * The `models` block as written: every role cites its Profile by name, validated apart so that each refusal names the role and never
+ * echoes what was written (a mistaken value may be a secret). An absent role is decided with the others, by `modelIssues`.
+ */
+const modelsBlock = z.strictObject({
+  builder: z.unknown(),
+  standards: z.unknown(),
+  spec: z.unknown(),
+  triager: z.unknown(),
+  retro: z.unknown().optional(),
+});
 /** An MCP server Ops already operates, reached by Streamable HTTP at its URL: no stdio, no command to start one, no legacy SSE transport. */
 const mcpServer = z.strictObject({
   id: identifier,
@@ -379,10 +398,106 @@ const credentialFileMessage = (model: { provider: string }) =>
   model.provider === opencodeGoModel.providerId
     ? `A role on ${opencodeGoModel.providerId} reads ${opencodeGoCredentialFile}, the file factory login --provider ${opencodeGoModel.providerId} writes`
     : `A role on Claude Code reads ${claudeCodeCredentialFile}, the file factory login writes`;
+type ModelIssue = { path: (string | number)[]; code: string; message: string };
+const modelIssue = (path: (string | number)[], code: string, message: string): ModelIssue => ({ path, code, message });
+const isProfileName = (value: unknown): value is string => profileName.safeParse(value).success;
+/** The issues of one name a role cites: not a name, or the name of no declared Profile. Never what was written. */
+function referenceIssues(role: ModelRole, path: (string | number)[], name: unknown, profiles: Record<string, unknown>): ModelIssue[] {
+  if (!isProfileName(name))
+    return [
+      modelIssue(path, 'MODEL_REFERENCE_INVALID', `models.${role} names a Model profile of modelProfiles: a name of letters, digits, underscores and dashes`),
+    ];
+  if (!Object.hasOwn(profiles, name))
+    return [modelIssue(path, 'MODEL_PROFILE_UNKNOWN', `models.${role} names a Model profile that modelProfiles does not declare`)];
+  return [];
+}
+/**
+ * What `models.<role>` may hold: the name of a Profile, or a list of exactly one name (the same behavior). A list of alternatives is
+ * refused until the role runs one, so no alternative is accepted and then ignored. Returns the one name, or the issues.
+ */
+function roleReference(role: ModelRole, written: unknown, profiles: Record<string, unknown>): { name: string } | { issues: ModelIssue[] } {
+  const path: (string | number)[] = ['models', role];
+  if (!Array.isArray(written)) {
+    const issues =
+      typeof written === 'object' && written !== null
+        ? [
+            modelIssue(
+              path,
+              'MODEL_REFERENCE_INVALID',
+              `models.${role} names a Profile of modelProfiles: the model fields and overrides are not written in the role; declare a Profile and name it`,
+            ),
+          ]
+        : referenceIssues(role, path, written, profiles);
+    return issues.length === 0 ? { name: written as string } : { issues };
+  }
+  if (written.length === 0) return { issues: [modelIssue(path, 'MODEL_QUEUE_EMPTY', `models.${role} names at least one Model profile`)] };
+  const issues = written.flatMap((name, index) => referenceIssues(role, [...path, index], name, profiles));
+  if (issues.length > 0) return { issues };
+  if (new Set(written).size !== written.length) return { issues: [modelIssue(path, 'MODEL_QUEUE_DUPLICATE', `models.${role} names each Model profile once`)] };
+  if (written.length > 1)
+    return {
+      issues: [modelIssue(path, 'MODEL_QUEUE_UNSUPPORTED', `models.${role} runs one Model profile: alternatives are not supported yet, name a single Profile`)],
+    };
+  return { name: written[0] as string };
+}
+/** What a role runs: its Profile's fields and name, at the reasoning level the role defaults to when the Profile declares none. */
+const roleModel = (role: ModelRole, name: string, profiles: Record<string, ModelProfileConfiguration>): ConfiguredRoleModel => {
+  const profile = profiles[name]!;
+  return {
+    ...profile,
+    ...(explicitThinkingLevelRoles.includes(role) ? { thinkingLevel: profile.thinkingLevel ?? defaultWorkerThinkingLevel } : {}),
+    modelProfile: name,
+  };
+};
+/** What the `models` block holds against the Profiles: the model each configured role runs, or every issue with the role and path. */
+function resolveModels(
+  written: z.infer<typeof modelsBlock>,
+  profiles: Record<string, ModelProfileConfiguration>,
+): { models: Partial<Record<ModelRole, ConfiguredRoleModel>>; issues: ModelIssue[] } {
+  const models: Partial<Record<ModelRole, ConfiguredRoleModel>> = {};
+  const issues: ModelIssue[] = [];
+  for (const role of modelRoles) {
+    // An absent `retro` is the Retro turned off, decided with the `retro` block; every other role is required.
+    if (written[role] === undefined) {
+      if (role !== 'retro') issues.push(modelIssue(['models', role], 'CONFIGURATION_INVALID', `models.${role} names a Model profile of modelProfiles`));
+      continue;
+    }
+    const reference = roleReference(role, written[role], profiles);
+    if ('issues' in reference) {
+      issues.push(...reference.issues);
+      continue;
+    }
+    const model = roleModel(role, reference.name, profiles);
+    // A Pi model the release does not run is accepted here and refused by the composition.
+    const refusal = harnessConfigurationRefusal(model, role);
+    if (refusal) {
+      const reason = refusalReason(refusal.code, model);
+      issues.push(modelIssue(['models', role], refusal.code, `models.${role}, the Profile ${reference.name}, field ${refusal.field}: ${reason}`));
+      continue;
+    }
+    models[role] = model;
+  }
+  return { models, issues };
+}
+/** The message of a Harness refusal; the credential file one names the file the Profile cites. */
+function refusalReason(code: keyof typeof harnessRefusalMessages | 'HARNESS_CREDENTIAL_FILE', configured: Parameters<typeof credentialFileMessage>[0]): string {
+  return code === 'HARNESS_CREDENTIAL_FILE' ? credentialFileMessage(configured) : harnessRefusalMessages[code];
+}
+/** The Profiles no role names: they take the refusals that do not depend on a role, at the field they name. */
+function unusedProfileIssues(written: z.infer<typeof modelsBlock>, profiles: Record<string, ModelProfileConfiguration>): ModelIssue[] {
+  const used = new Set(modelRoles.flatMap(role => [written[role]].flat().filter(isProfileName)));
+  return Object.entries(profiles).flatMap(([name, profile]) => {
+    const refusal = used.has(name) ? null : harnessConfigurationRefusal(profile);
+    if (!refusal) return [];
+    return [modelIssue(['modelProfiles', name, refusal.field], refusal.code, refusalReason(refusal.code, profile))];
+  });
+}
 const definitionSchema = z
   .strictObject({
     schemaVersion: z.literal(factoryDefinitionSchemaVersion),
-    models: z.strictObject({ builder: model, standards: model, spec: model, triager: triagerModel, retro: retroModel.optional() }),
+    // The Model profiles by name, each with the fields of a model; `models` names the one each role runs.
+    modelProfiles: z.record(profileName, modelProfile),
+    models: modelsBlock,
     repositories: z.array(repository).refine(values => new Set(values.map(value => value.repository.toLowerCase())).size === values.length),
     dependencyRepositories: z
       .array(dependencyRepository)
@@ -399,23 +514,24 @@ const definitionSchema = z
   .superRefine(sourceIssues)
   .superRefine(oneTrackerIssues)
   .superRefine((value, context) => {
+    const profileNames = Object.keys(value.modelProfiles);
+    if (!unique(profileNames.map(name => name.toLowerCase())))
+      context.addIssue({
+        code: 'custom',
+        path: ['modelProfiles'],
+        message: 'Each Model profile has its own name, whatever the case',
+        params: { code: 'MODEL_PROFILE_DUPLICATE', explained: true },
+      });
+    const { issues } = resolveModels(value.models, value.modelProfiles);
     // The Retrospector is configured only by an installation that turned the Retro on: without the block, no `models.retro` is required.
-    if (value.retro && !value.models.retro)
-      context.addIssue({ code: 'custom', path: ['models', 'retro'], message: 'The `retro` block requires `models.retro`, the model of the Retrospector.' });
-    for (const [role, model] of Object.entries(value.models)) {
-      // Only a configured role has a model here: `models.retro` is absent unless the installation turned the Retro on.
-      if (!model) continue;
-      // A Pi model the release does not run is accepted here and refused by the composition.
-      const refusal = harnessConfigurationRefusal(model, role);
-      if (refusal)
-        context.addIssue({
-          code: 'custom',
-          path: ['models', role, refusal.field],
-          message: refusal.code === 'HARNESS_CREDENTIAL_FILE' ? credentialFileMessage(model) : harnessRefusalMessages[refusal.code],
-          // The Harness rule's reason reaches the operator with its code: which provider, model or level the release accepts.
-          params: { code: refusal.code, explained: true },
-        });
-    }
+    if (value.retro && value.models.retro === undefined)
+      context.addIssue({
+        code: 'custom',
+        path: ['models', 'retro'],
+        message: 'The `retro` block requires `models.retro`, the Model profile of the Retrospector.',
+      });
+    for (const issue of [...issues, ...unusedProfileIssues(value.models, value.modelProfiles)])
+      context.addIssue({ code: 'custom', path: issue.path, message: issue.message, params: { code: issue.code, explained: true } });
     value.ticketSources.forEach((source, index) => {
       if (!source.triage) return;
       // The fifth role of the source, ready-for-agent: the Card's admission label, or the one of the issue's repository.
@@ -439,7 +555,13 @@ const definitionSchema = z
     activated(value.triager.mcpProfiles, ['triager', 'mcpProfiles']);
     value.repositories.forEach((repository, index) => activated(repository.mcpProfiles, ['repositories', index, 'mcpProfiles']));
   })
-  .transform(({ schemaVersion: _schemaVersion, ...definition }) => definition);
+  .transform(({ schemaVersion: _schemaVersion, models: written, ...definition }) => ({
+    ...definition,
+    // The model each role runs, with the name of the Profile it came from: validated above, so every configured role resolves.
+    models: resolveModels(written, definition.modelProfiles).models as Record<'builder' | 'standards' | 'spec' | 'triager', ConfiguredRoleModel> & {
+      retro?: ConfiguredRoleModel;
+    },
+  }));
 export type TicketSourceConfiguration = z.infer<typeof githubSource> | z.infer<typeof jiraSource>;
 export type TriagerConfiguration = z.infer<typeof triager>;
 export type RetroConfiguration = z.infer<typeof retroSettings>;
@@ -460,7 +582,9 @@ export function declaredWebhookFile(document: unknown): string | undefined {
   return typeof file === 'string' && credentialPath.test(file) ? file : undefined;
 }
 
-const factoryDefinitionMove = `Move ${factoryDefinitionBlocks.slice(0, -1).join(', ')} and ${factoryDefinitionBlocks.at(-1)} to factory.yaml, with schemaVersion: ${factoryDefinitionSchemaVersion}, and declare schemaVersion: ${configurationSchemaVersion} in config.yaml.`;
+/** The blocks that moved out of a version 3 or 4 config.yaml; `modelProfiles` is new, so there is nothing of it to move. */
+const movedBlocks = factoryDefinitionBlocks.filter(block => block !== 'modelProfiles');
+const factoryDefinitionMove = `Move ${movedBlocks.slice(0, -1).join(', ')} and ${movedBlocks.at(-1)} to factory.yaml, with schemaVersion: ${factoryDefinitionSchemaVersion}, declare each role's model as a Profile of modelProfiles that models names (see the installation guide), and declare schemaVersion: ${configurationSchemaVersion} in config.yaml.`;
 /** Why config.yaml's version is refused, or nothing when it is the one read: version 3 and 4 say what to move, any other is refused as such. */
 function installationVersionErrors(version: unknown) {
   const code = 'CONFIGURATION_SCHEMA_VERSION_NOT_5';
@@ -476,8 +600,14 @@ function installationVersionErrors(version: unknown) {
   if (version === 4) return [{ code, path: 'schemaVersion', message: factoryDefinitionMove }];
   return version === configurationSchemaVersion ? [] : [{ code, path: 'schemaVersion' }];
 }
-const definitionVersionErrors = (version: unknown) =>
-  version === factoryDefinitionSchemaVersion ? [] : [{ code: 'FACTORY_DEFINITION_SCHEMA_VERSION_NOT_1', path: 'schemaVersion' }];
+const factoryDefinitionMigration =
+  'Version 1 repeats the model fields in every role of models. Declare each combination once in modelProfiles (provider, model, harness, thinkingLevel and credentialFile, by a name of your choice), ' +
+  'make every role of models name one of them, and declare schemaVersion: 2. See the migration in the installation guide.';
+const definitionVersionErrors = (version: unknown): ConfigurationError[] => {
+  const code = 'FACTORY_DEFINITION_SCHEMA_VERSION_NOT_2';
+  if (version === factoryDefinitionSchemaVersion) return [];
+  return [{ code, path: 'schemaVersion', ...(version === 1 ? { message: factoryDefinitionMigration } : {}) }];
+};
 
 /** The issues of a document, each by its code and dotted path, never with the offending value; a Harness refusal with its fixed reason. */
 const schemaErrors = (error: z.ZodError) =>
@@ -485,8 +615,9 @@ const schemaErrors = (error: z.ZodError) =>
     code:
       issue.code === 'custom' && typeof issue.params?.['code'] === 'string'
         ? (issue.params['code'] as string)
-        : (aboveMaximum(issue) ?? 'CONFIGURATION_INVALID'),
-    path: issue.path.join('.'),
+        : (invalidName(issue) ?? aboveMaximum(issue) ?? 'CONFIGURATION_INVALID'),
+    // The path of a refused name is the map's own: the name may be a secret that was written there.
+    path: (invalidName(issue) ? issue.path.slice(0, -1) : issue.path).join('.'),
     ...(issue.code === 'custom' && issue.params?.['explained'] === true ? { message: issue.message } : {}),
   }));
 
@@ -514,6 +645,8 @@ function parseFile<T>(
   return parsed.success && errors.length === 0 ? { valid: true, effective: parsed.data } : { valid: false, errors };
 }
 
+/** The refusal of a name of `modelProfiles` that is not a name: the issue's path ends with that name. */
+const invalidName = (issue: z.core.$ZodIssue) => (issue.code === 'invalid_key' && issue.path[0] === 'modelProfiles' ? 'MODEL_PROFILE_NAME_INVALID' : undefined);
 /** The refusal of a budget adjustment above its maximum, by the budget the value belongs to. */
 const aboveMaximumCodes: Record<string, string> = { builderBudget: 'BUILDER_BUDGET_ABOVE_MAXIMUM', reviewerBudget: 'REVIEWER_BUDGET_ABOVE_MAXIMUM' };
 const aboveMaximum = (issue: z.core.$ZodIssue) =>
