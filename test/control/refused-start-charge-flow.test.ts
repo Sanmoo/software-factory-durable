@@ -9,7 +9,7 @@ import { githubDoubles, manualClock, remoteIssue, scope, type Remote } from './d
 import { recoveryDoubles, type RecoveryScript, workerWritesSettled } from './recovery-doubles.js';
 import { untilHolds } from '../runner/budget.js';
 
-// Flow level, issue 1288: real Control + Pi Durable/SQLite + Records; doubled Sandbox host, Builder, credentials and GitHub. A start the
+// Flow level: real Control + Pi Durable/SQLite + Records; doubled Sandbox host, Builder, credentials and GitHub. A start the
 // Sandbox refuses with a code the Factory retries by itself (the environment base is prepared again) spends ONE recovery unit per attempt and
 // waits, whatever the charge of the Execution that was refused: the budget, never the operator, bounds the automatic retries.
 
