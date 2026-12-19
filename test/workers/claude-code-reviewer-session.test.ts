@@ -6,7 +6,7 @@ import { test } from 'node:test';
 import { reviewerBudgetV1 } from '../../src/contracts/index.js';
 import { remainingMs } from '../runner/budget.js';
 import { installation } from './claude-code-guest.fixture.js';
-import { reviewInProcess } from './claude-code-harness.fixture.js';
+import { reviewInProcess, type HarnessTurn } from './claude-code-harness.fixture.js';
 
 // A Reviewer's policies on the Claude Code Harness, by import, with the Harness doubled: the opinion, its codes and its budget. What only
 // the binary or the worker process does is proved in claude-code-reviewer-process.test.ts.
@@ -187,6 +187,49 @@ test('a rate limit of the provider ends a Reviewer on Claude Code with the rate 
     assert.equal(run.harness.requests, requests, `the retry and the final request of ${error}`);
   }
 });
+
+test(
+  'each Reviewer on Claude Code ends with the failure code its cause has, a lack of credits only when the final refusal says it',
+  { timeout: remainingMs() },
+  async t => {
+    const resetsAt = Math.floor(Date.now() / 1000) + 7200;
+    const cases: { what: string; turns: HarnessTurn[]; code: string | null; conclusion: string }[] = [
+      {
+        what: 'a balance too low',
+        turns: [{ fail: 'billing_error', says: 'Credit balance is too low' }],
+        code: 'WORKER_HARNESS_CREDITS_EXHAUSTED',
+        conclusion: 'failure',
+      },
+      {
+        what: 'a request rejected for credits',
+        turns: [{ events: [{ status: 'rejected', errorCode: 'credits_required', resetsAt }], fail: 'rate_limit' }],
+        code: 'WORKER_HARNESS_CREDITS_EXHAUSTED',
+        conclusion: 'failure',
+      },
+      { what: 'a generic billing_error', turns: [{ fail: 'billing_error' }], code: 'WORKER_CREDENTIAL_REFUSED', conclusion: 'failure' },
+      { what: 'an account on hold', turns: [{ fail: 'account_on_hold' }], code: 'WORKER_CREDENTIAL_REFUSED', conclusion: 'failure' },
+      { what: 'a model the provider does not know', turns: [{ retry: 'model_not_found' }], code: 'REVIEWER_INTERRUPTED', conclusion: 'cancelled' },
+      { what: 'a final server_error', turns: [{ fail: 'server_error' }], code: 'WORKER_PROVIDER_UNAVAILABLE', conclusion: 'failure' },
+      { what: 'a request the provider refused as invalid', turns: [{ fail: 'invalid_request' }], code: 'REVIEWER_INTERRUPTED', conclusion: 'cancelled' },
+      {
+        what: 'a paid overage disabled for lack of credits on a rejected quota',
+        turns: [{ events: [{ status: 'rejected', resetsAt, overageDisabledReason: 'out_of_credits' }], fail: 'rate_limit' }],
+        code: 'WORKER_HARNESS_QUOTA_LIMIT',
+        conclusion: 'failure',
+      },
+    ];
+    for (const role of ['standards', 'spec'] as const) {
+      for (const item of cases) {
+        const run = await reviewInProcess(t, item.turns, { files, review: review([]), role });
+        const { opinion } = run.result;
+        assert.deepEqual([run.result.status, opinion.conclusion, opinion.code], ['interrupted', item.conclusion, item.code], `${role}: ${item.what}`);
+        assert.equal(opinion.quotaResetsAt === undefined, item.code !== 'WORKER_HARNESS_QUOTA_LIMIT', `${role}: ${item.what}: only a quota carries a reset`);
+        assert.equal('sdkError' in opinion, false, `${role}: ${item.what}`);
+        assert.deepEqual(opinion.findings, [], `${role}: ${item.what}: a failure is never zero findings`);
+      }
+    }
+  },
+);
 
 // The budget of a Reviewer on Claude Code: the numbers of `reviewer-v1`, with the relaxations of the Builder's on this Harness.
 const reads = (count: number) => Array.from({ length: count }, (_, item) => use(`checkout/f${item}`));

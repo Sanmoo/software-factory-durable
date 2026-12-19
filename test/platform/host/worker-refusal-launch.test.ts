@@ -145,6 +145,37 @@ test('a Builder the Harness rate limit interrupted completes with its code and t
   );
 });
 
+test('a Builder the Harness interrupted completes with the code its failure has, and a lack of credits carries no reset to wait for', async t => {
+  const codes = {
+    'credential-refused': 'WORKER_CREDENTIAL_REFUSED',
+    'model-not-found': 'WORKER_MODEL_NOT_FOUND',
+    'quota-limit': 'WORKER_HARNESS_QUOTA_LIMIT',
+    'credits-exhausted': 'WORKER_HARNESS_CREDITS_EXHAUSTED',
+    'rate-limit': 'WORKER_HARNESS_RATE_LIMIT',
+    'provider-refused': 'WORKER_PROVIDER_REFUSED',
+  } as const;
+  for (const [harnessFailure, code] of Object.entries(codes)) {
+    const completed = await launchWith(t, child =>
+      ended(child, started, {
+        kind: 'worker-result',
+        status: 'interrupted',
+        receipt: started.receipt,
+        harnessFailure,
+        quotaResetsAt: '2026-12-21T00:00:00.000Z',
+      }),
+    );
+    assert.deepEqual(
+      [
+        'status' in completed ? completed.status : null,
+        'code' in completed ? completed.code : null,
+        'quotaResetsAt' in completed ? completed.quotaResetsAt : null,
+      ],
+      ['failure', code, harnessFailure === 'quota-limit' ? '2026-12-21T00:00:00.000Z' : null],
+      harnessFailure,
+    );
+  }
+});
+
 test('#789: a Builder that yields for a boot swap without a session the owner can observe completes `boot-swap` with the concrete reason', async t => {
   const receipt = started.receipt;
   const yielded = { kind: 'worker-result', status: 'boot-swap', receipt, sessionTools: ['ask_user', 'bash', 'ticket_note', 'write'] };

@@ -66,6 +66,61 @@ test('a failed request is classified by the class the binary gives it, and a rat
   assert.equal(refusalOf(answer('authentication_failed'), announced, 'claude-factory-test'), undefined);
 });
 
+test('a lack of credits is classified only when the refusal that ends the session says it', () => {
+  const classify = (messages: SDKMessage[]) => {
+    const seen = harnessClassifier();
+    return messages.map(message => seen(message));
+  };
+  const own = (error: string, text?: string) =>
+    ({
+      type: 'assistant',
+      error,
+      message: { model: '<synthetic>', content: text === undefined ? [] : [{ type: 'text', text }] },
+    }) as unknown as SDKMessage;
+  const event = (info: Record<string, unknown>) => ({ type: 'rate_limit_event', rate_limit_info: info }) as unknown as SDKMessage;
+  const retry = (error: string) => ({ type: 'system', subtype: 'api_retry', error }) as unknown as SDKMessage;
+  const answered = () => ({ type: 'assistant', message: { model: 'claude-factory-test', content: [{ type: 'text', text: 'ok' }] } }) as unknown as SDKMessage;
+  const credits = { failure: 'credits-exhausted' };
+
+  // The binary's own message that the balance is too low is explicit; any other billing refusal is the generic one, a refused credential.
+  assert.deepEqual(classify([own('billing_error', 'Credit balance is too low')]), [credits]);
+  assert.deepEqual(classify([own('billing_error', 'Credit balance is too low · Add funds: https://platform.claude.com/settings/billing')]), [credits]);
+  for (const generic of [undefined, '', 'Billing error', 'Your organization has no credit balance to review', 'Request failed: credit balance is too low']) {
+    assert.deepEqual(classify([own('billing_error', generic)]), [{ failure: 'credential-refused' }], String(generic));
+  }
+  // An account on hold, a credential the provider refused or a verification it asks for never become a balance, whatever text they carry.
+  for (const error of ['account_on_hold', 'authentication_failed', 'oauth_org_not_allowed', 'verification_required', 'cloud_credential_error'])
+    assert.deepEqual(classify([own(error, 'Credit balance is too low')]), [{ failure: 'credential-refused' }], error);
+  // Only the binary's own message counts: the words of another model's answer are not a Harness fact.
+  const said = {
+    type: 'assistant',
+    error: 'billing_error',
+    message: { model: 'claude-factory-test', content: [{ type: 'text', text: 'Credit balance is too low' }] },
+  };
+  assert.deepEqual(classify([said as unknown as SDKMessage]), [{ failure: 'credential-refused' }]);
+  // The first retry cannot tell: it carries no text, so the session ends there as the generic billing refusal, never as a lack of credits.
+  assert.deepEqual(classify([retry('billing_error')]), [{ failure: 'credential-refused' }]);
+
+  // A subscription request rejected for credits, confirmed by the final rate_limit, with or without the binary's retries before it.
+  const required = { status: 'rejected', errorCode: 'credits_required', resetsAt: 1796346048 };
+  assert.deepEqual(classify([event(required), own('rate_limit')]), [undefined, credits]);
+  assert.deepEqual(classify([retry('rate_limit'), event(required), own('rate_limit')]), [undefined, undefined, credits]);
+  // The event alone ends nothing, and a request that went through afterwards, or a renewed quota, clears it: the later 429 is its own.
+  assert.deepEqual(classify([event(required)]), [undefined]);
+  assert.deepEqual(classify([event(required), answered(), own('rate_limit')]), [undefined, undefined, { failure: 'quota-limit' }]);
+  assert.deepEqual(classify([event(required), event({ status: 'allowed' }), own('rate_limit')]), [undefined, undefined, { failure: 'quota-limit' }]);
+  // The paid overage disabled for lack of credits is not a lack of credits: an accepted request says nothing of the balance, and a request
+  // the plan's own quota rejected stays that quota, with the reset the event gives.
+  const overage = { overageStatus: 'rejected', overageDisabledReason: 'out_of_credits' };
+  assert.deepEqual(classify([event({ status: 'allowed', ...overage }), answered()]), [undefined, undefined]);
+  assert.deepEqual(classify([event({ status: 'allowed', ...overage }), own('rate_limit')]), [undefined, { failure: 'quota-limit' }]);
+  assert.deepEqual(classify([event({ status: 'rejected', resetsAt: 1796346048, ...overage }), own('rate_limit')]), [undefined, { failure: 'quota-limit' }]);
+  // A request that failed for another reason after such an event is not a balance either.
+  assert.deepEqual(classify([event(required), own('invalid_request')]), [undefined, undefined]);
+  assert.deepEqual(classify([event(required), own('server_error')]), [undefined, { failure: 'provider-unavailable' }]);
+  assert.deepEqual(classify([event(required), own('overloaded')]), [undefined, { failure: 'rate-limit', sdkError: 'overloaded' }]);
+});
+
 test('the quota event gives the reset of a rejected request and the paid overage of an allowed one', () => {
   const event = (info: Record<string, unknown>) => ({ type: 'rate_limit_event', rate_limit_info: info }) as unknown as SDKMessage;
   assert.deepEqual(quotaOf(event({ status: 'rejected', resetsAt: 1796346048, overageStatus: 'rejected', isUsingOverage: false })), {

@@ -447,8 +447,8 @@ Code é aceito e ainda não foi provado** numa instalação real.
 Uma credencial recusada pelo Harness bloqueia o Trabalho com `WORKER_CREDENTIAL_REFUSED` e indica
 `factory login --harness claude-code`.
 
-Um `rate_limit` que encerra uma sessão do Claude Code é classificado pela evidência que o binário já
-entrega:
+Uma recusa que encerra uma sessão do Claude Code (um `rate_limit` ou um `billing_error`) é classificada pela
+evidência que o binário já entrega:
 
 - **Cota esgotada** (`WORKER_HARNESS_QUOTA_LIMIT`, motivo `HARNESS_QUOTA_WAIT`): a sessão recebeu um
   `rate_limit_event` com `status` `rejected` (a cota do plano da assinatura), ou o binário não repetiu o
@@ -461,16 +461,30 @@ entrega:
   `overloaded` (a Anthropic sem capacidade para atender). A espera é a de ritmo por credencial: 60, 120,
   240, 480 e 960 s, e depois o intervalo fixo. O evento de histórico registra a classe do erro do SDK
   (`rate_limit` ou `overloaded`) que levou à espera.
+- **Falta de créditos** (`WORKER_HARNESS_CREDITS_EXHAUSTED`, motivo `HARNESS_QUOTA_WAIT`): só a recusa que encerra a
+  sessão a confirma. É um `billing_error` cuja própria mensagem do binário diz que o saldo está baixo demais
+  (`Credit balance is too low`), ou o `rate_limit` final depois de um `rate_limit_event` `rejected` com
+  `errorCode` `credits_required`. Não confirmam: a indicação de que o uso excedente está desativado por falta de
+  créditos (`overageDisabledReason` `out_of_credits`) quando o pedido foi aceito, ou quando a cota do plano é que o
+  recusou (continua cota esgotada, com o reset do evento); um `billing_error` sem essa mensagem, a conta suspensa
+  e a credencial recusada, que continuam `WORKER_CREDENTIAL_REFUSED`; e um pedido bem-sucedido depois do evento. Um
+  `api_retry` de `billing_error` não traz texto e encerra a sessão como credencial recusada, nunca como saldo. A
+  espera é o intervalo fixo, sem reset, porque o saldo só volta quando o operador o repõe; o histórico diz
+  `the credit balance of <credencial>`. A fábrica não troca de modelo por isso: só espera e informa.
 
-As duas esperas não gastam Recuperação: o Trabalho mantém a posição na fila e volta sozinho quando a
+As esperas não gastam Recuperação: o Trabalho mantém a posição na fila e volta sozinho quando a
 espera termina, e a espera vale para todos os papéis que usam a mesma credencial, de modo que nenhuma
 Execução nova começa com ela enquanto durar. O `factory show` (`quotaWait`) e o Painel mostram o fim da
 espera e a credencial. O mesmo vale para um Revisor: a credencial recusada bloqueia o Trabalho nomeando a
 credencial daquele papel, e a cota ou o limite de ritmo (incluindo a sobrecarga) faz a rodada esperar. Um
 `server_error` final continua sendo uma falha transitória do provedor (`WORKER_PROVIDER_UNAVAILABLE`), que
-gasta uma Recuperação. No Triager e no Retrospector, a credencial recusada, a cota, o limite de ritmo, a
-sobrecarga e o provedor indisponível encerram a tentativa como uma falha do provedor, pelas regras de
-tentativa de cada papel, sem segurar a credencial. O `show` diz, em cada Execução da
+gasta uma Recuperação. No Triager e no Retrospector, a tentativa não segura a credencial, mas termina com
+a mesma causa que o Builder e os Revisores informam: a credencial recusada (`WORKER_CREDENTIAL_REFUSED`), o modelo
+que o provedor não conhece (`WORKER_MODEL_NOT_FOUND`), a cota (`WORKER_HARNESS_QUOTA_LIMIT`), a falta de créditos
+(`WORKER_HARNESS_CREDITS_EXHAUSTED`) e o limite de ritmo ou a sobrecarga (`WORKER_HARNESS_RATE_LIMIT`) são o código
+de fim da tentativa, que segue as regras de tentativa de cada papel. Um `server_error` final continua sendo a falha
+do provedor, e um resultado que o Control já aceitou na sessão vale, qualquer que seja a falha depois dele. Uma
+falha do pedido (`invalid_request`, `max_output_tokens`, `unknown`) nunca vira cota, créditos nem ritmo. O `show` diz, em cada Execução da
 cadeia e em cada Revisor das suas rodadas, o Harness e o `profile` com que rodou: `runtime` (a versão
 do binário, ou o perfil do Pi), `model` e `credential` (o tipo da credencial). Uma Execução cujo início
 a fábrica só confirmou ao se recuperar, pelo recibo gravado, tem `credential: null`, e um Revisor nessa

@@ -458,6 +458,38 @@ test('the Harness quota limit waits for its reset, charges nothing, holds every 
   assert.equal(first.dispatch.quotaWait, undefined);
 });
 
+test('a credit balance the Harness reports gone waits the fixed interval, charges nothing and holds every Builder of the credential', async t => {
+  const h = await harness(t, { issues: [3, 4] });
+  await h.start([{ kind: 'fail', code: 'WORKER_HARNESS_CREDITS_EXHAUSTED' }, { kind: 'complete' }, { kind: 'complete' }]);
+  await idle(h, 1);
+  await h.rounds(3);
+  const [first, second] = [await h.work(3), await h.work(4)];
+  assert.deepEqual(
+    [first.execution!.end!.code, first.pendingRecovery, first.impediments, first.queue.pending, first.budget!.recoveries.consumed],
+    ['WORKER_HARNESS_CREDITS_EXHAUSTED', null, [], true, 0],
+    'neither a recovery nor a Blocker',
+  );
+  assert.equal(first.bootDeferral?.code, 'WORKER_HARNESS_CREDITS_EXHAUSTED');
+  assert.equal(first.bootDeferral?.waitSeconds, 3600, 'no reset to wait for: the fixed interval');
+  const wait = first.history.flatMap(item => (item.event === 'harness-quota-wait' ? [item.detail] : []))[0]!;
+  assert.match(
+    wait,
+    /^WORKER_HARNESS_CREDITS_EXHAUSTED; the credit balance of the Builder credential waits until \S+; source fixed-interval \(no reset given: fixed interval\); nothing charged$/,
+  );
+  assert.equal(h.current().doubles.calls('activate').length, 1, 'no Builder of the credential started');
+  for (const work of [first, second]) {
+    assert.ok(work.dispatch.reasons.includes('HARNESS_QUOTA_WAIT'), work.dispatch.reasons.join());
+    assert.deepEqual(work.dispatch.quotaWait, { code: 'WORKER_HARNESS_CREDITS_EXHAUSTED', until: first.bootDeferral!.notBefore, credential: null });
+  }
+  // The interval passed: both return by themselves, with no recovery spent.
+  h.current().doubles.jumpCalendar(3600_000 + 1000);
+  await h.until(
+    async () => (await h.work(3)).execution?.end?.outcome === 'completed' && (await h.work(4)).execution?.end?.outcome === 'completed',
+    'both done',
+  );
+  assert.equal((await h.work(3)).budget!.recoveries.consumed, 0);
+});
+
 const rateCode = 'WORKER_HARNESS_RATE_LIMIT';
 /** The rate waits of the Work, oldest first, as its history records them. */
 const rateWaits = (work: WorkView) => work.history.flatMap(item => (item.event === 'harness-rate-wait' ? [{ at: item.at, detail: item.detail }] : []));

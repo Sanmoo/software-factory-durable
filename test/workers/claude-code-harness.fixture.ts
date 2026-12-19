@@ -22,13 +22,18 @@ type HarnessToolUse = { name: string; input: Record<string, unknown> };
  * One scripted answer of a request: a text answer, one tool call, several in the same response, the subscription's quota rejected (with its
  * reset, or `null` when it gave none), or a request that ends with the final error class of the SDK; `retries` are the error classes the
  * binary retried before that answer; `model` answers as another model than the one asked; `overage`, the answer ran in the subscription's
- * paid overage. `retry` is a request the binary retries with this error class until the session ends (ten attempts at most); `waitMs`, a
+ * paid overage; `events` are the quota events it emitted before the answer and `says` the text of its own message of a failed request.
+ * `retry` is a request the binary retries with this error class until the session ends (ten attempts at most); `waitMs`, a
  * request that takes this long before answering; and as the first turn only, `announce` replaces the inventory the binary announces, or with
  * `null` ends the binary before it announces a session.
  */
 export type HarnessTurn =
   | (({ text: string } | { toolUse: HarnessToolUse } | { toolUses: HarnessToolUse[] } | { quota: number | null } | { fail: SDKAssistantMessageError }) & {
       retries?: readonly SDKAssistantMessageError[];
+      /** The quota events (`rate_limit_info`) the binary emitted before the answer. */
+      events?: readonly Record<string, unknown>[];
+      /** The text of the binary's own message for a failed request. */
+      says?: string;
       model?: string;
       overage?: true;
     })
@@ -86,8 +91,10 @@ function doubledQuery(turns: HarnessTurn[], log: HarnessLog) {
           }
           log.requests++;
           const id = `msg_${log.requests}`;
+          for (const info of turn.events ?? []) yield message({ type: 'rate_limit_event', rate_limit_info: info });
           if ('fail' in turn) {
-            yield message({ type: 'assistant', error: turn.fail, parent_tool_use_id: null, message: { id, model: '<synthetic>', content: [] } });
+            const content = turn.says === undefined ? [] : [{ type: 'text', text: turn.says }];
+            yield message({ type: 'assistant', error: turn.fail, parent_tool_use_id: null, message: { id, model: '<synthetic>', content } });
             return;
           }
           if ('quota' in turn) {

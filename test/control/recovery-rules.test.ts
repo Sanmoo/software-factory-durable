@@ -12,6 +12,7 @@ import {
   dispatchGate,
   endDecision,
   harnessWaitHold,
+  isHarnessWait,
   harnessQuotaWait,
   harnessRateStreak,
   harnessRateWait,
@@ -997,6 +998,23 @@ test('the Harness quota of a reviewer is never retried; the round names the role
   const piRate = { state: 'ended', opinion: { conclusion: 'failure', code: 'WORKER_HARNESS_RATE_LIMIT' } };
   assert.deepEqual(harnessLimitedReview([round(piRate, clean)]), { role: 'standards', code: 'WORKER_HARNESS_RATE_LIMIT', resetsAt: null });
   assert.equal(heldRoundStop(held('WORKER_HARNESS_RATE_LIMIT'), 'e')?.waiting, 'the rate wait');
+  // A reviewer whose credit balance is gone stops the round as a wait too: never retried, the fixed wait, no reset to wait for.
+  const credits = {
+    state: 'ended',
+    opinion: { conclusion: 'failure', code: 'WORKER_HARNESS_CREDITS_EXHAUSTED' },
+    cessation: 'completion-observed',
+    attempt: 1,
+  };
+  assert.deepEqual(retryDecision({ reviewer: credits as never, before: identity, now: identity }), {
+    kind: 'not-retried',
+    code: 'REVIEWER_FAILURE_NOT_TRANSIENT',
+  });
+  assert.deepEqual(harnessLimitedReview([round(credits, clean)]), { role: 'standards', code: 'WORKER_HARNESS_CREDITS_EXHAUSTED', resetsAt: null });
+  const creditsStop = roundStopOf([round(credits, clean)], false, credentialOf);
+  assert.deepEqual([creditsStop?.[0], creditsStop?.[2]], ['WORKER_HARNESS_CREDITS_EXHAUSTED', { resetsAt: null, credential: 'credentials/standards.json' }]);
+  assert.match(creditsStop![1], /credit balance of credentials\/standards\.json ran out; .* redone by itself after the fixed wait, charging nothing/);
+  assert.equal(heldRoundStop(held('WORKER_HARNESS_CREDITS_EXHAUSTED'), 'e')?.waiting, 'the fixed wait');
+  assert.equal(isHarnessWait('WORKER_HARNESS_CREDITS_EXHAUSTED'), true);
   // The wait its provider asked for comes with the stop and is what the round waits for, before the reset it gave.
   const asked = (code: string, retryAfterSeconds: number, quotaResetsAt?: string) => ({
     state: 'ended',
