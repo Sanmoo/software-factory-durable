@@ -2538,8 +2538,10 @@ export type WorkView = {
     waitSeconds?: number;
     attempt?: number;
     executionId?: string | null;
-    /** Ticket 48: a continuation after a budget end with progress (charged to `continuations`, no wait); absent = operational recovery. */
-    /** `contact-loss`: the wait before the next boot after a Contact loss (5, 15 or 45 min, nothing charged). */
+    /**
+     * `budget-continuation`: a continuation after a budget end with progress (charged to `continuations`, no wait). `contact-loss`: the wait
+     * before the next boot after a Contact loss (5, 15 or 45 min, nothing charged). Absent: an operational recovery.
+     */
     kind?: 'budget-continuation' | 'contact-loss';
   } | null;
   /** Ticket 50: persisted capacity wait after a boot/preparation refused for lack of host memory/storage (nothing started, nothing charged). */
