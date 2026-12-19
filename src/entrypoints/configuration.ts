@@ -230,6 +230,19 @@ const sourceServes = (source: TicketSourceConfiguration, repository: string): bo
   return source.tracker === 'github' ? source.repository.toLowerCase() === lower : source.routes.some(route => route.repository.toLowerCase() === lower);
 };
 /**
+ * The Ticket source that decides one served repository's output: the first source with Triage on that serves it and can publish (GitHub, or
+ * Jira with `retro.issueTypeId`), or, while none can, the first Jira source with Triage on (the one missing its Card type). The one place
+ * the doctor reads that rule, for the reason of an unavailable output and for the Jira source asked for Create issues.
+ */
+function retroOutputSource(
+  effective: { triage: TriageAvailability; ticketSources: readonly TicketSourceConfiguration[] },
+  repository: string,
+): TicketSourceConfiguration | undefined {
+  const on = new Set<unknown>(triageSources(effective));
+  const serving = effective.ticketSources.filter(source => sourceServes(source, repository) && on.has(source));
+  return serving.find(source => source.tracker === 'github' || source.retro?.issueTypeId) ?? serving.find(source => source.tracker === 'jira');
+}
+/**
  * The repository output of one served repository: off when `retro.repository` is false, the available output, or why there is none: no
  * Ticket source of the repository with Triage on, or a Jira source with Triage on but without `retro.issueTypeId`.
  */
@@ -240,9 +253,8 @@ function retroRepositoryOutputState(
   if (!effective.retro?.repository) return { status: 'disabled' };
   const output = retroRepositoryOutputs(effective).find(item => item.repository.toLowerCase() === repository.toLowerCase());
   if (output) return { status: 'available', output };
-  const on = new Set<unknown>(triageSources(effective));
-  const withTriage = effective.ticketSources.filter(source => sourceServes(source, repository) && on.has(source));
-  const jira = withTriage.find((source): source is Extract<TicketSourceConfiguration, { tracker: 'jira' }> => source.tracker === 'jira');
+  const picked = retroOutputSource(effective, repository);
+  const jira = picked?.tracker === 'jira' ? picked : undefined;
   return jira ? { status: 'unavailable', reason: 'jira-without-issue-type', projectId: jira.projectId } : { status: 'unavailable', reason: 'no-triage-source' };
 }
 
@@ -258,14 +270,12 @@ export function retroJiraOutputSources(effective: {
 }): Set<TicketSourceConfiguration> {
   const chosen = new Set<TicketSourceConfiguration>();
   if (!effective.retro?.repository) return chosen;
-  const on = new Set<unknown>(triageSources(effective));
   const served = new Set(
     effective.ticketSources.flatMap(source => (source.tracker === 'jira' ? source.routes.map(route => route.repository.toLowerCase()) : [])),
   );
   for (const repository of served) {
-    const withTriage = effective.ticketSources.filter(source => sourceServes(source, repository) && on.has(source));
-    const winner = withTriage.find(source => source.tracker === 'github' || source.retro?.issueTypeId) ?? withTriage.find(source => source.tracker === 'jira');
-    if (winner?.tracker === 'jira') chosen.add(winner);
+    const picked = retroOutputSource(effective, repository);
+    if (picked?.tracker === 'jira') chosen.add(picked);
   }
   return chosen;
 }
