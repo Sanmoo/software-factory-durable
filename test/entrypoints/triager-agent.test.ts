@@ -88,9 +88,12 @@ test(
       JIRA_API_TOKEN: 'jira-' + 'TRIAGERtrackerCANARY',
       FACTORY_MCP_TOKEN: 'mcp-' + 'TRIAGERsourceCANARY',
     };
+    const inherited = Object.keys(held).map(name => [name, process.env[name]] as const);
     Object.assign(process.env, held);
     t.after(() => {
-      for (const name of Object.keys(held)) delete process.env[name];
+      for (const [name, value] of inherited)
+        if (value === undefined) delete process.env[name];
+        else process.env[name] = value;
     });
     const secrets = [canary, ...Object.values(held)];
     const factoryRoot = await mkdtemp(join(tmpdir(), 'ftr-'));

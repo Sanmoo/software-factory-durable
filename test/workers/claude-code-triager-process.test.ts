@@ -42,8 +42,13 @@ test(
   async t => {
     // The process that starts the attempt holds a tracker and an MCP token, as a Host does: none may reach the model or the transcript.
     const held = { GH_TOKEN: 'ghs_' + 'TRIAGERtrackerCANARY', FACTORY_MCP_TOKEN: 'mcp-' + 'TRIAGERsourceCANARY' };
+    const inherited = Object.keys(held).map(name => [name, process.env[name]] as const);
     Object.assign(process.env, held);
-    t.after(() => Object.keys(held).forEach(name => delete process.env[name]));
+    t.after(() => {
+      for (const [name, value] of inherited)
+        if (value === undefined) delete process.env[name];
+        else process.env[name] = value;
+    });
     const run = await started(t, attempt => [
       call('request_clone', { repository: 'acme/project' }),
       call('bash', { command: `cat ${attempt.clone}/cart.js` }),
