@@ -394,12 +394,6 @@ export function dispatchGate(input: {
   return { reason: input.executionComposed ? null : 'EXECUTION_NOT_ENABLED', closing };
 }
 
-/**
- * A Hold of an unconfirmed start: the adapter gave no readable answer to the boot request, so a Sandbox may exist without its id, and the
- * Hold's code is the phase's `START_` before the adapter code.
- */
-export const unconfirmedStart = (code: string | null | undefined): code is string => typeof code === 'string' && /^START_.+_START_UNCONFIRMED$/.test(code);
-
 /** The common part of the Operator's act over a boot the host did not confirm: inspect the host, then restart the controller. */
 const restartControllerAct =
   'Inspect the environment (`factory show`) and stop what still runs on the host; then restart the controller (`factory run`, or its service): its boot ';
@@ -415,7 +409,7 @@ export const unconfirmedStartNextStep =
 /** What the Hold of a Sandbox refusal of the preparation or the boot tells the Operator. */
 export function sandboxRefusalNextStep(phase: 'prepare' | 'start', code: string): string {
   if (phase === 'prepare') return 'Preparation did not complete; it is never retried automatically. Inspect the environment (ticket 26 recovery).';
-  if (!unconfirmedStart(code)) return 'The boot did not become operational; no automatic retry. Observe/stop the environment explicitly.';
+  if (!isUnconfirmedStart(code)) return 'The boot did not become operational; no automatic retry. Observe/stop the environment explicitly.';
   return unconfirmedStartNextStep;
 }
 

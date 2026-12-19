@@ -34,7 +34,6 @@ import {
   reviewIncompleteStep,
   sandboxRefusalNextStep,
   startDecision,
-  unconfirmedStart,
   withoutCessationBlock,
 } from '../../src/control/rules/recovery.js';
 import { reviewNotStarted } from '../../src/control/rules/review.js';
@@ -568,23 +567,13 @@ test('every known preparation refusal proves that nothing of the preparation sti
   assert.equal(retriesEnvironmentBase('PREPARE_ENVIRONMENT_PREPARATION_INCOMPLETE'), false);
 });
 
-test('an unconfirmed start keeps the Slot until a controller restart proves the Sandbox did not start; the refusal step names the act', () => {
-  for (const code of ['START_SANDBOX_START_UNCONFIRMED', 'START_MICROVM_START_UNCONFIRMED']) assert.equal(unconfirmedStart(code), true, code);
-  for (const code of [
-    'START_SANDBOX_START_REFUSED',
-    'START_MICROVM_START_REFUSED',
-    'PREPARE_SANDBOX_START_UNCONFIRMED',
-    'SANDBOX_START_UNCONFIRMED',
-    'START_SANDBOX_START_UNCONFIRMED_TWICE',
-    '',
-    null,
-    undefined,
-  ])
-    assert.equal(unconfirmedStart(code), false, String(code));
-  const unconfirmed = sandboxRefusalNextStep('start', 'START_SANDBOX_START_UNCONFIRMED');
-  assert.match(unconfirmed, /the Slot stays occupied until a controller restart confirms that the Sandbox did not start/);
-  assert.match(unconfirmed, /restart the controller \(`factory run`, or its service\)/);
-  assert.match(unconfirmed, /`factory show`/);
+test('the refusal step of an unconfirmed start keeps the Slot until a controller restart proves the Sandbox did not start', () => {
+  for (const code of ['START_SANDBOX_START_UNCONFIRMED', 'START_MICROVM_START_UNCONFIRMED']) {
+    const unconfirmed = sandboxRefusalNextStep('start', code);
+    assert.match(unconfirmed, /the Slot stays occupied until a controller restart confirms that the Sandbox did not start/, code);
+    assert.match(unconfirmed, /restart the controller \(`factory run`, or its service\)/, code);
+    assert.match(unconfirmed, /`factory show`/, code);
+  }
   assert.equal(
     sandboxRefusalNextStep('start', 'START_SANDBOX_START_REFUSED'),
     'The boot did not become operational; no automatic retry. Observe/stop the environment explicitly.',
