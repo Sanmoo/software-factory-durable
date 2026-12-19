@@ -256,7 +256,11 @@ test('model credentials are installation file references, never inline values or
   assert.equal(effectiveOf(referenced).models.builder.credentialFile, 'credentials/model.json');
   for (const path of ['/home/operator/.pi/auth.json', '../personal.json', 'ghp_SYNTHETIC_SECRET']) {
     const errors = errorsOf(referenced.replace('credentials/model.json', path));
-    assert.deepEqual(new Set(errors.map(error => `${error.code}:${error.path}`)), new Set(['CONFIGURATION_INVALID:modelProfiles.builder.credentialFile']), path);
+    assert.deepEqual(
+      new Set(errors.map(error => `${error.code}:${error.path}`)),
+      new Set(['CONFIGURATION_INVALID:modelProfiles.builder.credentialFile']),
+      path,
+    );
   }
 });
 
