@@ -11,6 +11,10 @@ conversa. O raciocínio caro fica na sessão; o Builder recebe um problema delim
 
 - **A sessão decide** tudo o que é de produto e de arquitetura. O ticket fixa o comportamento e os contratos; o Builder
   escolhe a forma no código.
+- **Custo de implementação.** Em cada recomendação de produto ou arquitetura, comparar o benefício para o usuário com
+  o custo de implementar, testar e manter. Apresentar a alternativa mais simples que atende à necessidade, explicitar
+  seus limites e justificar a complexidade adicional. Se a incerteza sobre o custo puder mudar a decisão, investigar
+  antes de recomendar. Não exigir estimativas numéricas sem fundamento. Preservar a segurança e a integridade dos dados.
 - **A spec diz** as responsabilidades, os contratos e as invariantes, e traz uma tabela de decisão quando a reação muda
   por caso. Ela responde aos cenários que se aplicam: falha, concorrência, reinício do controlador, mudança da
   Definição da fábrica no meio do caminho, registro gravado antes da mudança.
@@ -32,7 +36,7 @@ termina só com elas.
    da sessão, não os Revisores da Factory.
    - **Desenho** tenta provar que a solução não funciona ou não resolve o pedido: contradição entre decisões, premissa
      que o código desmente, cenário de falha sem resposta, ADR, invariante ou contrato violado, requisito do pedido
-     que ficou de fora, alternativa bem mais simples.
+     que ficou de fora. Aponta requisitos de custo desproporcional ao benefício e propõe alternativas mais simples.
    - **Implementabilidade** lê como o Builder que vai implementar: decisão que sobrou para o Builder, critério ambíguo
      ou sem como verificar, aresta de bloqueio que falta ou sobra, ticket que não cabe numa janela de contexto,
      entrega intermediária que deixa a fábrica inconsistente, lacuna entre tickets. Uma informação que só existe na
