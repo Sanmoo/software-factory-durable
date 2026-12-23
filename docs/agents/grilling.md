@@ -76,6 +76,6 @@ termina só com elas.
 
 Na revisão e na verificação, usar estes modelos fixos, independentemente do Builder ou do modelo da sessão:
 
-- **Desenho:** `claude-opus-5-5`, nível `high`.
-- **Implementabilidade:** `claude-sonnet-5-5`, nível `high`.
+- **Desenho:** `claude-opus-5-6`, nível `high`.
+- **Implementabilidade:** `claude-sonnet-5-6`, nível `high`.
 - **Modelo pedido indisponível:** parar e relatar à pessoa. Ela decide como a sessão continua.
